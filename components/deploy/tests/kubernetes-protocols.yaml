@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fp-protocol-conformance
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-rabbitmq: "true"
+        fuzzypeanut.io/access-redis: "true"
+        fuzzypeanut.io/access-otel: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: fuzzypeanut-prd0001-protocol:review
+          imagePullPolicy: Never
+          args: [all, --prefix, fp-]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: certificates
+              mountPath: /fixture
+              readOnly: true
+      volumes:
+        - name: certificates
+          secret:
+            secretName: fp-client
+            defaultMode: 0440

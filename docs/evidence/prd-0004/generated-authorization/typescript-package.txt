@@ -1,0 +1,41 @@
+
+added 1 package, and audited 2 packages in 639ms
+
+found 0 vulnerabilities
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+> @fuzzypeanut/sdk@0.1.0 build
+> tsc --project tsconfig.json
+
+
+> @fuzzypeanut/sdk@0.1.0 prepack
+> npm run build
+
+
+> @fuzzypeanut/sdk@0.1.0 build
+> tsc --project tsconfig.json
+
+npm notice
+npm notice package: @fuzzypeanut/sdk@0.1.0
+npm notice Tarball Contents
+npm notice 856B README.md
+npm notice 751B dist/authorization.d.ts
+npm notice 727B dist/authorization.js
+npm notice 4.6kB dist/index.d.ts
+npm notice 4.5kB dist/index.js
+npm notice 495B package.json
+npm notice Tarball Details
+npm notice name: @fuzzypeanut/sdk
+npm notice version: 0.1.0
+npm notice filename: fuzzypeanut-sdk-0.1.0.tgz
+npm notice package size: 3.7 kB
+npm notice unpacked size: 12.0 kB
+npm notice shasum: 5999ffa6b5fe23a8baf9585abbafb30f3858e679
+npm notice integrity: sha512-RNvJTxRFKDtH6[...]WNXbFSLpxiwqQ==
+npm notice total files: 6
+npm notice
+fuzzypeanut-sdk-0.1.0.tgz

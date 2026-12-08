@@ -1,0 +1,30 @@
+{
+  "name": "@fuzzypeanut/design-system",
+  "version": "0.3.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    "./Button.svelte": "./src/Button.svelte",
+    "./Dialog.svelte": "./src/Dialog.svelte",
+    "./Tabs.svelte": "./src/Tabs.svelte",
+    "./SplitPane.svelte": "./src/SplitPane.svelte",
+    "./Menu.svelte": "./src/Menu.svelte",
+    "./Status.svelte": "./src/Status.svelte",
+    "./Toolbar.svelte": "./src/Toolbar.svelte",
+    "./Table.svelte": "./src/Table.svelte",
+    "./NavItem.svelte": "./src/NavItem.svelte",
+    "./Navigation.svelte": "./src/Navigation.svelte",
+    "./PageHeader.svelte": "./src/PageHeader.svelte",
+    "./public.css": "./src/public.css",
+    "./LayoutSelector.svelte": "./src/LayoutSelector.svelte"
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "svelte": {
+      "optional": true
+    }
+  }
+}

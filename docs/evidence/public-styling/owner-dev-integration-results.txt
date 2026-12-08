@@ -1,0 +1,81 @@
+Exact qualified frontend and unchanged backend digests
+calendar	1.0.0-dev.11	sha256:d084576d18e296ae715532ed4a98cc881dbbbbff83ba811cf4dd29e70ec8895f	sha256:b6efddb8ad573515c96961c59277a903b3d4edff2ba7bbba242d07425e159af0
+contacts	1.0.0-dev.21	sha256:5772401caceadd19807dd14600b865a8fae68b496f37784871e336d7a12f4810	sha256:2e4e802b0bbc8496c9d3d8ee663940c2fa3e38e6e614a20f57a1aae21e7b060d
+documents	1.0.0-dev.15	sha256:884451ce36951cc7bafc9c142d3b5fe0e73a1cb44fb7ca5332a2af2ab7ca6501	sha256:69f3b91b1975747d3469260f9ab81bb503b3a10b27cc4ea04959fbb726485b19
+files	1.0.0-dev.3	sha256:192f631ef116fd128718cbcd0e411b1d8a8079a2fbc6da4c10211094bacb975f	sha256:7d9ffa7cc9fb1471d2430fc8fc5e84a9b2dc4e2d08039323e63fe5d4d55fcab2
+mail	1.0.0-dev.4	sha256:83c3cead0d9b7a300f8d28029004e3b831294da41335f05cd15651c9ee0d4eab	sha256:55bab487d0d3ee20c49d766be783bc9e8a7269dd821b7c0386e6911f684015f7
+presentations	1.0.0-dev.8	sha256:d81a45591c422b4d62c7b86d4f9222680323bccea55fa9bf4b22207274cf99c1	sha256:e04471cb2cf0c70b12b9f950af19d3579b91e781947d8187ce6dcaf388b9783a
+spreadsheets	1.0.0-dev.11	sha256:d1ce603734c3228c7afbf9d07a12f155888310860afca825a0abf873397b0c8f	sha256:2872b2ed6345a30af147f0b2edea806b37220e00273b35b418cffe2491d829d0
+
+Actual signed Compose replacement and recovery
+PASS signed contacts baseline 1.0.0-dev.20 with created synthetic resource
+PASS signed contacts candidate 1.0.0-dev.21 with retained synthetic resource
+PASS signed contacts recovery 1.0.0-dev.20 with retained synthetic resource
+PASS signed presentations baseline 1.0.0-dev.7 with created synthetic resource
+PASS signed presentations candidate 1.0.0-dev.8 with retained synthetic resource
+PASS signed mail baseline 1.0.0-dev.3 with created synthetic resource
+PASS signed mail candidate 1.0.0-dev.4 with retained synthetic resource
+PASS signed spreadsheets baseline 1.0.0-dev.10 with created synthetic resource
+PASS signed spreadsheets candidate 1.0.0-dev.11 with retained synthetic resource
+PASS signed calendar baseline 1.0.0-dev.10 with created synthetic resource
+PASS signed calendar candidate 1.0.0-dev.11 with retained synthetic resource
+PASS signed files baseline 1.0.0-dev.2 with created synthetic resource
+PASS signed files candidate 1.0.0-dev.3 with retained synthetic resource
+
+Owner-signed active Registry candidates and authenticated verification
+PASS owner-dev active contacts sha256:363842b78a85495dc49265e46b83b444601da41727e4471ff906f518b225deb6
+PASS owner-dev active mail sha256:a6e263af2806950aae011932353ed7938d950bc395b7b62ee46a5f78faf2d2d2
+PASS owner-dev active calendar sha256:3f3191c948dd7e60666ceac8210f3705a9eaf219753254ffde1a4f63476a1274
+PASS owner-dev active documents sha256:a40b2ccb16dca51681fc8f6c54fe7bdf56474def8249e0964f492a8a7504d73d
+PASS owner-dev active spreadsheets sha256:3f698c0808f8752a6c5a23906a806af4cb924b6c77b22d88a12d80fb063bfab3
+PASS owner-dev active presentations sha256:48c1092076f8bbb3f5f24bcdc35bd3a67d761a9393effcbe8bc05e1fe707970a
+PASS owner-dev active files sha256:85f3f4d48f9dd3dba8cdcc9cddd37b39f20f9b753d2be50f9212ce7bb6d1ee1a
+PASS authenticated owner-dev after contacts 1.0.0-dev.21
+PASS authenticated owner-dev after mail 1.0.0-dev.4
+PASS authenticated owner-dev after calendar 1.0.0-dev.11
+PASS authenticated owner-dev after documents 1.0.0-dev.15
+PASS authenticated owner-dev after spreadsheets 1.0.0-dev.11
+PASS authenticated owner-dev after presentations 1.0.0-dev.8
+PASS authenticated owner-dev after files 1.0.0-dev.3
+PASS persisted owner-dev preference in fresh browser context and restored defaults
+PASS owner organization policy equivalent after synthetic account removal (scope sets canonicalized)
+PASS original PostgreSQL cluster and volume, object storage container and volume, unrelated active releases, and trusted loopback Workspace and Admin
+PASS fp_fp_auth.local_account retained 111 pre-existing records
+PASS fp_fp_auth.passkey_credential retained 0 pre-existing records
+PASS fp_identity.device_credential retained 22 pre-existing records
+PASS fp_contacts.address_book retained 23 pre-existing records
+PASS fp_contacts.contact retained 11 pre-existing records
+PASS fp_calendar_native.calendars retained 0 pre-existing records
+PASS fp_calendar_native.calendar_events retained 17 pre-existing records
+PASS fp_calendar_native.calendar_event_overrides retained 3 pre-existing records
+PASS fp_calendar_native.calendar_grants retained 0 pre-existing records
+PASS fp_calendar_native.calendar_group_grants retained 0 pre-existing records
+PASS fp_documents.document retained 51 pre-existing records
+PASS fp_documents.document_revision retained 96 pre-existing records
+PASS fp_documents.document_comment retained 3 pre-existing records
+PASS fp_documents.document_grant retained 1 pre-existing records
+PASS fp_documents.document_group_grant retained 1 pre-existing records
+PASS fp_mail.account retained 3 pre-existing records
+PASS fp_mail_unified.account retained 15 pre-existing records
+PASS fp_mail_unified.draft retained 2 pre-existing records
+PASS fp_mail_unified.account_grant retained 0 pre-existing records
+PASS fp_mail_unified.account_group_grant retained 0 pre-existing records
+PASS fp_spreadsheets.workbook retained 70 pre-existing records
+PASS fp_spreadsheets.workbook_revision retained 73 pre-existing records
+PASS fp_spreadsheets.workbook_grant retained 0 pre-existing records
+PASS fp_spreadsheets.workbook_group_grant retained 0 pre-existing records
+PASS fp_presentations.deck retained 8 pre-existing records
+PASS fp_presentations.deck_part retained 63 pre-existing records
+PASS fp_presentations.deck_mutation retained 45 pre-existing records
+PASS fp_presentations.deck_grant retained 0 pre-existing records
+PASS fp_presentations.deck_group_grant retained 1 pre-existing records
+PASS fp_presentations.deck_comment retained 2 pre-existing records
+PASS fp_files.node retained 0 pre-existing records
+PASS fp_files.revision retained 0 pre-existing records
+PASS fp_files.blob retained 0 pre-existing records
+PASS fp_files.chunk retained 0 pre-existing records
+PASS fp_files.node_grant retained 0 pre-existing records
+PASS fp_files.node_group_grant retained 0 pre-existing records
+PASS fp_files.quota retained 0 pre-existing records
+PASS fp_files.usage retained 1 pre-existing records
+PASS other organization policy fingerprints unchanged; owner-contacts policy checked separately

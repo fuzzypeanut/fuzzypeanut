@@ -1,0 +1,506 @@
+[
+  {
+    "app": "contacts",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 4,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 5,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 5,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 5,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 2,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 2,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 2,
+    "native": []
+  },
+  {
+    "app": "contacts",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 2,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 12,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 12,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 12,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 12,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 13,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 13,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 13,
+    "native": []
+  },
+  {
+    "app": "mail",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 13,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 399,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 348,
+    "native": []
+  },
+  {
+    "app": "calendar",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 348,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "documents",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 8,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "spreadsheets",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "presentations",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 7,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 1724,
+    "height": 1080,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 1724,
+    "height": 1080,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 1244,
+    "height": 900,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 1244,
+    "height": 900,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 572,
+    "height": 1024,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 572,
+    "height": 1024,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 390,
+    "height": 844,
+    "theme": "light",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  },
+  {
+    "app": "files",
+    "width": 390,
+    "height": 844,
+    "theme": "dark",
+    "documentOverflow": false,
+    "visibleButtons": 16,
+    "native": []
+  }
+]

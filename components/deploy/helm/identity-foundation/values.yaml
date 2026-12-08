@@ -1,0 +1,7 @@
+databaseRelease: fp
+browserOrigin: ""
+services:
+  identity: {image: "", secretName: fp-identity, delegationIssuer: "", delegationKeyId: "", enrollmentProviderId: ""}
+  fp-auth: {image: "", secretName: fp-auth, proofKeyId: ""}
+  authorization: {image: "", secretName: fp-authorization}
+  audit: {image: "", secretName: fp-audit}

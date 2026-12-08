@@ -1,0 +1,7 @@
+PostgreSQL and the four Rust services started in a fresh dedicated Compose project and passed readiness.
+Each Rust migration command exited successfully using the corresponding separate migration role.
+PASS four ready private HTTPS services, untrusted certificates rejected and unauthenticated routes denied
+Docker Compose reported no published host ports for any service.
+PASS signed authorization request receives live policy denial
+PASS signed authorization request fails closed during PostgreSQL outage
+The dedicated PostgreSQL workload returned to healthy after restart.

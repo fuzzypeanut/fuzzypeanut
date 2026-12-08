@@ -1,0 +1,8 @@
+gateway sha256:08ef284e0fd883f251b42bdf49ae8543b0456442c6bbbedbd3d9754a310d503d linux/amd64 2723677 999:999
+gateway.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+gateway.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-gateway
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+The hardened gateway also cross-built as a static AArch64 executable.
+The ARM64 TLS fixture used QEMU on the AMD64 Docker host.

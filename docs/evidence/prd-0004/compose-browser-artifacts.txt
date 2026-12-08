@@ -1,0 +1,54 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  138.8kB
+
+Step 1/6 : FROM mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+ ---> 2f05f8a73450
+Step 2/6 : WORKDIR /fixture-test
+ ---> Using cache
+ ---> a5d239e349c8
+Step 3/6 : COPY package.json package-lock.json ./
+ ---> Using cache
+ ---> 0a72bfc8de2f
+Step 4/6 : RUN npm ci --ignore-scripts
+ ---> Using cache
+ ---> 911797eee471
+Step 5/6 : COPY tests/browser.mjs ./
+ ---> 9aff9d7048a6
+Step 6/6 : ENTRYPOINT ["node","browser.mjs"]
+ ---> Running in eeb60565d53d
+ ---> Removed intermediate container eeb60565d53d
+ ---> 27f656a65474
+Successfully built 27f656a65474
+Successfully tagged fuzzypeanut-shell-browser:prd0004-negative
+ Network fp-shell-j3uujwtu_postgres  Creating
+ Network fp-shell-j3uujwtu_postgres  Created
+ Volume fp-shell-j3uujwtu_postgres-data  Creating
+ Volume fp-shell-j3uujwtu_postgres-data  Created
+ Container fp-shell-j3uujwtu-postgres-1  Creating
+ Container fp-shell-j3uujwtu-postgres-1  Created
+ Container fp-shell-j3uujwtu-postgres-1  Starting
+ Container fp-shell-j3uujwtu-postgres-1  Started
+ Container fp-shell-j3uujwtu-postgres-1  Waiting
+ Container fp-shell-j3uujwtu-postgres-1  Healthy
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+Fixture API response status 200
+Fixture API response status 200
+PASS approved module bytes are tenant-scoped and denied for an altered digest
+Fixture API response status 200
+MEASURE approval withdrawal request to visible module teardown 1294ms
+PASS authorized signed module discovery, mounting, close and live disablement
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator
+PASS live Dex redirect, callback without flow cookie denial, canonical actor and platform logout
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 61.8ms
+MEASURE fp_auth startup to TLS readiness 56.9ms
+MEASURE Shell Gateway startup to HTTPS page 55.5ms
+MEASURE Shell Gateway idle RSS 5528 KiB, CPU 0.000s over 1s

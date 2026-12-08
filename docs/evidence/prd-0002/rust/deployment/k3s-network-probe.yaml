@@ -1,0 +1,35 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: foundation-network-denial
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: probe
+          image: python@sha256:e5fa639e49b85986c4481e28faa2564b45aa8021413f31026c3856e5911618b1
+          command: ["python", "-B", "-c"]
+          args:
+            - |
+              import socket
+              for service in ("identity", "fp-auth", "authorization", "audit"):
+                  host = "fp-identity-" + service
+                  assert socket.getaddrinfo(host, 8443), host
+                  try:
+                      with socket.create_connection((host, 8443), timeout=1):
+                          raise AssertionError("Unexpected connection to " + host)
+                  except (TimeoutError, ConnectionRefusedError):
+                      pass
+              print("PASS unlabeled pod denied TCP access to all four private foundation services")
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}

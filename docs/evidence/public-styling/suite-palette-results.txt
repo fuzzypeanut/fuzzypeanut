@@ -1,0 +1,1 @@
+PASS frontend assets mount, inherit light/dark and custom palette changes without remount, and unmount without changing Shell chrome on navigation across 4 widths and both themes

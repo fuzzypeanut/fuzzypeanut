@@ -1,0 +1,147 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-identity
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: docker.io/library/fuzzypeanut-identity@sha256:eadcda80ccc9022b941f5cf1d7f64d1876cc6c50cfe5657b915f5f29b7243352
+          imagePullPolicy: Never
+          args: ["migrate"]
+          env:
+            - name: FP_DATABASE_URL_FILE
+              value: /run/fp/database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: db, mountPath: /run/fp, readOnly: true}
+      volumes:
+        - name: db
+          secret: {secretName: migrate-identity, defaultMode: 0440}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-fp-auth
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: docker.io/library/fuzzypeanut-fp-auth@sha256:f2d6aa1018763e72adadf017458f5a8213c21ddee1bf600dac2af49a0dcd8381
+          imagePullPolicy: Never
+          args: ["migrate"]
+          env:
+            - name: FP_DATABASE_URL_FILE
+              value: /run/fp/database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: db, mountPath: /run/fp, readOnly: true}
+      volumes:
+        - name: db
+          secret: {secretName: migrate-fp-auth, defaultMode: 0440}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-authorization
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: docker.io/library/fuzzypeanut-authorization@sha256:8910bb331d886e523ac91b79ffd6fa780e4115d13ae21ffae3655274f53c6752
+          imagePullPolicy: Never
+          args: ["migrate"]
+          env:
+            - name: FP_DATABASE_URL_FILE
+              value: /run/fp/database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: db, mountPath: /run/fp, readOnly: true}
+      volumes:
+        - name: db
+          secret: {secretName: migrate-authorization, defaultMode: 0440}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-audit
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: docker.io/library/fuzzypeanut-audit@sha256:7ab88f5f89a954bee5631f1b588aab1a7154e68641c8c29e50a057c38b20b194
+          imagePullPolicy: Never
+          args: ["migrate"]
+          env:
+            - name: FP_DATABASE_URL_FILE
+              value: /run/fp/database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: db, mountPath: /run/fp, readOnly: true}
+      volumes:
+        - name: db
+          secret: {secretName: migrate-audit, defaultMode: 0440}

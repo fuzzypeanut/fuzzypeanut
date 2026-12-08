@@ -1,0 +1,96 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "FuzzyPeanut Spreadsheets", "version": "1.0.0"},
+  "paths": {
+    "/api/v1/plugins/org.example.spreadsheets/workbooks/{id}/recipients": {
+      "post": {
+        "operationId": "searchShareRecipients",
+        "description": "Find eligible recipients for the specified resource. Requires the current workbook owner.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded page of eligible recipients",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.spreadsheets/workbooks": {
+      "parameters": [
+        {"name":"id","in":"query","schema":{"type":"string","format":"uuid"}},
+        {"name":"operation","in":"query","schema":{"enum":["rename","duplicate","validate","sharing","star","restore","edit","comment","chunk","sync","draft-key","import"]}}
+      ],
+      "get": {
+        "summary":"List authorized workbooks, open a workbook, read sharing grants or read a revision",
+        "parameters":[
+          {"name":"search","in":"query","schema":{"type":"string","maxLength":256}},
+          {"name":"sort","in":"query","schema":{"enum":["modified","name"]}},
+          {"name":"view","in":"query","schema":{"enum":["recent","personal","shared","starred"]}},
+          {"name":"after","in":"query","schema":{"type":"string","format":"uuid"}},
+          {"name":"since","in":"query","schema":{"type":"integer","minimum":1}},
+          {"name":"offset","in":"query","schema":{"type":"integer","minimum":0}},
+          {"name":"sheet","in":"query","schema":{"type":"string","maxLength":128}},
+          {"name":"history","in":"query","schema":{"type":"boolean"}},
+          {"name":"version","in":"query","schema":{"type":"integer","minimum":1}},
+          {"name":"before","in":"query","schema":{"type":"integer","minimum":1}}
+        ],
+        "responses":{"200":{"description":"Owned workbook data, listing or revision history"},"404":{"description":"Workbook unavailable in the current scope"}}
+      },
+      "post":{
+        "summary":"Create, duplicate, validate, or post a workbook discussion change",
+        "parameters":[{"$ref":"#/components/parameters/RequestKey"},{"$ref":"#/components/parameters/Revision"}],
+        "requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/WorkbookWrite"}}}},
+        "responses":{"201":{"description":"Workbook created"},"412":{"description":"Source revision changed"}}
+      },
+      "put":{
+        "summary":"Save, edit, rename, restore, share or star a workbook with the required role",
+        "parameters":[{"$ref":"#/components/parameters/RequestKey"},{"$ref":"#/components/parameters/Revision"}],
+        "requestBody":{"content":{"application/json":{"schema":{"type":"object"}}}},
+        "responses":{"200":{"description":"New workbook revision"},"412":{"description":"Current revision differs"},"428":{"description":"Revision required"}}
+      },
+      "delete":{
+        "summary":"Delete an owned workbook from the library",
+        "parameters":[{"$ref":"#/components/parameters/RequestKey"},{"$ref":"#/components/parameters/Revision"}],
+        "responses":{"200":{"description":"Workbook removed"},"412":{"description":"Current revision differs"},"428":{"description":"Revision required"}}
+      }
+    }
+  },
+  "components":{
+    "parameters":{
+      "RequestKey":{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","format":"uuid"}},
+      "Revision":{"name":"If-Match","in":"header","schema":{"type":"string"}}
+    },
+    "schemas":{
+      "WorkbookWrite":{"type":"object","required":["title","content"],"properties":{"title":{"type":"string","maxLength":256},"content":{"type":"object"}}}
+    }
+  }
+}

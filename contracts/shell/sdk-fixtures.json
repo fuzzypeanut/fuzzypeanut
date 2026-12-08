@@ -1,0 +1,147 @@
+{
+  "eventEnvelopes": [
+    {
+      "eventId": "event-1",
+      "type": "org.example.contacts.created",
+      "schemaVersion": "1.0.0",
+      "producer": "org.example.contacts",
+      "organizationId": "org-household",
+      "occurredAt": "2026-12-06T00:00:00Z",
+      "correlationId": "correlation-1",
+      "payload": {"displayName": null}
+    },
+    {
+      "eventId": "event-2",
+      "type": "org.example.contacts.updated",
+      "schemaVersion": "1.0.0",
+      "producer": "org.example.contacts",
+      "organizationId": "org-household",
+      "actorId": "actor-1",
+      "resource": {"organizationId": "org-household", "owner": "org.example.contacts", "type": "org.example.contact", "id": "contact-1", "capabilityVersion": "1.0.0"},
+      "occurredAt": "2026-12-06T00:00:01Z",
+      "correlationId": "correlation-1",
+      "causationId": "event-1",
+      "payload": {"fields": ["label"]}
+    }
+  ],
+  "resource": {
+    "organizationId": "org-household",
+    "owner": "org.example.contacts",
+    "type": "contact",
+    "id": "contact-1",
+    "capabilityVersion": "1.0.0"
+  },
+  "request": {
+    "action": "org.example.contacts.read",
+    "organizationId": "org-household",
+    "resource": {
+      "organizationId": "org-household",
+      "owner": "org.example.contacts",
+      "type": "contact",
+      "id": "contact-1",
+      "capabilityVersion": "1.0.0"
+    }
+  },
+  "validApiPaths": [
+    "/api/v1/session",
+    "/api/v1/admin/groups",
+    "/api/v1/plugins/org.example.contacts?display=family%20name"
+  ],
+  "invalidApiPaths": [
+    "//other.example/api/v1/status",
+    "/api/v1/../settings",
+    "/api/v1/%2fstatus",
+    "/api/v1//status",
+    "/api/v1/status#",
+    "/api/v1/sta\ttus",
+    "/api/v1/status?q=x\nplatform",
+    " /api/v1/status",
+    "/api/v1/sta tus",
+    "/api/v1/..\\status"
+  ],
+  "optionalCapabilityCases": [
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [],
+      "allowed": false
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "available"
+        }
+      ],
+      "allowed": true
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "unavailable"
+        }
+      ],
+      "allowed": false
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "unsupported"
+        }
+      ],
+      "allowed": false
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "unauthorized"
+        }
+      ],
+      "allowed": false
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "degraded"
+        }
+      ],
+      "allowed": false
+    },
+    {
+      "required": [
+        "fp.ai.text-generation"
+      ],
+      "effective": [
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "available"
+        },
+        {
+          "capability": "fp.ai.text-generation",
+          "availability": "unauthorized"
+        }
+      ],
+      "allowed": false
+    }
+  ]
+}

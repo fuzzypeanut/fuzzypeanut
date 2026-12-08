@@ -1,0 +1,27 @@
+[
+  {
+    "Service": "audit",
+    "State": "running",
+    "Published": []
+  },
+  {
+    "Service": "authorization",
+    "State": "running",
+    "Published": []
+  },
+  {
+    "Service": "fp-auth",
+    "State": "running",
+    "Published": []
+  },
+  {
+    "Service": "identity",
+    "State": "running",
+    "Published": []
+  },
+  {
+    "Service": "postgres",
+    "State": "running",
+    "Published": []
+  }
+]

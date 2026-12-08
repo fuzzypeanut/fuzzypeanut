@@ -1,0 +1,17 @@
+registry sha256:b77a17a3bbe3591461c277e7ddf67bd0c3ca3e833cbcbb7947fc02570b2211f0 linux/amd64 6167801 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+Registry tag prd0003-route-bound, controller tag prd0003-activation-bound,
+Identity tag prd0003-readiness. The activation fixture also admits an
+independent gateway key and exercises the private logical route endpoint.
+Signed method and path, exact destination identity and artifact, rejection
+while pending, ungranted methods, malformed paths and withdrawal are tested.
+The Registry runtime scan uses the pinned tools and retained database from
+../executor/artifacts.txt. Linked Cargo dependency inventories are unchanged.
+
+The final Registry image also passed the isolated live fixture with
+FP_TEST_K3S=1 and FP_TEST_TERMINAL=1. The live fixture checked exact workloads,
+reconciliation and cleanup without catalog activation or a public listener.

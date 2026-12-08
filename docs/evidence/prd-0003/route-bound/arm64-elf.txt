@@ -1,0 +1,2 @@
+  Machine:                           AArch64
+PASS registry cross-built with no ELF interpreter or dynamic dependencies

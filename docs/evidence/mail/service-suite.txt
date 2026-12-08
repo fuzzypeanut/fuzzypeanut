@@ -1,0 +1,51 @@
+ Network fp-mail-er28oonq_postgres  Creating
+ Network fp-mail-er28oonq_postgres  Created
+ Volume fp-mail-er28oonq_postgres-data  Creating
+ Volume fp-mail-er28oonq_postgres-data  Created
+ Container fp-mail-er28oonq-postgres-1  Creating
+ Container fp-mail-er28oonq-postgres-1  Created
+ Container fp-mail-er28oonq-postgres-1  Starting
+ Container fp-mail-er28oonq-postgres-1  Started
+ Container fp-mail-er28oonq-postgres-1  Waiting
+ Container fp-mail-er28oonq-postgres-1  Healthy
+PASS private destinations are denied for user-entered hosts before any credential is sent
+PASS missing STARTTLS, certificate name mismatch and untrusted certificates fail without downgrade
+PASS guided connection test reports the failing step and nothing is saved on failure
+PASS account created with sealed credentials and standard folders created on the server
+PASS initial synchronization identified standard folders and cached the Inbox
+PASS stable server-side cursor pagination with unread state
+PASS full-text search finds message body text
+PASS HTML sanitized, external content blocked by default and inline images served by authorized request
+PASS remote images only by explicit POST consent; an unresolvable tracker host is refused
+PASS 2.6 MB attachment downloaded in bounded chunks with identical content
+PASS malformed MIME handled without service failure
+PASS read and starred states round-trip to the server
+PASS drafts autosave with revisions, stale revisions are rejected and header injection is refused
+PASS repeated send requests created one submission that was relayed and reconciled in Sent
+PASS actual delivery to To, Cc and Bcc recipients with Bcc absent from every delivered copy and kept in Sent
+PASS reply threading headers, reply-all recipient rules and forward with original attachments
+PASS meeting invitation summarized and answered with an iTIP REPLY over real SMTP
+PASS scheduled sending with explicit cancellation returning the draft to editing
+PASS move, archive, trash and permanent delete round-trip to the server
+PASS folder creation, rename and deletion with standard folders protected
+PASS UIDVALIDITY reset discards only that folder's cache and rebuilds without duplicates
+PASS accounts, folders, messages, search, attachments, drafts and submissions are isolated by actor and organization
+PASS restart recovery kept 121 Inbox messages without duplicates after resynchronization
+PASS outage reported as SERVER_TIMEOUT while cached mail remained readable
+PASS synchronization recovered after the outage
+PASS snoozed message left the Inbox and returned unread on the server at the chosen time
+PASS local retention removed old cached content from search while the message remains readable from the server
+PASS ordered rules moved, marked read and starred new Inbox mail with stop semantics, without retroactive or repeated application
+PASS single-use invitation granted read-only access to one member; other organizations, reuse and writes are refused
+PASS full delegate sent as the shared mailbox with real delivery while drafts and outbox stay private to the delegate
+PASS revocation and organization-wide sharing take effect on the next request
+PASS individual sharing by canonical account ID, with send rights only for individual full access
+PASS group sharing refused while the scoped group-membership contract is unavailable
+PASS ambiguous SMTP acceptance reported as unknown, never retried automatically, resent only after explicit confirmation
+PASS expired credentials reported, server changes require the password, and a renewed password reconnects
+PASS withdrawn permission denies requests immediately while other members keep access
+PASS background synchronization stopped after permission withdrawal
+PASS reinstated permission resumes requests and background synchronization
+PASS independent PostgreSQL ownership, append-only audit, sealed credentials and content-free audit
+PASS Mail verification
+exit=0

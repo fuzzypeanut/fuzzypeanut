@@ -1,0 +1,59 @@
+ Network fp-shell-p8bbrchr_postgres  Creating
+ Network fp-shell-p8bbrchr_postgres  Created
+ Volume fp-shell-p8bbrchr_postgres-data  Creating
+ Volume fp-shell-p8bbrchr_postgres-data  Created
+ Container fp-shell-p8bbrchr-postgres-1  Creating
+ Container fp-shell-p8bbrchr-postgres-1  Created
+ Container fp-shell-p8bbrchr-postgres-1  Starting
+ Container fp-shell-p8bbrchr-postgres-1  Started
+ Container fp-shell-p8bbrchr-postgres-1  Waiting
+ Container fp-shell-p8bbrchr-postgres-1  Healthy
+node/13b06d9879ac condition met
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-fixture-python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+docker.io/library/fp-shell@sha256:f98e9a6dfb5c40f3dd7aa820240abc21f1cd2b98e845c8a129b0d578451dc460
+secret/admin-runtime created
+persistentvolumeclaim/frontend created
+service/fp-client created
+endpointslice.discovery.k8s.io/fp-client-fixture created
+configmap/frontend-fixture created
+job.batch/stage-frontend-fixture created
+job.batch/stage-frontend-fixture condition met
+NAME: fp-admin
+LAST DEPLOYED: Sat Dec  5 23:09:52 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+Forwarding from 127.0.0.1:8446 -> 8443
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+PASS first-class application navigation, scoped deep links, history, remount and collapsed preference
+PASS approved module bytes are tenant-scoped and denied for an altered digest
+Fixture API response status 200
+PASS authorized optional contribution withdraws without unmounting the consumer
+MEASURE approval withdrawal request to visible module teardown 2303ms
+PASS authorized signed module discovery, teardown and revoked deep-link rejection
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator
+PASS live Dex redirect, restored deep-link intent, callback without flow cookie denial, canonical actor and platform logout
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 10.7ms
+MEASURE fp_auth startup to TLS readiness 54.5ms
+MEASURE Shell Gateway startup to HTTPS page 54.0ms
+MEASURE Shell Gateway idle RSS 5676 KiB, CPU 0.000s over 1s

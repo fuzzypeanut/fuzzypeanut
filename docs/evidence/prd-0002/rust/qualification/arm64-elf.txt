@@ -1,0 +1,15 @@
+/app/fp-audit 6762968 bytes
+  Machine:                           AArch64
+e3dcb5b0f841363ff2c9453379e8d982ed16a55e4a1a309257c25a51a64e3c00  /app/fp-audit
+/app/fp-auth 9584168 bytes
+  Machine:                           AArch64
+d2547c76a1fca159c7c794fad9dc26ee826a4114290a0cabe65a6b54e2aa1d1e  /app/fp-auth
+/app/fp-authorization 6566360 bytes
+  Machine:                           AArch64
+f2a46cc555d0feaa220f0cd561df8a9b33285059a3a097d1c77b687d67564430  /app/fp-authorization
+/app/fp-identity 6762968 bytes
+  Machine:                           AArch64
+25ba1672cac42d09af89bbb5522ff22fc8624b7796a6a5f325e2f9367282ff22  /app/fp-identity
+/app/fp-oidc-wrapper 8271568 bytes
+  Machine:                           AArch64
+74e726974daa14832ae0ecc48bc8409477757816359447b96940a374561dd551  /app/fp-oidc-wrapper

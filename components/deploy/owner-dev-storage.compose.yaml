@@ -1,0 +1,23 @@
+# Private development storage for Files in owner-dev: VersityGW (Apache-2.0, provisionally approved for
+# development) with a POSIX backend on a persistent named volume. No published ports; it is reachable only on
+# its internal network, which the operator approves as Files' single `files-object-storage` egress profile.
+name: fuzzypeanut-owner-dev-storage
+services:
+  storage:
+    image: versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    restart: unless-stopped
+    entrypoint: [sh, -ec, 'export ROOT_ACCESS_KEY="$$(cat /tls/access)" ROOT_SECRET_KEY="$$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
+    volumes: ["${FP_SECRETS_DIR:?}/storage:/tls:ro", "data:/data"]
+    networks:
+      storage: {aliases: [storage]}
+networks:
+  storage:
+    internal: true
+volumes:
+  # Persistent object content. Back up together with the Files database (owner-dev.md, Native Files).
+  data:

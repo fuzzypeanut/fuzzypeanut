@@ -1,0 +1,123 @@
+ Network fp-auto-nrnxldkf_postgres  Creating
+ Network fp-auto-nrnxldkf_postgres  Created
+ Volume fp-auto-nrnxldkf_postgres-data  Creating
+ Volume fp-auto-nrnxldkf_postgres-data  Created
+ Container fp-auto-nrnxldkf-postgres-1  Creating
+ Container fp-auto-nrnxldkf-postgres-1  Created
+ Container fp-auto-nrnxldkf-postgres-1  Starting
+ Container fp-auto-nrnxldkf-postgres-1  Started
+ Container fp-auto-nrnxldkf-postgres-1  Waiting
+ Container fp-auto-nrnxldkf-postgres-1  Healthy
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+MEASURE Compose reconcile including controller startup: 626 ms
+docker.io/fuzzypeanut/prd0003-app-readiness@sha256:467850336ca4718ab1196c5507eaa934c20a497b0384d7b3bce8067356acd0f6 adfaf1d5c6c530a57fa67d3d5db1c4fd2a40a970a9952c263c58d536cc48707e [{"Type":"bind","Source":"/tmp/fp-auto-compose.NRNXldKf/workload-credentials/fp.workload.e040dc0f6af67cc3b38ca758ca043f7036ee2fb06a43910a2a6a054e20d34c55/tls.crt","Destination":"/run/fp/workload/tls.crt","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.NRNXldKf/workload-credentials/fp.workload.e040dc0f6af67cc3b38ca758ca043f7036ee2fb06a43910a2a6a054e20d34c55/tls.key","Destination":"/run/fp/workload/tls.key","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.NRNXldKf/workload-credentials/fp.workload.e040dc0f6af67cc3b38ca758ca043f7036ee2fb06a43910a2a6a054e20d34c55/gateway-ca.crt","Destination":"/run/fp/workload/gateway-ca.crt","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.NRNXldKf/workload-credentials/fp.workload.e040dc0f6af67cc3b38ca758ca043f7036ee2fb06a43910a2a6a054e20d34c55/readiness.pk8","Destination":"/run/fp/workload/readiness.pk8","Mode":"","RW":false,"Propagation":"rprivate"}] {}
+true
+PASS fixed credential mounts and one internal bridge without host ports
+Compose workload memory 15.24MiB / 128MiB CPU 14.26%
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+PASS live execution on exact digest, concurrent replay and restart convergence
+Registry memory 1.648MiB / 92.13GiB CPU 0.54%
+Watching controller memory 1.359MiB / 92.13GiB CPU 0.69%
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+PASS unavailable authority failed closed and recovered after an authoritative check
+node/2ef33a3a96b5 condition met
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+validatingadmissionpolicy.admissionregistration.k8s.io/fp-connected-workloads created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/fp-connected-workloads created
+docker.io/library/fuzzypeanut deployment	saved
+application/vnd.oci.image.manifest.v1+json sha256:4bc2029f6aee022c5842e272042a6e0cfdf841266dd1d1bfa006a6486c816822
+Importing	elapsed: 0.2 s	total:   0.0 B	(0.0 B/s)
+docker.io/fuzzypeanut/prd0003 app readin	saved
+application/vnd.oci.image.manifest.v1+json sha256:467850336ca4718ab1196c5507eaa934c20a497b0384d7b3bce8067356acd0f6
+Importing	elapsed: 1.2 s	total:   0.0 B	(0.0 B/s)
+docker.io/fuzzypeanut/prd0003-app-readiness@sha256:467850336ca4718ab1196c5507eaa934c20a497b0384d7b3bce8067356acd0f6
+namespace/fp-control created
+namespace/fp-workloads created
+serviceaccount/controller created
+role.rbac.authorization.k8s.io/executor created
+rolebinding.rbac.authorization.k8s.io/executor created
+service/client created
+endpointslice.discovery.k8s.io/fixture-registry created
+yes
+error: failed to create deployment: deployments.apps "disallowed" is forbidden: ValidatingAdmissionPolicy 'fp-connected-workloads' with binding 'fp-connected-workloads' denied request: Connected objects require an execution label and controller workload name.
+PASS admission denied arbitrary workload and workload namespace RBAC denied secret reads
+pod/inspect-fence condition met
+secret/fp-workload-371593c769f55431a2560d308005b15d0c7e2bebd40dac96 created
+{"execution":"13302990da89d83a4702a6063d784399","state":"submitted"}
+deployment "fp-67f4851a98ed7234c2a80d38009538d7" successfully rolled out
+true
+{"execution":"13302990da89d83a4702a6063d784399","state":"running"}
+true
+PASS connected K3s workload mounted its scoped Secret and had only a private ClusterIP
+PASS Restricted K3s ran exact OCI digest, reconciled existing workload and published no listener
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS authenticated submissions and running observations survived controller restart without duplicate journal or activation
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS running workload did not publish a route without activation
+namespace/fuzzypeanut-system created
+namespace/fuzzypeanut-system labeled
+service/client created
+endpointslice.discovery.k8s.io/fixture-client created
+service/identity created
+endpointslice.discovery.k8s.io/fixture-identity created
+secret/activator created
+pod/fixture-activator-initial created
+{"state":"activated","target":"kubernetes"}
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS fresh mTLS challenge verified deployed application identity before registry activation
+PASS authenticated route lookup bound the activated application to the deployed image and workload identity
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+configmap/browser-frontend created
+service/identity unchanged
+endpointslice.discovery.k8s.io/fixture-identity configured
+service/authorization created
+endpointslice.discovery.k8s.io/fixture-authorization created
+secret/gateway created
+pod/fixture-gateway created
+pod/fixture-gateway condition met
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS authenticated ingress reached deployed application and terminated active stream 1980.9 ms after commit, 1990.6 ms after invocation
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/ui/org-live3/org.example.calendar/710f0713eb54dc48f0690976ad8faec506df4c25129579252759513350f99116
+Browser GET 200 /api/v1/plugins/org.example.calendar
+PASS signed browser module reached the controller-deployed and activated workload
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+PASS active browser module withdrawn and stale workspace address denied after policy change
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE pending fence denied in 21.30 ms from operator invocation and 8.45 ms after acknowledgement
+PASS approval withdrawal removed the published route for the deployed application
+PASS revoked while workloads were running; stale execution denied and no active entry
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+HANDOFF_DENIED
+HANDOFF_DENIED
+PASS stale authority removed owned K3s deployment, pods and service
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS exact durable cleanup recorded once per target after workload exit

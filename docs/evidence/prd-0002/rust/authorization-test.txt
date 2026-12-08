@@ -1,0 +1,1 @@
+PASS default deny, tenant and delegation binding, stale revision rejection, 32 post-commit denials in 0.041s, isolated runtime role

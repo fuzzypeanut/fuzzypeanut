@@ -1,0 +1,5 @@
+   Compiling fp-audit v0.1.0 (/src/audit)
+    Finished `release` profile [optimized] target(s) in 15.03s
+  Machine:                           AArch64
+85220137ec5bff50010baf376b4f4239d12d8550022c582e9d76bab3b37dc158  /output/target/aarch64-unknown-linux-musl/release/fp-audit
+No PT_INTERP or DT_NEEDED.

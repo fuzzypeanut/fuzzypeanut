@@ -1,0 +1,4 @@
+PASS checkpoint custodian has an independent read-only PostgreSQL credential
+PASS default and configurable expiry candidates, indefinite retention, hold precedence and journal isolation
+PASS local checkpoint custody verifies then durably publishes without overwrite
+PASS private HTTPS, scoped proofs, malformed request, replay/conflict, concurrency, pagination, least privilege, external and signed checkpoint verification, rewrite detection and restart

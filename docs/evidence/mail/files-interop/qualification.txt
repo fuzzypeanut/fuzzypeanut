@@ -1,0 +1,16 @@
+# bash components/mail/tests/signed/files-interop.sh from local integration checkout qual/mail-files aec4d1e (prd/mail-native + prd/files-native) -> exit 0
+# Files candidate sha256:4ffdec4a17ad833286f12f67ac62ac041f4d74b836748b27feca9f808c9de6b8 (image docker.io/fp-files-mx@sha256:0d5c7fbe3f99a3dffce072e5c2aeb7f38775d3d02fe9d4e1731e1eb6fab56698), Mail candidate sha256:1c9f97046969183493b5c395357a19c9885af0d388635fdb08407cddfbb77d5a (image docker.io/fp-mx-mail@sha256:7c8e793dd3bf1c15e3a915882164c851c635aeaa7fe164bddea16202bb204627)
+PASS isolated Compose platform bootstrapped from this checkout (aec4d1e) with its own project, ports, address ranges and secrets
+PASS Registry verified both publisher signatures and staged Files (provides org.example.files.resources) and Mail (optionally consumes it)
+PASS Files then Mail installed through the controller at generation 2 with their own approved inputs; Mail's intent binds org.example.files.resources; both activated through the signed lifecycle
+PASS seeded a message with a 3 MB attachment over SMTPS
+PASS native enrollment through the administrative Shell with password and authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS signed Files stored a 6.5 MB file in two verified chunks in the approved S3-compatible storage
+PASS Attach from Files copied the stored file into the draft through the member-authorized Files capability
+PASS a file whose access ended between listing and transfer was refused at transfer time and left nothing in the draft
+PASS sent through SMTP with Mail’s own copy; the original in Files gained no grants
+PASS saved a received attachment into a chosen Files folder with an identical SHA-256 and a Mail source label; the duplicate was numbered
+{"sentSha256":"e66bb01b9bfbd6fbab40d7270624ef07661057a8f8e8e6e75f4199d9c2a3758e"}
+PASS no page errors, external requests or CSP violations
+PASS the recipient's mailbox received interop.bin with the SHA-256 of the original stored in Files

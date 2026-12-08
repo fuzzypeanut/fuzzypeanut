@@ -1,0 +1,42 @@
+# FP_TEST_AUTHORIZATION_IMAGE=<Authorization from aaf12b9> FP_TEST_FILES_IMAGE=<Files 2d81595> bash components/files/tests/run.sh -> exit 0
+PASS folders with breadcrumbs; names reject separators, traversal segments, controls and case-insensitive duplicates
+PASS content type sniffed from bytes, never trusted from the name; previews only for canvas images and text
+PASS 10 MiB file uploaded in verified chunks, streamed back identically with ranges and chunked reads, checksum recorded
+PASS corrupted and out-of-order chunks refused, repeated chunks acknowledged once, cancellation releases quota and removes stored chunks
+PASS rename and move with optimistic revisions; cycles refused; a conflicting bulk move changes nothing
+PASS recursive copy duplicates content inside the organization namespace and numbers the new name
+PASS trash hides whole subtrees from listing, search and download; restore returns to the folder or My files; deleting forever removes stored content and frees quota
+PASS favorites, recent files and case-insensitive name search with literal wildcards
+PASS sorting by name, size and modified with folders first and stable keyset pagination
+PASS other members and organizations cannot read, list, change or upload into a member's files; storage namespaces are organization-scoped
+PASS per-member quota counts stored content and active reservations; oversize uploads refused
+PASS a folder shared with a viewer appears in Shared with me; everything inside is readable through inherited access
+PASS viewers cannot create, upload, rename, revise or trash; copying into their own files charges their own quota
+PASS editors add, rename and move inside the shared folder (owner charged); they cannot move items out or trash the shared folder; their deletions go to the owner's trash
+PASS withdrawing a share denies the very next request and removes the items from Shared with me, Favorites and Recent
+PASS an admitted group grant gives current members inherited editor access; unadmitted groups are refused
+PASS search covers the member's own entries and entries shared individually or through a current group, inside shared folders, never unshared entries; location stops at the topmost share
+PASS resources browse the member's own space, Shared with me and readable folders with references, access and visible paths only
+PASS resolve returns an entry or named revision only while the member can read it
+PASS links store only a same-organization reference: no content or quota, numbered names, editors only; they copy, move, trash and restore, and are omitted from archives and content reads
+PASS link content reads are NOT_FOUND exactly like missing or unreadable entries, and malformed queries are the versioned INVALID_REQUEST error
+PASS the display-only source label is validated, stored and returned; imports into a shared folder are charged to its owner and numbered on conflict
+PASS leaving the group withdrew group-derived access on the next request
+PASS leaving the group or withdrawing an individual share removes the entries from resolve, browse, search and content reads on the next request
+PASS new versions upload resumably as revisions; earlier revisions download and restore without new storage; viewers cannot restore
+PASS retention settings validated; keeping one revision pruned older revisions and their unshared content
+PASS trash older than the member's retention period was deleted automatically
+PASS an operator quota override applies to that member only
+PASS clearing the override restores the storage profile default
+PASS folder downloads are valid ZIP archives with verified content, exclude trash, follow shared access and stop when access is withdrawn
+PASS an upload was interrupted after its first chunk and an unreferenced object was planted
+PASS after a Files restart the interrupted upload resumed from the stored offset with identical content; the unreferenced object was reconciled away
+PASS an expired upload released its reservation and its stored chunks were removed
+PASS 256 MiB file uploaded and streamed back with an identical SHA-256
+PASS four concurrent 32 MiB transfers completed with identical content
+PASS a 5,000-item folder lists completely and in order through keyset pages; search answers across it
+PASS with storage unreachable, folders stay browsable and transfers fail with a clear storage error
+PASS transfers resume after storage recovers
+PASS withdrawn permission denies the next request while other members keep access
+PASS independent PostgreSQL ownership with metadata only, append-only and content-free audit
+PASS Files verification

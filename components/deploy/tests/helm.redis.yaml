@@ -1,0 +1,8 @@
+# Redis-compatible alternative to the bundled Valkey cache. Install into a separate restricted namespace.
+services:
+  postgres: null
+  rabbitmq: null
+  otel: null
+  redis:
+    image: redis:8.6.8-trixie@sha256:876fabd22bbc477bbf0c8b1341f311ccaf7d948feb8db8e9d2a95c8d62d05e86
+    command: [redis-server, /etc/fp/redis.conf]

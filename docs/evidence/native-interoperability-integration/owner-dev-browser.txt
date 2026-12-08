@@ -1,0 +1,11 @@
+PASS authenticated owner-dev after contacts 1.0.0-dev.21
+PASS authenticated owner-dev after mail 1.0.0-dev.6
+PASS authenticated owner-dev after calendar 1.0.0-dev.12
+PASS authenticated owner-dev after documents 1.0.0-dev.17
+PASS authenticated owner-dev after spreadsheets 1.0.0-dev.13
+PASS authenticated owner-dev after presentations 1.0.0-dev.10
+PASS authenticated owner-dev after files 1.0.0-dev.5
+PASS owner-dev compact keyboard navigation lists all seven applications
+PASS authenticated owner-dev Documents name selection, labeled grant, peer access and withdrawal
+PASS persisted owner-dev preference in fresh browser context and restored defaults
+PASS synthetic owner-dev account disabled and unlinked and original policy restored

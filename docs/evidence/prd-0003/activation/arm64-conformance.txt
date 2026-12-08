@@ -1,0 +1,23 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS signed logical routing plan inherits HEAD and excludes the ungranted optional route
+PASS Rust controller client verified the pinned TLS authority and exact current handoff
+PASS running state and separate activator gated catalog activation; key withdrawal removed eligibility
+MEASURE catalog eligibility ended 139.43 ms from request and 22.87 ms after acknowledgement
+PASS controller rechecked signer authority after Identity verified the proof
+PASS controller forwarded exact Registry-bound proof to Identity, denied another target, replay and withdrawn key
+PASS cleanup reports require a stale or quarantined fence and replay idempotently
+PASS running observation scope, idempotency and terminal-state rejection
+PASS workload identifiers bind the exact target, fence, service, candidate and image
+PASS scoped concurrent reports persisted one submission, denied terminal replay and left activation empty
+PASS unavailable controller authority failed closed in 1.259s
+PASS authenticated TLS handoff, scope negatives and permanent controller key withdrawal in 0.245s
+PASS staged-byte revalidation, concurrent fence replay, cross-organization rejection and invalidation without activation
+PASS TLS catalog migration, exact OCI child binding, organization isolation, grants, version reservation, repeat byte verification, concurrent admission, idempotency and authoritative revocation
+PASS staged OCI selection, architecture denial, layer corruption, linked blob and embedded volume rejection
+PASS independent Ed25519 signature, SHA-256 candidate identity, mutation, revoked key and namespace binding
+MEASURE 20 local validation invocations median 140.79 ms, maximum 145.26 ms; maximum child RSS 60580 KiB

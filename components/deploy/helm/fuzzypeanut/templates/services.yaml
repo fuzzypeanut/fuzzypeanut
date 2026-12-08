@@ -1,0 +1,156 @@
+{{- range $name, $service := .Values.services }}
+{{- $labels := dict "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" $name }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $service.image) }}
+{{- fail (printf "%s image must be pinned by sha256 digest" $name) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+data:
+{{- range $file := $service.files }}
+  {{ $file }}: |
+{{ $.Files.Get $file | indent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  selector: {{ $labels | toJson }}
+  ports:
+{{- range $port := $service.ports }}
+    - name: port-{{ $port }}
+      port: {{ $port }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  serviceName: {{ $.Release.Name }}-{{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: {{ $labels | toJson }}
+  template:
+    metadata:
+      labels: {{ $labels | toJson }}
+      annotations:
+        fuzzypeanut.io/config-checksum: {{ include "fuzzypeanut.configDigest" (dict "files" $.Files "names" $service.files) | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $service.uid }}
+        runAsGroup: {{ $service.uid }}
+        fsGroup: {{ $service.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $name }}
+          image: {{ required "An immutable image is required" $service.image | quote }}
+          args: {{ $service.command | toJson }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+{{- with $service.env }}
+          env:
+{{- range $key, $value := . }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+{{- end }}
+{{- end }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: {{ $service.memory }}
+            limits:
+              cpu: {{ $service.cpu | quote }}
+              memory: {{ $service.memory }}
+          ports:
+{{- range $port := $service.ports }}
+            - containerPort: {{ $port }}
+{{- end }}
+          readinessProbe:
+{{- if $service.probe }}
+            exec:
+              command: {{ $service.probe | toJson }}
+{{- else }}
+            tcpSocket:
+              port: {{ first $service.ports }}
+{{- end }}
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/fp
+              readOnly: true
+            - name: secrets
+              mountPath: /run/fp
+              readOnly: true
+            - name: temporary
+              mountPath: /tmp
+{{- if eq $name "postgres" }}
+            - name: pg-socket
+              mountPath: /var/run/postgresql
+{{- end }}
+{{- if $service.dataPath }}
+            - name: data
+              mountPath: {{ $service.dataPath }}
+{{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $.Release.Name }}-{{ $name }}
+        - name: secrets
+          secret:
+            secretName: {{ required "Existing operator secret name is required" $service.secretName | quote }}
+            defaultMode: 0440
+        - name: temporary
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+{{- if eq $name "postgres" }}
+        - name: pg-socket
+          emptyDir:
+            medium: Memory
+            sizeLimit: 4Mi
+{{- end }}
+{{- if $service.dataPath }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+{{- with $service.storageClass }}
+        storageClassName: {{ . | quote }}
+{{- end }}
+        resources:
+          requests:
+            storage: {{ $service.storage }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  podSelector:
+    matchLabels: {{ $labels | toJson }}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              fuzzypeanut.io/access-{{ $name }}: "true"
+      ports:
+{{- range $port := $service.ports }}
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}
+{{- end }}

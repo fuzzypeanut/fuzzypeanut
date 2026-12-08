@@ -1,0 +1,5 @@
+  Machine:                           Advanced Micro Devices X86-64
+b1edda79dac8b79f10d4ffc7ba3fab9e4c3a2e5bf75fe1a65dff6422ee02a3c1  /app/fp-registry
+  Machine:                           AArch64
+7540e7d4a3a47bce9391b8b14e140430c17f5336fa606d34762c0872dea164eb  /output/target/aarch64-unknown-linux-musl/release/fp-registry
+Both executables passed PT_INTERP and DT_NEEDED absence checks.

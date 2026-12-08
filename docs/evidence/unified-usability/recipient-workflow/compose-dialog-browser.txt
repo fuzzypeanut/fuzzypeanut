@@ -1,0 +1,4 @@
+PASS signed sharing dialog keyboard and contrast 1440 light rgb(255, 255, 255) / rgb(24, 37, 46)
+PASS signed sharing dialog keyboard and contrast 1440 dark rgb(24, 35, 41) / rgb(229, 238, 241)
+PASS signed sharing dialog keyboard and contrast 390 light rgb(255, 255, 255) / rgb(24, 37, 46)
+PASS signed sharing dialog keyboard and contrast 390 dark rgb(24, 35, 41) / rgb(229, 238, 241)

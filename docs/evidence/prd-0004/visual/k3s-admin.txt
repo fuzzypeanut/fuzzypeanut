@@ -1,0 +1,43 @@
+ Network fp-shell-n82ong8u_postgres  Creating
+ Network fp-shell-n82ong8u_postgres  Created
+ Volume fp-shell-n82ong8u_postgres-data  Creating
+ Volume fp-shell-n82ong8u_postgres-data  Created
+ Container fp-shell-n82ong8u-postgres-1  Creating
+ Container fp-shell-n82ong8u-postgres-1  Created
+ Container fp-shell-n82ong8u-postgres-1  Starting
+ Container fp-shell-n82ong8u-postgres-1  Started
+ Container fp-shell-n82ong8u-postgres-1  Waiting
+ Container fp-shell-n82ong8u-postgres-1  Healthy
+node/32ab4d6ea7e5 condition met
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-shell@sha256:977839f46f2fc711d61ceea4fb9b1a7a6784d245e787f1641527ebacd03e58c7
+secret/admin-runtime created
+persistentvolumeclaim/frontend created
+service/fp-client created
+endpointslice.discovery.k8s.io/fp-client-fixture created
+NAME: fp-admin
+LAST DEPLOYED: Sat Dec  5 22:26:01 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+Forwarding from 127.0.0.1:8446 -> 8443
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+PASS an unavailable Authorization authority caused the write to fail closed
+MEASURE operator request to administrative denial 458ms
+MEASURE database transaction start to denial 21ms (commit-to-denial upper bound)
+PASS browser group creation, exact replay, stale and altered retry rejection, tenant isolation, foreign origin and revoked session rejection
+PASS administrative origin does not serve application contributions
+PASS separately authenticated ordinary organization member denied group administration
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 22.7ms
+MEASURE fp_auth startup to TLS readiness 60.1ms
+MEASURE Shell Gateway startup to HTTPS page 57.0ms
+MEASURE Shell Gateway idle RSS 5580 KiB, CPU 0.000s over 1s
+PASS exactly three durable group receipts match the actor-attributed journal

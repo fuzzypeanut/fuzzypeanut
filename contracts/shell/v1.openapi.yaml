@@ -1,0 +1,1744 @@
+openapi: 3.1.0
+info:
+  title: FuzzyPeanut browser session
+  version: 1.0.0
+paths:
+  /api/v1/session:
+    get:
+      operationId: currentSession
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Current canonical platform identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401': {description: Authentication required}
+        '503': {description: Session authority unavailable}
+  /api/v1/auth/methods:
+    get:
+      operationId: authenticationMethods
+      responses:
+        '200':
+          description: Sign-in methods configured at this ingress
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [local, federated, administration]
+                properties:
+                  local: {type: boolean}
+                  federated: {type: boolean}
+                  federatedAccountLinking: {type: boolean}
+                  federatedAccountUnlinking: {type: boolean}
+                  administration: {type: boolean}
+                  accountAdministration: {type: boolean}
+                  localEnrollment: {type: boolean}
+                  accountRoleAdministration: {type: boolean}
+                  authenticationPolicyAdministration: {type: boolean}
+                  pluginAdministration: {type: boolean}
+                  pluginAdmission: {type: boolean}
+                  pluginUninstall: {type: boolean}
+  /api/v1/auth/oidc/begin:
+    post:
+      operationId: beginFederation
+      description: Requires exact same-origin initiation and returns a configured authorization destination.
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '403': {description: Unapproved initiator}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/oidc/link:
+    post:
+      operationId: beginFederatedAccountLink
+      description: Starts a one-time provider authentication bound to the exact current platform session. Requires an exact same-origin initiator.
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '401': {description: Authentication required}
+        '403': {description: Unapproved initiator}
+        '404': {description: Linking unavailable on this origin}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/oidc/unlink:
+    post:
+      operationId: beginFederatedAccountUnlink
+      description: Starts verification of the identity to remove. The current session must use another sign-in provider when the callback retires the binding.
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '401': {description: Authentication required}
+        '403': {description: Unapproved initiator}
+        '404': {description: Unlinking unavailable on this origin}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/oidc/callback:
+    get:
+      operationId: completeFederation
+      description: Verifies the flow cookie and delegates protocol validation to the configured adapter.
+      parameters:
+        - {name: state, in: query, required: true, schema: {type: string}}
+        - {name: code, in: query, required: false, schema: {type: string}}
+        - {name: iss, in: query, required: false, schema: {type: string}}
+        - {name: error, in: query, required: false, schema: {type: string}}
+      responses:
+        '303': {description: Redirects to the Shell without callback parameters}
+        '403': {description: Missing or invalid flow cookie}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/local/login:
+    post:
+      operationId: localLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code]
+              properties:
+                login: {type: string}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Sets the secure HttpOnly platform session cookie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401': {description: Authentication rejected}
+        '429': {description: Rate limited}
+        '503': {description: Authentication authority unavailable}
+  /api/v1/auth/local/recover:
+    post:
+      operationId: localRecover
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code]
+              properties:
+                login: {type: string}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: Consumes a recovery code and sets the secure HttpOnly session cookie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401': {description: Authentication rejected}
+        '429': {description: Rate limited}
+        '503': {description: Authentication authority unavailable}
+  /api/v1/auth/local/passkeys/list:
+    post:
+      operationId: listLocalPasskeys
+      description: Return opaque management identifiers only for the browser session's exact local provider binding.
+      security: [{platformSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login]
+              properties:
+                login: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: Registered management identifiers and known enrollment times
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, enrolledAt]
+                      properties:
+                        id: {type: string, format: uuid}
+                        enrolledAt: {type: [string, 'null'], format: date-time}
+        '401': {description: Current native account binding rejected}
+        '403': {description: Foreign origin}
+        '429': {description: Rate limited}
+  /api/v1/auth/local/passkeys/remove:
+    post:
+      operationId: removeLocalPasskey
+      description: Remove one selected passkey after verifying a fresh password and TOTP for the exact current native account binding.
+      security: [{platformSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code, keyId]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                keyId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Passkey removed and incomplete registrations invalidated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: removed}
+        '401': {description: Authentication or current native account binding rejected}
+        '403': {description: Foreign origin}
+        '409': {description: Passkey or credential state changed}
+        '429': {description: Rate limited}
+  /api/v1/auth/local/passkeys/remove-all:
+    post:
+      operationId: removeLocalPasskeys
+      description: Removes registered local passkeys and invalidates pending registrations after fresh password and TOTP verification for the current browser session's native provider binding.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Registered passkeys removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: removed}
+        '400': {description: Invalid credential input}
+        '401': {description: Authentication or current native account binding rejected}
+        '403': {description: Foreign origin}
+        '409': {description: Credential state changed before removal}
+        '429': {description: Rate limited}
+        '503': {description: Credential or Identity authority unavailable}
+  /api/v1/auth/local/password/change:
+    post:
+      operationId: changeLocalPassword
+      description: Replaces the local password after fresh password and TOTP verification for the current browser session's provider binding.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code, newPassword]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                newPassword: {type: string, minLength: 15, maxLength: 512}
+      responses:
+        '200':
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: changed}
+        '400': {description: Invalid credential input}
+        '401': {description: Authentication or current native account binding rejected}
+        '403': {description: Foreign origin}
+        '409': {description: The credential changed before this request committed}
+        '429': {description: Rate limited}
+        '503': {description: Credential or Identity authority unavailable}
+  /api/v1/auth/local/recovery-codes/rotate:
+    post:
+      operationId: rotateLocalRecoveryCodes
+      description: Requires an exact browser origin and fresh password and TOTP verification for the native account bound to the current session. Atomically replaces old recovery codes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code]
+              properties:
+                login: {type: string}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Eight new single-use codes returned once with no-store caching
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [codes]
+                properties:
+                  codes:
+                    type: array
+                    minItems: 8
+                    maxItems: 8
+                    uniqueItems: true
+                    items: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        '400': {description: Invalid credential input}
+        '401': {description: Authentication or current native account binding rejected}
+        '403': {description: Foreign origin}
+        '429': {description: Rate limited}
+        '503': {description: Authentication or Identity authority unavailable}
+  /api/v1/auth/local/enrollment/setup:
+    post:
+      operationId: beginLocalEnrollment
+      description: Returns fresh setup material for a valid invitation. Does not activate credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: Authenticator key, recovery codes and a short-lived sealed setup token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seed, recoveryCodes, setupToken]
+                properties:
+                  seed: {type: string}
+                  recoveryCodes: {type: array, items: {type: string}}
+                  setupToken: {type: string}
+        '400': {description: Invalid input}
+        '401': {description: Invitation unavailable}
+        '403': {description: Foreign origin}
+        '404': {description: Enrollment unavailable on this origin}
+        '409': {description: Credential already enrolled}
+        '429': {description: Rate limited}
+        '503': {description: Authority unavailable}
+  /api/v1/auth/local/enrollment/finish:
+    post:
+      operationId: finishLocalEnrollment
+      description: Enrolls a native login after the recipient proves authenticator setup. Use normal sign-in afterward.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, setupToken, login, password, code]
+              properties:
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                setupToken: {type: string}
+                login: {type: string, maxLength: 128}
+                password: {type: string, minLength: 15, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Credential and canonical binding enrolled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: enrolled}
+        '400': {description: Invalid input or setup token}
+        '401': {description: Invitation or authenticator verification unavailable}
+        '403': {description: Foreign origin}
+        '404': {description: Enrollment unavailable on this origin}
+        '409': {description: 'Login already used, or enrollment already complete'}
+        '429': {description: Rate limited}
+        '503': {description: Authority unavailable}
+  /api/v1/auth/local/logout:
+    post:
+      operationId: localLogout
+      security: [{platformSession: []}]
+      responses:
+        '200': {description: Revokes the current session and expires the cookie}
+        '503': {description: Revocation could not be confirmed}
+  /api/v1/session/organizations:
+    get:
+      operationId: listOrganizations
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Current memberships allowed by the organization authentication policies
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organizations]
+                properties:
+                  organizations:
+                    type: array
+                    items: {type: string}
+                  organizationLabels:
+                    type: object
+                    additionalProperties: {type: string, minLength: 1, maxLength: 120}
+        '401': {description: Authentication required}
+        '503': {description: Membership authority unavailable}
+  /api/v1/admin/organization-members/addition:
+    get:
+      operationId: readOrganizationMemberAdditionRevision
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Current revision for an authorized membership addition
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+        '403': {description: Organization membership authority denied}
+        '503': {description: Policy authority unavailable}
+    post:
+      operationId: addOrganizationMember
+      security: [{platformSession: []}]
+      description: Adds an existing eligible canonical account without group assignments or permission grants.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [memberId]
+              properties:
+                memberId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Committed membership addition or receipt for the same request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, memberId]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  memberId: {type: string, format: uuid}
+        '400': {description: Invalid membership request}
+        '403': {description: Organization membership authority denied}
+        '409': {description: 'Ineligible member, stale revision or request conflict'}
+        '428': {description: Revision precondition required}
+        '503': {description: Identity or policy authority unavailable}
+  /api/v1/admin/organization-members:
+    get:
+      operationId: listRemovableOrganizationMembers
+      security: [{platformSession: []}]
+      description: Lists member account IDs whose removal does not change group assignments or permission rules.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Current eligibility and revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, removableMembers]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  removableMembers: {type: array, maxItems: 5000, items: {type: string, format: uuid}}
+        '403': {description: Organization membership authority denied}
+        '503': {description: Policy authority unavailable}
+    delete:
+      operationId: removeOrganizationMember
+      security: [{platformSession: []}]
+      description: Removes an eligible membership from the selected organization under platform.organizations.members.remove.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [memberId]
+              properties:
+                memberId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Committed membership removal or receipt for the same request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, memberId]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  memberId: {type: string, format: uuid}
+        '400': {description: Invalid membership request}
+        '403': {description: Organization membership authority denied}
+        '409': {description: 'Ineligible member, stale revision or request conflict'}
+        '428': {description: Revision precondition required}
+        '503': {description: Policy authority unavailable}
+  /api/v1/admin/organization-profile:
+    get:
+      operationId: readAdministrativeOrganizationProfile
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Current organization profile and policy revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationProfile'}
+        '403': {description: Organization profile authority denied}
+        '503': {description: Policy authority unavailable}
+    put:
+      operationId: updateAdministrativeOrganizationProfile
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [displayName]
+              properties:
+                displayName: {type: string, minLength: 1, maxLength: 120}
+      responses:
+        '200':
+          description: Committed organization profile or receipt for the same request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationProfile'}
+        '400': {description: Invalid profile or request}
+        '403': {description: Organization profile authority denied}
+        '409': {description: Stale revision or request conflict}
+        '428': {description: Revision precondition required}
+        '503': {description: Policy authority unavailable}
+  /api/v1/admin/accounts:
+    post:
+      operationId: createManagedAccount
+      description: Creates a canonical account on the administrative origin under a current installation account administrator session. Sign-in requires a separate enrollment or binding.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [displayName]
+              properties:
+                displayName: {type: string, minLength: 1, maxLength: 160}
+      responses:
+        '200':
+          description: New account ID or original ID on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountId]
+                properties:
+                  accountId: {type: string, format: uuid}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Installation authorization or origin rejected}
+        '404': {description: Administration unavailable on this origin}
+        '409': {description: Changed replay}
+        '503': {description: Account authority unavailable}
+  /api/v1/admin/accounts/administrators:
+    post:
+      operationId: manageAccountAdministrator
+      description: Requires an operator-appointed account administrator and fresh local password and TOTP verification for the current session. Operator-appointed recovery accounts are protected.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code, accountId, assigned]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                accountId: {type: string, format: uuid}
+                assigned: {type: boolean}
+      responses:
+        '200':
+          description: Committed role membership and revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [administratorRevision, protected]
+                properties:
+                  administratorRevision: {type: integer, minimum: 1}
+                  protected: {type: boolean}
+        '400': {description: Invalid command}
+        '401': {description: Session or credential verification failed}
+        '403': {description: Protected target or insufficient current administrator authority}
+        '404': {description: Administrator management unavailable on the origin}
+        '409': {description: Stale or conflicting administrator change}
+        '428': {description: Expected administrator revision required}
+        '429': {description: Rate limited}
+        '503': {description: Credential or account authority unavailable}
+  /api/v1/admin/accounts/invitations:
+    post:
+      operationId: issueLocalEnrollmentInvitation
+      description: Issues an hour-long invitation for an enabled canonical account with no identity binding. Requires current installation account administrator authority.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId, token]
+              properties:
+                accountId: {type: string, format: uuid}
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: Invitation expiration or original expiration on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expiresAt]
+                properties:
+                  expiresAt: {type: string, format: date-time}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: 'Installation authority or origin rejected, or protected account'}
+        '404': {description: Enrollment unavailable on this origin}
+        '409': {description: Changed replay or ineligible account}
+        '503': {description: Account authority unavailable}
+  /api/v1/admin/accounts/lookup:
+    post:
+      operationId: lookupManagedAccount
+      description: Looks up one canonical account on the administrative origin. Requires the installation account administrator role and exact same-origin initiation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId]
+              properties:
+                accountId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Current account status and management protection
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountId, enabled, revision, protected]
+                properties:
+                  accountId: {type: string, format: uuid}
+                  enabled: {type: boolean}
+                  revision: {type: integer, minimum: 1}
+                  protected: {type: boolean}
+                  enrollmentEligible: {type: boolean}
+                  administratorRevision: {type: integer, minimum: 1}
+                  operatorManaged: {type: boolean}
+                  canManageAdministrators: {type: boolean}
+                  administratorEligible: {type: boolean}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Installation authorization or origin rejected}
+        '404': {description: Unknown account or administration unavailable on this origin}
+        '503': {description: Account authority unavailable}
+  /api/v1/admin/accounts/status:
+    put:
+      operationId: setManagedAccountStatus
+      description: Suspends or restores an existing canonical account under a current installation account administrator session. Protected administrators require operator access.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId, enabled]
+              properties:
+                accountId: {type: string, format: uuid}
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Committed status or the original result of an exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountId, enabled, revision]
+                properties:
+                  accountId: {type: string, format: uuid}
+                  enabled: {type: boolean}
+                  revision: {type: integer, minimum: 1}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: 'Installation authorization or origin rejected, or protected account'}
+        '404': {description: Administration unavailable on this origin}
+        '409': {description: 'Stale revision, changed replay, or unavailable transition'}
+        '428': {description: Expected revision required}
+        '503': {description: Account authority unavailable}
+  /api/v1/admin/plugins:
+    parameters:
+      - name: X-FP-Organization
+        in: header
+        required: true
+        schema: {type: string, maxLength: 128}
+    get:
+      operationId: readPluginAdministrationCatalog
+      description: Returns approved plugin digests and the current organization catalog generation.
+      responses:
+        '200':
+          description: Approved plugins in the selected organization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, plugins]
+                properties:
+                  generation: {type: integer, minimum: 0}
+                  plugins:
+                    type: array
+                    items:
+                      type: object
+                      required: [pluginId, candidate, architecture]
+                      properties:
+                        pluginId: {type: string}
+                        name: {type: string}
+                        publisher: {type: string}
+                        candidate: {type: string}
+                        architecture: {enum: [amd64, arm64]}
+        '401': {description: Browser session required}
+        '403': {description: Current organization authority or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: disablePlugin
+      description: Withdraws an organization's approval for the selected plugin and retires its active publication. Service-owned data is retained.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pluginId]
+              properties:
+                pluginId: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: Committed catalog generation or original generation on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation]
+                properties:
+                  generation: {type: integer, minimum: 1}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Current organization authority or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'Stale generation, changed replay, or missing approval'}
+        '428': {description: Expected catalog generation required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/admission:
+    post:
+      operationId: admitSignedPluginPackage
+      description: Verify a signed manifest against the deployment-owned artifact store and publisher trust. Returns an admitted candidate without approving or publishing it.
+      security: [{platformSession: []}]
+      parameters:
+        - {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: Verified candidate admitted to the organization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidate, pluginId, name, version, publisher, architecture]
+                properties:
+                  candidate: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+                  pluginId: {type: string}
+                  name: {type: string}
+                  version: {type: string}
+                  publisher: {type: string}
+                  architecture: {enum: [amd64, arm64]}
+        '400': {description: Invalid signed manifest}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '404': {description: Admission unavailable on this origin}
+        '409': {description: Package verification or candidate admission failed}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/install:
+    parameters: &plugin_release_organization
+      - {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
+    get:
+      operationId: readPluginInstallationCatalog
+      security: [{platformSession: []}]
+      responses: &plugin_release_catalog_responses
+        '200':
+          description: Org-scoped admitted packages, requested permissions and installation states
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, packages, installations]
+                properties:
+                  generation: {type: integer, minimum: 0}
+                  packages:
+                    type: array
+                    items:
+                      type: object
+                      required: [candidate, pluginId, name, publisher, version, activeVersion, architecture, permissions, frontend]
+                      properties:
+                        candidate: {type: string}
+                        pluginId: {type: string}
+                        name: {type: string}
+                        publisher: {type: string}
+                        version: {type: string}
+                        activeVersion: {type: [string, 'null']}
+                        architecture: {enum: [amd64, arm64]}
+                        permissions:
+                          type: array
+                          items:
+                            type: object
+                            required: [id, optional, description]
+                            properties:
+                              id: {type: string}
+                              optional: {type: boolean}
+                              description: {type: [string, 'null']}
+                        frontend: {type: boolean}
+                  installations:
+                    type: array
+                    items:
+                      type: object
+                      required: [pluginId, name, requestId, operation, state]
+                      properties:
+                        pluginId: {type: string}
+                        requestId: {type: string, format: uuid}
+                        name: {type: string}
+                        operation: {enum: [install, upgrade, rollback, enable]}
+                        state: {enum: [pending, submitted, running, active, withdrawn]}
+        '403': {description: Organization operation permission required}
+        '404': {description: Native plugin release administration unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: installAdmittedPlugin
+      description: Approve a verified candidate and create a fenced deployment intent. Readiness and activation publish the application separately.
+      security: [{platformSession: []}]
+      parameters: &plugin_release_change_headers
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody: &plugin_release_change_body
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [candidate, architecture, grants, frontend]
+              properties:
+                candidate: {type: string, pattern: '^sha256:[a-f0-9]{64}$'}
+                architecture: {enum: [amd64, arm64]}
+                grants: {type: array, uniqueItems: true, items: {type: string}}
+                frontend: {type: boolean}
+      responses: &plugin_release_change_responses
+        '200':
+          description: Fenced installation request accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId, accepted]
+                properties:
+                  requestId: {type: string, format: uuid}
+                  accepted: {const: true}
+        '400': {description: Invalid installation request}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '404': {description: Native plugin release administration unavailable on this origin}
+        '409': {description: Candidate or request is ineligible}
+        '428': {description: Expected catalog generation required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/upgrade:
+    parameters: *plugin_release_organization
+    get:
+      operationId: readPluginUpgradeCatalog
+      security: [{platformSession: []}]
+      responses: *plugin_release_catalog_responses
+    put:
+      operationId: requestPluginUpgrade
+      description: Requires a compatible signed release and fresh consent for requested permissions.
+      security: [{platformSession: []}]
+      parameters: *plugin_release_change_headers
+      requestBody: *plugin_release_change_body
+      responses: *plugin_release_change_responses
+  /api/v1/admin/plugins/rollback:
+    parameters: *plugin_release_organization
+    get:
+      operationId: readPluginRollbackCatalog
+      security: [{platformSession: []}]
+      responses: *plugin_release_catalog_responses
+    put:
+      operationId: requestPluginRollback
+      description: Requires an eligible release from the organization’s activation history and fresh consent.
+      security: [{platformSession: []}]
+      parameters: *plugin_release_change_headers
+      requestBody: *plugin_release_change_body
+      responses: *plugin_release_change_responses
+  /api/v1/admin/plugins/enable:
+    parameters: *plugin_release_organization
+    get:
+      operationId: readPluginReenableCatalog
+      security: [{platformSession: []}]
+      responses: *plugin_release_catalog_responses
+    put:
+      operationId: requestPluginReenable
+      description: Requires the organization’s last disabled release and fresh consent.
+      security: [{platformSession: []}]
+      parameters: *plugin_release_change_headers
+      requestBody: *plugin_release_change_body
+      responses: *plugin_release_change_responses
+  /api/v1/admin/plugins/uninstall:
+    parameters:
+      - name: X-FP-Organization
+        in: header
+        required: true
+        schema: {type: string, maxLength: 128}
+    get:
+      operationId: readRetainedUninstallCatalog
+      summary: List disabled plugins and retained uninstall states
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Disabled and uninstalled plugins and the current generation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, plugins]
+                properties:
+                  generation: {type: integer, minimum: 0}
+                  plugins:
+                    type: array
+                    items:
+                      type: object
+                      required: [pluginId, state, request]
+                      properties:
+                        pluginId: {type: string}
+                        state: {enum: [disabled, cleanupPending, uninstalled]}
+                        request:
+                          type: [object, 'null']
+                          required: [requestId, generation]
+                          properties:
+                            requestId: {type: string, format: uuid}
+                            generation: {type: integer, minimum: 1}
+        '403': {description: Organization uninstall permission required}
+        '404': {description: Uninstall unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: uninstallPluginRetainingData
+      summary: Start retained uninstall or resume the same cleanup check
+      security: [{platformSession: []}]
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pluginId]
+              properties:
+                pluginId: {type: string}
+      responses:
+        '200':
+          description: Cleanup pending or uninstalled with data retained
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, data]
+                properties:
+                  state: {enum: [cleanupPending, uninstalled]}
+                  data: {const: retained}
+        '400': {description: Invalid uninstall request}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '404': {description: Uninstall unavailable on this origin}
+        '409': {description: 'Plugin or request is ineligible, or generation is stale'}
+        '428': {description: Expected catalog generation required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/purge:
+    parameters:
+      - {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
+    get:
+      operationId: readRetainedPurgeCatalog
+      summary: List eligible retained scopes and owner-verified purge states
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Current catalog generation, eligible scopes and confirmed purge states
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, scopes, requests]
+                properties:
+                  generation: {type: integer, minimum: 0}
+                  scopes:
+                    type: array
+                    items:
+                      type: object
+                      required: [plugin, uninstall, scope]
+                      properties:
+                        plugin: {type: string}
+                        uninstall: {type: string}
+                        scope: {type: string}
+                  requests:
+                    type: array
+                    items:
+                      type: object
+                      required: [plugin, scope, state]
+                      properties:
+                        plugin: {type: string}
+                        scope: {type: string}
+                        state: {enum: [confirmed, purged]}
+        '403': {description: Organization purge permission required}
+    put:
+      operationId: changeRetainedPurge
+      summary: Prepare or explicitly confirm an exact retained data purge plan
+      description: Requires a separate purge grant. An independent data owner must authorize deletion and supply a verified receipt before completion.
+      security: [{platformSession: []}]
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [operation, plugin, uninstall, scope]
+                  properties:
+                    operation: {const: prepare}
+                    plugin: {type: string}
+                    uninstall: {type: string}
+                    scope: {type: string}
+                - type: object
+                  additionalProperties: false
+                  required: [operation, plan, planHash, confirmation]
+                  properties:
+                    operation: {const: confirm}
+                    plan: {type: object}
+                    planHash: {type: string}
+                    confirmation: {type: string}
+      responses:
+        '200':
+          description: Exact plan and binding with single-use confirmation for prepare, or confirmed state for confirm
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plan, planHash]
+                properties:
+                  plan: {type: object}
+                  planHash: {type: string}
+                  confirmation: {type: string}
+                  state: {const: confirmed}
+        '400': {description: Invalid purge request}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '409': {description: 'Stale generation, replayed confirmation, or ineligible scope'}
+        '428': {description: Expected catalog generation required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/authentication-provider:
+    parameters:
+      - &providerOrganization {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
+    get:
+      operationId: readConfiguredProviderProfile
+      summary: Review the deployment-approved OIDC profile and its registration state
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Current profile details without credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, issuer, generation, state]
+                properties:
+                  id: {type: string}
+                  issuer: {type: string, format: uri}
+                  endpointReference: {type: [string, 'null']}
+                  credentialReference: {type: [string, 'null']}
+                  generation: {type: integer, minimum: 0}
+                  state: {enum: [available, staged, active, conflict]}
+        '403': {description: Current installation and organization configuration authorization required}
+    put:
+      operationId: stageConfiguredProviderProfile
+      summary: Register the approved deployment profile as disabled
+      security: [{platformSession: []}]
+      parameters: &providerChangeHeaders
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      responses: &providerChangeResponses
+        '200':
+          description: Provider change committed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: saved}
+        '400': {description: Unexpected body or invalid headers}
+        '401': {description: Session required}
+        '403': {description: Current installation and organization grant required}
+        '404': {description: Provider administration unavailable on this origin}
+        '409': {description: 'Conflicting profile or revision, or missing valid sign-in test for activation'}
+        '428': {description: Expected provider revision required}
+        '503': {description: Authority unavailable}
+  /api/v1/admin/authentication-provider/activate:
+    parameters: [*providerOrganization]
+    put:
+      operationId: activateConfiguredProviderProfile
+      summary: Activate the staged provider after a successful sign-in test from this session
+      security: [{platformSession: []}]
+      parameters: *providerChangeHeaders
+      responses: *providerChangeResponses
+  /api/v1/admin/authentication-policy/test-sign-in:
+    post:
+      operationId: beginConfiguredProviderSignInTest
+      summary: Begin a real sign-in test of the deployment-configured OIDC adapter
+      description: Requires current installation and organization administration. The authorization code flow tests the configured provider even when Identity has disabled it. It does not issue a platform session or mutate a binding.
+      security: [{platformSession: []}]
+      parameters:
+        - {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
+      responses:
+        '200':
+          description: Approved authorization URL and an expiring browser flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '400': {description: Unexpected request body}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '404': {description: Provider testing unavailable}
+        '503': {description: Provider or authority unavailable}
+  /api/v1/admin/authentication-policy/test-discovery:
+    post:
+      operationId: testConfiguredProviderDiscovery
+      summary: Validate discovery for the deployment-configured OIDC adapter
+      description: Requires current installation account administration and organization sign-in policy permission. The request takes no provider destination or client credentials.
+      parameters:
+        - name: X-FP-Organization
+          in: header
+          required: true
+          schema: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: Discovery validation passed
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [discovery]
+                properties:
+                  discovery: {const: passed}
+        '400': {description: Invalid request}
+        '401': {description: Session required}
+        '403': {description: Access denied}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Provider discovery unavailable}
+  /api/v1/admin/authentication-policy:
+    parameters:
+      - name: X-FP-Organization
+        in: header
+        required: true
+        schema: {type: string, maxLength: 128}
+    get:
+      operationId: readOrganizationAuthenticationPolicy
+      description: Lists configured provider IDs and the current organization allowlist. Requires both installation account administration and the scoped organization policy grant.
+      responses:
+        '200':
+          description: Provider availability and organization allowlist with the policy revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, restricted, currentProvider, providers]
+                properties:
+                  revision: {type: integer, minimum: 0}
+                  restricted: {type: boolean}
+                  currentProvider: {type: string}
+                  providers:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, enabled, allowed]
+                      properties:
+                        id: {type: string}
+                        enabled: {type: boolean}
+                        allowed: {type: boolean}
+        '401': {description: Browser session required}
+        '403': {description: Current installation and organization authority required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Authentication policy authority unavailable}
+    put:
+      operationId: updateOrganizationAuthenticationPolicy
+      description: Updates the organization allowlist for already enabled providers. A restricted list must include the current session's provider.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [restricted, allowedProviders]
+              properties:
+                restricted: {type: boolean}
+                allowedProviders:
+                  type: array
+                  maxItems: 128
+                  uniqueItems: true
+                  items: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: Committed revision or the original revision on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1}
+        '400': {description: Invalid policy command}
+        '401': {description: Browser session required}
+        '403': {description: Current authority or origin rejected}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'Stale revision, changed replay, disabled provider, or current provider excluded'}
+        '428': {description: Policy revision required}
+        '503': {description: Authentication policy authority unavailable}
+  /api/v1/admin/application-access:
+    parameters:
+      - name: X-FP-Organization
+        in: header
+        required: true
+        schema: {type: string, maxLength: 128}
+    get:
+      operationId: readApplicationAccess
+      description: Lists application roles and the current policy revision under the organization application-access management grant.
+      responses:
+        '200':
+          description: Available application roles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, roles]
+                properties:
+                  revision: {type: integer, minimum: 1}
+                  roles: {type: array, items: {type: string}}
+                  editableRoles: {type: array, items: {type: string}}
+        '401': {description: Browser session required}
+        '403': {description: Current organization grant required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Policy authority unavailable}
+    put:
+      operationId: changeApplicationAccess
+      description: Assigns or removes an application role or an exact allow entitlement for another organization member. Edits permission rules for unassigned application roles. Changes must preserve the administrator's access ceiling.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [kind, memberId, groupId, assigned]
+                  properties:
+                    kind: {const: role}
+                    memberId: {type: string, format: uuid}
+                    groupId: {type: string}
+                    assigned: {type: boolean}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, groupId, action, effect, assigned]
+                  properties:
+                    kind: {const: rule}
+                    groupId: {type: string}
+                    action: {type: string}
+                    effect: {enum: [allow, deny]}
+                    assigned: {type: boolean}
+                - type: object
+                  additionalProperties: false
+                  required: [kind, memberId, action, resource, assigned]
+                  properties:
+                    kind: {const: grant}
+                    memberId: {type: string, format: uuid}
+                    action: {type: string}
+                    resource:
+                      type: object
+                      additionalProperties: false
+                      required: [organizationId, owner, type, id, capabilityVersion]
+                      properties:
+                        organizationId: {type: string}
+                        owner: {type: string}
+                        type: {type: string}
+                        id: {type: string}
+                        capabilityVersion: {type: string}
+                    assigned: {type: boolean}
+      responses:
+        '200':
+          description: Committed revision or the original revision for an exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Origin or role or resource authority rejected}
+        '404': {description: Unavailable on this origin}
+        '409': {description: Stale revision or conflicting command}
+        '428': {description: Missing expected revision}
+        '503': {description: Policy authority unavailable}
+  /api/v1/admin/group-permissions:
+    get:
+      operationId: reviewGroupPermissions
+      description: Reviews explicit group rules on the administrative origin with the current platform.groups.permissions.read organization grant.
+      parameters:
+        - name: X-FP-Organization
+          in: header
+          required: true
+          schema: {type: string, maxLength: 128}
+        - name: groupId
+          in: query
+          description: Omit to list groups. Supply an exact group ID to read its rules.
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: One current policy revision and either group identifiers or the selected group's rules.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [revision, groups]
+                    properties:
+                      revision: {type: integer, minimum: 1}
+                      groups: {type: array, items: {type: string}}
+                  - type: object
+                    additionalProperties: false
+                    required: [revision, groupId, allow, deny]
+                    properties:
+                      revision: {type: integer, minimum: 1}
+                      groupId: {type: string}
+                      allow: {type: array, items: {type: string}}
+                      deny: {type: array, items: {type: string}}
+        '400': {description: Invalid query or organization}
+        '401': {description: Browser session required}
+        '403': {description: Current organization grant required}
+        '404': {description: Unknown group or unavailable on this origin}
+        '503': {description: Policy authority unavailable}
+  /api/v1/admin/groups:
+    get:
+      operationId: administrativeGroups
+      security: [{platformSession: []}]
+      description: Available on the dedicated administrative hostname with the current platform.groups.create grant.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Organization group IDs and revision
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, groups]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  groups: {type: array, items: {type: string}}
+                  canRemove: {type: boolean}
+                  removable: {type: array, items: {type: string}}
+                  membershipGroups: {type: array, items: {type: string}}
+        '403': {description: Admin authority denied}
+    post:
+      operationId: createAdministrativeGroup
+      security: [{platformSession: []}]
+      description: Creates an empty group with no membership or grants. Exact retries are idempotent for the same actor and organization.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$'}
+      responses:
+        '200':
+          description: Group created or original result replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, groupId]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  groupId: {type: string}
+        '400': {description: Invalid administrative input}
+        '403': {description: Admin authority denied}
+        '409': {description: State revision or idempotency conflict}
+        '428': {description: Revision precondition required}
+        '503': {description: Authoritative operation unavailable}
+    put:
+      operationId: setAdministrativeGroupMembership
+      security: [{platformSession: []}]
+      description: Adds or removes an existing organization member in a group with no permission rules. Requires platform.groups.members.manage.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId, memberId, assigned]
+              properties:
+                groupId: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$'}
+                memberId: {type: string, format: uuid}
+                assigned: {type: boolean}
+      responses:
+        '200':
+          description: Membership changed or original result replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, groupId]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  groupId: {type: string}
+        '400': {description: Invalid administrative input}
+        '403': {description: Admin authority denied}
+        '409': {description: Target is ineligible or current state conflicts with the request}
+        '428': {description: Revision precondition required}
+        '503': {description: Authoritative operation unavailable}
+    delete:
+      operationId: removeAdministrativeGroup
+      security: [{platformSession: []}]
+      description: Removes an unassigned group with no permission rules. Requires the distinct platform.groups.remove permission.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [groupId]
+              properties:
+                groupId: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,63}$'}
+      responses:
+        '200':
+          description: Empty group removed or original result replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, groupId]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+                  groupId: {type: string}
+        '400': {description: Invalid administrative input}
+        '403': {description: Admin authority denied}
+        '409': {description: 'Group has members or permission rules, or the request conflicts with current state'}
+        '428': {description: Revision precondition required}
+        '503': {description: Authoritative operation unavailable}
+  /api/v1/admin/audit/access:
+    get:
+      operationId: inspectAuditAccess
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Caller can read audit records in the organization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: {const: true}
+        '403': {description: Access denied}
+  /api/v1/admin/audit:
+    get:
+      operationId: readOrganizationAudit
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: after, in: query, schema: {type: integer, minimum: 0, maximum: 9007199254740991}}
+      responses:
+        '200':
+          description: Authorized audit page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextSequence]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/AuditRecord'}
+                  nextSequence: {type: [integer, 'null']}
+        '403': {description: Access denied}
+        '503': {description: Audit or policy authority unavailable}
+  /api/v1/registry/contributions:
+    get:
+      operationId: listApplications
+      security: [{platformSession: []}]
+      parameters:
+        - name: X-FP-Organization
+          in: header
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: Authorized application summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [applications]
+                properties:
+                  applications:
+                    type: array
+                    items:
+                      type: object
+                      required: [pluginId, label, entryDigest]
+                      properties:
+                        pluginId: {type: string}
+                        label: {type: string}
+                        entryDigest:
+                          type: [string, 'null']
+                          pattern: '^sha256:[a-f0-9]{64}$'
+                        navigationParent:
+                          type: string
+                          description: Resolved navigation parent from declaration 1.0.0. Present only for an authorized launchable parent in this catalog and an acyclic relationship.
+                        configurationPath:
+                          type: [string, 'null']
+                          description: Current signed application configuration route when both read and write are authorized.
+                          pattern: '^/api/v1/plugins/'
+                        optionalCapabilities:
+                          description: Current authorized optional binding IDs and versions. Omission or absence means unavailable.
+                          type: object
+                          additionalProperties: {type: string}
+        '401': {description: Authentication required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/ui/{organization}/{plugin}/{digest}:
+    get:
+      operationId: getApprovedModule
+      security: [{platformSession: []}]
+      parameters:
+        - {name: organization, in: path, required: true, schema: {type: string}}
+        - {name: plugin, in: path, required: true, schema: {type: string}}
+        - name: digest
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200':
+          description: Verified single-file ES module
+          content:
+            text/javascript:
+              schema: {type: string}
+        '403': {description: Module approval or access could not be established}
+        '503': {description: Authoritative verification unavailable}
+components:
+  parameters:
+    Organization:
+      name: X-FP-Organization
+      in: header
+      required: true
+      schema: {type: string}
+  securitySchemes:
+    platformSession:
+      type: apiKey
+      in: cookie
+      name: __Host-fp_session
+  schemas:
+    OrganizationProfile:
+      type: object
+      required: [displayName, revision]
+      properties:
+        displayName: {type: [string, 'null'], minLength: 1, maxLength: 120}
+        revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+    Session:
+      type: object
+      required: [actorId, expiresAt]
+      properties:
+        actorId: {type: string, format: uuid}
+        expiresAt: {type: string, format: date-time}
+        displayName: {type: string, minLength: 1, maxLength: 160}
+    AuditRecord:
+      type: object
+      required: [id, organizationId, actorId, action, outcome, target, occurredAt, requestId]
+      properties:
+        id: {type: string, format: uuid}
+        organizationId: {type: string}
+        actorId: {type: string}
+        action: {type: string}
+        outcome: {type: string, enum: [success, denied, failure]}
+        target: {type: string}
+        occurredAt: {type: string, format: date-time}
+        requestId: {type: string}

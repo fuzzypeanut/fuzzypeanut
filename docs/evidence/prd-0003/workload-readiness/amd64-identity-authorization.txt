@@ -1,0 +1,9 @@
+MEASURE authorization startup to TLS readiness 10.9ms
+MEASURE identity startup to TLS readiness 55.3ms
+PASS workload readiness proof bound identity and challenge, rejected replay and honored key withdrawal
+PASS eight requests failed closed under policy DB lock in 1.515s
+PASS previously issued proof denied by committed resource grant revocation in 0.013s from policy operation start
+PASS identity proof accepted only for bound resource; revoked session denied; outstanding proof rejected 4.299s after acknowledgement and 4.302s after revocation request began
+PASS both replicas fail closed on unavailable trust in 1.258s
+PASS named workload key overlap and authoritative withdrawal with stale bundle across two replicas under 32 requests in 0.040s from operator start and 0.030s from commit acknowledgement
+PASS canonical actor mapping, atomic replay, provider and session revocation, scoped proof rejection, tenant provider restrictions, signed delegation, conflict-safe binding migration, and least privilege

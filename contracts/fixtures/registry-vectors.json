@@ -1,0 +1,189 @@
+{
+  "defaults": {
+    "platform": "1.0.0",
+    "python": "0.1.0",
+    "typescript": "0.1.0",
+    "mountApi": "1.0.0",
+    "contacts": "1.0.0",
+    "assignedGrants": [
+      "org.example.calendar.read"
+    ],
+    "frontendApproved": true,
+    "keyStatus": "active",
+    "signatureValid": true,
+    "assetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "cases": [
+    {
+      "id": "compatible",
+      "base": "application",
+      "patch": [],
+      "context": {},
+      "outcome": "accept"
+    },
+    {
+      "id": "sdk-version",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "typescript": "2.0.0"
+      },
+      "outcome": "SDK_INCOMPATIBLE"
+    },
+    {
+      "id": "optional-absent",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "contacts": "absent"
+      },
+      "outcome": "accept-with-hidden-schedule"
+    },
+    {
+      "id": "required-absent",
+      "base": "application",
+      "patch": [
+        [
+          "add",
+          "/dependencies/-",
+          {
+            "id": "org.example.contacts",
+            "range": "1.0.0",
+            "optional": false
+          }
+        ]
+      ],
+      "context": {
+        "contacts": "absent"
+      },
+      "outcome": "DEPENDENCY_MISSING"
+    },
+    {
+      "id": "dependency-cycle",
+      "base": "application",
+      "patch": [
+        [
+          "add",
+          "/dependencies/-",
+          {
+            "id": "org.example.contacts",
+            "range": "1.0.0",
+            "optional": false
+          }
+        ]
+      ],
+      "context": {
+        "contactsDependsOn": "org.example.calendar"
+      },
+      "outcome": "DEPENDENCY_CYCLE"
+    },
+    {
+      "id": "route-conflict",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "occupiedPrefix": "/api/v1/plugins/org.example.calendar/nested"
+      },
+      "outcome": "ROUTE_CONFLICT"
+    },
+    {
+      "id": "namespace-collision",
+      "base": "application",
+      "patch": [
+        [
+          "replace",
+          "/permissions/definitions/0/id",
+          "org.example.contacts.read"
+        ]
+      ],
+      "context": {},
+      "outcome": "NAMESPACE_VIOLATION"
+    },
+    {
+      "id": "unknown-service",
+      "base": "application",
+      "patch": [
+        [
+          "replace",
+          "/registrations/routes/0/service",
+          "missing"
+        ]
+      ],
+      "context": {},
+      "outcome": "REFERENCE_UNKNOWN"
+    },
+    {
+      "id": "ungranted",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "assignedGrants": []
+      },
+      "outcome": "GRANT_REQUIRED"
+    },
+    {
+      "id": "trust-approval",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "frontendApproved": false
+      },
+      "outcome": "FRONTEND_UNAPPROVED"
+    },
+    {
+      "id": "revoked-key",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "keyStatus": "revoked"
+      },
+      "outcome": "PUBLISHER_UNTRUSTED"
+    },
+    {
+      "id": "asset-digest-mismatch",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "assetDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "outcome": "ARTIFACT_MISMATCH"
+    },
+    {
+      "id": "bad-signature",
+      "base": "application",
+      "patch": [],
+      "context": {
+        "signatureValid": false
+      },
+      "outcome": "SIGNATURE_INVALID"
+    },
+    {
+      "id": "migration-window",
+      "base": "application",
+      "patch": [
+        [
+          "replace",
+          "/services/0/migration/mode",
+          "destructive"
+        ]
+      ],
+      "context": {},
+      "outcome": "MIGRATION_POLICY"
+    },
+    {
+      "id": "egress-policy",
+      "base": "application",
+      "patch": [
+        [
+          "add",
+          "/services/0/egressProfiles",
+          [
+            "unapproved"
+          ]
+        ]
+      ],
+      "context": {},
+      "outcome": "WORKLOAD_POLICY"
+    }
+  ]
+}

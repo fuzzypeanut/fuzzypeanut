@@ -1,0 +1,77 @@
+# Registry
+
+The initial Rust implementation provides an offline manifest and dependency validator. It embeds the canonical Manifest 1.0.0 schema and disables external schema retrieval. It verifies strict JSON, local references, namespaces, method-aware routes and the selected package dependency graph. Use the CLI from a container with read-only manifest mounts.
+
+- `validate-local MANIFEST` validates structural constraints and cross-references within one manifest.
+- `version-matches RANGE VERSION` applies the manifest comparator grammar.
+- `resolve-dependencies MANIFEST...` accepts a bounded set of locally validated manifests and emits deterministic provider-before-consumer order for declared package dependencies, with unavailable optional dependencies.
+- `verify-signature MANIFEST TRUST_STORE` verifies canonical detached Ed25519 and prints the SHA-256 candidate identity. The operator trust store maps key IDs to publisher, namespace, status and raw base64url public key. Mount it from an independently controlled source.
+
+
+- `verify-package MANIFEST TRUST_STORE BLOBS ARCH` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory.
+
+The commands operate on caller-supplied local files and do not change a catalog. Publisher trust lifecycle, OCI repository and deployment policy approval, organization approval, capability-provider bindings and live registry state are separate activation checks under [PRD 0003](../../prds/0003-registry-routing-lifecycle.md).
+
+Build with `docker build -f components/registry/Dockerfile -t fuzzypeanut-registry:prd0003 .`. The runtime is scratch with a single musl executable and a non-root user.
+
+## Durable operator catalog
+
+Provision `fp_registry` with the existing deployment database provisioner. Set `FP_DATABASE_URL_FILE` to the service-owned PostgreSQL operator URL with its trusted CA, and run `fp-registry catalog migrate`. Use the protected operator credential for these commands. The registry runtime role has no table privileges in this slice.
+
+| Command after `fp-registry catalog` | Behavior |
+|---|---|
+| `trust EXPECTED_GENERATION TRUST_JSON` | Replace the publisher trust policy as an atomic generation change. Retain revoked entries and their original public keys. |
+| `stage MANIFEST BLOBS ARCH` | Verify against registry trust and immutable staged bytes. Store the signed candidate and exact `repository@sha256` child references. Reject an artifact replacing an existing plugin release at the same SemVer precedence. |
+| `approve ORG CANDIDATE ARCH EXPECTED_GENERATION APPROVAL_JSON` | Record an organization approval tied to the candidate and current publisher trust. The input has `grants` and `frontend` fields. |
+| `revoke-approval ORG PLUGIN EXPECTED_GENERATION` | Remove the approval and invalidate pending intents at the committed generation. |
+| `intent ORG CANDIDATE ARCH EXPECTED_GENERATION REQUEST_ID` | Evaluate approvals, grants and dependencies in one transaction. Persist a pending intent with the pinned workload and capability provider digests. Replays with identical inputs return the same pending snapshot while its generations remain current. |
+| `inspect-intent ORG REQUEST_ID` | Read a pending intent from the writable authority if both its trust and organization generations remain current. |
+
+PostgreSQL owns publisher and organization generations, approval, namespace version reservation and the operator journal. A pending intent and an inspection response have no authority to run workloads. The deployment controller must consume an authenticated, fenced operation, verify the staged bytes against the pinned digests immediately before use, and require a fresh generation check before activation. Pending snapshots must never be used as gateway routes. Capability identities captured here are provisional selections. Provider interface conformance and operator selection policies remain activation prerequisites.
+
+Catalog mutations take the publisher-authority lock before any organization lock. Artifact hashing runs before the lock and the trust generation is rechecked under lock before candidate insertion. Approval and intent commit hold the locks through the writes. The journal records the authenticated PostgreSQL operator login in the same transaction. This initial implementation serializes catalog mutations and does not introduce a distributed lock service.
+
+`catalog prepare-execution ORG REQUEST_ID BLOBS` revalidates the publisher's signature and staged bytes, including the approved OCI child digests. It then takes the authority and organization locks and verifies that both generations are still current before persisting the fence. Concurrent preparations of the same request reuse one UUID.
+
+`catalog inspect-execution ORG REQUEST_ID FENCE` checks the exact organization, request and fence against the writable authority and both current generations. A fence is a correlation and stale-work check. It cannot execute a workload, authorize an adapter credential, change capability activation or publish a route. A future executor must check and verify at the point of use, then submit authenticated observations for fresh activation checks.
+
+`catalog observe-execution ORG REQUEST_ID FENCE TARGET STATE` records operator observations for Compose or Kubernetes. A running observation requires a current fence and matching generations. An exact stale fence may still be used to record quarantine or cleanup. A quarantined target cannot return to running under the same fence, and cleanup is terminal. Repeating the same state is idempotent. Journal entries identify the authenticated database operator and scope. This manual operator path does not perform adapter operations or activate capabilities.
+
+### Private controller transport
+
+Run `fp-registry serve-handoff` with the service runtime PostgreSQL credential, its TLS certificate and key at `/run/fp/tls.crt` and `/run/fp/tls.key`, and a private listener. In the protected operator context run `catalog controller-key admit ISSUER ORG KEY_ID PUBLIC_PEM` after migrations. Withdraw the exact binding with `catalog controller-key withdraw ISSUER ORG KEY_ID`. The runtime role can read current admission and fence state. Operator deployment and revocation remain separate. [Handoff contract](../../contracts/registry/handoff-v1.md)
+
+`catalog approve-upgrade` and `catalog approve-rollback` accept the same
+parameters as `approve`. For stateless workloads, an upgrade requires a
+newer compatible release that declares the installed version in its
+`upgrade.from` range. A rollback requires the exact digest and architecture
+from the organization's activation history. Both require fresh grants and
+publisher trust. Approval immediately withdraws the current route and
+capability eligibility. Reconcile the predecessor to confirmed cleanup
+before activating the replacement with a new fence and fresh proofs. The
+current process entails downtime. Stateful or maintenance changes need a
+qualified recovery procedure and are rejected by these commands.
+
+After disabling an admitted plugin, use
+`catalog uninstall-retain ORG PLUGIN REQUEST TARGET EXPECTED_GENERATION`.
+Use the installation's deployment target. The operator path records a
+durable request and reports `cleanupPending` until fenced runtimes have
+reported cleanup. Repeating the same request after interruption returns
+the recorded result. A conflicting request or reapproval while cleanup
+is pending is rejected. The operation retains service-owned data and
+records no authorization to purge it.
+### Native disablement
+
+Admit a dedicated administrative Gateway key with `catalog controller-key admit-admin ISSUER ORG KEY_ID PUBLIC_PEM`. Configure it as `registryCatalogKey` on the administrative Gateway. Authorization must grant `platform.plugins.disable` on the organization resource. The native workflow and `catalog revoke-approval` use the same generation-locked Registry transition. The native path additionally verifies its Registry key and records an actor-attributed idempotency receipt. Disablement withdraws approval and publication and leaves the separate data owner responsible for retention.
+
+Set `registryUninstallTarget` to the deployment's `compose` or `kubernetes` adapter and grant `platform.plugins.uninstall` on the organization resource to expose retained uninstall. Registry keeps the request and actor so the same administrator can check cleanup after reopening the Shell. The protected command and native path share the Registry transition. Every fenced workload needs an explicit cleanup observation for the nominated target and any other recorded target. The operation preserves the data owner's application data and the separate purge authorization boundary.
+
+Native signed admission uses the same signature, OCI-byte validation and version reservation as `catalog stage`. Mount the operator-staged digest-addressed artifact directory read-only on Registry and configure its absolute path as `FP_REGISTRY_PACKAGE_BLOBS` and the deployment architecture as `FP_REGISTRY_PACKAGE_ARCH`. On the administrative Gateway enable `registryPackageAdmission` and grant `platform.plugins.admit` on the organization resource. The Shell accepts a signed manifest and Registry records a verified candidate for that organization. Approval and activation are separate lifecycle operations.
+
+Grant `platform.plugins.install` on the organization resource for the Shell's installation review. Registry verifies the selected grants, explicit frontend consent, dependency graph, current publisher trust and staged OCI bytes before atomically creating approval, intent, fence and an attributed receipt. The protected Registry lane lists accepted work with `catalog pending-native-installs ORG`. Use the returned exact request and fence with the deployment controller's existing inspection, credential projection, reconciliation and readiness operations. The browser receives an installation request identifier and read-only status. Publication requires the existing authenticated activation.
+
+For unattended execution, set `FP_REGISTRY_NATIVE_INSTALL_TARGET` to the deployment adapter, `compose` or `kubernetes`. Registry records that choice with new requests. Existing protected controller and activator credentials can then poll their respective target-scoped queues. Requests created before target selection remain available through the protected manual handoff.
+
+The release actions require separate organization grants `platform.plugins.upgrade`, `platform.plugins.rollback` and `platform.plugins.enable`. Upgrades require an admitted compatible signed release. Rollback requires the organization's activation history. Both operations use the protected operator's stateless release checks and the existing activation fence, which waits for predecessor cleanup. Re-enablement uses the last activated release after disablement, with a fresh permission review and installation fence.
+
+SDK admission compares each declared range with the SDK package release versions embedded at Registry build time from the corresponding npm, Cargo and Python package metadata. The SDK versions are independent of manifest schema, platform and mount API versions. An incompatible package fails with `SDK_INCOMPATIBLE` before staging or a new installation intent. Range agreement checks the declaration. Package build provenance and SDK conformance evidence remain separate obligations under the manifest contract.

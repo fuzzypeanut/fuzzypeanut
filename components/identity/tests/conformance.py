@@ -1,0 +1,434 @@
+"""Black-box identity conformance against HTTPS and a real TLS PostgreSQL database."""
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+import psycopg
+
+BASE = "https://localhost:8443"
+SESSIONS = "/internal/v1/identity/sessions"
+
+
+def encode(value):
+    return urlsafe_b64encode(value).rstrip(b"=")
+
+
+def database(role, fixture, service="identity"):
+    password = Path("/fixture", fixture).read_text().strip()
+    return f"postgresql://fp_{service}_{role}:{password}@postgres/fp_{service}?sslmode=verify-full&sslrootcert=/fixture/ca.crt"
+
+
+def main():
+    executable = "/app/fp-identity"
+    migration = database("migration", "first-migration")
+    runtime = database("runtime", "first-runtime")
+    tls = ssl.create_default_context(cafile="/fixture/ca.crt")
+    suffix = uuid4().hex
+    local, federation = "local-" + suffix, "oidc-" + suffix
+    upstream = "https://fixture.example/" + suffix
+    native_issuer = "urn:fp:fixture:" + suffix
+    with tempfile.TemporaryDirectory() as work, ExitStack() as stack:
+        folder = Path(work)
+        dbfile, runtimefile, trustfile = (folder / name for name in ("migration", "runtime", "trust"))
+        dbfile.write_text(migration)
+        runtimefile.write_text(runtime)
+        readiness_workload = "fp.workload." + sha256(suffix.encode()).hexdigest()
+        signers = {name: Ed25519PrivateKey.generate()
+                   for name in ("native", "oidc", "edge", "untrusted", readiness_workload)}
+        trust = {}
+        for name, scopes in {
+            "native": ["identity:establish"],
+            "oidc": ["identity:establish"],
+            "edge": ["identity:inspect", "identity:revoke", "identity:delegate"],
+            readiness_workload: ["identity:workload-readiness"],
+        }.items():
+            key = folder / f"{name}.pem"
+            key.write_bytes(signers[name].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+            trust[name] = {"public_key_file": str(key), "scopes": scopes}
+        trustfile.write_text(json.dumps(trust))
+        delegation = Ed25519PrivateKey.generate()
+        keyfile = folder / "delegate.pem"
+        keyfile.write_bytes(delegation.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        admin_env = dict(os.environ, FP_DATABASE_URL_FILE=str(dbfile))
+        env = dict(os.environ, FP_DATABASE_URL_FILE=str(runtimefile), FP_WORKLOAD_TRUST_FILE=str(trustfile),
+                   FP_DELEGATION_ISSUER="identity-delegate", FP_DELEGATION_KEY_FILE=str(keyfile))
+        for _ in range(2):
+            subprocess.run([executable, "migrate"], env=admin_env, check=True)
+
+        def key_operation(action, issuer, file, *, success=True):
+            result = subprocess.run([executable, "workload-key", action, "fixture", issuer, str(file)],
+                                    env=admin_env, capture_output=True)
+            assert (result.returncode == 0) == success, result.stderr
+
+        for issuer, entry in trust.items():
+            key_operation("admit", issuer, entry["public_key_file"])
+
+        def operator(*args, environment=admin_env):
+            return subprocess.run([executable, "operator", "fixture-operator", *args],
+                                  env=environment, check=True, capture_output=True, text=True).stdout.strip()
+
+        actor = operator("create-user", "Fixture User")
+        for provider, issuer, workload in ((local, native_issuer, "native"), (federation, upstream, "oidc")):
+            operator("add-provider", provider, issuer, workload)
+            operator("link", provider, "verified-subject", actor)
+            operator("enable-provider", provider)
+
+        def assertion(workload, token_scope, *, signer=None, kid=None, **overrides):
+            now = int(time.time())
+            fields = {"iss":workload, "aud":"fp.identity", "scope":token_scope, "sub":"verified-subject",
+                      "iat":now, "nbf":now, "exp":now+30, "jti":str(uuid4()), **overrides}
+            header = {"alg":"EdDSA","typ":"JWT"}
+            if kid is not None:
+                header["kid"] = kid
+            data = encode(json.dumps(header).encode()) + b"." + encode(json.dumps(fields).encode())
+            return (data + b"." + encode(signers[signer or workload].sign(data))).decode()
+
+        def request(path, proof=None, body=None, base=BASE):
+            headers = {"Authorization": f"Bearer {proof}"} if proof else {}
+            data = None
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+                data = json.dumps(body).encode()
+            method = "POST" if path.startswith("/internal/") or body is not None else "GET"
+            req = Request(base + path, data=data, headers=headers, method=method)
+            try:
+                with urlopen(req, context=tls, timeout=5) as response:
+                    return response.status, response.headers, json.load(response) if response.status != 204 else None
+            except HTTPError as response:
+                return response.status, response.headers, json.load(response)
+
+        def issue(**overrides):
+            return assertion("native", "identity:establish", **{
+                "provider_id":local, "upstream_issuer":native_issuer, **overrides,
+            })
+
+        def lookup(handle):
+            return request(SESSIONS+"/lookup", assertion("edge", "identity:inspect"), {"handle":handle})
+
+        authz = "/app/fp-authorization"
+        authz_origin = "https://localhost:8445"
+        permission = "contacts.read"
+        delegation_pub = folder / "delegate.pub"
+        delegation_pub.write_bytes(delegation.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        policy_trust = folder / "policy-trust.json"
+        policy_trust.write_text(json.dumps({"identity-delegate": {
+            "public_key_file": str(delegation_pub), "scopes": ["authorization:check"]}}))
+        ceiling = folder / "ceiling.json"
+        ceiling.write_text(json.dumps({"allow": [permission]}))
+        authz_dbfile, authz_runtimefile = folder / "policy-migration", folder / "policy-runtime"
+        authz_dbfile.write_text(database("migration", "first-migration", "authorization"))
+        authz_runtimefile.write_text(database("runtime", "first-runtime", "authorization"))
+        authz_admin = dict(os.environ, FP_DATABASE_URL_FILE=str(authz_dbfile))
+        subprocess.run([authz, "migrate"], env=authz_admin, check=True)
+        subprocess.run([authz, "workload-key", "admit", "fixture", "identity-delegate", str(delegation_pub)],
+                       env=authz_admin, check=True)
+        authorization_start = time.monotonic()
+        authorization = stack.enter_context(subprocess.Popen([authz], env=dict(os.environ,
+            FP_DATABASE_URL_FILE=str(authz_runtimefile), FP_WORKLOAD_TRUST_FILE=str(policy_trust),
+            FP_INSTALLATION_CEILING_FILE=str(ceiling), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445")))
+        stack.callback(authorization.terminate)
+        for _ in range(80):
+            assert authorization.poll() is None
+            try:
+                if request("/health/ready", base=authz_origin)[0] == 200:
+                    break
+            except URLError:
+                time.sleep(.05)
+        else:
+            raise AssertionError("authorization readiness timeout")
+        print(f"MEASURE authorization startup to TLS readiness {(time.monotonic()-authorization_start)*1000:.1f}ms")
+
+        identity_start = time.monotonic()
+        with subprocess.Popen([executable], env=env) as process:
+            try:
+                for _ in range(80):
+                    assert process.poll() is None
+                    try:
+                        if request("/health/ready")[0] == 200:
+                            break
+                    except URLError:
+                        time.sleep(.05)
+                else:
+                    raise AssertionError("readiness timeout")
+                print(f"MEASURE identity startup to TLS readiness {(time.monotonic()-identity_start)*1000:.1f}ms")
+                endpoint = "/internal/v1/identity/workloads/readiness-proof"
+                challenge = str(uuid4())
+                body = {"workload":readiness_workload, "challenge":challenge}
+
+                def workload_assertion(**overrides):
+                    return assertion(readiness_workload, "identity:workload-readiness", **{
+                        "sub":readiness_workload, "jti":challenge, "exp":int(time.time())+5, **overrides,
+                    })
+
+                assert request(endpoint, assertion("edge", "identity:inspect"), body)[0] == 401
+                assert request(endpoint, workload_assertion(jti=str(uuid4())), body)[0] == 401
+                assert request(endpoint, workload_assertion(sub="unbound"), body)[0] == 401
+                assert request(endpoint, workload_assertion(exp=int(time.time())+15), body)[0] == 401
+                assert request(endpoint, workload_assertion(signer="untrusted"), body)[0] == 401
+                assert request(endpoint, workload_assertion(), {**body, "workload":"fp.workload."+"a"*64})[0] == 401
+                proof = workload_assertion()
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    checks = list(pool.map(lambda _: request(endpoint, proof, body), range(2)))
+                assert sorted(check[0] for check in checks) == [200, 409], checks
+                accepted = next(check[2] for check in checks if check[0] == 200)
+                assert accepted["workload"] == readiness_workload and accepted["challenge"] == challenge
+                challenge = str(uuid4())
+                body["challenge"] = challenge
+                proof = workload_assertion()
+                key_operation("withdraw", readiness_workload, trust[readiness_workload]["public_key_file"])
+                assert request(endpoint, proof, body)[0] == 401
+                print("PASS workload readiness proof bound identity and challenge, rejected replay and honored key withdrawal")
+                for proof in (None, issue(aud="other"), issue(exp=1), issue(signer="untrusted"),
+                              issue(scope="identity:inspect"), issue(scope="identity:establish identity:revoke")):
+                    assert request(SESSIONS, proof)[0] == 401
+                denied = issue(sub="unmapped", email="fixture@example.invalid")
+                assert request(SESSIONS, denied)[0] == 403
+                assert request(SESSIONS, denied)[0] == 409
+                assert request(SESSIONS, issue(provider_id=federation, upstream_issuer=upstream))[0] == 403
+                proof = issue()
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(lambda _: request(SESSIONS, proof), range(4)))
+                assert sorted(result[0] for result in results) == [201, 409, 409, 409], results
+                native = next(result for result in results if result[0] == 201)
+                external = request(SESSIONS, assertion("oidc", "identity:establish", provider_id=federation,
+                                                       upstream_issuer=upstream))
+                for status, headers, session in (native, external):
+                    assert status == 201 and headers["Cache-Control"] == "no-store"
+                    assert session["actorId"] == actor and lookup(session["handle"])[2]["actorId"] == actor
+                org = "org-"+suffix
+                operator("restrict-organization", org)
+                operator("approve-provider", org, local)
+
+                def mint(handle, proof=None):
+                    return request("/internal/v1/identity/delegations",
+                        proof or assertion("edge","identity:delegate"),
+                        {"handle":handle,"organizationId":org,"action":"contacts.read",
+                         "resourceOwner":"fp.contacts","resourceType":"contacts.entry",
+                         "resourceId":"object-id","capabilityVersion":"1.0.0"})
+
+                assert mint(external[2]["handle"])[0] == 401
+                assert mint(native[2]["handle"], issue())[0] == 401
+                result = mint(native[2]["handle"])
+                assert result[0] == 200, result
+                jwt = result[2]["proof"].split(".")
+                delegation.public_key().verify(urlsafe_b64decode(jwt[2]+"=="), ".".join(jwt[:2]).encode())
+                grant = json.loads(urlsafe_b64decode(jwt[1]+"=="))
+                assert grant["sub"] == actor and grant["aud"] == "fp.authorization"
+                assert grant["organization_id"] == org and grant["resource_id"] == "object-id"
+                assert grant["delegated_by"] == "edge" and 1 <= grant["exp"]-grant["iat"] <= 5
+                resource = {"organizationId": org, "owner": "fp.contacts", "type": "contacts.entry",
+                            "id": "object-id", "capabilityVersion": "1.0.0"}
+                policy_file = folder / "policy.json"
+                policy_file.write_text(json.dumps({
+                    "organization": {"allow": [permission]},
+                    "members": {actor: {"scopes": {"allow": [permission]}}},
+                    "groups": {},
+                    "entitlements": [{"actorId": actor, "action": permission, "resource": resource, "effect": "allow"}],
+                }))
+                subprocess.run([authz, "install-policy", "fixture-operator", org, "0", str(policy_file)],
+                               env=authz_admin, check=True)
+
+                def check(proof, resource=resource):
+                    return request("/api/v1/authorization/check", proof,
+                                   {"organizationId": org, "action": permission, "resource": resource},
+                                   base=authz_origin)
+
+                proof = mint(native[2]["handle"])[2]["proof"]
+                check_result = check(proof)
+                assert check_result[0] == 200 and check_result[2]["decision"] == "allow"
+                assert check(proof, {**resource, "id": "unapproved"})[0] == 403
+                assert check(assertion("edge", "identity:delegate"))[0] == 401
+                with psycopg.connect(database("migration", "first-migration", "authorization")) as lock:
+                    lock.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE")
+                    degraded_start = time.monotonic()
+                    with ThreadPoolExecutor(max_workers=8) as pool:
+                        failures = list(pool.map(lambda _: check(proof)[0], range(8)))
+                    elapsed = time.monotonic()-degraded_start
+                    assert failures == [503]*8, failures
+                    assert elapsed < 5
+                    print(f"PASS eight requests failed closed under policy DB lock in {elapsed:.3f}s")
+                proof = mint(native[2]["handle"])[2]["proof"]
+                assert check(proof)[2]["decision"] == "allow"
+                policy = json.loads(policy_file.read_text())
+                policy["entitlements"][0]["effect"] = "deny"
+                policy_file.write_text(json.dumps(policy))
+                policy_start = time.monotonic()
+                subprocess.run([authz, "install-policy", "fixture-operator", org, "1", str(policy_file)],
+                               env=authz_admin, check=True)
+                denied = check(proof)
+                assert denied[0] == 200 and denied[2]["decision"] == "deny", denied
+                assert time.monotonic() - policy_start < 5
+                print(f"PASS previously issued proof denied by committed resource grant revocation in "
+                      f"{time.monotonic()-policy_start:.3f}s from policy operation start")
+                policy["entitlements"][0]["effect"] = "allow"
+                policy_file.write_text(json.dumps(policy))
+                subprocess.run([authz, "install-policy", "fixture-operator", org, "2", str(policy_file)],
+                               env=authz_admin, check=True)
+                proof = mint(native[2]["handle"])[2]["proof"]
+                assert check(proof)[2]["decision"] == "allow"
+                revocation_start = time.monotonic()
+                revoke_result = request(SESSIONS+"/revoke", assertion("edge", "identity:revoke"),
+                                        {"handle": native[2]["handle"]})
+                committed = time.monotonic()
+                assert revoke_result[0] == 204
+                assert lookup(native[2]["handle"])[0] == 401
+                assert mint(native[2]["handle"])[0] == 401
+                while check(proof)[0] == 200:
+                    assert time.monotonic() - revocation_start < 5
+                    time.sleep(.02)
+                assert check(proof)[0] == 401
+                assert time.monotonic() - revocation_start < 5
+                print(f"PASS identity proof accepted only for bound resource; revoked session denied; "
+                      f"outstanding proof rejected {time.monotonic() - committed:.3f}s after acknowledgement "
+                      f"and {time.monotonic() - revocation_start:.3f}s after revocation request began")
+
+                active = request(SESSIONS, issue())[2]["handle"]
+                assert mint(active)[0] == 200
+                operator("disallow-provider", org, local)
+                assert mint(active)[0] == 401
+                operator("approve-provider", org, federation)
+                assert mint(external[2]["handle"])[0] == 200
+                handle = native[2]["handle"]
+                assert request(SESSIONS+"/lookup", issue(), {"handle":handle})[0] == 401
+                assert request(SESSIONS+"/revoke", assertion("edge", "identity:revoke"), {"handle":handle})[0] == 204
+                assert lookup(handle)[0] == 401
+                malformed = lookup("private-fixture-value")
+                assert malformed[0] == 400 and "private-fixture-value" not in json.dumps(malformed[2])
+                handle = request(SESSIONS, issue())[2]["handle"]
+                operator("disable-provider", local)
+                assert lookup(handle)[0] == 401 and request(SESSIONS, issue())[0] == 403
+                operator("enable-provider", local)
+                assert lookup(handle)[0] == 401 and request(SESSIONS, issue())[0] == 201
+                local_session = request(SESSIONS, issue())[2]["handle"]
+                conflict = subprocess.run([executable, "operator", "fixture-operator", "migrate-binding",
+                    federation, "verified-subject", local, "verified-subject", actor],
+                    env=admin_env, capture_output=True)
+                assert conflict.returncode != 0
+                assert lookup(external[2]["handle"])[0] == 200
+                operator("migrate-binding", federation, "verified-subject", local, "replacement-subject", actor)
+                assert lookup(external[2]["handle"])[0] == 401
+                assert lookup(local_session)[0] == 200
+                assert request(SESSIONS, assertion("oidc", "identity:establish", provider_id=federation,
+                               upstream_issuer=upstream))[0] == 403
+                recovered = request(SESSIONS, issue(sub="replacement-subject"))
+                assert recovered[0] == 201 and recovered[2]["actorId"] == actor
+                suspended_handle = recovered[2]["handle"]
+                operator("approve-provider", org, local)
+                assert mint(suspended_handle)[0] == 200
+                operator("disable-user", actor)
+                assert lookup(suspended_handle)[0] == 401
+                assert mint(suspended_handle)[0] == 401
+                assert request(SESSIONS, issue(sub="replacement-subject"))[0] == 403
+                unbound = operator("create-user", "Unbound Fixture User")
+                operator("disable-user", unbound)
+                no_recovery = subprocess.run([executable, "operator", "fixture-operator",
+                    "enable-user", unbound], env=admin_env, capture_output=True)
+                assert no_recovery.returncode != 0
+                operator("enable-user", actor)
+                assert lookup(suspended_handle)[0] == 401
+                assert mint(suspended_handle)[0] == 401
+                recovered = request(SESSIONS, issue(sub="replacement-subject"))
+                assert recovered[0] == 201 and recovered[2]["actorId"] == actor
+                with psycopg.connect(migration) as db:
+                    transitions = db.execute("SELECT action,actor,user_id::text FROM identity_operator_journal "
+                        "WHERE user_id=%s AND action IN ('disable-user','enable-user') ORDER BY created_at",
+                        (actor,)).fetchall()
+                assert transitions == [("disable-user", "fixture-operator", actor),
+                                       ("enable-user", "fixture-operator", actor)]
+                print("PASS canonical account suspension and restoration preserve identity and invalidate sessions")
+                for name in ("old-key","new-key"):
+                    signers[name] = Ed25519PrivateKey.generate()
+                    (folder / name).write_bytes(signers[name].public_key().public_bytes(
+                        Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+                def publish_trust(bundle):
+                    staging = folder / "trust.next"
+                    staging.write_text(bundle)
+                    staging.replace(trustfile)
+                trust["edge"]["keys"] = {name:str(folder / name) for name in ("old-key","new-key")}
+                publish_trust(json.dumps(trust))
+                key_operation("admit", "edge", folder/"old-key")
+                key_operation("admit", "edge", folder/"new-key")
+                body = {"handle":recovered[2]["handle"]}
+                replica_origin = "https://localhost:8446"
+                replica = stack.enter_context(subprocess.Popen([executable], env=dict(env,
+                    FP_IDENTITY_LISTEN="127.0.0.1:8446")))
+                stack.callback(replica.terminate)
+                for _ in range(80):
+                    assert replica.poll() is None
+                    try:
+                        if request("/health/ready", base=replica_origin)[0] == 200:
+                            break
+                    except URLError:
+                        time.sleep(.05)
+                else:
+                    raise AssertionError("identity replica readiness timeout")
+                old = assertion("edge","identity:inspect",signer="old-key",kid="old-key")
+                new = assertion("edge","identity:inspect",signer="new-key",kid="new-key")
+                assert request(SESSIONS+"/lookup",old,body)[0] == 200
+                assert request(SESSIONS+"/lookup",new,body)[0] == 200
+                assert request(SESSIONS+"/lookup",old,body,base=replica_origin)[0] == 200
+                assert request(SESSIONS+"/lookup",new,body,base=replica_origin)[0] == 200
+                started = time.monotonic()
+                key_operation("withdraw", "edge", folder/"old-key")
+                committed = time.monotonic()
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    assert list(pool.map(lambda i: request(SESSIONS+"/lookup", old if i % 2 == 0 else new,
+                        body, base=BASE if i % 4 < 2 else replica_origin)[0], range(32))) == [401,200]*16
+                completed = time.monotonic()
+                elapsed = completed-started
+                assert elapsed < 5
+                publish_trust("{")
+                for origin in (BASE, replica_origin):
+                    assert request(SESSIONS+"/lookup",new,body,base=origin)[0] == 401
+                publish_trust(json.dumps(trust))
+                assert request(SESSIONS+"/lookup",new,body)[0] == 200
+                key_operation("admit", "edge", folder/"old-key", success=False)
+                assert request(SESSIONS+"/lookup",old,body,base=replica_origin)[0] == 401
+                with psycopg.connect(migration) as lock:
+                    lock.execute("LOCK TABLE workload_key_state IN ACCESS EXCLUSIVE MODE")
+                    unavailable_start = time.monotonic()
+                    with ThreadPoolExecutor(max_workers=8) as pool:
+                        errors = list(pool.map(lambda i: request(SESSIONS+"/lookup", new, body,
+                            base=BASE if i % 2 else replica_origin)[0], range(8)))
+                    assert errors == [503]*8, errors
+                    assert time.monotonic() - unavailable_start < 5
+                    print(f"PASS both replicas fail closed on unavailable trust in {time.monotonic()-unavailable_start:.3f}s")
+                refreshed = assertion("edge","identity:inspect",signer="new-key",kid="new-key")
+                assert request(SESSIONS+"/lookup",refreshed,body,base=replica_origin)[0] == 200
+                assert request(SESSIONS+"/lookup",old,body,base=replica_origin)[0] == 401
+                print(f"PASS named workload key overlap and authoritative withdrawal with stale bundle "
+                      f"across two replicas under 32 requests in {elapsed:.3f}s from operator start "
+                      f"and {completed-committed:.3f}s from commit acknowledgement")
+                with psycopg.connect(migration) as db:
+                    events = db.execute("SELECT action,actor,user_id,provider_id FROM identity_operator_journal "
+                                        "WHERE user_id=%s OR provider_id IN (%s,%s)", (actor,local,federation)).fetchall()
+                    assert len(events) >= 10 and "verified-subject" not in repr(events)
+                with psycopg.connect(runtime, autocommit=True) as db:
+                    for statement in ("UPDATE provider SET enabled=true", "TRUNCATE platform_session",
+                                      "UPDATE platform_session SET expires_at=now()",
+                                      "DELETE FROM consumed_proof", "SELECT * FROM identity_operator_journal"):
+                        try:
+                            db.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            continue
+                        raise AssertionError(f"Unexpected DB permission on {statement}")
+                print("PASS canonical actor mapping, atomic replay, provider and session revocation, scoped proof rejection, tenant provider restrictions, signed delegation, conflict-safe binding migration, and least privilege")
+            finally:
+                process.terminate()
+
+
+if __name__ == "__main__":
+    main()

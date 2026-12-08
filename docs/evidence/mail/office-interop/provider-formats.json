@@ -1,0 +1,23 @@
+{
+  "documents": [
+    {
+      "contentType": "application/vnd.fuzzypeanut.document+json",
+      "extension": ".fpdoc",
+      "maxBytes": 8388608
+    }
+  ],
+  "spreadsheets": [
+    {
+      "contentType": "application/json",
+      "extension": ".json",
+      "maxBytes": 8388608
+    }
+  ],
+  "presentations": [
+    {
+      "contentType": "application/json",
+      "extension": ".fpslides",
+      "maxBytes": 8388608
+    }
+  ]
+}

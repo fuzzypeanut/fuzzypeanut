@@ -1,0 +1,33 @@
+{
+  "name": "fuzzypeanut-spreadsheets",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "bench": "vitest run tests/perf.test.ts",
+    "build:native": "vite build --config vite.worker.config.ts && vite build --config vite.native.config.ts"
+  },
+  "dependencies": {
+    "@mdi/js": "^7.4.47",
+    "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tsconfig/svelte": "^5.0.4",
+    "@types/node": "^22.20.7",
+    "svelte": "^5.60.2",
+    "svelte-check": "^4.7.9",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "unzipper": "0.12.5"
+  }
+}

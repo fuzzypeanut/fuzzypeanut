@@ -1,0 +1,893 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FuzzyPeanut Documents",
+    "version": "1.3.0"
+  },
+  "paths": {
+    "/api/v1/plugins/org.example.documents/documents": {
+      "get": {
+        "operationId": "readDocuments",
+        "description": "List personal documents, load one document, or read its revision history.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createDocument",
+        "description": "Create a private document for the canonical user. Optional importedComments only on create atomically saves up to 100 anchored plain-text comments attributed to the authenticated importer. Each object contains id, quote, anchor {from,to}, and body. Use operation=duplicate on an existing document with its last known revision.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "duplicate"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "content"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "content": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateDocument",
+        "description": "Replace the private document at the supplied revision. Use operation=rename on an existing document with its last known revision.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "rename"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "content"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "content": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDocument",
+        "description": "Retire the private document at the supplied revision.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/plugins/org.example.documents/library": {
+      "get": {
+        "operationId": "listDocumentLibrary",
+        "description": "Lists at most 25 accessible entries, with server-side filtering and a continuation cursor.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "personal",
+                "recent",
+                "shared",
+                "starred"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "modified",
+                "name"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/stars/{id}": {
+      "put": {
+        "operationId": "starDocument",
+        "description": "Changes the current account’s private star.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Versioned platform error"
+          },
+          "200": {
+            "description": "Operation succeeded"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unstarDocument",
+        "description": "Changes the current account’s private star.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Versioned platform error"
+          },
+          "200": {
+            "description": "Operation succeeded"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/sharing/{id}": {
+      "get": {
+        "operationId": "listDocumentGrants",
+        "description": "Lists existing account and group grants for the document owner. Current directory visibility determines which display labels are available.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "changeDocumentGrant",
+        "description": "Grant or remove access for one canonical account or approved group. Grant writes require current directory eligibility and resource sharing authorization.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "Versioned platform error"
+          },
+          "200": {
+            "description": "Operation succeeded"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "recipient": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "role": {
+                    "enum": [
+                      "viewer",
+                      "commenter",
+                      "editor",
+                      "revoked"
+                    ]
+                  },
+                  "groupId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "recipient"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "groupId"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/comments/{id}": {
+      "get": {
+        "operationId": "listDocumentComments",
+        "description": "Lists the bounded discussion for an accessible document.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/comments/{id}/{comment}": {
+      "put": {
+        "operationId": "saveDocumentComment",
+        "description": "Changes an anchored discussion with the current comment revision and role.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDocumentComment",
+        "description": "Changes an anchored discussion with the current comment revision and role.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "comment",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/collaboration/{id}": {
+      "get": {
+        "operationId": "pullDocumentSteps",
+        "description": "Return a bounded page of ordered operations and current authorized cursor presence.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "409": {
+            "description": "Collaboration history requires recovery"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "commitDocumentSteps",
+        "description": "Apply an editor’s ordered ProseMirror steps to the exact base version under a current editing grant.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "409": {
+            "description": "Collaboration history requires recovery"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "clientId",
+                  "steps"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "publishDocumentPresence",
+        "description": "Refresh a short-lived editor cursor for the exact current collaboration version.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation succeeded"
+          },
+          "409": {
+            "description": "Collaboration history requires recovery"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "anchor": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "head": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "version",
+                  "clientId",
+                  "anchor",
+                  "head"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/draft-key/{id}": {
+      "get": {
+        "operationId": "readDocumentDraftKey",
+        "description": "Return the current editor’s document-specific local draft encryption key. The response is private and uncached.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped AES-256 key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "key"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 43,
+                      "maxLength": 43
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.documents/sharing/{id}/recipients": {
+      "post": {
+        "operationId": "searchDocumentShareRecipients",
+        "description": "Find eligible recipients for a specific document. Requires current document ownership.",
+        "security": [
+          {
+            "platformDelegation": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One bounded page of eligible recipients",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "platformDelegation": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

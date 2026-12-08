@@ -1,0 +1,5 @@
+  Machine:                           Advanced Micro Devices X86-64
+39d58e3380b1914eb0a6ad67b22b22a8f728bea83d7490bff35053440ff24965  /app/fp-registry
+  Machine:                           AArch64
+e536fcbd9222d9f8ceabba5bef287e3b72c34a475e88486c49dd6ad27822e82d  /output/target/aarch64-unknown-linux-musl/release/fp-registry
+Both executables lacked PT_INTERP and DT_NEEDED.

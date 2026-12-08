@@ -1,0 +1,402 @@
+use super::*;
+use serde::Deserialize;
+
+const REMOVE: &str = "platform.groups.remove";
+const CREATE: &str = "platform.groups.create";
+const REVIEW_RULES: &str = "platform.groups.permissions.read";
+const MANAGE_ACCESS: &str = "platform.application-access.manage";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+pub struct AccessMutation {
+    organization_id: String,
+    revision: i64,
+    request_id: Uuid,
+    change: policy::AccessChange,
+}
+
+pub async fn application_access(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    match authorized(&app,&headers,MANAGE_ACCESS).await {
+        Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp =>
+            response(StatusCode::OK,json!({"revision":revision,"roles":policy.application_roles(),
+                "editableRoles":policy.editable_roles()})),
+        Ok(_) => unavailable(),
+        Err(error) => error,
+    }
+}
+
+pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<AccessMutation>,JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST"); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision) {
+        return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST");
+    }
+    let (claims,checked,mut policy) = match authorized(&app,&headers,MANAGE_ACCESS).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+    if body.organization_id!=claims.organization_id ||
+        !policy.allows_access_change(actor,&body.organization_id,&body.change,&app.ceiling) {
+        return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
+    }
+    let saved = sqlx::query_scalar::<_,Option<i64>>("SELECT change_application_access($1,$2,$3,$4,$5,$6,$7)")
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(DbJson(&body.change))
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await;
+    match saved {
+        Ok(Some(revision)) => response(StatusCode::OK,json!({"revision":revision})),
+        Ok(None) => failure(StatusCode::CONFLICT,"POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GroupRulesQuery {
+    group_id: Option<String>,
+}
+
+pub async fn group_rules(State(app): State<Arc<App>>, headers: HeaderMap,
+    query: Result<axum::extract::Query<GroupRulesQuery>, axum::extract::rejection::QueryRejection>) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Ok(axum::extract::Query(query)) = query else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST") };
+    let (claims, revision, policy) = match authorized(&app, &headers, REVIEW_RULES).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if Utc::now().timestamp() >= claims.exp { return unavailable(); }
+    match query.group_id.as_deref() {
+        None => response(StatusCode::OK, json!({"revision":revision,"groups":policy.group_ids()})),
+        Some(group) if !policy::bounded(group, 128) => failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"),
+        Some(group) => match policy.group_rules(group) {
+            Some((allow,deny)) => response(StatusCode::OK,
+                json!({"revision":revision,"groupId":group,"allow":allow,"deny":deny})),
+            None => failure(StatusCode::NOT_FOUND, "GROUP_NOT_FOUND"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GroupMutation {
+    organization_id: String,
+    group_id: String,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn groups(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let (claims, revision, policy) = match authorized(&app, &headers, CREATE).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if Utc::now().timestamp() >= claims.exp { return unavailable(); }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+    let can_remove = policy.permits(actor, &group_check(&claims.organization_id, REMOVE), &app.ceiling);
+    let can_manage = policy.permits(actor, &group_check(&claims.organization_id, MANAGE_MEMBERS), &app.ceiling);
+    response(StatusCode::OK, json!({"revision":revision,"groups":policy.group_ids(),
+        "canRemove":can_remove,"removable":if can_remove { policy.removable_groups() } else { Vec::new() },
+        "membershipGroups":if can_manage { policy.neutral_groups() } else { Vec::new() }}))
+}
+
+const MANAGE_MEMBERS: &str = "platform.groups.members.manage";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MembershipMutation {
+    organization_id: String,
+    group_id: String,
+    member_id: Uuid,
+    assigned: bool,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn set_membership(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<MembershipMutation>, JsonRejection>) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
+    if !valid_mutation(&body.group_id, body.revision) {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let (claims, checked, _) = match authorized(&app, &headers, MANAGE_MEMBERS).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+    match sqlx::query_scalar::<_, Option<i64>>("SELECT set_neutral_group_membership($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(&body.group_id)
+        .bind(body.member_id).bind(body.assigned).bind(body.revision).bind(claims.exp)
+        .bind(checked).fetch_one(&app.db).await
+    {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"groupId":body.group_id,"revision":revision})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+fn valid_mutation(group_id: &str, revision: i64) -> bool {
+    (1..=9_007_199_254_740_991).contains(&revision)
+        && !group_id.is_empty() && group_id.len() <= 64 && !group_id.starts_with('-')
+        && group_id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn group_check(org: &str, action: &str) -> Check {
+    Check {organization_id:org.into(), action:action.into(), resource:policy::Resource {
+        organization_id:org.into(), owner:"fp.authorization".into(), r#type:"platform.organization".into(),
+        id:org.into(), capability_version:"1.0.0".into(),
+    }}
+}
+
+async fn authorized(app: &App, headers: &HeaderMap, action: &str)
+    -> std::result::Result<(trust::Claims, i64, Policy), Response>
+{
+    let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    let claims = app.trust.verify(&app.db, headers, "authorization:check").await
+        .map_err(|_| unavailable())?.ok_or_else(denied)?;
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| denied())?;
+    if claims.action != action || claims.resource_owner != "fp.authorization"
+        || claims.resource_type != "platform.organization" || claims.resource_id != claims.organization_id
+        || claims.capability_version != "1.0.0" || !identifier(&claims.organization_id) {
+        return Err(denied());
+    }
+    let org = claims.organization_id.clone();
+    let (revision, DbJson(policy)) = sqlx::query_as::<_, (i64, DbJson<Policy>)>(
+        "SELECT revision,snapshot FROM organization_policy WHERE organization_id=$1 AND NOT pg_is_in_recovery()")
+        .bind(&org).fetch_optional(&app.db).await.map_err(|_| unavailable())?.ok_or_else(denied)?;
+    if !policy.valid(&org) || !policy.permits(actor, &group_check(&org, action), &app.ceiling) { return Err(denied()); }
+    Ok((claims, revision, policy))
+}
+
+pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<GroupMutation>, JsonRejection>) -> Response
+{
+    mutate(app, headers, supplied, CREATE,
+        "SELECT create_empty_group($1,$2,$3,$4,$5,$6,$7)").await
+}
+
+pub async fn remove(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<GroupMutation>, JsonRejection>) -> Response
+{
+    mutate(app, headers, supplied, REMOVE,
+        "SELECT remove_empty_group($1,$2,$3,$4,$5,$6,$7)").await
+}
+
+async fn mutate(app: Arc<App>, headers: HeaderMap, supplied: Result<Json<GroupMutation>, JsonRejection>,
+    action: &str, statement: &str) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST") };
+    let (claims, current_revision, _) = match authorized(&app, &headers, action).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    if !valid_mutation(&body.group_id, body.revision) {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+    let saved = sqlx::query_scalar::<_, Option<i64>>(statement)
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(&body.group_id)
+        .bind(body.revision).bind(claims.exp).bind(current_revision).fetch_one(&app.db).await;
+    match saved {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"groupId":body.group_id,"revision":revision})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+const MANAGE_PROFILE: &str = "platform.organizations.profile.manage";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProfileMutation {
+    organization_id: String,
+    display_name: String,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn profile(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let (claims, revision, _) = match authorized(&app, &headers, MANAGE_PROFILE).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let name = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT display_name FROM organization_policy WHERE organization_id=$1 AND revision=$2 AND NOT pg_is_in_recovery()")
+        .bind(&claims.organization_id).bind(revision).fetch_optional(&app.db).await;
+    match name {
+        Ok(Some(name)) if Utc::now().timestamp() < claims.exp =>
+            response(StatusCode::OK, json!({"revision":revision,"displayName":name})),
+        _ => unavailable(),
+    }
+}
+
+pub async fn set_profile(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<ProfileMutation>, JsonRejection>) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision)
+        || !(1..=120).contains(&body.display_name.chars().count())
+        || body.display_name.trim() != body.display_name
+        || body.display_name.chars().any(char::is_control)
+    {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let (claims, checked, _) = match authorized(&app, &headers, MANAGE_PROFILE).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable(); };
+    match sqlx::query_scalar::<_, Option<i64>>("SELECT update_organization_profile($1,$2,$3,$4,$5,$6,$7)")
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(&body.display_name)
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await
+    {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"revision":revision,"displayName":body.display_name})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AppearanceMutation {
+    organization_id: String,
+    appearance: Value,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn appearance(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let (claims, revision, _) = match authorized(&app, &headers, MANAGE_PROFILE).await {
+        Ok(value) => value, Err(error) => return error,
+    };
+    match sqlx::query_scalar::<_, Option<Value>>("SELECT appearance FROM organization_policy
+        WHERE organization_id=$1 AND revision=$2 AND NOT pg_is_in_recovery()")
+        .bind(&claims.organization_id).bind(revision).fetch_optional(&app.db).await {
+        Ok(Some(value)) if Utc::now().timestamp() < claims.exp => response(StatusCode::OK,
+            json!({"revision":revision,"appearance":value.unwrap_or_else(|| json!({"branding":null,"allowOverrides":true}))})),
+        _ => unavailable(),
+    }
+}
+
+pub async fn set_appearance(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<AppearanceMutation>, JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision)
+        || !body.appearance.as_object().is_some_and(|value| value.len() == 2
+            && value.get("allowOverrides").is_some_and(Value::is_boolean)
+            && value.get("branding").is_some_and(|theme| theme.is_null() || super::appearance::valid_theme(theme))) {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let (claims, checked, _) = match authorized(&app, &headers, MANAGE_PROFILE).await {
+        Ok(value) => value, Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id { return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"); }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable(); };
+    match sqlx::query_scalar::<_, Option<i64>>("SELECT update_organization_appearance($1,$2,$3,$4,$5,$6,$7)")
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(&body.appearance)
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"revision":revision,"appearance":body.appearance})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+const REMOVE_MEMBER: &str = "platform.organizations.members.remove";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MemberMutation {
+    organization_id: String,
+    member_id: Uuid,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn members(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let (claims, revision, policy) = match authorized(&app, &headers, REMOVE_MEMBER).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable(); };
+    if Utc::now().timestamp() >= claims.exp { return unavailable(); }
+    response(StatusCode::OK, json!({"revision":revision,"removableMembers":policy.removable_members(actor)}))
+}
+
+const ADD_MEMBER: &str = "platform.organizations.members.add";
+
+pub async fn member_addition(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    match authorized(&app, &headers, ADD_MEMBER).await {
+        Ok((claims, revision, _)) if Utc::now().timestamp() < claims.exp =>
+            response(StatusCode::OK, json!({"revision":revision})),
+        Ok(_) => unavailable(),
+        Err(error) => error,
+    }
+}
+
+pub async fn add_member(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<MemberMutation>, JsonRejection>) -> Response
+{
+    change_member(app, headers, supplied, ADD_MEMBER,
+        "SELECT add_neutral_member($1,$2,$3,$4,$5,$6,$7)").await
+}
+
+pub async fn remove_member(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<MemberMutation>, JsonRejection>) -> Response
+{
+    change_member(app, headers, supplied, REMOVE_MEMBER,
+        "SELECT remove_neutral_member($1,$2,$3,$4,$5,$6,$7)").await
+}
+
+async fn change_member(app: Arc<App>, headers: HeaderMap,
+    supplied: Result<Json<MemberMutation>, JsonRejection>, action: &str, statement: &str) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision) {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let (claims, checked, _) = match authorized(&app, &headers, action).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    if action == ADD_MEMBER && !claims.membership.as_ref().is_some_and(|proof| {
+        proof.account_id == body.member_id && proof.request_id == body.request_id
+            && proof.revision == body.revision && proof.eligible
+    }) {
+        return failure(StatusCode::CONFLICT, "POLICY_CONFLICT");
+    }
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable(); };
+    match sqlx::query_scalar::<_, Option<i64>>(statement)
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(body.member_id)
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await
+    {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"revision":revision,"memberId":body.member_id})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}

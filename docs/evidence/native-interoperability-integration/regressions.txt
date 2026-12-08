@@ -1,0 +1,207 @@
+
+contacts-api
+PASS Contacts CRUD, exact retry, altered retry, optimistic concurrency and tenant and actor isolation
+PASS Contacts persisted after replacement of its in-memory runtime state
+PASS independent PostgreSQL ownership and protected mutation journal
+PASS legacy primary photo, gallery storage and validation, scoped reads and single-image vCard export
+PASS Contacts search, both sorting directions, bounded keyset pages and cursor scope
+PASS private and shared address books, reader/editor permissions, immediate withdrawal and tenant isolation
+PASS group and label filtering, atomic stale-revision denial, bulk replay and deletion
+PASS CSV and vCard preview, scoped confirmation, idempotency, export safety and cross-book denial
+PASS guided CSV mapping, destination isolation, skip policy, and retained vCard source UID
+PASS duplicate discovery, field choices, atomic merge, stable history and isolation
+PASS recipient suggestion data minimization, scope denial and sharing revocation
+PASS CardDAV scoped discovery, XML rejection, conditional writes, incremental updates and deletion tombstones
+
+calendar-api
+PASS live mTLS and Authorization, organization and actor isolation, concurrent retries and revision checks
+PASS persisted event, revision and personal scheduling preferences after Calendar restart
+PASS real platform Audit delivery after outage and restart, with actor attribution and metadata only
+
+files-api
+PASS folders with breadcrumbs; names reject separators, traversal segments, controls and case-insensitive duplicates
+PASS content type sniffed from bytes, never trusted from the name; previews only for canvas images and text
+PASS 10 MiB file uploaded in verified chunks, streamed back identically with ranges and chunked reads, checksum recorded
+PASS corrupted and out-of-order chunks refused, repeated chunks acknowledged once, cancellation releases quota and removes stored chunks
+PASS rename and move with optimistic revisions; cycles refused; a conflicting bulk move changes nothing
+PASS recursive copy duplicates content inside the organization namespace and numbers the new name
+PASS trash hides whole subtrees from listing, search and download; restore returns to the folder or My files; deleting forever removes stored content and frees quota
+PASS favorites, recent files and case-insensitive name search with literal wildcards
+PASS sorting by name, size and modified with folders first and stable keyset pagination
+PASS other members and organizations cannot read, list, change or upload into a member's files; storage namespaces are organization-scoped
+PASS per-member quota counts stored content and active reservations; oversize uploads refused
+PASS a folder shared with a viewer appears in Shared with me; everything inside is readable through inherited access
+PASS viewers cannot create, upload, rename, revise or trash; copying into their own files charges their own quota
+PASS editors add, rename and move inside the shared folder (owner charged); they cannot move items out or trash the shared folder; their deletions go to the owner's trash
+PASS withdrawing a share denies the very next request and removes the items from Shared with me, Favorites and Recent
+PASS an admitted group grant gives current members inherited editor access; unadmitted groups are refused
+PASS search covers the member's own entries and entries shared individually or through a current group, inside shared folders, never unshared entries; location stops at the topmost share
+PASS resources browse the member's own space, Shared with me and readable folders with references, access and visible paths only
+PASS resolve returns an entry or named revision only while the member can read it
+PASS links store only a same-organization reference: no content or quota, numbered names, editors only; they copy, move, trash and restore, and are omitted from archives and content reads
+PASS link content reads are NOT_FOUND exactly like missing or unreadable entries, and malformed queries are the versioned INVALID_REQUEST error
+PASS the display-only source label is validated, stored and returned; imports into a shared folder are charged to its owner and numbered on conflict
+PASS leaving the group withdrew group-derived access on the next request
+PASS leaving the group or withdrawing an individual share removes the entries from resolve, browse, search and content reads on the next request
+PASS new versions upload resumably as revisions; earlier revisions download and restore without new storage; viewers cannot restore
+PASS retention settings validated; keeping one revision pruned older revisions and their unshared content
+PASS trash older than the member's retention period was deleted automatically
+PASS an operator quota override applies to that member only
+PASS clearing the override restores the storage profile default
+PASS folder downloads are valid ZIP archives with verified content, exclude trash, follow shared access and stop when access is withdrawn
+PASS an upload was interrupted after its first chunk and an unreferenced object was planted
+PASS after a Files restart the interrupted upload resumed from the stored offset with identical content; the unreferenced object was reconciled away
+PASS an expired upload released its reservation and its stored chunks were removed
+PASS 256 MiB file uploaded and streamed back with an identical SHA-256
+PASS four concurrent 32 MiB transfers completed with identical content
+PASS a 5,000-item folder lists completely and in order through keyset pages; search answers across it
+PASS with storage unreachable, folders stay browsable and transfers fail with a clear storage error
+PASS transfers resume after storage recovers
+PASS withdrawn permission denies the next request while other members keep access
+PASS independent PostgreSQL ownership with metadata only, append-only and content-free audit
+PASS Files verification
+
+mail-api
+PASS private destinations are denied for user-entered hosts before any credential is sent
+PASS missing STARTTLS, certificate name mismatch and untrusted certificates fail without downgrade
+PASS guided connection test reports the failing step and nothing is saved on failure
+PASS account created with sealed credentials and standard folders created on the server
+PASS initial synchronization identified standard folders and cached the Inbox
+PASS stable server-side cursor pagination with unread state
+PASS full-text search finds message body text
+PASS HTML sanitized, external content blocked by default and inline images served by authorized request
+PASS remote images only by explicit POST consent; an unresolvable tracker host is refused
+PASS 2.6 MB attachment downloaded in bounded chunks with identical content
+PASS malformed MIME handled without service failure
+PASS read and starred states round-trip to the server
+PASS drafts autosave with revisions, stale revisions are rejected and header injection is refused
+PASS repeated send requests created one submission that was relayed and reconciled in Sent
+PASS actual delivery to To, Cc and Bcc recipients with Bcc absent from every delivered copy and kept in Sent
+PASS reply threading headers, reply-all recipient rules and forward with original attachments
+PASS meeting invitation summarized and answered with an iTIP REPLY over real SMTP
+PASS scheduled sending with explicit cancellation returning the draft to editing
+PASS move, archive, trash and permanent delete round-trip to the server
+PASS folder creation, rename and deletion with standard folders protected
+PASS UIDVALIDITY reset discards only that folder's cache and rebuilds without duplicates
+PASS accounts, folders, messages, search, attachments, drafts and submissions are isolated by actor and organization
+PASS restart recovery kept 121 Inbox messages without duplicates after resynchronization
+PASS outage reported as SERVER_TIMEOUT while cached mail remained readable
+PASS synchronization recovered after the outage
+PASS snoozed message left the Inbox and returned unread on the server at the chosen time
+PASS local retention removed old cached content from search while the message remains readable from the server
+PASS ordered rules moved, marked read and starred new Inbox mail with stop semantics, without retroactive or repeated application
+PASS single-use invitation granted read-only access to one member; other organizations, reuse and writes are refused
+PASS full delegate sent as the shared mailbox with real delivery while drafts and outbox stay private to the delegate
+PASS revocation and organization-wide sharing take effect on the next request
+PASS individual sharing by canonical account ID, with send rights only for individual full access
+PASS admitted group grant gave a current member read and organize access through the scoped membership check; sending needs individual access
+PASS leaving the group removed group-derived access on the next request
+PASS ambiguous SMTP acceptance reported as unknown, never retried automatically, resent only after explicit confirmation
+PASS ambiguous scheduling delivery is reported as unknown; replay and automatic retry never resend; resubmission needs duplicate-risk confirmation
+PASS sender identities list only owned and individually full-shared accounts; read, group-derived and other-organization access cannot send
+PASS method, UID, recurrence identifiers, organizer, attendee identities, recipients, components and size are validated before anything is queued
+PASS REQUEST delivered through the existing pipeline and approved TLS transport with blind recipients, the caller's note only and the iTIP part
+PASS identical replay returns the current state without sending again; a different request under the same operation is refused
+PASS operation identifiers are member- and organization-scoped: another member's identical identifier is independent and neither reads nor controls the first
+PASS REPLY sent from the attendee's sender identity to its organizer only
+PASS incoming REPLY claims extracted only for the sender's own attendee and the account's organizer, marked unverified, with durable replay-safe cursor paging
+PASS a permanent failure is never retried automatically, a replay keeps it failed, and deliberate resubmission sends the same operation once
+PASS a transient transport failure is retried automatically; a cancelled operation stays cancelled on replay and cannot be resubmitted
+PASS operation identity, request digest, terminal states and reply cursors survive a Mail restart
+PASS expired credentials reported, server changes require the password, and a renewed password reconnects
+PASS withdrawn permission denies requests immediately while other members keep access
+PASS background synchronization stopped after permission withdrawal
+PASS reinstated permission resumes requests and background synchronization
+PASS independent PostgreSQL ownership, append-only audit, sealed credentials and content-free audit
+PASS scheduling submissions and resubmissions audited with identifiers and outcomes only
+PASS Mail verification
+
+files-ui
+PASS Files ready for the browser verification
+PASS a folder was created from the toolbar
+PASS three files uploaded together with per-file progress, including a multi-chunk file
+PASS a file dropped onto a folder uploaded into that folder
+PASS folder navigation with breadcrumbs through Shell addresses
+PASS text and image previews render safely under the Shell CSP (text as text, images painted to canvas)
+PASS a 9 MiB file downloaded through verified chunks with an identical SHA-256
+PASS rename, favorite and properties with type, location and checksum
+PASS grid view with canvas thumbnails, list view, and sorting by size with folders first
+PASS search shows matches with their folder
+PASS bulk range selection with move into a folder and copy back
+PASS trash, restore, delete forever and empty trash
+PASS favorites follow the trash and Recent lists opened files
+PASS a folder was shared with a person as viewer from the share dialog
+PASS a new version was uploaded in place; an earlier version downloaded and was restored from version history
+PASS a folder downloaded as a ZIP archive containing its files
+PASS retention settings saved from the settings dialog
+PASS the recipient sees the folder in Shared with me, read-only, with a path starting at the shared folder
+PASS removing access took effect on the recipient’s next request
+PASS an upload in progress was cancelled
+PASS the Office view lists each bound provider separately and reports an unavailable provider without breaking the page
+PASS a Documents resource was added to My files as a link that resolves its title and opens the document through the Shell; Files stores a neutral alias, never the title
+PASS New document created the resource in Documents, linked it in the current folder and opened it
+PASS a stored file was imported into Documents through verified chunks, linked beside the source file and opened
+PASS a Documents resource was exported, verified against the provider digest and saved into Files with its source label
+PASS search shows Files results and each bound provider’s own authorized results separately
+PASS a deleted, unauthorized or unbound target shows its neutral alias as not available without the provider title, and unbinding removes the Office view and creation actions
+PASS dark theme renders from design-system tokens
+PASS narrow 390 px layout without horizontal scrolling
+PASS no page errors, external requests or CSP violations
+PASS the service state matches the browser actions: moves, copies, permanent deletion and the cancelled upload
+PASS Files browser verification
+
+mail-ui
+PASS synthetic mailbox seeded for the browser run
+PASS guided account setup tested both servers and connected; Inbox populated from real IMAP
+PASS three-pane desktop workspace with unread indicators
+PASS sanitized HTML in an isolated shadow root, inline image drawn, remote images blocked until requested and fetched by Mail
+PASS attachment downloaded through authorized chunked requests
+PASS rich-text compose with Cc and attachment autosaved, sent after the undo window and reported Sent
+PASS undo send cancelled delivery, reopened the draft, and the draft was discarded
+PASS reply prefilled recipient, subject and quote and sent with Ctrl+Enter
+PASS keyboard navigation and archive shortcut
+PASS bulk selection and bulk star
+PASS full-text body search from the workspace
+PASS server-saved signature inserted as the default for new messages
+PASS dark theme from shared design tokens
+PASS narrow-screen single-pane navigation with reader, back and navigation drawer
+PASS authorized Contacts suggestions offered when the optional lookup is bound, with manual entry still available
+PASS New message pressed before the account list arrived waited for it and opened Compose instead of offering to connect a mailbox
+PASS attached a 9 MB stored file and native .fpdoc copies of a Documents resource and of a Files link to one, each copied into the draft completely in bounded chunks; an unresolvable link showed only its alias as not available
+PASS access withdrawn at transfer time and a failed whole-file checksum were reported, and their partial attachments were removed; one whose cleanup failed stayed visible with its error and was removed on request
+PASS the draft with Files and Documents copies was sent; when its accepted response was lost, compose confirmed the submission and closed without an error
+PASS a send request that never arrived kept the draft open with an unconfirmed-outcome message; sending again delivered it exactly once
+PASS saved a received attachment into a chosen Files folder with an identical SHA-256, and a second save was numbered predictably
+PASS view-only folders cannot be chosen, a quota refusal is explained without leaving a partial upload, and a shared folder the member can edit accepts the copy
+PASS a save whose completion answer was lost was reported as unconfirmed, and the stored copy was kept rather than discarded
+PASS without the Files capability, Mail hides Attach from Files and Save to Files and keeps local attachments working
+PASS no page errors, no CSP violations and no external requests
+PASS browser-composed rich text, Cc and attachment delivered; reply threaded; undone message never delivered
+PASS Mail browser verification
+
+documents-api-repaired
+PASS actor-bound suggestions, editor decisions, read-only roles, and withdrawal
+PASS Documents CRUD, revision history, stale edits, exact replay and actor and tenant isolation
+PASS Documents, imported reviews and revision history survive runtime restart
+
+calendar-browser
+Calendar Chromium fixture passed navigation, event editing, drag, resize, responsive and dark layouts, recurrence, Contacts binding withdrawal, manual and suggested attendees, reminder selection and scheduling assistance.
+
+files and mail manifests
+PASS signed Mail manifest validates against the platform manifest schema
+PASS Mail optionally consumes Files and the three Office providers with byte-identical copies of the authoritative contracts
+PASS signed Files manifest validates against the platform manifest schema
+PASS Files provides org.example.files.resources and optionally consumes the three Office identifiers with the byte-identical common contract
+
+extended-calendar-api
+PASS live mTLS and Authorization, organization and actor isolation, concurrent retries and revision checks
+PASS persisted event, revision and personal scheduling preferences after Calendar restart
+PASS real platform Audit delivery after outage and restart, with actor attribution and metadata only
+PASS individual availability, limited, full, editor and manager grants, private/custom visibility, search redaction, free/busy and immediate withdrawal
+PASS recurrence expansion, stable exception identity, following split and all three deletion scopes
+PASS recurrence preserves local time and skips spring gaps without consuming count in New York and Berlin
+PASS approved group grants and privacy projection with live Authorization
+PASS Organization membership withdrawal removes Calendar access on the next check
+PASS attendee and reminder persistence, recipient-only RSVP and replay, private redaction, revision reset and cancellation
+PASS three actor-attributed RSVP Audit records without attendee addresses
+PASS Mail operation persistence and replay, recipient privacy, unverified RSVP and cursor validation, organizer revisions and cancellation

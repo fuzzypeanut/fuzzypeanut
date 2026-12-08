@@ -1,0 +1,17 @@
+# PRD 0002 implementation checkpoint
+
+The active branch was inspected before the reconciliation. Its existing implementation commit is `7e46e7a`, branched from integrated PRD 0001 `d661938`. The pre-existing untracked `fuzzypeanut-handoff.sh` was left outside the checkpoint and documentation commit. The Python code and all verification evidence remain in Git. Rust implementation has not begun.
+
+| Historical component | Implemented surface | Recorded evidence and limits |
+|---|---|---|
+| Identity | Canonical actor IDs, verified provider mappings, opaque sessions and proof replay protection, restricted operator utilities, Alembic revisions 0001–0002 | Seven direct conformance cases on TLS PostgreSQL including simulated provider proofs, disable/re-enable, audience and signature negatives, atomic replay and redacted errors. No live OIDC, end-to-end organization policies or native lifecycle UI. |
+| fp_auth | Local credential enrollment, password/TOTP/recovery and WebAuthn, native cookie/logout and throttling, own database with Alembic revisions 0001–0002 | Separate HTTPS processes and actual TLS PostgreSQL, one-use credentials and challenge replay rejection, software-authenticator passkeys. Real browser and administrator/reset journeys remain open. |
+| Authorization | Scoped operation proofs, organization policy snapshots, hierarchy and deny-wins resource checks, operator installation, Alembic revision 0001 | Actor/tenant isolation and immediate next-check policy update with synthetic keys. Real issuer/gateway and loaded or degraded revocation remain open. |
+| Audit | Scoped append/read, idempotency, organization ledger, digest chain and runtime grants, Alembic revision 0001 | Metadata validation, replay, isolated query and rejection of runtime update/delete/truncate. Audit checkpoint anchoring and integrated producers/retention remain open. |
+| Deployment | Four independent images, Compose overlay and Helm chart | Built and scanned all four. Checked Compose config and strict Helm lint/render with render-only digests. Full overlay and live Helm deployment were not qualified. |
+
+Container fixture and report archives include exact commands, local image IDs, raw SBOM/scan evidence and normalized results. The final prototype images reported 82 High and zero Critical each after updates. PRD 0001 selected images separately reported 339 High and 12 Critical normalized package groups. No unresolved finding was accepted for production. Keep isolation, tests and revised security evidence for the selected Rust dependencies; do not transfer the prototype's verification status to a replacement. [PRD 0002 evidence](verification-prd-0002.md) · [PRD 0001 disposition](vulnerability-disposition-prd-0001.md)
+
+Completion of PRD 0002 requires real OIDC, local and external lifecycle and account flows, trusted workload issuance/delegation, loaded/degraded revocation, audit anchoring and integration, and live deployment evidence. Shell and end-to-end browser obligations remain assigned to their consuming PRDs. The directive settles Rust selection. No independent Python completion or migration tool is required.
+
+Architecture reconciliation verification: `git diff --check` passed. The pinned offline Python documentation check validated relative links and heading anchors in 25 changed Markdown files. A scoped Git diff confirmed that the four prototype source trees, evidence and verified manifest JSON Schema were untouched. No runtime conformance, benchmarking or architecture build was run in this documentation pass.

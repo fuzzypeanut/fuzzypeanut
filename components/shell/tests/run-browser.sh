@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(mktemp -d /tmp/fp-shell-browser.XXXXXXXX)
+project="fp-shell-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
+export FP_SECRETS_DIR="$root/secrets"
+mkdir "$FP_SECRETS_DIR" "$root/bin" "$root/dist" "$root/ready"
+postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+headless=${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004}
+shell_image="${FP_TEST_SHELL_IMAGE:-fuzzypeanut-shell:prd0004}"
+service="$project-authorities"
+dex="$project-dex"
+k3s=
+oidc="${FP_TEST_OIDC_IMAGE:-fuzzypeanut-oidc-wrapper:retention}"
+compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
+cleanup() {
+    if [[ -n "$k3s" ]]; then
+        docker rm -fv "$k3s" >/dev/null 2>&1 || true
+        docker network rm "$k3s" >/dev/null 2>&1 || true
+    fi
+    docker rm -f "$service" "$dex" >/dev/null 2>&1 || true
+    compose down --volumes >/dev/null 2>&1 || true
+    docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
+    rmdir "$root"
+}
+trap cleanup EXIT
+for name in auth identity authorization registry gateway oidc-wrapper audit; do
+    case "$name" in
+      auth) image=${FP_TEST_AUTH_IMAGE:-fuzzypeanut-fp-auth:retention} ;;
+      identity) image=${FP_TEST_IDENTITY_IMAGE:-fuzzypeanut-identity:prd0004} ;;
+      authorization) image=${FP_TEST_AUTHORIZATION_IMAGE:-fuzzypeanut-authorization:prd0004} ;;
+      registry) image=${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0004} ;;
+      gateway) image="$shell_image" ;;
+      oidc-wrapper) image="$oidc" ;;
+      audit) image=${FP_TEST_AUDIT_IMAGE:-fuzzypeanut-audit:retention} ;;
+    esac
+    cid=$(docker create --pull never --network none "$image")
+    docker cp "$cid:/usr/local/bin/fp-$name" "$root/bin/"
+    if [[ "$name" == gateway ]]; then
+        docker cp "$cid:/usr/share/fuzzypeanut/shell/." "$root/dist/"
+        if [[ -n "${FP_TEST_GATEWAY_QEMU:-}" ]]; then
+            mv "$root/bin/fp-gateway" "$root/bin/emulated-gateway"
+            install -m 0555 "$FP_TEST_GATEWAY_QEMU" "$root/bin/qemu-aarch64"
+            cat >"$root/bin/fp-gateway" <<'WRAPPER'
+#!/bin/sh
+exec /app/qemu-aarch64 /app/emulated-gateway "$@"
+WRAPPER
+            chmod 0555 "$root/bin/fp-gateway"
+        fi
+    fi
+    docker rm "$cid" >/dev/null
+done
+docker run --rm --network none -v "$FP_SECRETS_DIR:/fixtures" -v "$PWD/components/deploy/tests:/tests:ro"     --entrypoint sh "$postgres" /tests/make-fixtures.sh
+docker run --rm --network none -v "$root/ready:/ready" --entrypoint chown "$postgres" 999:999 /ready
+sed 's@https://localhost:8443/api/v1/auth/oidc/callback@https://localhost:8446/api/v1/auth/oidc/callback@' \
+    components/oidc-wrapper/tests/dex.yaml > "$root/dex.yaml"
+if [[ "${FP_TEST_OIDC_PROFILE_CATALOG:-0}" == 1 ]]; then
+    sed -i 's/public: true/secret: fixture-profile-credential/' "$root/dex.yaml"
+fi
+compose up -d --wait postgres
+docker run -d --name "$dex" --network "${project}_postgres" --network-alias fp-client --read-only --user 999:999 \
+    --tmpfs /tmp -v "$root/dex.yaml:/etc/dex/fixture.yaml:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" \
+    ghcr.io/dexidp/dex@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86 \
+    dex serve /etc/dex/fixture.yaml >/dev/null
+dex_address=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$dex")
+compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+    sh /etc/fp/provision-db.sh identity /fixture/first-migration /fixture/first-runtime >/dev/null
+    sh /etc/fp/provision-db.sh fp_auth /fixture/first-migration /fixture/first-runtime >/dev/null
+    sh /etc/fp/provision-db.sh authorization /fixture/second-migration /fixture/second-runtime >/dev/null
+    sh /etc/fp/provision-db.sh registry /fixture/third-migration /fixture/third-runtime >/dev/null
+    sh /etc/fp/provision-db.sh oidc_wrapper /fixture/first-migration /fixture/first-runtime >/dev/null
+    sh /etc/fp/provision-db.sh audit /fixture/second-migration /fixture/second-runtime >/dev/null'
+admission_fixture=()
+if [[ "${FP_TEST_PLUGIN_ADMISSION:-0}" == 1 ]]; then
+    [[ "${FP_TEST_PLUGIN_DISABLE:-0}" == 1 ]]
+    fixture_image=fuzzypeanut/prd0003-app-readiness:ingress
+    mkdir "$root/oci"
+    docker image inspect "$fixture_image" --format '{{index .RepoDigests 0}}' >"$root/oci/image"
+    docker save "$fixture_image" | docker run --rm -i --network none -v "$root/oci:/oci" --entrypoint tar "$postgres" -x -C /oci blobs/sha256
+    admission_fixture=(-v "$root/oci:/admission-oci:ro")
+fi
+docker run -d "${admission_fixture[@]}" --name "$service" --network "${project}_postgres" --user 999:999     -e FP_TEST_PUBLIC_STYLING -e FP_TEST_SHELL=1 -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_ADMIN_K3S -e FP_TEST_WORKSPACE_K3S -e FP_OIDC_APPROVED_IP="$dex_address" -e FP_TEST_BROWSER_ORIGIN=https://localhost:8446     -v "$root/bin:/app:ro" -v "$root/dist:/shell-dist:ro" -v "$root/ready:/fixture-ready"     -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro"     -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/fp-auth/tests:/auth-tests:ro" -v "$PWD/components/shell/tests:/shell-tests:ro"     -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec '
+      python -m pip install --no-index --find-links /wheels --require-hashes -r /auth-tests/rust-requirements.lock --target /tmp/deps >/dev/null
+      PYTHONPATH=/tmp/deps:/shell-tests python -Bu /auth-tests/rust-conformance.py' >/dev/null
+for _ in $(seq 1 30); do
+    if [[ -f "$root/ready/credentials.json" ]]; then break; fi
+    if [[ "$(docker inspect --format '{{.State.Running}}' "$service")" != true ]]; then docker logs "$service"; docker logs "$dex"; exit 1; fi
+    sleep 1
+done
+test -f "$root/ready/credentials.json"
+browser_network="container:$service"
+if [[ "${FP_TEST_ADMIN_K3S:-0}" == 1 || "${FP_TEST_WORKSPACE_K3S:-0}" == 1 ]]; then
+    source components/shell/tests/run-k3s-admin.sh
+    run_k3s_admin
+fi
+browser_options=()
+browser_command=()
+if [[ "${FP_TEST_APP_NAVIGATION:-0}" == 1 ]]; then
+    browser_options=(--entrypoint node -v "$PWD/components/shell/tests/navigation-live.mjs:/fixture-test/navigation-live.mjs:ro")
+    browser_command=(/fixture-test/navigation-live.mjs)
+fi
+docker run --rm --pull never --network "$browser_network" "${browser_options[@]}" \
+    -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -v "$root/ready:/fixture-ready" "$headless" "${browser_command[@]}" || { docker logs "$service"; docker logs "$dex"; exit 1; }
+docker run --rm --network none --user 999:999 -v "$root/ready:/ready" --entrypoint touch "$postgres" /ready/done
+docker wait "$service" | grep -x 0
+docker logs "$service"
+
+if [[ -n "${FP_TEST_SCREENSHOTS_DIR:-}" ]]; then
+    mkdir -p "$FP_TEST_SCREENSHOTS_DIR"
+    cp "$root/ready/"*.png "$FP_TEST_SCREENSHOTS_DIR/"
+fi

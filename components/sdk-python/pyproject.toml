@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fuzzypeanut-sdk"
+version = "0.1.0"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+description = "Client types and scoped HTTPS transport for the FuzzyPeanut public API"
+readme = "README.md"
+
+[tool.setuptools.packages.find]
+include = ["fuzzypeanut_sdk*"]

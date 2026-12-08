@@ -1,0 +1,39 @@
+ Network fp-shell-ytm0jsxf_postgres  Creating
+ Network fp-shell-ytm0jsxf_postgres  Created
+ Volume fp-shell-ytm0jsxf_postgres-data  Creating
+ Volume fp-shell-ytm0jsxf_postgres-data  Created
+ Container fp-shell-ytm0jsxf-postgres-1  Creating
+ Container fp-shell-ytm0jsxf-postgres-1  Created
+ Container fp-shell-ytm0jsxf-postgres-1  Starting
+ Container fp-shell-ytm0jsxf-postgres-1  Started
+ Container fp-shell-ytm0jsxf-postgres-1  Waiting
+ Container fp-shell-ytm0jsxf-postgres-1  Healthy
+node/d531692160b9 condition met
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-shell@sha256:2202325a93d1f37806823e6e92c7a4504be8dfa4e093ecc37757ee1a60b44a00
+secret/admin-runtime created
+persistentvolumeclaim/frontend created
+service/fp-client created
+endpointslice.discovery.k8s.io/fp-client-fixture created
+NAME: fp-admin
+LAST DEPLOYED: Sat Dec  5 23:35:21 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+Forwarding from 127.0.0.1:8446 -> 8443
+PASS group membership add, remove, replay, changed intent, foreign origin, tenant, ordinary member and permission-bearing group rejection
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 64.0ms
+MEASURE fp_auth startup to TLS readiness 54.6ms
+MEASURE Shell Gateway startup to HTTPS page 54.3ms
+MEASURE Shell Gateway idle RSS 5752 KiB, CPU 0.000s over 1s
+PASS exact add and remove receipts and canonical actor attribution

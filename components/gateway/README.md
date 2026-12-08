@@ -1,0 +1,45 @@
+# FuzzyPeanut Gateway
+
+The private gateway listens on HTTPS with a dedicated Registry key, a
+dedicated Identity delegation key and no deployment API credentials. Mount
+the listener key and certificate at `/run/fp/tls.key` and `/run/fp/tls.crt`.
+Set `FP_GATEWAY_CONFIG_FILE` to an operator-controlled JSON file and set
+`FP_GATEWAY_LISTEN` to the unified ingress listener address.
+
+The configuration accepts `publicOrigin`, the private HTTPS origins and CA
+files for `registry`, `identity` and `authorization`, `registryKey` and
+`identityKey` entries with issuer, key ID and PKCS#8 path, and a `workloads`
+map indexed by the Registry-bound workload identity. Each destination names
+its exact candidate and OCI image digest, HTTPS origin, CA file and gateway
+client identity PEM. Keep plugin and caller input out of this file. The
+gateway validates both the current Registry binding and a fresh workload
+readiness proof before releasing traffic. The configuration is read at
+startup and new endpoints currently require an operator update and restart.
+
+Enable installation account administration on the administrative origin with
+an `accountAdministrationKey` signer entry using the same format as
+`identityKey`. Mount its dedicated private key in the administrative
+Gateway secret for Compose or Helm. Admit the public key in Identity for
+`identity:administer-accounts` and provision account administrators through
+the protected Identity operator path.
+
+Enable native organization sign-in policy with `authenticationPolicyAdministration: true` on the administrative origin. Admit the dedicated administrative signer for `identity:administer-provider-policy` and provision the scoped `platform.organizations.authentication.manage` grant in Authorization. The Identity service requires current installation account administration for this workflow.
+
+Use the `__Host-fp_session` cookie and an explicit `X-FP-Organization`
+header. Authorization evaluates the route's permission in that organization.
+Forwarded requests carry a short-lived route-scoped delegation for
+`fp.authorization`. Applications verify it before performing an operation
+and enforce their own resource permissions. The gateway drops browser
+cookies and caller-supplied identity headers.
+
+For an active HTTP/SSE response, the gateway repeats authoritative checks
+on a one-second schedule and stops forwarding while a check is pending.
+Checks time out after two seconds. An unsent queue slot is bounded and
+expired chunks are discarded. Closing the stream stops future releases
+through that path. Bytes already handed to the transport can still arrive,
+and bytes already delivered cannot be recalled. This component currently
+rejects WebSocket upgrades and caps buffered request bodies at 4 MiB.
+
+Closing an upstream request also cannot roll back an operation the application
+already accepted. Application services enforce current resource authorization
+at their own transaction and subscription boundaries.

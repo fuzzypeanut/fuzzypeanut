@@ -1,0 +1,18 @@
+gateway sha256:f5ed8ba6a3db87e76e94f83d1dcf05c60bb64122c8404225cedb3e825da92476 linux/amd64 2723171 999:999
+gateway.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+gateway.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller sha256:6e34fe422f1081f11c564b2ac233485058bc2ee952ba122247f810a98c2ba896 linux/amd64 1968129 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-gateway
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+registry sha256:3278cad9fe04378a037b7775a5ff379e88df026f0fb6d4f4015bcd0a8bead0ea linux/amd64 6186471 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+registry.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies

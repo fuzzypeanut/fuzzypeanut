@@ -1,0 +1,99 @@
+# Registry execution handoff v1
+
+`POST /internal/v1/registry/execution/inspect` is a private HTTPS workload endpoint. The bounded strict request object has string fields `organization`, `request` and `fence`. Authenticate with a short-lived Ed25519 bearer proof whose issuer equals its subject, audience is `fp.registry`, scope is `registry:inspect-execution`, and `org`, `request` and `fence` exactly bind the request. The protected header identifies a currently admitted organization-scoped key by `kid`. Lifetime is at most five seconds.
+
+A 200 response is the current immutable pending-intent snapshot, including exact digest-bound workload references, organization and trust generations, grants and capability bindings. An invalid or withdrawn proof, stale fence, or out-of-scope organization returns 403. Unavailable authoritative state returns 503 within the request lookup deadline. Invalid JSON returns 400. Responses are non-cacheable.
+
+A handoff response has no capability activation or route publication effect. A privileged executor must check current authority at the execution boundary. A separate transaction must verify current policy and authentic runtime observations before activation. Controllers consume this private endpoint without direct registry database access.
+
+Version 1.1 adds `executionPlans`. Its keys correspond exactly to `workloads`
+and its resource limits come from the same immutable verified candidate.
+Automated execution requires both maps. For development intents prepared before
+1.1, reapprove against a new organization generation and prepare a fresh fence
+before automatic execution.
+
+Version 1.2 adds `POST /internal/v1/registry/execution/submitted/{target}` for
+`compose` and `kubernetes`. It uses the same exact fence request and an
+adapter-specific scope `registry:submit-execution:{target}`. A proof for
+inspection or a different adapter cannot authorize a submission. The registry
+locks the current trust and organization generations and verifies current
+signing-key admission within the write. A replay produces the same result and
+does not append a duplicate journal entry. A terminal observation denies
+replay. Submission records runtime acceptance of the constrained plan. It
+confers no readiness, activation, capability or route authority.
+
+Version 1.3 adds `POST /internal/v1/registry/execution/inspect/{target}`.
+Executors use `registry:inspect-execution:{target}` before runtime
+mutations. If the same fence and adapter have a quarantined or cleaned
+observation, this read denies execution even while the organization approval
+remains current. A terminal observation for one adapter cannot authorize or
+invalidate another adapter's operation. The earlier inspection endpoint
+remains available to protected diagnostics.
+
+Version 1.4 adds `POST /internal/v1/registry/execution/running/{target}`.
+A `registry:observe-running:{target}` proof records an adapter's observation
+that all real workloads in the plan are running. For Kubernetes this includes
+the current Deployment generation, owned Pod/ReplicaSet chain, container
+status and exact image digest. The Registry applies the submission locks and
+revalidates the exact fence, organization generation, publisher trust
+generation and signer admission. The second state transition is idempotent.
+Application-level readiness, workload-issued identity and activation require
+separate verification.
+
+Version 1.5 adds `POST /internal/v1/registry/execution/cleaned/{target}`.
+A `registry:observe-cleaned:{target}` proof may report verified removal for
+an exact stale or quarantined fence. The signer key must still be admitted.
+The Registry serializes cleanup with its existing observations and records
+one attributed journal event. A cleanup proof cannot terminate a current
+operation in good standing. A transport outage cannot on its own create a
+terminal cleanup observation.
+
+Version 1.6 adds `routingPlans` to newly created pending intents. The
+Registry projects signed route declarations through the exact approved
+permission set before sealing the intent. Destination IDs are manifest
+service IDs, scoped by the plugin and organization. HTTP GET also reserves
+HEAD. Runtime destinations and active route publication require a separate
+activation decision.
+
+Version 1.7 includes `workloadIdentities` on adapter-scoped inspection.
+Those expected readiness proof issuers are derived per manifest service
+from the exact approved execution and artifact as specified in the
+[Identity contract](../identity/v1.md#workload-readiness-proof-verification).
+They convey the identifiers an operator or provisioner must use when
+admitting runtime keys. Obtaining the plan does not admit any key.
+
+Version 1.8 adds `POST /internal/v1/registry/execution/activated/{target}`.
+The controller verifies one fresh, exact workload readiness proof for each
+service in the execution. A separately admitted activator signs the
+`registry:activate-execution:{target}` operation for the same fence. Its
+proof expires no later than the earliest workload proof. Registry
+transactionally verifies current trust and organization generations, exact
+artifact approval, grants, capability bindings and target running state.
+The activation transaction is idempotent for the exact operation. The
+catalog eligibility view excludes activation after approval or activator
+withdrawal, stale publisher trust or a terminal runtime observation. Route publication
+requires a separate gateway decision.
+
+Version 1.9 adds private `POST /internal/v1/registry/routes/resolve`. An
+independently admitted gateway key uses scope `registry:resolve-route`,
+with the exact HTTP method as proof claim `request` and the SHA-256 of the
+canonical path as lowercase hexadecimal claim `fence`. Registry returns
+the eligible logical route, adapter target and cryptographically bound
+destination identity, candidate digest and exact image digest. It checks the key,
+approval, activated candidate, target observation and bound provider
+eligibility in the current primary read. The request supplies no upstream
+address. Gateway transport, user authorization and resource checks are
+separate from this catalog lookup.
+Version 1.10 adds `workloadSecrets` and `workloadEgress` to newly created
+pending intents. Each maps a manifest service ID to the exact `secretRefs` or
+`egressProfiles` names in its signed declaration; services that declare none
+are omitted. The names carry no values, destinations or approval. An executor
+must deliver only inputs the operator approved for the exact organization and
+plugin, and fail closed otherwise.
+
+### Native catalog administration
+
+`POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.
+## Native installation queue
+
+The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup.

@@ -1,0 +1,52 @@
+PASS authenticated owner-dev after contacts 1.0.0-dev.21
+PASS authenticated owner-dev after mail 1.0.0-dev.5
+PASS authenticated owner-dev after calendar 1.0.0-dev.12
+PASS authenticated owner-dev after documents 1.0.0-dev.16
+PASS authenticated owner-dev after spreadsheets 1.0.0-dev.12
+PASS authenticated owner-dev after presentations 1.0.0-dev.9
+PASS authenticated owner-dev after files 1.0.0-dev.4
+PASS owner-dev compact keyboard navigation lists all seven applications
+PASS owner-dev compact keyboard navigation lists all seven applications
+PASS authenticated owner-dev Documents name selection, labeled grant, peer access and withdrawal
+PASS persisted owner-dev preference in fresh browser context and restored defaults
+PASS synthetic owner-dev account disabled and unlinked and original policy restored
+PASS original PostgreSQL cluster and volume, object storage container and volume, unrelated active releases, and trusted loopback Workspace and Admin
+PASS fp_fp_auth.local_account retained 112 pre-existing records
+PASS fp_fp_auth.passkey_credential retained 0 pre-existing records
+PASS fp_identity.device_credential retained 22 pre-existing records
+PASS fp_contacts.address_book retained 23 pre-existing records
+PASS fp_contacts.contact retained 11 pre-existing records
+PASS fp_calendar_native.calendars retained 0 pre-existing records
+PASS fp_calendar_native.calendar_events retained 17 pre-existing records
+PASS fp_calendar_native.calendar_event_overrides retained 3 pre-existing records
+PASS fp_calendar_native.calendar_grants retained 0 pre-existing records
+PASS fp_calendar_native.calendar_group_grants retained 0 pre-existing records
+PASS fp_documents.document retained 51 pre-existing records
+PASS fp_documents.document_revision retained 96 pre-existing records
+PASS fp_documents.document_comment retained 3 pre-existing records
+PASS fp_documents.document_grant retained 1 pre-existing records
+PASS fp_documents.document_group_grant retained 1 pre-existing records
+PASS fp_mail.account retained 3 pre-existing records
+PASS fp_mail_unified.account retained 15 pre-existing records
+PASS fp_mail_unified.draft retained 2 pre-existing records
+PASS fp_mail_unified.account_grant retained 0 pre-existing records
+PASS fp_mail_unified.account_group_grant retained 0 pre-existing records
+PASS fp_spreadsheets.workbook retained 70 pre-existing records
+PASS fp_spreadsheets.workbook_revision retained 73 pre-existing records
+PASS fp_spreadsheets.workbook_grant retained 0 pre-existing records
+PASS fp_spreadsheets.workbook_group_grant retained 0 pre-existing records
+PASS fp_presentations.deck retained 8 pre-existing records
+PASS fp_presentations.deck_part retained 63 pre-existing records
+PASS fp_presentations.deck_mutation retained 45 pre-existing records
+PASS fp_presentations.deck_grant retained 0 pre-existing records
+PASS fp_presentations.deck_group_grant retained 1 pre-existing records
+PASS fp_presentations.deck_comment retained 2 pre-existing records
+PASS fp_files.node retained 0 pre-existing records
+PASS fp_files.revision retained 0 pre-existing records
+PASS fp_files.blob retained 0 pre-existing records
+PASS fp_files.chunk retained 0 pre-existing records
+PASS fp_files.node_grant retained 0 pre-existing records
+PASS fp_files.node_group_grant retained 0 pre-existing records
+PASS fp_files.quota retained 0 pre-existing records
+PASS fp_files.usage retained 1 pre-existing records
+PASS other organization policy fingerprints unchanged; owner-contacts policy checked separately

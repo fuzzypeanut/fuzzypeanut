@@ -1,0 +1,22 @@
+# Signed Mail Compose qualification at 54b93db (e621a79 + scheduling contract 0454686 + provider); Restricted K3s follows integration authorization
+# bash components/mail/tests/signed/qualify.sh -> exit 0
+Mail image docker.io/fp-mail-qual-mail@sha256:55bab487d0d3ee20c49d766be783bc9e8a7269dd821b7c0386e6911f684015f7
+PASS isolated Compose platform bootstrapped from this checkout (54b93db) with its own project, ports and secrets
+Candidate sha256:5d3618b444dca92f8b7c8d318e9b1b836e134900f646fcc10448aaf89ea46350
+PASS Registry verified the publisher signature and staged OCI, frontend and contract bytes as sha256:5d3618b444dca92f8b7c8d318e9b1b836e134900f646fcc10448aaf89ea46350
+PASS signed intent carries workloadSecrets and workloadEgress names from the manifest, with no values
+PASS controller refused to start Mail without an operator policy, without approval for this organization, with a missing secret or destination document, and with world-readable inputs
+PASS approved inputs mounted read-only at /run/fp/application, exactly the connected and approved egress networks attached, and the key absent from manifest, intent and controller logs
+PASS Mail passed fresh mTLS readiness and was activated through the signed lifecycle
+PASS seeded the synthetic Inbox over SMTPS
+PASS native enrollment through the administrative Shell with password and authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS signed Mail route denied in an organization where the account has no Mail entitlement
+PASS Mail mounted in the signed Shell; guided setup used the operator egress profile and synchronized the Inbox over TLS IMAP
+PASS sanitized HTML; remote image fetched only after consent, by the Mail service, and refused for an unreachable host
+PASS composed and sent through SMTP submission; the Sent copy reconciled in the Sent folder
+PASS narrow layout at 390 px without horizontal scrolling
+PASS message delivered to the recipient mailbox over TLS IMAP
+PASS account, cached mail and the Sent copy persisted across workload replacement and Shell reload
+PASS Compose leg complete
+PASS signed Mail qualification

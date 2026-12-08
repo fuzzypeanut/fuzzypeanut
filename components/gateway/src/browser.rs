@@ -1,0 +1,1079 @@
+use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
+use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
+    response::{IntoResponse, Response}};
+use serde_json::json;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::sync::Arc;
+use tokio::time::timeout;
+use uuid::Uuid;
+
+async fn lookup(app: &App, handle: &str, organization: Option<&str>) -> Result<Option<serde_json::Value>> {
+    let signer = app.session_key.as_ref().ok_or(UNAVAILABLE)?;
+    let proof = signer.proof("fp.identity", "identity:inspect", json!({"jti":Uuid::new_v4().to_string()}))?;
+    let authority = &app.identity;
+    let upstream = authority.client.post(authority.url("/internal/v1/identity/sessions/lookup", None))
+        .bearer_auth(proof).json(&json!({"handle":handle,"organization":organization}));
+    match super::json_reply(upstream).await {
+        Ok(session) => Ok(Some(session)),
+        Err(DENIED) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn current(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let session = timeout(CHECK_TIMEOUT, lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let actor = session["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
+    let expiry = session["expiresAt"].as_str().ok_or(UNAVAILABLE)?;
+    let mut current = json!({"actorId":actor,"expiresAt":expiry});
+    if let Some(name) = session["displayName"].as_str().filter(|name| !name.is_empty() && name.chars().count() <= 160) {
+        current["displayName"] = json!(name);
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(current)).into_response())
+}
+
+pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
+    let session = timeout(CHECK_TIMEOUT, lookup(&app, &handle, None)).await.map_err(|_| UNAVAILABLE)??
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let actor = session["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
+    let authority = &app.authorization;
+    let proof = signer.proof("fp.authorization", "authorization:list-organizations",
+        json!({"sub":actor,"jti":Uuid::new_v4().to_string()}))?;
+    let memberships = timeout(CHECK_TIMEOUT, super::json_reply(authority.client
+        .get(authority.url("/internal/v1/authorization/organizations", None)).bearer_auth(proof)))
+        .await.map_err(|_| UNAVAILABLE)??;
+    let organizations: Vec<String> = serde_json::from_value(memberships["organizations"].clone()).map_err(|_| UNAVAILABLE)?;
+    if organizations.len() > 100 { return Err(UNAVAILABLE); }
+    let actor = actor.to_owned();
+    let checks = futures_util::stream::iter(organizations.into_iter().map(|org| {
+        let app = app.clone();
+        let handle = handle.clone();
+        let actor = actor.clone();
+        async move {
+            if !super::identifier(&org) { return Err(UNAVAILABLE); }
+            let current = timeout(CHECK_TIMEOUT, lookup(&app, &handle, Some(&org)))
+                .await.map_err(|_| UNAVAILABLE)??;
+            Ok::<_, StatusCode>(current.filter(|session| session["actorId"] == actor).map(|_| org))
+        }
+    }));
+    use futures_util::{StreamExt, TryStreamExt};
+    let allowed: Vec<Option<String>> = checks.buffered(8).try_collect().await?;
+    let allowed: Vec<_> = allowed.into_iter().flatten().collect();
+    let labels = allowed.iter().filter_map(|id| {
+        memberships["organizationLabels"][id.as_str()].as_str().map(|label| (id,label))
+    }).collect::<std::collections::BTreeMap<_,_>>();
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({
+        "organizations":allowed,"organizationLabels":labels
+    }))).into_response())
+}
+
+pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let (parts, body) = request.into_parts();
+    let administrator_role = parts.uri.path() == "/api/v1/admin/accounts/administrators";
+    if administrator_role && !app.account_role_administration { return Err(StatusCode::NOT_FOUND); }
+    if administrator_role {
+        let host = parts.uri.authority().map(|value| value.as_str())
+            .or_else(|| unique_header(&parts.headers,"host"));
+        if host.and_then(|value| super::origin_url(&format!("https://{value}")).ok())
+            .is_none_or(|url| url.origin().ascii_serialization()!=app.public_origin) { return Err(DENIED); }
+    }
+    if parts.uri.path().starts_with("/api/v1/auth/local/enrollment/") && !app.local_enrollment {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
+        || parts.uri.query().is_some() { return Err(DENIED); }
+    let local = app.local_auth.as_ref().ok_or(UNAVAILABLE)?;
+    let body = timeout(CHECK_TIMEOUT, to_bytes(body, REQUEST_LIMIT.min(4096)))
+        .await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+    let mut outbound = local.client.post(local.url(parts.uri.path(), None))
+        .header(header::ORIGIN, &app.public_origin).header(header::CONTENT_TYPE, "application/json").body(body);
+    if administrator_role {
+        let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        let revision = unique_header(&parts.headers,"if-match").ok_or(StatusCode::PRECONDITION_REQUIRED)?;
+        let request_id = unique_header(&parts.headers,"idempotency-key").ok_or(INVALID)?;
+        outbound = outbound.header(header::COOKIE,format!("__Host-fp_session={handle}"))
+            .header(header::IF_MATCH,revision).header("idempotency-key",request_id);
+    } else if matches!(parts.uri.path(), "/api/v1/auth/local/devices" | "/api/v1/auth/local/recovery-codes/rotate" | "/api/v1/auth/local/password/change"
+        | "/api/v1/auth/local/passkeys/remove-all" | "/api/v1/auth/local/passkeys/list" | "/api/v1/auth/local/passkeys/remove") {
+        let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        outbound = outbound.header(header::COOKIE, format!("__Host-fp_session={handle}"));
+    } else if parts.uri.path().ends_with("/logout") && let Some(handle) = session(&parts.headers) {
+        outbound = outbound.header(header::COOKIE, format!("__Host-fp_session={handle}"));
+    } else if parts.uri.path().ends_with("/logout") && parts.headers.contains_key(header::COOKIE) {
+        // Reject ambiguous or invalid platform session cookies.
+        if parts.headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok())
+            .any(|value| value.split(';').any(|cookie| cookie.trim_start().starts_with("__Host-fp_session="))) {
+            return Err(INVALID);
+        }
+    }
+    if parts.uri.path().starts_with("/api/v1/auth/local/passkeys/") {
+        let mut cookies = parts.headers.get_all(header::COOKIE).iter()
+            .filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(';'))
+            .filter_map(|value| value.trim().strip_prefix("__Host-fp_passkey="));
+        if let Some(cookie) = cookies.next() {
+            if Uuid::parse_str(cookie).is_err() || cookies.next().is_some() { return Err(INVALID); }
+            outbound = outbound.header(header::COOKIE, format!("__Host-fp_passkey={cookie}"));
+        }
+    }
+    timeout(CHECK_TIMEOUT, async {
+        let mut upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
+        if upstream.status().is_redirection() { return Err(UNAVAILABLE); }
+        let mut response = Response::builder().status(upstream.status())
+            .header(header::CACHE_CONTROL, "no-store").header(header::CONTENT_TYPE, "application/json");
+        for value in upstream.headers().get_all(header::SET_COOKIE) {
+            response = response.header(header::SET_COOKIE, value);
+        }
+        if let Some(value) = upstream.headers().get(header::RETRY_AFTER) {
+            response = response.header(header::RETRY_AFTER, value);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = upstream.chunk().await.map_err(|_| UNAVAILABLE)? {
+            if bytes.len() + chunk.len() > super::PROOF_REPLY_LIMIT { return Err(UNAVAILABLE); }
+            bytes.extend_from_slice(&chunk);
+        }
+        response.body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+pub async fn workspace(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    static_shell(request.uri().path(), true).await
+}
+
+pub async fn shell(request: Request) -> Result<Response> {
+    static_shell(request.uri().path(), false).await
+}
+
+async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
+    let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
+    let (relative, mime) = if workspace || path == "/" {
+        ("index.html", "text/html; charset=utf-8")
+    } else {
+        let asset = path.strip_prefix("/assets/").ok_or(StatusCode::NOT_FOUND)?;
+        if asset.is_empty() || asset.len() > 128 || !asset.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let mime = match asset.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("js") => "text/javascript; charset=utf-8",
+            Some("css") => "text/css; charset=utf-8",
+            Some("png") => "image/png",
+            _ => return Err(StatusCode::NOT_FOUND),
+        };
+        (&path[1..], mime)
+    };
+    let bytes = tokio::fs::read(std::path::Path::new(&root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    Response::builder().header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
+        .header("content-security-policy",
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CandidateRoute {
+    plugin_id: String,
+    label: String,
+    path: String,
+    candidate: String,
+    entry_digest: Option<String>,
+    navigation: Option<Navigation>,
+    #[serde(default)]
+    configuration: bool,
+    #[serde(skip)]
+    configuration_path: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Navigation {
+    version: String,
+    parent: String,
+}
+
+fn navigation_parents(
+    applications: &std::collections::BTreeMap<&str, Option<&Navigation>>,
+) -> std::collections::BTreeMap<String, String> {
+    let parents: std::collections::BTreeMap<_, _> = applications.iter().filter_map(|(&child, declaration)| {
+        let navigation = declaration.as_ref()?;
+        (navigation.version == "1.0.0" && navigation.parent != child
+            && applications.contains_key(navigation.parent.as_str()))
+            .then_some((child, navigation.parent.as_str()))
+    }).collect();
+
+    parents.iter().filter_map(|(&child, &parent)| {
+        let mut visited = std::collections::BTreeSet::from([child]);
+        let mut ancestor = parent;
+        loop {
+            if !visited.insert(ancestor) { return None; }
+            match parents.get(ancestor) {
+                Some(next) => ancestor = next,
+                None => return Some((child.to_owned(), parent.to_owned())),
+            }
+        }
+    }).collect()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionalRoute {
+    consumer: String,
+    consumer_candidate: String,
+    capability: String,
+    version: String,
+    plugin_id: String,
+    candidate: String,
+    path: String,
+}
+
+type Applications = std::collections::BTreeMap<String, CandidateRoute>;
+type OptionalCapabilities = std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+async fn authorized_optional(app: Arc<App>, handle: &str, organization: &str,
+    visible: &Applications, claims: Vec<OptionalRoute>) -> OptionalCapabilities
+{
+    use futures_util::StreamExt;
+    let routes = claims.into_iter().filter(|route| visible.get(&route.consumer)
+        .is_some_and(|consumer| consumer.candidate == route.consumer_candidate));
+    let checks = futures_util::stream::iter(routes.map(|route| {
+        let access = super::Access {app:app.clone(),org:organization.into(),handle:handle.into(),
+            method:axum::http::Method::GET,path:route.path};
+        async move {
+            if !super::identifier(&route.capability) || route.version.is_empty() || route.version.len() > 128
+                || !super::canonical_path(&access.path) { return None; }
+            let accepted = timeout(CHECK_TIMEOUT, async {
+                let binding = access.route().await?;
+                if binding["route"]["pluginId"] != route.plugin_id ||
+                    binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
+                access.authorize(&binding).await
+            }).await;
+            matches!(accepted, Ok(Ok(_))).then_some((route.consumer,route.capability,route.version))
+        }
+    })).buffered(8);
+    let mut output = OptionalCapabilities::new();
+    for (consumer, capability, version) in checks.collect::<Vec<_>>().await.into_iter().flatten() {
+        output.entry(consumer).or_default().insert(capability,version);
+    }
+    output
+}
+
+async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
+    only_plugin: Option<&str>) -> Result<(Applications, OptionalCapabilities)>
+{
+    if timeout(CHECK_TIMEOUT, lookup(&app, handle, Some(organization)))
+        .await.map_err(|_| UNAVAILABLE)??.is_none() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let registry = &app.registry;
+    let token = app.registry_key.proof("fp.registry", "registry:list-applications",
+        json!({"org":organization,"request":"applications","fence":"v1"}))?;
+    let catalog = timeout(CHECK_TIMEOUT, super::json_reply(registry.client
+        .post(registry.url("/internal/v1/registry/applications", None)).bearer_auth(token)
+        .json(&json!({"organization":organization})))).await.map_err(|_| UNAVAILABLE)??;
+    let routes: Vec<CandidateRoute> = serde_json::from_value(catalog["routes"].clone()).map_err(|_| UNAVAILABLE)?;
+    if routes.len() > 100 { return Err(UNAVAILABLE); }
+    use futures_util::{StreamExt, TryStreamExt};
+    let checks = futures_util::stream::iter(routes.into_iter()
+        .filter(|route| only_plugin.is_none_or(|plugin| plugin == route.plugin_id)).map(|route| {
+        let access = super::Access { app:app.clone(), org:organization.to_owned(), handle:handle.to_owned(),
+            path:route.path.clone(), method:axum::http::Method::GET };
+        async move {
+            if !super::canonical_path(&access.path) { return Err(UNAVAILABLE); }
+            match timeout(CHECK_TIMEOUT, async {
+                let binding = access.route().await?;
+                if binding["route"]["pluginId"] != route.plugin_id ||
+                    binding["destination"]["candidate"] != route.candidate {
+                    return Err(DENIED);
+                }
+                access.authorize(&binding).await?;
+                if route.configuration {
+                    let write = super::Access { app:access.app.clone(),org:access.org.clone(),
+                        handle:access.handle.clone(),path:access.path.clone(),method:axum::http::Method::PUT };
+                    let binding = write.route().await?;
+                    if binding["route"]["pluginId"] != route.plugin_id ||
+                        binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
+                    write.authorize(&binding).await?;
+                }
+                Ok(())
+            }).await {
+                Ok(Ok(_)) => Ok(Some((route.plugin_id.clone(), route))),
+                Ok(Err(DENIED)) => Ok(None),
+                _ => Err(UNAVAILABLE),
+            }
+        }
+    }));
+    let visible: Vec<Option<(String,CandidateRoute)>> = checks.buffered(8).try_collect().await?;
+    let mut visible_applications = Applications::new();
+    let mut configurations = std::collections::BTreeMap::new();
+    for (plugin, route) in visible.into_iter().flatten() {
+        if route.configuration {
+            configurations.entry(plugin).or_insert(route);
+        } else {
+            visible_applications.insert(plugin,route);
+        }
+    }
+    for (plugin, route) in configurations {
+        let path = route.path.clone();
+        visible_applications.entry(plugin).or_insert(route).configuration_path = Some(path);
+    }
+    let visible = visible_applications;
+    let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
+    let optional = if only_plugin.is_none() && claims.len() <= 32 {
+        timeout(std::time::Duration::from_millis(650),
+            authorized_optional(app, handle, organization, &visible, claims)).await.unwrap_or_default()
+    } else { OptionalCapabilities::new() };
+    Ok((visible, optional))
+}
+
+pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    let organization = unique_header(request.headers(), "x-fp-organization")
+        .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let (applications, mut optional) = authorized_catalog(app, &handle, organization, None).await?;
+    let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
+    let launchable = |route: &CandidateRoute| available && route.entry_digest.as_deref()
+        .and_then(|digest| digest.strip_prefix("sha256:")).is_some_and(super::hex_digest);
+    let mut parents = navigation_parents(&applications.values().filter(|route| launchable(route))
+        .map(|route| (route.plugin_id.as_str(), route.navigation.as_ref())).collect());
+    let summary: Vec<_> = applications.into_values().map(|route| {
+        let entry = launchable(&route).then_some(route.entry_digest).flatten();
+        let capabilities = optional.remove(&route.plugin_id).unwrap_or_default();
+        let parent = parents.remove(&route.plugin_id);
+        let mut item = json!({"pluginId":route.plugin_id,"label":route.label,"entryDigest":entry,
+            "optionalCapabilities":capabilities,"configurationPath":route.configuration_path});
+        if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
+        item
+    }).collect();
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"applications":summary}))).into_response())
+}
+
+pub async fn module_asset(State(app): State<Arc<App>>,
+    axum::extract::Path((org, plugin, hash)): axum::extract::Path<(String, String, String)>,
+    request: Request) -> Result<Response>
+{
+    if app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    if !super::identifier(&org) || !super::identifier(&plugin) || !super::hex_digest(&hash)
+        || request.uri().query().is_some() { return Err(INVALID); }
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let expected = format!("sha256:{hash}");
+    let (visible, _) = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await?;
+    if visible.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let root = std::env::var("FP_FRONTEND_BLOBS").map_err(|_| StatusCode::NOT_FOUND)?;
+    let path = std::path::Path::new(&root).join(&hash);
+    let metadata = tokio::fs::symlink_metadata(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 { return Err(StatusCode::NOT_FOUND); }
+    use tokio::io::AsyncReadExt;
+    let file = tokio::fs::File::open(path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut bytes = Vec::new();
+    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
+    let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
+        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    if observed != hash { return Err(UNAVAILABLE); }
+    let (current, _) = authorized_catalog(app, &handle, &org, Some(&plugin)).await?;
+    if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Response::builder().header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
+        .header("cross-origin-resource-policy", "same-origin")
+        .header(header::CACHE_CONTROL, "no-store").header("x-content-type-options", "nosniff")
+        .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+}
+
+pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
+    let body = json!({"local": app.local_auth.is_some(), "federated": app.federation.is_some(),
+        "carddav":super::carddav::enabled(&app),
+        "caldav":super::carddav::calendar_enabled(&app),
+        "administration":app.administration_only,"accountAdministration":app.account_administration_key.is_some(),
+        "federatedAccountLinking":app.federated_account_linking,
+        "federatedAccountUnlinking":app.federated_account_unlinking,
+        "localEnrollment":app.local_enrollment && app.local_auth.is_some(),
+        "accountRoleAdministration":app.account_role_administration,
+        "authenticationPolicyAdministration":app.authentication_policy_administration,
+        "providerAdministration":app.provider_administration,
+        "pluginAdministration":app.registry_catalog_key.is_some(),
+        "pluginAdmission":app.registry_package_admission,
+        "pluginUninstall":app.registry_uninstall_target.is_some()});
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
+}
+
+fn link_session_digest(handle: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256,handle.as_bytes()).as_ref().iter()
+        .map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub async fn begin_federation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if unique_header(request.headers(), "origin") != Some(app.public_origin.as_str())
+        || request.uri().query().is_some() {
+        return Err(DENIED);
+    }
+    let (peer, approved) = app.federation.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let binding_path = match request.uri().path() {
+        "/api/v1/auth/oidc/link" if app.federated_account_linking => Some("/internal/v1/oidc/link/begin"),
+        "/api/v1/auth/oidc/unlink" if app.federated_account_unlinking => Some("/internal/v1/oidc/unlink/begin"),
+        "/api/v1/auth/oidc/link" | "/api/v1/auth/oidc/unlink" => return Err(StatusCode::NOT_FOUND),
+        _ => None,
+    };
+    let link_handle = if binding_path.is_some() { Some(session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?) } else { None };
+    forward_federation_begin(&app,peer,approved,link_handle.zip(binding_path)).await
+}
+
+async fn forward_federation_begin(app: &App, peer: &super::Peer, approved: &reqwest::Url,
+    bound: Option<(String,&str)>) -> Result<Response> {
+    timeout(CHECK_TIMEOUT, async {
+        let upstream = if let Some((handle,path)) = bound {
+            if lookup(&app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
+            peer.client.post(peer.url(path,None))
+                .header("x-fp-link-session",link_session_digest(&handle))
+        } else {
+            peer.client.post(peer.url("/api/v1/auth/oidc/begin",None))
+        };
+        let mut upstream = upstream.header(header::ORIGIN, &app.public_origin).send().await.map_err(|_| UNAVAILABLE)?;
+        if !upstream.status().is_success() { return Err(UNAVAILABLE); }
+        let cookies = upstream.headers().get_all(header::SET_COOKIE).iter().cloned().collect::<Vec<_>>();
+        let mut data = Vec::new();
+        while let Some(chunk) = upstream.chunk().await.map_err(|_| UNAVAILABLE)? {
+            if data.len() + chunk.len() > super::PROOF_REPLY_LIMIT { return Err(UNAVAILABLE); }
+            data.extend_from_slice(&chunk);
+        }
+        if cookies.len() != 1 { return Err(UNAVAILABLE); }
+        let data: serde_json::Value = serde_json::from_slice(&data).map_err(|_| UNAVAILABLE)?;
+        let url = data["authorizationUrl"].as_str().and_then(|url| reqwest::Url::parse(url).ok())
+            .filter(|url| url.origin() == approved.origin() && url.username().is_empty() &&
+                url.password().is_none() && url.fragment().is_none()).ok_or(UNAVAILABLE)?;
+        Ok(([(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store")),
+            (header::SET_COOKIE, cookies[0].clone())],
+            axum::Json(json!({"authorizationUrl":url.as_str()}))).into_response())
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let (peer, _) = app.federation.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let query = request.uri().query().filter(|query| query.len() <= 8192).ok_or(INVALID)?;
+    let mut cookies = request.headers().get_all(header::COOKIE).iter()
+        .filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(';'))
+        .filter_map(|value| value.trim().strip_prefix("__Host-fp_oidc="));
+    let cookie = cookies.next().filter(|value| (22..=128).contains(&value.len()) &&
+        value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))).ok_or(DENIED)?;
+    if cookies.next().is_some() { return Err(DENIED); }
+    let binding_management = app.federated_account_linking || app.federated_account_unlinking;
+    let current_handle = session(request.headers());
+    let link_digest = if binding_management || (app.administration_only && app.authentication_policy_administration) {
+        current_handle.as_deref().map(link_session_digest)
+    } else { None };
+    timeout(CHECK_TIMEOUT, async {
+        let mut request_to_adapter = peer.client.get(peer.url("/api/v1/auth/oidc/callback", Some(query)))
+            .header(header::COOKIE, format!("__Host-fp_oidc={cookie}"));
+        if let Some(hash) = link_digest {
+            request_to_adapter = request_to_adapter.header("x-fp-link-session",hash);
+        }
+        let upstream = request_to_adapter.send().await.map_err(|_| UNAVAILABLE)?;
+        let mut response = Response::builder().status(StatusCode::SEE_OTHER)
+            .header(header::CACHE_CONTROL, "no-store").header(header::REFERRER_POLICY, "no-referrer");
+        if !upstream.status().is_success() {
+            let destination = if binding_management && upstream.status()==StatusCode::CONFLICT {
+                if unique_header(upstream.headers(),"x-fp-binding-result")==Some("unlinked") {
+                    "/?auth=unlink-failed"
+                } else { "/?auth=link-failed" }
+            } else { "/?auth=failed" };
+            return response.header(header::LOCATION, destination)
+                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+                .body(Body::empty()).map_err(|_| UNAVAILABLE);
+        }
+        let cookies = upstream.headers().get_all(header::SET_COOKIE);
+        if upstream.status()==StatusCode::NO_CONTENT
+            && unique_header(upstream.headers(),"x-fp-provider-test")==Some("passed") {
+            let handle = current_handle.as_deref().ok_or(DENIED)?;
+            if !app.administration_only || !app.authentication_policy_administration
+                || lookup(&app,handle,None).await?.is_none() { return Err(DENIED); }
+            return response.header(header::LOCATION,"/?auth=provider-tested")
+                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+                .body(Body::empty()).map_err(|_| UNAVAILABLE);
+        }
+        if upstream.status()==StatusCode::NO_CONTENT && binding_management {
+            let destination = if unique_header(upstream.headers(),"x-fp-binding-result")==Some("unlinked") {
+                "/?auth=unlinked"
+            } else { "/?auth=linked" };
+            return response.header(header::LOCATION,destination)
+                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+                .body(Body::empty()).map_err(|_| UNAVAILABLE);
+        }
+        if !cookies.iter().any(|value| value.as_bytes().starts_with(b"__Host-fp_session=")) {
+            return Err(UNAVAILABLE);
+        }
+        for value in cookies { response = response.header(header::SET_COOKIE, value); }
+        response.header(header::LOCATION, "/").body(Body::empty()).map_err(|_| UNAVAILABLE)
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+pub async fn logout(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let Some(signer) = &app.session_revocation_key else { return local_auth(State(app), request).await; };
+    if unique_header(request.headers(), "origin") != Some(app.public_origin.as_str())
+        || request.uri().query().is_some() {
+        return Err(DENIED);
+    }
+    if let Some(handle) = session(request.headers()) {
+        let proof = signer.proof("fp.identity", "identity:revoke", json!({"jti":Uuid::new_v4().to_string()}))?;
+        let authority = &app.identity;
+        let response = timeout(CHECK_TIMEOUT, authority.client
+            .post(authority.url("/internal/v1/identity/sessions/revoke", None)).bearer_auth(proof)
+            .json(&json!({"handle":handle})).send()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
+        if response.status() != StatusCode::NO_CONTENT { return Err(UNAVAILABLE); }
+    } else if request.headers().get_all(header::COOKIE).iter().any(|value| {
+        value.to_str().is_ok_and(|value| value.split(';').any(|cookie|
+            cookie.trim_start().starts_with("__Host-fp_session=")))
+    }) {
+        return Err(INVALID);
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store"), (header::SET_COOKIE,
+        "__Host-fp_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")],
+        axum::Json(json!({"status":"signed_out"}))).into_response())
+}
+
+const AUDIT_READ: &str = "platform.audit.read";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AccountLookup {
+    account_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AccountStatus {
+    account_id: String,
+    enabled: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CreateAccount {
+    display_name: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AccountInvitation {
+    account_id: String,
+    token: String,
+}
+
+pub async fn admin_account(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let signer = app.account_administration_key.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let (parts, body) = request.into_parts();
+    let host = parts.uri.authority().map(|value| value.as_str())
+        .or_else(|| unique_header(&parts.headers, "host"));
+    if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
+        || host.and_then(|value| super::origin_url(&format!("https://{value}")).ok())
+            .is_none_or(|url| url.origin().ascii_serialization() != app.public_origin)
+        || parts.uri.query().is_some()
+    { return Err(DENIED); }
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    timeout(CHECK_TIMEOUT, async {
+        let input = to_bytes(body, 1024).await.map_err(|_| INVALID)?;
+        let (path, command) = if parts.uri.path() == "/api/v1/admin/accounts/invitations" {
+            if !app.local_enrollment { return Err(StatusCode::NOT_FOUND); }
+            let invite: AccountInvitation = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+            let request_id = unique_header(&parts.headers, "idempotency-key")
+                .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
+            let account_id = Uuid::parse_str(&invite.account_id).map_err(|_| INVALID)?;
+            ("/internal/v1/identity/accounts/invitations", json!({"handle":handle,"accountId":account_id.to_string(),
+                "token":invite.token,"requestId":request_id.to_string()}))
+        } else if parts.uri.path() == "/api/v1/admin/accounts" {
+            let input: CreateAccount = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+            let request_id = unique_header(&parts.headers, "idempotency-key")
+                .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
+            ("/internal/v1/identity/accounts/creation",
+                json!({"handle":handle,"displayName":input.display_name,"requestId":request_id.to_string()}))
+        } else if parts.method == axum::http::Method::PUT {
+            let status: AccountStatus = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+            let revision = unique_header(&parts.headers, "if-match")
+                .ok_or(StatusCode::PRECONDITION_REQUIRED)?
+                .strip_prefix('"').and_then(|value| value.strip_suffix('"'))
+                .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
+            let request_id = unique_header(&parts.headers, "idempotency-key")
+                .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
+            let account_id = Uuid::parse_str(&status.account_id).map_err(|_| INVALID)?;
+            ("/internal/v1/identity/accounts/administration",json!({"handle":handle,"accountId":account_id.to_string(),
+                "change":{"enabled":status.enabled,"revision":revision,"requestId":request_id.to_string()}}))
+        } else {
+            let lookup: AccountLookup = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+            let account_id = Uuid::parse_str(&lookup.account_id).map_err(|_| INVALID)?;
+            ("/internal/v1/identity/accounts/administration",json!({"handle":handle,"accountId":account_id.to_string()}))
+        };
+        let body = serde_json::to_vec(&command).map_err(|_| UNAVAILABLE)?;
+        let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &body));
+        let proof = signer.proof("fp.identity", "identity:administer-accounts",
+            json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
+        let authority = &app.identity;
+        let mut upstream = authority.client.post(authority.url(path, None))
+            .bearer_auth(proof).header(header::CONTENT_TYPE,"application/json")
+            .body(body).send().await.map_err(|_| UNAVAILABLE)?;
+        let status = upstream.status();
+        if !matches!(status.as_u16(), 200 | 400 | 403 | 404 | 409 | 503) { return Err(UNAVAILABLE); }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = upstream.chunk().await.map_err(|_| UNAVAILABLE)? {
+            if bytes.len() + chunk.len() > 1024 { return Err(UNAVAILABLE); }
+            bytes.extend_from_slice(&chunk);
+        }
+        Response::builder().status(status).header(header::CONTENT_TYPE,"application/json")
+            .header(header::CACHE_CONTROL,"no-store").body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+async fn audit_actor(app: &App, handle: &str, organization: &str) -> Result<String> {
+    let current = lookup(app, handle, Some(organization)).await?.ok_or(StatusCode::UNAUTHORIZED)?;
+    let actor = current["actorId"].as_str().filter(|value| Uuid::parse_str(value).is_ok()).ok_or(UNAVAILABLE)?;
+    let resource = json!({"organizationId":organization,"owner":"fp.audit","type":"platform.audit",
+        "id":"records","capabilityVersion":"1.0.0"});
+    let delegate = app.identity_key.proof("fp.identity", "identity:delegate",
+        json!({"jti":Uuid::new_v4().to_string()}))?;
+    let delegated = super::json_reply(app.identity.client.post(app.identity.url("/internal/v1/identity/delegations", None))
+        .bearer_auth(delegate).json(&json!({"handle":handle,"organizationId":organization,"action":AUDIT_READ,
+            "resourceOwner":resource["owner"],"resourceType":resource["type"],"resourceId":resource["id"],
+            "capabilityVersion":resource["capabilityVersion"]}))).await?;
+    let proof = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
+    let authorization = &app.authorization;
+    let decision = super::json_reply(authorization.client.post(authorization.url("/api/v1/authorization/check", None))
+        .bearer_auth(proof).json(&json!({"organizationId":organization,"action":AUDIT_READ,"resource":resource}))).await?;
+    if decision["decision"] != "allow" { return Err(DENIED); }
+    Ok(actor.to_owned())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditPage {
+    #[serde(default)]
+    after: u64,
+}
+
+pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if !app.administration_only || app.audit.is_none() { return Err(StatusCode::NOT_FOUND); }
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let organization = unique_header(request.headers(), "x-fp-organization").filter(|org| super::identifier(org))
+        .ok_or(INVALID)?;
+    timeout(CHECK_TIMEOUT, audit_actor(&app, &handle, organization)).await.map_err(|_| UNAVAILABLE)??;
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"allowed":true}))).into_response())
+}
+
+pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
+    request: Request) -> Result<Response>
+{
+    if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    let (peer, signer) = app.audit.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let organization = unique_header(request.headers(), "x-fp-organization").filter(|org| super::identifier(org))
+        .ok_or(INVALID)?;
+    if page.after > 9_007_199_254_740_991 { return Err(INVALID); }
+    timeout(CHECK_TIMEOUT, async {
+        let actor = audit_actor(&app, &handle, organization).await?;
+        let proof = signer.proof("fp.audit", "audit:read",
+            json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
+        let upstream = peer.client.get(peer.url("/api/v1/audit/records", None)).bearer_auth(proof)
+            .query(&[("organizationId", organization), ("after", &page.after.to_string()), ("limit", "10")]);
+        let audit = super::json_reply(upstream).await?;
+        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(audit)).into_response())
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all = "camelCase")]
+struct GroupInput {
+    group_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MembershipInput {
+    group_id: String,
+    member_id: String,
+    assigned: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProfileInput {
+    display_name: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct MemberInput {
+    member_id: String,
+}
+
+const STAGE_PROVIDER: &str = "platform.authentication.providers.configure";
+const ACTIVATE_PROVIDER: &str = "platform.authentication.providers.activate";
+const MANAGE_PROVIDER_POLICY: &str = "platform.organizations.authentication.manage";
+const DISABLE_PLUGIN: &str = "platform.plugins.disable";
+const PURGE_PLUGIN: &str = "platform.plugins.purge";
+const UNINSTALL_PLUGIN: &str = "platform.plugins.uninstall";
+const ADMIT_PLUGIN: &str = "platform.plugins.admit";
+const INSTALL_PLUGIN: &str = "platform.plugins.install";
+const UPGRADE_PLUGIN: &str = "platform.plugins.upgrade";
+const ROLLBACK_PLUGIN: &str = "platform.plugins.rollback";
+const ENABLE_PLUGIN: &str = "platform.plugins.enable";
+
+fn release_operation(action: &str) -> Option<&'static str> {
+    match action {
+        INSTALL_PLUGIN => Some("install"),
+        UPGRADE_PLUGIN => Some("upgrade"),
+        ROLLBACK_PLUGIN => Some("rollback"),
+        ENABLE_PLUGIN => Some("enable"),
+        _ => None,
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstallPluginInput {
+    candidate: String,
+    architecture: String,
+    grants: Vec<String>,
+    frontend: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct DisablePluginInput {
+    plugin_id: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct AuthenticationPolicyInput {
+    restricted: bool,
+    allowed_providers: Vec<String>,
+}
+
+pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    let (parts, body) = request.into_parts();
+    let query = parts.uri.query();
+    let group_permissions = parts.uri.path() == "/api/v1/admin/group-permissions";
+    let discovery = parts.uri.path() == "/api/v1/admin/authentication-policy/test-discovery";
+    let test_sign_in = parts.uri.path() == "/api/v1/admin/authentication-policy/test-sign-in";
+    let authority = reqwest::Url::parse(&app.public_origin).map_err(|_| UNAVAILABLE)?;
+    let actual_host = parts.uri.authority().map(|host| host.as_str())
+        .or_else(|| unique_header(&parts.headers, "host"));
+    if actual_host.and_then(|host| super::origin_url(&format!("https://{host}")).ok())
+        .is_none_or(|host| host.origin() != authority.origin())
+        || query.is_some_and(|value| !group_permissions || value.len() > 400)
+    { return Err(DENIED); }
+    use axum::http::Method;
+    let (path, action) = match (parts.uri.path(), parts.method.as_str()) {
+        ("/api/v1/admin/group-permissions", "GET") =>
+            ("/internal/v1/authorization/group-permissions", "platform.groups.permissions.read"),
+        ("/api/v1/admin/application-access", "GET" | "PUT") =>
+            ("/internal/v1/authorization/application-access", "platform.application-access.manage"),
+        ("/api/v1/admin/authentication-provider", "GET" | "PUT") if app.provider_administration =>
+            ("/internal/v1/identity/provider-administration", STAGE_PROVIDER),
+        ("/api/v1/admin/authentication-provider/activate", "PUT") if app.provider_administration =>
+            ("/internal/v1/identity/provider-administration", ACTIVATE_PROVIDER),
+        ("/api/v1/admin/authentication-provider" | "/api/v1/admin/authentication-provider/activate", _) =>
+            return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/authentication-policy", "GET" | "PUT") if app.authentication_policy_administration =>
+            ("/internal/v1/identity/organization-authentication", MANAGE_PROVIDER_POLICY),
+        ("/api/v1/admin/authentication-policy/test-discovery" | "/api/v1/admin/authentication-policy/test-sign-in", "POST")
+            if app.authentication_policy_administration && app.federation.is_some() =>
+            ("/internal/v1/identity/organization-authentication", MANAGE_PROVIDER_POLICY),
+        ("/api/v1/admin/authentication-policy/test-discovery" | "/api/v1/admin/authentication-policy/test-sign-in", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/authentication-policy", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/plugins", "GET" | "PUT") if app.registry_catalog_key.is_some() =>
+            ("/internal/v1/registry/catalog/administration", DISABLE_PLUGIN),
+        ("/api/v1/admin/plugins", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/plugins/uninstall", "GET" | "PUT") if app.registry_uninstall_target.is_some() =>
+            ("/internal/v1/registry/catalog/administration", UNINSTALL_PLUGIN),
+        ("/api/v1/admin/plugins/uninstall", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/plugins/purge", "GET" | "PUT") if app.registry_catalog_key.is_some() =>
+            ("/internal/v1/registry/catalog/purge", PURGE_PLUGIN),
+        ("/api/v1/admin/plugins/purge", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/plugins/admission", "POST") if app.registry_package_admission =>
+            ("/internal/v1/registry/catalog/admission", ADMIT_PLUGIN),
+        ("/api/v1/admin/plugins/admission", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/plugins/install", "GET" | "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/catalog/install", INSTALL_PLUGIN),
+        ("/api/v1/admin/plugins/upgrade", "GET" | "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/catalog/install", UPGRADE_PLUGIN),
+        ("/api/v1/admin/plugins/rollback", "GET" | "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/catalog/install", ROLLBACK_PLUGIN),
+        ("/api/v1/admin/plugins/enable", "GET" | "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/catalog/install", ENABLE_PLUGIN),
+        ("/api/v1/admin/plugins/install" | "/api/v1/admin/plugins/upgrade" | "/api/v1/admin/plugins/rollback"
+            | "/api/v1/admin/plugins/enable", _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/organization-appearance", "GET" | "PUT") =>
+            ("/internal/v1/authorization/organization-appearance", "platform.organizations.profile.manage"),
+        ("/api/v1/admin/organization-profile", "GET" | "PUT") =>
+            ("/internal/v1/authorization/organization-profile", "platform.organizations.profile.manage"),
+        ("/api/v1/admin/organization-members/addition", "GET" | "POST") =>
+            ("/internal/v1/authorization/organization-members/addition", "platform.organizations.members.add"),
+        ("/api/v1/admin/organization-members", "GET" | "DELETE") =>
+            ("/internal/v1/authorization/organization-members", "platform.organizations.members.remove"),
+        ("/api/v1/admin/groups", method) => {
+            let action = match method {
+                "PUT" => "platform.groups.members.manage",
+                "DELETE" => "platform.groups.remove",
+                "GET" | "POST" => "platform.groups.create",
+                _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
+            };
+            ("/internal/v1/authorization/groups", action)
+        }
+        _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
+    };
+    let writing = parts.method != Method::GET;
+    if writing && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) {
+        return Err(DENIED);
+    }
+    let organization = unique_header(&parts.headers, "x-fp-organization")
+        .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let release = release_operation(action);
+    let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() { std::time::Duration::from_secs(30) }
+        else if discovery || test_sign_in { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+    timeout(peer_timeout, async {
+        let mutation = if discovery || test_sign_in {
+            if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
+            None
+        } else if action==ADMIT_PLUGIN {
+            let input = timeout(CHECK_TIMEOUT,to_bytes(body,256*1024)).await.map_err(|_| INVALID)?
+                .map_err(|_| INVALID)?;
+            Some(json!(std::str::from_utf8(&input).map_err(|_| INVALID)?))
+        } else if writing {
+            let revision = unique_header(&parts.headers, "if-match")
+                .ok_or(StatusCode::PRECONDITION_REQUIRED)?
+                .strip_prefix('"').and_then(|value| value.strip_suffix('"'))
+                .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
+            let request_id = unique_header(&parts.headers, "idempotency-key")
+                .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
+            let limit = if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else { 1024 };
+            let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+            if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
+                if !input.is_empty() { return Err(INVALID); }
+                let operation = if action==STAGE_PROVIDER { "stage-oidc-provider" } else { "activate-oidc-provider" };
+                Some(json!({"operation":operation,"generation":revision,"requestId":request_id.to_string()}))
+            } else if action==MANAGE_PROVIDER_POLICY {
+                let value: AuthenticationPolicyInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                Some(json!({"restricted":value.restricted,"allowedProviders":value.allowed_providers,
+                    "revision":revision,"requestId":request_id.to_string()}))
+            } else if release.is_some() {
+                let value: InstallPluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                Some(json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
+                    "frontend":value.frontend,"generation":revision,"requestId":request_id.to_string()}))
+            } else if action==PURGE_PLUGIN {
+                let mut command: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                let object = command.as_object_mut().ok_or(INVALID)?;
+                object.insert("generation".into(),json!(revision));
+                object.insert("requestId".into(),json!(request_id.to_string()));
+                Some(command)
+            } else if matches!(action, DISABLE_PLUGIN | UNINSTALL_PLUGIN) {
+                let plugin: DisablePluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                if !super::identifier(&plugin.plugin_id) { return Err(INVALID); }
+                Some(json!({"plugin":plugin.plugin_id,"generation":revision,"requestId":request_id.to_string()}))
+            } else {
+            let mut command = if action == "platform.application-access.manage" {
+                let change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"change":change})
+            } else if path.ends_with("/organization-appearance") {
+                let policy: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"appearance":policy})
+            } else if action == "platform.organizations.profile.manage" {
+                let input: ProfileInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"displayName":input.display_name})
+            } else if matches!(action, "platform.organizations.members.remove" | "platform.organizations.members.add") {
+                let input: MemberInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"memberId":Uuid::parse_str(&input.member_id).map_err(|_| INVALID)?.to_string()})
+            } else if parts.method == Method::PUT {
+                let input: MembershipInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"groupId":input.group_id,"memberId":Uuid::parse_str(&input.member_id).map_err(|_| INVALID)?.to_string(),"assigned":input.assigned})
+            } else {
+                let input: GroupInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                json!({"groupId":input.group_id})
+            };
+            command["organizationId"] = json!(organization);
+            command["requestId"] = json!(request_id.to_string());
+            command["revision"] = json!(revision);
+            Some(command)
+            }
+        } else { None };
+        let proof = app.identity_key.proof("fp.identity", "identity:delegate",
+            json!({"jti":Uuid::new_v4().to_string()}))?;
+        let peer = &app.identity;
+        let mut delegation = json!({"handle":handle,"organizationId":organization,
+            "action":action,"resourceOwner":"fp.authorization",
+            "resourceType":"platform.organization","resourceId":organization,"capabilityVersion":"1.0.0"});
+        if action == "platform.organizations.members.add" && let Some(command) = &mutation {
+            delegation["membership"] = json!({"accountId":command["memberId"], "revision":command["revision"],
+                "requestId":command["requestId"]});
+        }
+        let delegated = super::json_reply(peer.client.post(peer.url("/internal/v1/identity/delegations", None))
+            .bearer_auth(proof).json(&delegation)).await?;
+        let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
+        let peer = &app.authorization;
+        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN) || release.is_some() {
+            let resource = json!({"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                "id":organization,"capabilityVersion":"1.0.0"});
+            let decision = super::json_reply(peer.client.post(peer.url("/api/v1/authorization/check",None))
+                .bearer_auth(token).json(&json!({"organizationId":organization,"action":action,"resource":resource}))).await?;
+            if decision["decision"]!="allow" { return Err(DENIED); }
+            if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
+                let (adapter, _) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
+                let profile = super::json_reply(adapter.client.get(adapter.url("/internal/v1/oidc/administration-profile",None))).await?;
+                let signer = app.account_administration_key.as_ref().ok_or(UNAVAILABLE)?;
+                let body = serde_json::to_vec(&json!({"handle":handle,"organizationId":organization,
+                    "profile":profile,"change":mutation})).map_err(|_| UNAVAILABLE)?;
+                let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&body));
+                let scoped = signer.proof("fp.identity","identity:activate-provider",
+                    json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
+                app.identity.client.post(app.identity.url(path,None)).bearer_auth(scoped)
+                    .header(header::CONTENT_TYPE,"application/json").body(body)
+            } else if action==MANAGE_PROVIDER_POLICY {
+                let signer = app.account_administration_key.as_ref().ok_or(UNAVAILABLE)?;
+                let body = serde_json::to_vec(&json!({"handle":handle,"organizationId":organization,"change":mutation}))
+                    .map_err(|_| UNAVAILABLE)?;
+                let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&body));
+                let scoped = signer.proof("fp.identity","identity:administer-provider-policy",
+                    json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
+                app.identity.client.post(app.identity.url(path,None)).bearer_auth(scoped)
+                    .header(header::CONTENT_TYPE,"application/json").body(body)
+            } else {
+                let signer = app.registry_catalog_key.as_ref().ok_or(UNAVAILABLE)?;
+                let current = lookup(&app,&handle,Some(organization)).await?.ok_or(DENIED)?;
+                let actor = current["actorId"].as_str().filter(|id| Uuid::parse_str(id).is_ok()).ok_or(UNAVAILABLE)?;
+                let command = if action==ADMIT_PLUGIN {
+                    json!({"organization":organization,"actor":actor,"manifest":mutation})
+                } else if let Some(operation) = release {
+                    json!({"organization":organization,"actor":actor,"operation":operation,"change":mutation})
+                } else if action==PURGE_PLUGIN {
+                    json!({"organization":organization,"actor":actor,"change":mutation})
+                } else if action==UNINSTALL_PLUGIN {
+                    json!({"organization":organization,"actor":actor,"uninstall":{
+                        "target":app.registry_uninstall_target.as_deref().ok_or(UNAVAILABLE)?,"change":mutation}})
+                } else {
+                    json!({"organization":organization,"actor":actor,"disable":mutation})
+                };
+                let body = serde_json::to_vec(&command)
+                    .map_err(|_| UNAVAILABLE)?;
+                let hash: String = ring::digest::digest(&ring::digest::SHA256,&body).as_ref().iter()
+                    .map(|byte| format!("{byte:02x}")).collect();
+                let scoped = signer.proof("fp.registry","registry:catalog-admin",
+                    json!({"org":organization,"request":match action {
+                        ADMIT_PLUGIN => "catalog-admission",
+                        PURGE_PLUGIN => "catalog-purge",
+                        INSTALL_PLUGIN | UPGRADE_PLUGIN | ROLLBACK_PLUGIN | ENABLE_PLUGIN => "catalog-install",
+                        _ => "catalog-admin"
+                    },"fence":hash}))?;
+                app.registry.client.post(app.registry.url(path,None)).bearer_auth(scoped)
+                    .header(header::CONTENT_TYPE,"application/json").body(body)
+            }
+        } else {
+            let url = peer.url(path, query);
+            match mutation {
+                Some(value) => peer.client.request(parts.method, url).json(&value),
+                None => peer.client.get(url),
+            }.bearer_auth(token)
+        };
+        let mut result = upstream.send().await.map_err(|_| UNAVAILABLE)?;
+        let status = result.status();
+        if test_sign_in && status == StatusCode::OK {
+            let (adapter, approved) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
+            return forward_federation_begin(&app,adapter,approved,
+                Some((handle,"/internal/v1/oidc/test-sign-in/begin"))).await;
+        }
+        if discovery && status == StatusCode::OK {
+            let (adapter, _) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
+            let tested = super::json_reply(adapter.client.post(adapter.url("/internal/v1/oidc/validate-configuration",None))
+                .header(header::ORIGIN,&app.public_origin)).await.map_err(|_| UNAVAILABLE)?;
+            if tested != json!({"discovery":"passed"}) { return Err(UNAVAILABLE); }
+            return Ok(([(header::CACHE_CONTROL,"no-store")],
+                axum::Json(json!({"discovery":"passed"}))).into_response());
+        }
+        if !matches!(status.as_u16(), 200 | 400 | 403 | 404 | 409 | 503) { return Err(UNAVAILABLE); }
+        let response_limit = if group_permissions { 280 * 1024 } else { 200 * 1024 };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = result.chunk().await.map_err(|_| UNAVAILABLE)? {
+            if bytes.len() + chunk.len() > response_limit { return Err(UNAVAILABLE); }
+            bytes.extend_from_slice(&chunk);
+        }
+        let mut response = Response::builder().status(status)
+            .header(header::CONTENT_TYPE, "application/json").header(header::CACHE_CONTROL, "no-store");
+        if status == StatusCode::OK && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(revision) = value["revision"].as_i64() {
+            response = response.header(header::ETAG, format!("\"{revision}\""));
+        }
+        response.body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if app.administration_only || request.uri().query().is_some() { return Err(StatusCode::NOT_FOUND); }
+    let (parts, body) = request.into_parts();
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let change = if parts.method == axum::http::Method::PUT {
+        if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) { return Err(DENIED); }
+        let data = timeout(CHECK_TIMEOUT, to_bytes(body, 4096)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+        Some(serde_json::from_slice::<serde_json::Value>(&data).map_err(|_| INVALID)?)
+    } else { None };
+    let command = serde_json::to_vec(&json!({"handle":handle,"change":change})).map_err(|_| INVALID)?;
+    let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&command));
+    let proof = app.session_key.as_ref().ok_or(UNAVAILABLE)?.proof("fp.identity","identity:appearance",
+        json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
+    let peer = &app.identity;
+    let reply = timeout(CHECK_TIMEOUT, peer.client.post(peer.url("/internal/v1/identity/appearance", None))
+        .bearer_auth(proof).header(header::CONTENT_TYPE, "application/json").body(command).send())
+        .await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
+    let status = match reply.status().as_u16() {
+        200 => StatusCode::OK, 400 => INVALID, 401 => StatusCode::UNAUTHORIZED,
+        409 => StatusCode::CONFLICT, _ => return Err(UNAVAILABLE),
+    };
+    let body = timeout(CHECK_TIMEOUT, reply.bytes()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
+    if body.len() > 4096 { return Err(UNAVAILABLE); }
+    Ok((status, [(header::CACHE_CONTROL, "no-store"), (header::CONTENT_TYPE, "application/json")], body).into_response())
+}
+
+pub async fn organization_appearance(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let organization = unique_header(request.headers(), "x-fp-organization")
+        .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
+    let output = timeout(CHECK_TIMEOUT, async {
+        let current = lookup(&app, &handle, Some(organization)).await?.ok_or(DENIED)?;
+        let actor = current["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
+        let proof = signer.proof("fp.authorization", "authorization:list-organizations",
+            json!({"sub":actor,"jti":Uuid::new_v4().to_string()}))?;
+        let peer = &app.authorization;
+        super::json_reply(peer.client.get(peer.url("/internal/v1/authorization/appearance",None))
+            .bearer_auth(proof).query(&[("organization",organization)])).await
+    }).await.map_err(|_| UNAVAILABLE)??;
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    #[test]
+    fn hierarchy_uses_only_visible_parents_and_drops_cyclic_paths() {
+        let parent = |parent: &str| Navigation {version: "1.0.0".into(), parent: parent.into()};
+        let files = parent("files");
+        let documents = parent("documents");
+        let a = parent("a");
+        let b = parent("b");
+        let denied = parent("unavailable");
+        let old = Navigation {version: "2.0.0".into(), parent: "files".into()};
+        let self_parent = parent("self-parent");
+        let applications = [
+            ("files", None), ("documents", Some(&files)), ("slides", Some(&documents)),
+            ("a", Some(&b)), ("b", Some(&a)), ("outside-cycle", Some(&a)),
+            ("no-parent", Some(&denied)), ("old", Some(&old)), ("self-parent", Some(&self_parent)),
+        ].into_iter().collect();
+        let accepted = navigation_parents(&applications);
+        assert_eq!(accepted, [("documents".into(),"files".into()), ("slides".into(),"documents".into())].into_iter().collect());
+    }
+}

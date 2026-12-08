@@ -1,0 +1,59 @@
+set -eu -o pipefail
+root=/tmp/fp-live3
+node=fp-live3-k3s
+for i in $(seq 1 120); do
+    if grep -q 'Successfully tagged.*live-observation' /tmp/fp-live-registry-final-build.log; then break; fi
+    sleep 1
+done
+cid=$(docker create --network none fuzzypeanut-registry:live-observation)
+docker cp "$cid:/usr/local/bin/fp-registry" "$root/bin/fp-registry"
+docker rm "$cid" >/dev/null
+chmod a+w "$root/blobs"
+fixture() {
+  docker run --rm --network fp-live3-catalog_postgres --user 999:999 -v "$root:/live" -v /tmp/fp-live3-postgres/client:/fixture:ro     -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/deployment-controller/tests:/tests:ro"     -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro"     -v /tmp/fp-auth-wheels:/wheels:ro python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7     sh -ec 'python -m pip install --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null; PYTHONPATH=/tmp/deps python -Bu /tests/live_fixture.py "$1"' fixture "$1"
+}
+fixture prepare
+python3 - "$root/state/fence.json" <<'PY' > "$root/plan.json"
+import json,sys
+intent = json.load(open(sys.argv[1]))["intent"]
+print(json.dumps({"namespace":"fp-live3","name":"workload-test","image":intent["workloads"]["api"],
+                  "cpuMillis":250,"memoryMiB":64}))
+PY
+for target in compose kubernetes; do
+  docker run --rm -i --network none fuzzypeanut-deployment-controller:templates render-isolated "$target"     <"$root/plan.json" >"$root/$target.json"
+done
+dc() { docker compose -p fp-live3 -f "$root/compose.json" "$@"; }
+kc() { docker exec -i "$node" kubectl -n fp-live3 "$@"; }
+dc up -d --wait --pull never
+id=$(dc ps -q workload-test)
+docker inspect --format '{{.Config.Image}} {{.State.Status}} {{.HostConfig.NetworkMode}} {{json .Mounts}} {{json .HostConfig.PortBindings}}' "$id"
+test "$(docker inspect --format '{{.Config.Image}}' "$id")" = "$(cat "$root/image")"
+test "$(docker inspect --format '{{.State.Status}} {{.HostConfig.NetworkMode}} {{json .Mounts}}' "$id")" = 'running none []'
+docker stats --no-stream --format "Compose workload memory {{.MemUsage}} CPU {{.CPUPerc}}" "$id"
+fixture resume
+kc apply -f - <"$root/kubernetes.json"
+kc rollout status deployment/workload-test --timeout=50s
+kc get pods -l fuzzypeanut.io/workload=workload-test -o json >"$root/pods.json"
+python3 - "$root/pods.json" "$root/image" <<'PY'
+import json,sys
+items=json.load(open(sys.argv[1]))["items"]
+assert len(items)==1
+status=items[0]["status"]["containerStatuses"][0]
+expected=open(sys.argv[2]).read().strip()
+assert status["ready"] and status["imageID"].endswith(expected.rsplit("@",1)[1]), status
+print("PASS K3s Ready on exact OCI child",status["imageID"])
+PY
+test -z "$(kc get service -o name)"
+fixture observe
+dc restart workload-test
+dc ps --status running -q workload-test | grep -q .
+fixture resume
+fixture withdraw
+dc down --volumes
+kc delete -f - <"$root/kubernetes.json"
+test -z "$(dc ps -q)"
+test -z "$(kc get deployment,service -o name)"
+for attempt in $(seq 1 35); do if test -z "$(kc get pods -l fuzzypeanut.io/workload=workload-test -o name)"; then break; fi; sleep 1; done
+test -z "$(kc get pods -l fuzzypeanut.io/workload=workload-test -o name)"
+fixture clean
+echo 'PASS operator cleanup on both targets; no published workload service'

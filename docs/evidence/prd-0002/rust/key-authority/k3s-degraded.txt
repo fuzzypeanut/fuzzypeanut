@@ -1,0 +1,11 @@
+PASS 32 concurrent responses (401, 400), paired median 12.45 ms, maximum 51.38 ms
+PASS 32 concurrent responses (401, 400), paired median 11.69 ms, maximum 23.21 ms
+Database outage without stopping the verifier replicas
+PASS 32 concurrent responses (503, 503), paired median 2515.16 ms, maximum 2533.03 ms
+PASS 32 concurrent responses (401, 400), paired median 14.81 ms, maximum 1075.63 ms
+Replica rollout restart with the retired key still mounted
+PASS 32 concurrent responses (401, 400), paired median 15.03 ms, maximum 29.58 ms
+First partition attempt left established PostgreSQL connections functional.
+Terminate only retained fixture identity PostgreSQL connections to exercise a new connection while egress is denied
+PASS 32 concurrent responses (503, 503), paired median 2515.17 ms, maximum 2524.63 ms
+PASS 32 concurrent responses (401, 400), paired median 12.75 ms, maximum 71.75 ms

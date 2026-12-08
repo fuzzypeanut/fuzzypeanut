@@ -1,0 +1,669 @@
+mod carddav;
+mod browser;
+
+use axum::{
+    Router,
+    body::{Body, Bytes, to_bytes},
+    extract::{Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use axum_server::tls_rustls::RustlsConfig;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::stream;
+use reqwest::{Certificate, Client, Identity, Url, redirect::Policy};
+use ring::{digest::{SHA256, digest}, signature::Ed25519KeyPair};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    env, fs, io,
+    net::SocketAddr,
+    process::ExitCode,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc}, time::{Instant, timeout, timeout_at}};
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, StatusCode>;
+
+const DENIED: StatusCode = StatusCode::FORBIDDEN;
+const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+const INVALID: StatusCode = StatusCode::BAD_REQUEST;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const REQUEST_LIMIT: usize = 4 * 1024 * 1024;
+const PROOF_REPLY_LIMIT: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AuthorityConfig {
+    origin: String,
+    ca_file: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct KeyConfig {
+    issuer: String,
+    key_id: String,
+    private_key_file: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WorkloadConfig {
+    origin: String,
+    ca_file: String,
+    client_identity_file: String,
+    candidate: String,
+    image: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FederationConfig {
+    origin: String,
+    ca_file: String,
+    authorization_origin: String,
+    #[serde(default)]
+    account_linking: bool,
+    #[serde(default)]
+    account_unlinking: bool,
+    #[serde(default)]
+    provider_administration: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AuditConfig {
+    origin: String,
+    ca_file: String,
+    key: KeyConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Config {
+    public_origin: String,
+    #[serde(default)]
+    administration_only: bool,
+    application_origin: Option<String>,
+    registry: AuthorityConfig,
+    identity: AuthorityConfig,
+    authorization: AuthorityConfig,
+    registry_key: KeyConfig,
+    identity_key: KeyConfig,
+    workloads: BTreeMap<String, WorkloadConfig>,
+    local_auth: Option<AuthorityConfig>,
+    federation: Option<FederationConfig>,
+    audit: Option<AuditConfig>,
+    session_key: Option<KeyConfig>,
+    session_revocation_key: Option<KeyConfig>,
+    membership_key: Option<KeyConfig>,
+    account_administration_key: Option<KeyConfig>,
+    #[serde(default)]
+    local_enrollment: bool,
+    #[serde(default)]
+    account_role_administration: bool,
+    #[serde(default)]
+    authentication_policy_administration: bool,
+    registry_catalog_key: Option<KeyConfig>,
+    registry_uninstall_target: Option<String>,
+    #[serde(default)]
+    registry_package_admission: bool,
+}
+
+struct Peer {
+    origin: Url,
+    client: Client,
+}
+
+impl Peer {
+    fn new(origin: &str, ca_file: &str, client_identity_file: Option<&str>) -> Result<Self> {
+        let origin = origin_url(origin)?;
+        let pem = fs::read(ca_file).map_err(|_| UNAVAILABLE)?;
+        let ca = Certificate::from_pem(&pem).map_err(|_| UNAVAILABLE)?;
+        let mut builder = Client::builder()
+            .https_only(true)
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(ca)
+            .no_proxy()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(1));
+        if let Some(file) = client_identity_file {
+            let pem = fs::read(file).map_err(|_| UNAVAILABLE)?;
+            builder = builder.identity(Identity::from_pem(&pem).map_err(|_| UNAVAILABLE)?);
+        }
+        Ok(Self { origin, client: builder.build().map_err(|_| UNAVAILABLE)? })
+    }
+
+    fn url(&self, path: &str, query: Option<&str>) -> Url {
+        let mut url = self.origin.clone();
+        url.set_path(path);
+        url.set_query(query);
+        url
+    }
+}
+
+fn origin_url(text: &str) -> Result<Url> {
+    let url = Url::parse(text).map_err(|_| INVALID)?;
+    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty()
+        || url.password().is_some() || url.path() != "/" || url.query().is_some() || url.fragment().is_some()
+    {
+        return Err(INVALID);
+    }
+    Ok(url)
+}
+
+struct Signer {
+    issuer: String,
+    key_id: String,
+    key: Ed25519KeyPair,
+}
+
+impl Signer {
+    fn load(config: KeyConfig) -> Result<Self> {
+        if !identifier(&config.issuer) || !identifier(&config.key_id) {
+            return Err(INVALID);
+        }
+        let bytes = fs::read(config.private_key_file).map_err(|_| UNAVAILABLE)?;
+        let key = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&bytes).map_err(|_| INVALID)?;
+        Ok(Self { issuer: config.issuer, key_id: config.key_id, key })
+    }
+
+    fn proof(&self, audience: &str, scope: &str, extra: Value) -> Result<String> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_secs();
+        let mut claims = json!({"iss":self.issuer,"sub":self.issuer,"aud":audience,
+            "iat":now,"exp":now+4,"scope":scope});
+        let claims_object = claims.as_object_mut().ok_or(UNAVAILABLE)?;
+        claims_object.extend(extra.as_object().ok_or(UNAVAILABLE)?.clone());
+        if matches!(audience, "fp.audit" | "fp.identity" | "fp.authorization") {
+            claims_object.insert("nbf".into(), json!(now));
+        }
+        let header = json!({"alg":"EdDSA","typ":"JWT","kid":self.key_id});
+        let message = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let signature = self.key.sign(message.as_bytes());
+        Ok(format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature.as_ref())))
+    }
+}
+
+struct Workload {
+    peer: Peer,
+    candidate: String,
+    image: String,
+}
+
+struct App {
+    public_origin: String,
+    administration_only: bool,
+    registry: Peer,
+    identity: Peer,
+    authorization: Peer,
+    registry_key: Signer,
+    identity_key: Signer,
+    workloads: BTreeMap<String, Workload>,
+    slots: Arc<Semaphore>,
+    local_auth: Option<Peer>,
+    federation: Option<(Peer, Url)>,
+    federated_account_linking: bool,
+    federated_account_unlinking: bool,
+    provider_administration: bool,
+    audit: Option<(Peer, Signer)>,
+    session_key: Option<Signer>,
+    session_revocation_key: Option<Signer>,
+    membership_key: Option<Signer>,
+    account_administration_key: Option<Signer>,
+    local_enrollment: bool,
+    account_role_administration: bool,
+    authentication_policy_administration: bool,
+    registry_catalog_key: Option<Signer>,
+    registry_uninstall_target: Option<String>,
+    registry_package_admission: bool,
+}
+
+impl App {
+    fn load(config: Config) -> Result<Self> {
+        let public_url = origin_url(&config.public_origin)?;
+        if config.administration_only {
+            let application = origin_url(config.application_origin.as_deref().ok_or(INVALID)?)?;
+            if application.host_str() == public_url.host_str() { return Err(INVALID); }
+        }
+        let public_origin = public_url.origin().ascii_serialization();
+        let registry = Peer::new(&config.registry.origin, &config.registry.ca_file, None)?;
+        let identity = Peer::new(&config.identity.origin, &config.identity.ca_file, None)?;
+        let authorization = Peer::new(&config.authorization.origin, &config.authorization.ca_file, None)?;
+        let registry_key = Signer::load(config.registry_key)?;
+        let identity_key = Signer::load(config.identity_key)?;
+        let mut workloads = BTreeMap::new();
+        for (name, config) in config.workloads {
+            if !name.strip_prefix("fp.workload.").is_some_and(hex_digest)
+                || !config.candidate.strip_prefix("sha256:").is_some_and(hex_digest)
+                || !config.image.rsplit_once("@sha256:").is_some_and(|(_, hash)| hex_digest(hash))
+            {
+                return Err(INVALID);
+            }
+            let peer = Peer::new(&config.origin, &config.ca_file, Some(&config.client_identity_file))?;
+            workloads.insert(name, Workload { peer, candidate: config.candidate, image: config.image });
+        }
+        let local_auth = config.local_auth.map(|peer| Peer::new(&peer.origin, &peer.ca_file, None)).transpose()?;
+        let federated_account_linking = config.federation.as_ref().is_some_and(|value| value.account_linking);
+        let federated_account_unlinking = config.federation.as_ref().is_some_and(|value| value.account_unlinking);
+        let provider_administration = config.federation.as_ref().is_some_and(|value| value.provider_administration);
+        if provider_administration && !config.authentication_policy_administration { return Err(INVALID); }
+        let federation = config.federation.map(|config| {
+            Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?,
+                origin_url(&config.authorization_origin)?))
+        }).transpose()?;
+        let audit = config.audit.map(|config| {
+            Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?, Signer::load(config.key)?))
+        }).transpose()?;
+        let session_key = config.session_key.map(Signer::load).transpose()?;
+        let session_revocation_key = config.session_revocation_key.map(Signer::load).transpose()?;
+        let membership_key = config.membership_key.map(Signer::load).transpose()?;
+        if !config.administration_only && (config.account_administration_key.is_some() || config.registry_catalog_key.is_some()) {
+            return Err(INVALID);
+        }
+        let account_administration_key = config.account_administration_key.map(Signer::load).transpose()?;
+        let registry_catalog_key = config.registry_catalog_key.map(Signer::load).transpose()?;
+        if config.registry_package_admission && registry_catalog_key.is_none() { return Err(INVALID); }
+        if config.registry_uninstall_target.as_deref().is_some_and(|target|
+            registry_catalog_key.is_none() || !matches!(target,"compose" | "kubernetes")) { return Err(INVALID); }
+        if config.account_role_administration && (account_administration_key.is_none() || local_auth.is_none()) {
+            return Err(INVALID);
+        }
+        if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
+        Ok(Self { public_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+            account_administration_key, local_enrollment:config.local_enrollment,
+            account_role_administration:config.account_role_administration,
+            authentication_policy_administration:config.authentication_policy_administration,
+            registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
+            registry_package_admission:config.registry_package_admission,
+            federated_account_linking, federated_account_unlinking, provider_administration,
+            workloads, slots: Arc::new(Semaphore::new(64)) })
+    }
+}
+
+fn hex_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+fn canonical_path(path: &str) -> bool {
+    let Some((major, suffix)) = path.strip_prefix("/api/v").and_then(|p| p.split_once('/')) else {
+        return false;
+    };
+    path.len() <= 2048 && major.parse::<u32>().is_ok_and(|number| number > 0 && number.to_string() == major)
+        && suffix.starts_with("plugins/") && path[1..].split('/').all(|part| !part.is_empty() && !matches!(part, "." | "..")
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b)))
+}
+
+fn unique_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    values.next().is_none().then_some(value)
+}
+
+fn session(headers: &HeaderMap) -> Option<String> {
+    let mut handles = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';')).filter_map(|part| part.trim().split_once('='))
+        .filter(|(name, _)| *name == "__Host-fp_session").map(|(_, value)| value);
+    let first = handles.next()?;
+    if handles.next().is_some() || first.len() != 43 || URL_SAFE_NO_PAD.decode(first).ok()?.len() != 32 {
+        return None;
+    }
+    Some(first.into())
+}
+
+async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
+    if !response.status().is_success() {
+        return Err(match response.status().as_u16() {
+            401 | 403 | 404 | 409 => DENIED,
+            _ => UNAVAILABLE,
+        });
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
+        if body.len() + chunk.len() > PROOF_REPLY_LIMIT {
+            return Err(UNAVAILABLE);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)
+}
+
+struct Access {
+    app: Arc<App>,
+    org: String,
+    method: Method,
+    path: String,
+    handle: String,
+}
+
+impl Access {
+    async fn route(&self) -> Result<Value> {
+        let hash: String = digest(&SHA256, self.path.as_bytes()).as_ref().iter()
+            .map(|byte| format!("{byte:02x}")).collect();
+        let proof = self.app.registry_key.proof("fp.registry", "registry:resolve-route",
+            json!({"org":self.org,"request":self.method.as_str(),"fence":hash}))?;
+        let registry = &self.app.registry;
+        json_reply(registry.client.post(registry.url("/internal/v1/registry/routes/resolve", None))
+            .bearer_auth(proof).json(&json!({"organization":self.org,
+                "method":self.method.as_str(),"path":self.path}))).await
+    }
+
+    fn peer(&self, binding: &Value) -> Result<(&Workload, String)> {
+        let destination = &binding["destination"];
+        let identity = destination["workloadIdentity"].as_str().ok_or(UNAVAILABLE)?;
+        let peer = self.app.workloads.get(identity).ok_or(UNAVAILABLE)?;
+        if destination["candidate"] != peer.candidate || destination["image"] != peer.image {
+            return Err(UNAVAILABLE);
+        }
+        Ok((peer, identity.to_owned()))
+    }
+
+    async fn authorize(&self, binding: &Value) -> Result<String> {
+        let identity = &self.app.identity;
+        let route = &binding["route"];
+        let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
+        let id = route["routeId"].as_str().ok_or(UNAVAILABLE)?;
+        let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
+        let delegate = self.app.identity_key.proof("fp.identity", "identity:delegate",
+            json!({"jti":Uuid::new_v4().to_string()}))?;
+        let delegated = json_reply(identity.client.post(identity.url("/internal/v1/identity/delegations", None))
+            .bearer_auth(delegate).json(&json!({"handle":self.handle, "organizationId":self.org,
+                "action":action,"resourceOwner":owner,"resourceType":"platform.route",
+                "resourceId":id,"capabilityVersion":"1.0.0"}))).await?;
+        let delegated = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
+        self.check_delegation(binding,delegated).await?;
+        Ok(delegated.to_owned())
+    }
+
+    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
+        let (workload,principal) = self.peer(binding)?;
+        let identity = &self.app.identity;
+        let route = &binding["route"];
+        let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
+        let id = route["routeId"].as_str().ok_or(UNAVAILABLE)?;
+        let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
+        let authority = &self.app.authorization;
+        let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
+            .bearer_auth(delegated).json(&json!({"organizationId":self.org,"action":action,
+                "resource":{"organizationId":self.org,"owner":owner,"type":"platform.route",
+                    "id":id,"capabilityVersion":"1.0.0"}}))).await?;
+        if decision["decision"] != "allow" {
+            return Err(DENIED);
+        }
+        let challenge = Uuid::new_v4().to_string();
+        let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
+            .json(&json!({"challenge":challenge}))).await?;
+        let proof = readiness["proof"].as_str().ok_or(UNAVAILABLE)?;
+        let ready = json_reply(identity.client.post(identity.url("/internal/v1/identity/workloads/readiness-proof", None))
+            .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
+        if ready["workload"] != principal || ready["challenge"] != challenge {
+            return Err(UNAVAILABLE);
+        }
+
+        if self.route().await? != *binding {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+
+    async fn check(&self, binding: &Value) -> Result<(String, Instant)> {
+        let started = Instant::now();
+        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        Ok((proof, started + CHECK_INTERVAL))
+    }
+}
+
+struct Transfer {
+    access: Access,
+    binding: Value,
+    upstream: reqwest::Response,
+    check_at: Instant,
+    buffered: Bytes,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl Transfer {
+    async fn chunk(&mut self) -> Result<Option<Bytes>> {
+        loop {
+            if Instant::now() >= self.check_at {
+                let (_, next) = self.access.check(&self.binding).await?;
+                self.check_at = next.max(Instant::now() + Duration::from_millis(50));
+            }
+            if !self.buffered.is_empty() {
+                let max = self.buffered.len().min(16 * 1024);
+                return Ok(Some(self.buffered.split_to(max)));
+            }
+            match timeout_at(self.check_at, self.upstream.chunk()).await {
+                Ok(Ok(Some(chunk))) => self.buffered = chunk,
+                Ok(Ok(None)) => return Ok(None),
+                Ok(Err(_)) => return Err(UNAVAILABLE),
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+fn stream_body(mut transfer: Transfer) -> Body {
+    let (sender, receiver) = mpsc::channel(1);
+    let revoked = Arc::new(AtomicBool::new(false));
+    let worker_revoked = revoked.clone();
+    tokio::spawn(async move {
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                _ = sender.closed() => return,
+                chunk = transfer.chunk() => chunk,
+            };
+            match chunk {
+                Ok(Some(bytes)) => {
+                    let deadline = transfer.check_at;
+                    match timeout_at(deadline, sender.send((bytes, deadline))).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => return,
+                        Err(_) => break,
+                    }
+                }
+                Ok(None) => return,
+                Err(_) => break,
+            }
+        }
+        // Drop the upstream even when the client has stopped polling the body.
+        worker_revoked.store(true, Ordering::Release);
+    });
+    Body::from_stream(stream::unfold(Some((receiver, revoked)), |state| async move {
+        let (mut receiver, revoked) = state?;
+        let chunk = receiver.recv().await;
+        if revoked.load(Ordering::Acquire)
+            || chunk.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline)
+        {
+            return Some((Err(io::Error::other("gateway authorization ended")), None));
+        }
+        chunk.map(|(bytes, _)| (Ok(bytes), Some((receiver, revoked))))
+    }))
+}
+
+fn matches_request_origin(parts: &axum::http::request::Parts, public_origin: &str) -> bool {
+    match (parts.uri.scheme_str(), parts.uri.authority()) {
+        (None, None) => true,
+        (Some("https"), Some(authority)) if parts.version == axum::http::Version::HTTP_2 => {
+            // HTTP/2 sends the scheme and authority in pseudo-headers for ordinary requests.
+            // Only the configured ingress may be used, and routing still uses the canonical path.
+            origin_url(&format!("https://{authority}"))
+                .is_ok_and(|url| url.origin().ascii_serialization() == public_origin)
+        }
+        _ => false,
+    }
+}
+
+async fn forward(app: Arc<App>, request: Request) -> Result<Response> {
+    let (parts, body) = request.into_parts();
+    let path = parts.uri.path().to_owned();
+    if !canonical_path(&path) || !matches_request_origin(&parts, &app.public_origin)
+        || !matches!(parts.method, Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE | Method::OPTIONS)
+        || parts.headers.contains_key(header::UPGRADE)
+    {
+        return Err(INVALID);
+    }
+    if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS)
+        && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
+    {
+        return Err(DENIED);
+    }
+    let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let slot = app.slots.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
+    let access = Access { app, org: org.into(), method: parts.method, path, handle };
+    let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
+    let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
+        .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let (proof, deadline) = access.check(&binding).await?;
+    let peer = &access.peer(&binding)?.0.peer;
+    let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))
+        .bearer_auth(proof).body(request_body);
+    for name in [header::ACCEPT, header::CONTENT_TYPE, header::RANGE, header::IF_NONE_MATCH, header::IF_MATCH,
+        header::HeaderName::from_static("idempotency-key")] {
+        let mut values = parts.headers.get_all(&name).iter();
+        if let Some(value) = values.next() {
+            if values.next().is_some() { return Err(INVALID); }
+            upstream = upstream.header(name, value);
+        }
+    }
+    let mut in_flight = Box::pin(upstream.send());
+    let mut check_at = deadline;
+    let upstream = loop {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(check_at) => {
+                let (_, next) = access.check(&binding).await?;
+                check_at = next.max(Instant::now() + Duration::from_millis(50));
+            }
+            result = &mut in_flight => break result.map_err(|_| StatusCode::BAD_GATEWAY)?,
+        }
+    };
+    if upstream.status().is_redirection() && upstream.status() != StatusCode::NOT_MODIFIED {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let (_, check_at) = access.check(&binding).await?;
+    let mut response = Response::builder().status(upstream.status())
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("content-security-policy", "default-src 'none'; sandbox");
+    for name in [header::CONTENT_TYPE, header::CONTENT_RANGE, header::ETAG] {
+        if let Some(value) = upstream.headers().get(&name) {
+            response = response.header(name, value);
+        }
+    }
+    let body = stream_body(Transfer { access, binding, upstream,
+        check_at, buffered: Bytes::new(), _slot: slot });
+    response.body(body).map_err(|_| UNAVAILABLE)
+}
+
+async fn proxy(State(app): State<Arc<App>>, request: Request) -> Response {
+    if app.administration_only { return StatusCode::NOT_FOUND.into_response(); }
+    match forward(app, request).await {
+        Ok(response) => response,
+        Err(status) => (status, [(header::CACHE_CONTROL, "no-store")]).into_response(),
+    }
+}
+
+async fn serve() -> Result<()> {
+    rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
+    let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
+    let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
+    let app = App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?;
+    let addr: SocketAddr = env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into())
+        .parse().map_err(|_| INVALID)?;
+    let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
+    let router = Router::new()
+        .route("/", axum::routing::get(browser::shell))
+        .route("/apps/{organization}/{plugin}", axum::routing::get(browser::workspace))
+        .route("/apps/{organization}/{plugin}/{*tail}", axum::routing::get(browser::workspace))
+        .route("/assets/{asset}", axum::routing::get(browser::shell))
+        .route("/api/v1/ui/{organization}/{plugin}/{digest}", axum::routing::get(browser::module_asset))
+        .route("/api/v1/registry/contributions", axum::routing::get(browser::applications))
+        .route("/api/v1/session/organizations", axum::routing::get(browser::organizations))
+        .route("/api/v1/session", axum::routing::get(browser::current))
+        .route("/api/v1/session/appearance", axum::routing::get(browser::appearance).put(browser::appearance))
+        .route("/api/v1/admin/organization-members/addition", axum::routing::get(browser::admin_policy).post(browser::admin_policy))
+        .route("/api/v1/admin/organization-members", axum::routing::get(browser::admin_policy).delete(browser::admin_policy))
+        .route("/api/v1/session/organization-appearance", axum::routing::get(browser::organization_appearance))
+        .route("/api/v1/admin/organization-appearance", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/organization-profile", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/groups", axum::routing::get(browser::admin_policy).post(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
+        .route("/api/v1/admin/group-permissions", axum::routing::get(browser::admin_policy))
+        .route("/api/v1/admin/application-access", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-policy/test-discovery", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/authentication-provider", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-provider/activate", axum::routing::put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-policy/test-sign-in", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/plugins", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/uninstall", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/purge", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/admission", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/plugins/install", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/upgrade", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/rollback", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/enable", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/accounts/lookup", axum::routing::post(browser::admin_account))
+        .route("/api/v1/admin/accounts", axum::routing::post(browser::admin_account))
+        .route("/api/v1/admin/accounts/invitations", axum::routing::post(browser::admin_account))
+        .route("/api/v1/admin/accounts/administrators", axum::routing::post(browser::local_auth))
+        .route("/api/v1/admin/accounts/status", axum::routing::put(browser::admin_account))
+        .route("/api/v1/admin/audit/access", axum::routing::get(browser::audit_access))
+        .route("/api/v1/admin/audit", axum::routing::get(browser::read_audit))
+        .route("/.well-known/carddav", axum::routing::any(carddav::discover))
+        .route("/dav/carddav/", axum::routing::any(carddav::forward))
+        .route("/dav/carddav", axum::routing::any(carddav::discover))
+        .route("/dav/carddav/{*tail}", axum::routing::any(carddav::forward))
+        .route("/.well-known/caldav", axum::routing::any(carddav::discover))
+        .route("/dav/caldav/", axum::routing::any(carddav::forward))
+        .route("/dav/caldav", axum::routing::any(carddav::discover))
+        .route("/dav/caldav/{*tail}", axum::routing::any(carddav::forward))
+        .route("/api/v1/auth/local/devices", axum::routing::post(carddav::issue))
+        .route("/api/v1/devices", axum::routing::post(carddav::manage))
+        .route("/api/v1/auth/methods", axum::routing::get(browser::authentication_methods))
+        .route("/api/v1/auth/oidc/begin", axum::routing::post(browser::begin_federation))
+        .route("/api/v1/auth/oidc/link", axum::routing::post(browser::begin_federation))
+        .route("/api/v1/auth/oidc/unlink", axum::routing::post(browser::begin_federation))
+        .route("/api/v1/auth/oidc/callback", axum::routing::get(browser::complete_federation))
+        .route("/api/v1/auth/local/login", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/logout", axum::routing::post(browser::logout))
+        .route("/api/v1/auth/local/recover", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/recovery-codes/rotate", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/remove-all", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/list", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/remove", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/password/change", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/enrollment/setup", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/enrollment/finish", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/begin", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/finish", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
+        .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
+        .fallback(proxy).with_state(Arc::new(app));
+    axum_server::bind_rustls(addr, tls).serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match serve().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(status) => {
+            eprintln!("Gateway startup failed ({})", status.as_u16());
+            ExitCode::FAILURE
+        }
+    }
+}

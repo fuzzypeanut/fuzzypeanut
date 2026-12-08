@@ -1,0 +1,19 @@
+# FuzzyPeanut authorization service
+
+The Rust service evaluates current installation, organization, user and group policy plus exact resource entitlements. Decisions deny by default and any applicable deny wins. Each check requires a short-lived EdDSA assertion for `fp.authorization` from an operator-approved issuer and scope. The proof binds the actor UUID, organization, action and complete resource reference. The API expects each operation to obtain a fresh decision.
+
+Provision the `authorization` database with independent migration and runtime credentials. Run `fp-authorization migrate` as migration owner before serving. Mount the HTTPS key and certificate, PostgreSQL CA and URL file, and issuer policies under `FP_WORKLOAD_TRUST_FILE`. Configure the installation ceiling through `FP_INSTALLATION_CEILING_FILE`. The runtime credential can read policy snapshots. Invoke `fp-authorization install-policy ACTOR ORG EXPECTED_REVISION FILE` from the dedicated operator boundary for a validated snapshot change, compare-and-set revision, and metadata-only journal entry.
+
+The pinned issuer fixture tests proof verification and synchronous policy changes. Attested delegation issuance, real administrative workflows, audit delivery and end-to-end revocation under degraded conditions stay open. [Contract](../../contracts/identity/v1.md) · [Acceptance](../../prds/0002-identity-authorization-audit.md)
+
+The administrative application-access API requires `platform.application-access.manage` on the organization resource through the existing installation, organization and actor policy checks. It can assign existing permission-bearing application groups and change exact allow entitlements for another member. Role changes cannot introduce an effective entitlement the administrator lacks. An administrator must hold the exact permission and resource to issue that entitlement. The service checks the policy revision under lock and commits one actor-attributed journal entry and receipt per successful change.
+
+Role-definition editing is limited to unassigned groups whose rules concern application permissions. New rules must fit both the installation and organization ceilings. Remove existing member assignments before editing a role definition. Administrative permission rules stay under the protected operator policy path.
+
+## Scoped group membership
+
+An authorized application can submit `POST /api/v1/authorization/group-membership/check` with its current Gateway-issued application route delegation. The request contains the exact Authorization check and one to 32 stable group IDs. Authorization derives the canonical account from the proof. Applications cannot select another account or enumerate a directory. It returns only matching requested group IDs and the current policy revision.
+
+Configure `FP_GROUP_CHECK_POLICY_FILE` as a private read-only operator file containing an array of entries. Each entry binds `organizationId`, `action`, the exact `resource` from the application route, and allowed `groupIds`. All IDs in a request must appear in a single matching entry. The default is deny. A missing or malformed configured file fails closed. Configure separate entries for approved Mail, Documents, Files and Calendar installations as needed. Use group IDs from the authoritative organization policy and grant no group-administration permission.
+
+The service rereads the operator file and checks membership and route access against the same current policy snapshot on every request. Call with an unexpired delegation for the application operation, check again on the next request, and fail closed for group-derived access when the authority is unavailable. Do not persist matches or use them as proof for another operation. [Authorization OpenAPI](../../contracts/authorization/v1.openapi.json)

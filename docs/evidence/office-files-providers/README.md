@@ -1,0 +1,21 @@
+# Signed Office resources through Files
+
+The Documents and Spreadsheets providers are based on main `aaf12b9`. The Files backend and frontend were built from `3f2e9fa`. The providers advertised their application-specific resource capabilities at 1.0.0. All three packages used the byte-identical contract from `8f668ba`, SHA-256 `7c9ca42784d7119b55f0ebbc600d4048c21958f4ba14faf800125bd7b4b1ce7c`. [Authoritative requirements](../../../prds/files-capabilities.md)
+
+The providers use their editors' resource databases, effective role checks, creation primitives and audit outboxes. Files references follow the current authorized resource. Export bytes are prepared in the provider database after a current permission check. Each chunk checks the resource again. Transfers support 8 MiB native files, raw chunks of 4,128,768 bytes, 24-hour import expiry and one-hour export expiry. The Gateway request limit is unchanged.
+
+## Qualification
+
+- The Office backends and exact Files consumer built in their pinned Docker toolchains. Cargo was limited to four jobs. Spreadsheets passed `cargo check --locked` and `cargo test --locked`. The shared provider passed `cargo test --locked -p fp-office-provider` for chunk alignment, length and digest.
+- Registry verified and admitted the [signed candidates](registry-candidates.txt) in disposable Compose with private PostgreSQL and Files object storage. Both providers activated before Files. The actual Shell exposed both optional bindings and left Presentations unbound. Workload credentials used the existing fixture provisioning.
+- Authenticated Chromium used the actual Files New menu, Office view, export and Open as actions. It created resources, opened their native editors, copied Office files into Files and imported them back as independent resources. The imported document retained an edited paragraph. The imported workbook retained a value and formula saved through incremental editing.
+- Chromium checked idempotent creation and completion, pagination, foreign organization and non-owner denial, invalid content, limits, cancellation, checksums and resumption after restarting the disposable workbook service. It denied the next export chunk and metadata resolution after group withdrawal. Sharing a Files folder allowed reading its link entry. The Office provider continued to deny the target, and Files returned no content.
+- Both providers delivered attributed create, import and export events to platform Audit. A missing DNS alias initially delayed delivery in the fixture. The existing outboxes delivered after the alias was restored. [Browser results](browser-results.txt) · [Audit ledger counts](audit-results.txt) · [Actual Files Office view](signed-office-files.png)
+
+The [browser scenario](signed-compose-browser.mjs) ran with Playwright `mcr.microsoft.com/playwright:v1.65.2-noble`. It expects the disposable Gateway at `fp-app.localhost:41443`, `GATEWAY` set to the Gateway address on the fixture network, synthetic account state mounted at `/state`, Playwright modules at `/tools` and a writable `/out`. The fixture operator watches for the scenario's restart and withdrawal markers, restarts only the disposable workbook workload, and removes the synthetic user's group membership through Authorization.
+
+## Remaining integration work
+
+- Files retains the stored link alias after the provider denies resolution. An alias initialized from a document title can still display that title. Files also returns 400 when reading link content, while its contract specifies 404. Both were observed on the actual consumer and need Files-side correction before coordinated integration.
+- The Files capability advertises editable native formats, Documents `.fpdoc` and Spreadsheet JSON. Documents import refuses bundles with existing discussions and rejects tracked-change authorship it cannot preserve safely. Spreadsheet export refuses workbooks with server-backed discussions. Collaboration history and sharing remain owned by the original resources. The existing editor workflows for DOCX, ODT and XLSX retain their separate qualification limits.
+- The reconciled Files consumer and Restricted K3s parity remain to be qualified at integration. Main, other app worktrees and persistent owner-dev were left untouched. Production release remains blocked.

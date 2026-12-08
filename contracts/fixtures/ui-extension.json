@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "org.example.calendar",
+  "name": "Calendar fixture",
+  "description": "Synthetic contract test data",
+  "publisher": "org.example",
+  "version": "1.2.3-rc.1+test.01",
+  "license": "MIT",
+  "category": "ui-extension",
+  "platform": ">=1.0.0 <2.0.0",
+  "sdks": {
+    "typescript": ">=0.1.0 <0.2.0"
+  },
+  "dependencies": [],
+  "capabilities": {
+    "provided": [],
+    "consumed": [
+      {
+        "id": "org.example.contacts.lookup",
+        "range": ">=1.0.0 <2.0.0",
+        "contract": {
+          "path": "/contacts.openapi.json",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "optional": true
+      }
+    ]
+  },
+  "permissions": {
+    "definitions": [
+      {
+        "id": "org.example.calendar.read",
+        "description": "Read calendars"
+      }
+    ],
+    "requests": [
+      {
+        "id": "org.example.calendar.read",
+        "optional": false
+      }
+    ]
+  },
+  "frontend": {
+    "entrypoint": "/main.js",
+    "assets": [
+      {
+        "path": "/main.js",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "mountApi": ">=1.0.0 <2.0.0"
+  },
+  "registrations": {
+    "contributions": [
+      {
+        "id": "schedule",
+        "point": "org.example.contacts.resource-actions",
+        "version": "1.0.0",
+        "handler": "schedule",
+        "label": "Schedule meeting",
+        "order": 100,
+        "permission": "org.example.calendar.read",
+        "capability": "org.example.contacts.lookup",
+        "resourceType": "org.example.contacts.contact"
+      }
+    ]
+  },
+  "events": {
+    "published": [],
+    "subscribed": []
+  },
+  "upgrade": {
+    "from": ">=1.0.0 <2.0.0",
+    "strategy": "compatible"
+  },
+  "integrity": {
+    "keyId": "org.example.fixture-key",
+    "signature": "Zml4dHVyZQ"
+  }
+}

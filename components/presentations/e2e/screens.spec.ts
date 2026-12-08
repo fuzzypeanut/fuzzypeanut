@@ -1,0 +1,46 @@
+import { test, openApp, ed, elCenter } from './fixtures';
+
+test.skip(!process.env.SCREENS, 'screenshots only on demand (SCREENS=1)');
+
+test('gallery', async ({ app }) => {
+  const shot = (n: string) => app.screenshot({ path: `test-results/screens/${n}.png` });
+  await openApp(app, 'welcome');
+  await app.getByTestId('thumb').nth(1).click();
+  const id = await ed(app, (e) => e.elements.find((x: any) => x.type === 'shape').id);
+  const c = await elCenter(app, id);
+  await app.mouse.click(c.x, c.y);
+  await app.getByTestId('toggle-panel').click();
+  await shot('1-selected-panel');
+  const c2 = await elCenter(app, id);
+  await app.mouse.dblclick(c2.x, c2.y);
+  await shot('2-editing');
+  await app.keyboard.press('Escape');
+  await app.getByTestId('thumb').nth(4).click();
+  await app.getByTestId('tab-animate').click();
+  await shot('3-animate');
+  await app.getByTestId('theme-toggle').click();
+  await app.getByTestId('thumb').nth(7).click();
+  await app.getByTestId('tab-slide').click();
+  await shot('4-dark-chart');
+  await app.getByTestId('menu-insert').click();
+  await app.getByRole('menuitem', { name: 'Shape' }).hover();
+  await shot('5-menu');
+  await app.keyboard.press('Escape');
+  await app.mouse.click(5, 300);
+  await app.getByTestId('menu-view').click();
+  await app.getByTestId('menu-master').click();
+  await shot('6-master');
+  await app.getByTestId('exit-master').click();
+  await app.getByRole('button', { name: 'More presentation options' }).click();
+  await app.getByTestId('presenter-view').click();
+  await app.waitForTimeout(400);
+  await shot('7-presenter');
+  await app.keyboard.press('Escape');
+  await app.getByTestId('present').click();
+  await app.waitForTimeout(600);
+  await shot('8-show');
+  await app.keyboard.press('Escape');
+  await app.getByTestId('menu-help').click();
+  await app.getByRole('menuitem', { name: 'Supported features' }).click();
+  await shot('9-about');
+});

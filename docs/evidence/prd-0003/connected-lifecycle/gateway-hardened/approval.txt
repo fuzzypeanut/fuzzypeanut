@@ -1,0 +1,22 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS signed logical routing plan inherits HEAD and excludes the ungranted optional route
+PASS Rust controller client verified the pinned TLS authority and exact current handoff
+PASS logical route lookup required active approval, matching signed method and canonical namespace
+MEASURE unavailable route authority failed closed in 1.255s
+PASS forged session was denied before the gateway contacted the workload
+MEASURE gateway process startup through first TLS response 121.3 ms
+MEASURE gateway idle RSS 5496 KiB, CPU 0.00% of one core over one second, zero DB connections
+PASS session withdrawal ended active gateway response across 2 replica(s) in 947.1 ms after acknowledgement and 950.7 ms from invocation
+MEASURE session withdrawal latest denial 947.7 ms after authoritative commit
+PASS entitlement withdrawal ended active gateway response across 2 replica(s) in 945.6 ms after acknowledgement and 954.9 ms from invocation
+MEASURE entitlement withdrawal latest denial 946.8 ms after authoritative commit
+PASS pending upstream response denied 989.6 ms after acknowledgement and 999.3 ms from operator invocation
+PASS unavailable authorization ended active gateway response across 2 replica(s) in 2419.3 ms after acknowledgement and 2420.0 ms from invocation
+PASS unavailable registry ended active gateway response across 2 replica(s) in 2205.8 ms after acknowledgement and 2206.6 ms from invocation
+PASS approval withdrawal ended active gateway response across 2 replica(s) in 940.5 ms after acknowledgement and 961.0 ms from invocation
+MEASURE approval withdrawal latest denial 941.4 ms after authoritative commit

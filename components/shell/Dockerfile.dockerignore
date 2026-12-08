@@ -1,0 +1,11 @@
+**
+!components/
+!components/shell/
+!components/shell/**
+!components/design-system/
+!components/design-system/**
+!components/sdk-typescript/
+!components/sdk-typescript/**
+**/node_modules
+**/dist
+components/shell/tests

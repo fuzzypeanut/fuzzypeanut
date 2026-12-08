@@ -1,0 +1,36 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: foundation-probe
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-identity: "true"
+        fuzzypeanut.io/access-fp-auth: "true"
+        fuzzypeanut.io/access-authorization: "true"
+        fuzzypeanut.io/access-audit: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: probe
+          image: python@sha256:e5fa639e49b85986c4481e28faa2564b45aa8021413f31026c3856e5911618b1
+          command: ["python", "-B", "/fixture/identity-health.py"]
+          env:
+            - {name: FP_TEST_SERVICE_PREFIX, value: "fp-identity-"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: probe, mountPath: /fixture, readOnly: true}
+      volumes:
+        - name: probe
+          configMap: {name: foundation-probe}

@@ -1,0 +1,28 @@
+ Network fp-shell-czxdaxr9_postgres  Creating
+ Network fp-shell-czxdaxr9_postgres  Created
+ Volume fp-shell-czxdaxr9_postgres-data  Creating
+ Volume fp-shell-czxdaxr9_postgres-data  Created
+ Container fp-shell-czxdaxr9-postgres-1  Creating
+ Container fp-shell-czxdaxr9-postgres-1  Created
+ Container fp-shell-czxdaxr9-postgres-1  Starting
+ Container fp-shell-czxdaxr9-postgres-1  Started
+ Container fp-shell-czxdaxr9-postgres-1  Waiting
+ Container fp-shell-czxdaxr9-postgres-1  Healthy
+Fixture API response status 200
+Fixture API response status 200
+PASS approved module bytes are tenant-scoped and denied for an altered digest
+Fixture API response status 200
+MEASURE approval withdrawal request to visible module teardown 1298ms
+PASS authorized signed module discovery, mounting, close and live disablement
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator
+PASS live Dex redirect, callback without flow cookie denial, canonical actor and platform logout
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 10.9ms
+MEASURE fp_auth startup to TLS readiness 55.9ms
+MEASURE Shell Gateway startup to HTTPS page 53.3ms
+MEASURE Shell Gateway idle RSS 5576 KiB, CPU 0.000s over 1s

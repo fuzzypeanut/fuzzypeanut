@@ -1,0 +1,155 @@
+"""Create private, one-time inputs for the persistent localhost development installation."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+
+root = Path("/owner")
+os.umask(0o077)
+device_scopes = {
+    "owner-app": ["identity:manage-devices", "identity:device-access"],
+    "fp.local.provider": ["identity:issue-device"],
+}
+if sys.argv[1:] == ["enable-carddav"]:
+    path = root / "identity/trust.json"
+    config = json.loads(path.read_text())
+    for principal, scopes in device_scopes.items():
+        config[principal]["scopes"] = list(dict.fromkeys(config[principal]["scopes"] + scopes))
+    metadata = path.stat()
+    temporary = path.with_name("trust.carddav.tmp")
+    with temporary.open("x") as output:
+        json.dump(config, output)
+    os.chown(temporary, metadata.st_uid, metadata.st_gid)
+    os.chmod(temporary, metadata.st_mode & 0o777)
+    temporary.replace(path)
+    sys.exit()
+
+uid, gid = map(int, sys.argv[1:])
+directories = ("postgres", "identity", "fp-auth", "admin-auth", "authorization", "audit",
+               "registry", "app", "admin", "controller", "activator", "packages", "workload-credentials")
+for name in (*directories, "operator", "credentials", "ca"):
+    (root / name).mkdir()
+def put(path, value):
+    (root / path).write_text(value if isinstance(value, str) else json.dumps(value))
+
+def openssl(*args):
+    subprocess.run(["openssl", *map(str,args)], cwd=root, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+openssl("req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", 365, "-subj",
+        "/CN=FuzzyPeanut Owner Development CA", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", "ca/private.key", "-out", "ca/cert.crt")
+ca = (root/"ca/cert.crt").read_text()
+put("development-ca.crt",ca)
+
+def tls(directory, hostname, purpose="serverAuth"):
+    openssl("req","-new","-newkey","rsa:2048","-nodes","-subj",f"/CN={hostname}",
+            "-keyout",f"{directory}/tls.key","-out","ca/request")
+    put("ca/extensions",f"subjectAltName=DNS:{hostname}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage={purpose}\n")
+    openssl("x509","-req","-in","ca/request","-CA","ca/cert.crt","-CAkey","ca/private.key",
+            "-CAcreateserial","-days",90,"-extfile","ca/extensions","-out",f"{directory}/tls.crt")
+
+for directory in (*directories[:10], "activator"):
+    if directory not in ("controller", "activator"):
+        tls(directory, {"app":"fp-app.localhost","admin":"fp-admin.localhost"}.get(directory,directory))
+    put(f"{directory}/ca.crt",ca)
+tls("activator","owner-activator","clientAuth")
+put("activator/client.pem",(root/"activator/tls.crt").read_text()+(root/"activator/tls.key").read_text())
+put("operator/ca.crt",ca)
+admin_password=secrets.token_hex(32)
+put("postgres/admin-password",admin_password)
+put("operator/admin-password",admin_password)
+for service, runtime in (("identity","identity"),("fp_auth","fp-auth"),("authorization","authorization"),
+                         ("audit","audit"),("registry","registry")):
+    for role in ("migration","runtime"):
+        password=secrets.token_hex(32)
+        destination="operator" if role=="migration" else runtime
+        mount="/bootstrap" if role=="migration" else "/run/fp"
+        put(f"{destination}/{service}-{role}-password",password)
+        name=f"fp_{service}"
+        filename=f"{service}-url" if role=="migration" else "database-url"
+        url=f"postgresql://{name}_{role}:{password}@postgres/{name}?sslrootcert={mount}/ca.crt"
+        put(f"{destination}/{filename}",url)
+        if service=="fp_auth" and role=="runtime":
+            put("admin-auth/database-url",url)
+            (root/f"{destination}/{service}-{role}-password").unlink()
+        elif role=="runtime":
+            (root/f"{destination}/{service}-{role}-password").unlink()
+            put(f"operator/{service}-runtime-password",password)
+        if role=="runtime" and service=="fp_auth":
+            put(f"operator/{service}-runtime-password",password)
+
+for name in ("owner-app","owner-admin","owner-accounts","owner-registry","owner-controller",
+             "owner-activator","owner-delegate","fp.local.provider"):
+    openssl("genpkey","-algorithm","ED25519","-out",f"operator/{name}.pem")
+    openssl("pkey","-in",f"operator/{name}.pem","-pubout","-out",f"operator/{name}.pub")
+    if name in ("owner-app","owner-admin","owner-accounts","owner-registry"):
+        dest = "app" if name=="owner-app" else "admin"
+        openssl("pkey","-in",f"operator/{name}.pem","-outform","DER","-out",f"{dest}/{name}.key")
+
+def copy(src,dst):
+    (root/dst).write_bytes((root/src).read_bytes())
+for directory, key in (("controller","controller"),("activator","controller"),("activator","activator")):
+    openssl("pkey","-in",f"operator/owner-{key}.pem","-outform","DER","-out",f"{directory}/{key}.key")
+copy("operator/owner-delegate.pem","identity/delegate.key")
+totp_key=secrets.token_urlsafe(32)
+for service in ("fp-auth","admin-auth"):
+    copy("operator/fp.local.provider.pem",f"{service}/proof.key")
+    put(f"{service}/totp-key",totp_key)
+put("operator/totp-key",totp_key)
+(root/"controller/docker.sock").touch()
+put("credentials/enrollment-invitation",secrets.token_urlsafe(32))
+
+def trust(service, entries):
+    rules = {}
+    for principal, scopes in entries.items():
+        public=f"/run/fp/{principal}.pub"
+        copy(f"operator/{principal}.pub",f"{service}/{principal}.pub")
+        rules[principal]={"keys":{"default":public},"scopes":scopes}
+        if principal=="fp.local.provider":
+            rules[principal]["public_key_file"]=public
+    put(f"{service}/trust.json",rules)
+
+session_scopes=["identity:inspect","identity:appearance","identity:revoke","identity:delegate"]
+trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-admin":session_scopes,
+    "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy"],
+    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]})
+trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
+    "owner-delegate":["authorization:check"]})
+trust("audit",{"owner-admin":["audit:read"]})
+actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
+         "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
+         "platform.organizations.members.add","platform.organizations.members.remove","platform.application-access.manage",
+         "platform.organizations.authentication.manage",*["platform.plugins."+action for action in
+         ("admit","install","upgrade","rollback","enable","disable","uninstall","purge")],"org.example.calendar.read"]
+put("authorization/ceiling.json",{"allow":actions})
+put("operator/actions.json",actions)
+for role, port in (("app",18443),("admin",18444)):
+    def peer(name):
+        return {"origin":f"https://{name}:8443","caFile":"/run/fp/ca.crt"}
+    def signer(name):
+        return {"issuer":name,"keyId":"default","privateKeyFile":f"/run/fp/{name}.key"}
+    key=signer(f"owner-{role}")
+    config={"publicOrigin":f"https://fp-{role}.localhost:{port}","identity":peer("identity"),
+            "registry":peer("registry"),"authorization":peer("authorization"),
+            "localAuth":peer("admin-auth" if role=="admin" else "fp-auth"),
+            "registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
+            "sessionRevocationKey":key,"workloads":{}}
+    if role=="admin":
+        config.update(administrationOnly=True, applicationOrigin="https://fp-app.localhost:18443",
+            audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
+            localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
+            registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="compose")
+    put(f"{role}/gateway.json",config)
+
+for owner_dir in (*directories,"operator","credentials","ca"):
+    for path in [root/owner_dir,*(root/owner_dir).rglob("*")]:
+        group=999 if owner_dir in (*directories,"operator","credentials") else gid
+        os.chown(path,uid,group)
+        path.chmod((0o750 if group==999 else 0o700) if path.is_dir() else (0o640 if group==999 else 0o600))
+# PostgreSQL accepts a key owned by its runtime UID with mode 0600.
+os.chown(root/"postgres/tls.key",999,999)
+(root/"postgres/tls.key").chmod(0o600)
+os.chown(root/"development-ca.crt",uid,gid)

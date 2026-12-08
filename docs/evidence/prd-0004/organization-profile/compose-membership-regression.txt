@@ -1,0 +1,18 @@
+ Network fp-shell-bjn2gibw_postgres  Creating
+ Network fp-shell-bjn2gibw_postgres  Created
+ Volume fp-shell-bjn2gibw_postgres-data  Creating
+ Volume fp-shell-bjn2gibw_postgres-data  Created
+ Container fp-shell-bjn2gibw-postgres-1  Creating
+ Container fp-shell-bjn2gibw-postgres-1  Created
+ Container fp-shell-bjn2gibw-postgres-1  Starting
+ Container fp-shell-bjn2gibw-postgres-1  Started
+ Container fp-shell-bjn2gibw-postgres-1  Waiting
+ Container fp-shell-bjn2gibw-postgres-1  Healthy
+PASS group membership add, remove, replay, changed intent, foreign origin, tenant, ordinary member and permission-bearing group rejection
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 10.9ms
+MEASURE fp_auth startup to TLS readiness 55.7ms
+MEASURE Shell Gateway startup to HTTPS page 54.6ms
+MEASURE Shell Gateway idle RSS 5696 KiB, CPU 0.000s over 1s
+PASS exact add and remove receipts and canonical actor attribution

@@ -1,0 +1,29 @@
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+PASS controller killed after Docker start and before durable observation; restart adopted the exact workload
+MEASURE Compose reconcile including controller startup: 360 ms
+PASS fixed credential mounts and one internal bridge without host ports
+Compose workload memory 14.68MiB / 128MiB CPU 0.01%
+PASS live execution on exact digest, concurrent replay and restart convergence
+Registry memory 1.426MiB / 92.13GiB CPU 0.60%
+Watching controller memory 688KiB / 92.13GiB CPU 0.54%
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+PASS unavailable authority failed closed and recovered after an authoritative check
+PASS admission denied arbitrary workload and workload namespace RBAC denied secret reads
+PASS K3s controller interrupted after Deployment creation and before durable observation; restart adopted the same UID
+PASS connected K3s workload mounted its scoped Secret and had only a private ClusterIP
+PASS Restricted K3s ran exact OCI digest, reconciled existing workload and published no listener
+PASS authenticated submissions and running observations survived controller restart without duplicate journal or activation
+PASS running workload did not publish a route without activation
+PASS fresh mTLS challenge verified deployed application identity before registry activation
+PASS authenticated route lookup bound the activated application to the deployed image and workload identity
+MEASURE pending fence denied in 21.69 ms from operator invocation and 7.90 ms after acknowledgement
+PASS approval withdrawal removed the published route for the deployed application
+PASS revoked while workloads were running; stale execution denied and no active entry
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+HANDOFF_DENIED
+HANDOFF_DENIED
+PASS stale authority removed owned K3s deployment, pods and service
+PASS exact durable cleanup recorded once per target after workload exit
+PASS independent application database sentinel survived approval withdrawal and workload cleanup

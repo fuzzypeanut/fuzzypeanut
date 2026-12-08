@@ -1,0 +1,6 @@
+# Redis-compatible alternative to the bundled Valkey cache. Use a distinct Compose project, starting only redis.
+# The health check, configuration, ACLs and TLS inputs are unchanged.
+services:
+  redis:
+    image: redis:8.6.8-trixie@sha256:876fabd22bbc477bbf0c8b1341f311ccaf7d948feb8db8e9d2a95c8d62d05e86
+    command: [redis-server, /etc/fp/redis.conf]

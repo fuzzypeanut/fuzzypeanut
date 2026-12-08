@@ -1,0 +1,10 @@
+registry sha256:5563a9c4edc403a8806e138c5fd3cda1c6df5fa0c6269e9c44a4f841fa5951f3 linux/amd64 6212339 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+registry.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+    Finished `release` profile [optimized] target(s) in 19.56s
+  Machine:                           AArch64
+Fixture initial image docker.io/fuzzypeanut/prd0003-app-readiness@sha256:467850336ca4718ab1196c5507eaa934c20a497b0384d7b3bce8067356acd0f6
+Fixture upgrade image docker.io/fuzzypeanut/prd0003-app-readiness@sha256:f1d3edbacab5a0a4a71cf64364a0af031cefcbd0cfb6790d8696b20131966510

@@ -1,0 +1,9 @@
+  Machine:                           Advanced Micro Devices X86-64
+bf74202c4e6ec7c5c939f581cb90d3ea15ffc3cceeb9d1fae81b137de095d36e  /amd64/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+4f907c72556eb0e2a4b0b1e133db7b48a75c739fc4c5255bd06858901b805457  /amd64/fp-deployment-controller
+  Machine:                           AArch64
+c4bc0466f9d3e30dd314fce6a3a0dd6eba21c66d696344c8c34917fb4ca03da3  /output/target/aarch64-unknown-linux-musl/release/fp-registry
+  Machine:                           AArch64
+025430404e040c72ca4c0b6f9cdbcd0515dff3712271d6405571500c8eedf9e0  /output/target/aarch64-unknown-linux-musl/release/fp-deployment-controller
+All four executables passed PT_INTERP and DT_NEEDED absence checks.

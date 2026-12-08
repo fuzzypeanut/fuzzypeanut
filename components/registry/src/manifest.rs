@@ -1,0 +1,157 @@
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+pub fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap_or_default()
+}
+
+fn unique<'a>(values: &'a Value, field: &str) -> Result<BTreeSet<&'a str>, &'static str> {
+    let mut identifiers = BTreeSet::new();
+    for item in items(values) {
+        if !identifiers.insert(text(item, field)) {
+            return Err("DUPLICATE_ID");
+        }
+    }
+    Ok(identifiers)
+}
+
+fn nested(path: &str, base: &str) -> bool {
+    path == base || path.strip_prefix(base).is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+pub(crate) fn canonical_path(path: &str) -> bool {
+    path.starts_with('/') && path[1..].split('/').all(|segment| {
+        !segment.is_empty() && !matches!(segment, "." | "..")
+            && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
+    })
+}
+
+fn methods(route: &Value) -> BTreeSet<&str> {
+    let mut methods: BTreeSet<_> = items(&route["methods"]).filter_map(Value::as_str).collect();
+    if methods.contains("GET") {
+        methods.insert("HEAD");
+    }
+    methods
+}
+
+/// Projects signed route declarations onto a pending, separately approved
+/// operation. Destinations stay logical service IDs until runtime activation.
+pub fn approved_routes(value: &Value, grants: &BTreeSet<String>) -> Vec<Value> {
+    items(&value["registrations"]["routes"])
+        .filter(|route| grants.contains(text(route, "permission")))
+        .map(|route| serde_json::json!({
+            "pluginId": text(value, "id"),
+            "routeId": text(route, "id"),
+            "prefix": text(route, "prefix"),
+            "methods": methods(route),
+            "destinationId": text(route, "service"),
+            "permission": text(route, "permission")
+        }))
+        .collect()
+}
+
+pub fn validate(value: &Value) -> Result<(), &'static str> {
+    let id = text(value, "id");
+    let owned = format!("{id}.");
+    let registration = &value["registrations"];
+    if let Some(navigation) = registration.get("navigation")
+        && (text(navigation, "parent") == id || text(value, "category") != "application"
+            || value["frontend"]["entrypoint"].as_str().is_none())
+    {
+        return Err("INVALID_NAVIGATION_PARENT");
+    }
+    let permissions = &value["permissions"];
+    let capabilities = &value["capabilities"];
+    let services = unique(&value["services"], "id")?;
+    let routes = unique(&registration["routes"], "id")?;
+    let grants = unique(&permissions["requests"], "id")?;
+    let offered = unique(&capabilities["provided"], "id")?;
+    unique(&capabilities["consumed"], "id")?;
+    unique(&value["dependencies"], "id")?;
+    unique(&registration["contributions"], "id")?;
+    for definitions in [
+        &permissions["definitions"], &capabilities["provided"], &registration["resourceTypes"],
+        &registration["extensionPoints"], &registration["aiTools"], &value["providerDeclarations"],
+    ] {
+        if unique(definitions, "id")?.iter().any(|name| !name.starts_with(&owned)) {
+            return Err("NAMESPACE_VIOLATION");
+        }
+    }
+    for direction in ["published", "subscribed"] {
+        let mut names = BTreeSet::new();
+        for event in items(&value["events"][direction]) {
+            let name = text(event, "id");
+            let version = semver::Version::parse(text(event, "version")).map_err(|_| "INVALID_VERSION_RANGE")?;
+            if direction == "published" && !name.starts_with(&owned) {
+                return Err("NAMESPACE_VIOLATION");
+            }
+            if !names.insert((name, version.major, version.minor, version.patch, version.pre)) {
+                return Err("DUPLICATE_ID");
+            }
+            if !services.contains(text(event, "service")) {
+                return Err("REFERENCE_UNKNOWN");
+            }
+        }
+    }
+    for service in items(&value["services"]) {
+        if !service["migration"].is_null() && service["storage"]["database"].as_bool() != Some(true) {
+            return Err("MIGRATION_POLICY");
+        }
+    }
+    if let Some(entry) = value["frontend"]["entrypoint"].as_str()
+        && !unique(&value["frontend"]["assets"], "path")?.contains(entry)
+    {
+        return Err("REFERENCE_UNKNOWN");
+    }
+    for (index, route) in items(&registration["routes"]).enumerate() {
+        let prefix = text(route, "prefix");
+        let valid_namespace = prefix.strip_prefix("/api/v")
+            .and_then(|tail| tail.split_once('/'))
+            .is_some_and(|(major, route)| {
+                major.parse::<u32>().is_ok_and(|value| value > 0 && value.to_string() == major)
+                    && nested(route, &format!("plugins/{id}"))
+            });
+        if !canonical_path(prefix) || !valid_namespace {
+            return Err("ROUTE_CONFLICT");
+        }
+        if !services.contains(text(route, "service")) || !grants.contains(text(route, "permission")) {
+            return Err("REFERENCE_UNKNOWN");
+        }
+        for previous in items(&registration["routes"]).take(index) {
+            let earlier = text(previous, "prefix");
+            if (nested(prefix, earlier) || nested(earlier, prefix))
+                && !methods(route).is_disjoint(&methods(previous))
+            {
+                return Err("ROUTE_CONFLICT");
+            }
+        }
+    }
+    for capability in items(&capabilities["provided"]) {
+        if !routes.contains(text(capability, "route")) {
+            return Err("REFERENCE_UNKNOWN");
+        }
+    }
+    for tool in items(&registration["aiTools"]) {
+        if !routes.contains(text(tool, "route"))
+            || items(&tool["permissions"]).any(|p| p.as_str().is_none_or(|permission| !grants.contains(permission)))
+        {
+            return Err("REFERENCE_UNKNOWN");
+        }
+    }
+    for provider in items(&value["providerDeclarations"]) {
+        if !services.contains(text(provider, "service")) || !offered.contains(text(provider, "capability"))
+            || items(&provider["permissions"]).any(|p| p.as_str().is_none_or(|permission| !grants.contains(permission)))
+        {
+            return Err("REFERENCE_UNKNOWN");
+        }
+        let supported: BTreeSet<_> = items(&provider["supportedFeatures"]).filter_map(Value::as_str).collect();
+        if items(&provider["unsupportedFeatures"]).filter_map(Value::as_str).any(|feature| supported.contains(feature)) {
+            return Err("CONTRACT_MISMATCH");
+        }
+    }
+    Ok(())
+}

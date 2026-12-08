@@ -1,0 +1,158 @@
+"""Policy, tenant isolation and committed-revision checks over private HTTPS."""
+from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+import psycopg
+
+
+def main():
+    executable = "/app/fp-authorization"
+    tls = ssl.create_default_context(cafile="/fixture/ca.crt")
+    org, actor, foreign_actor = str(uuid4()), str(uuid4()), str(uuid4())
+    action = "contacts.read"
+    resource = {"organizationId":org,"owner":"fp.contacts","type":"platform.route",
+                "id":"opaque-id","capabilityVersion":"1.0.0"}
+    body = {"organizationId":org,"action":action,"resource":resource}
+    other_route = {**resource, "id":"unadmitted-route"}
+    policy = {"organization":{"allow":[action]},
+              "members":{actor:{"groupIds":["readers"],"scopes":{"allow":[action]}}},
+              "groups":{"readers":{"allow":[action]}},
+              "entitlements":[{"actorId":actor,"action":action,"resource":route,"effect":"allow"}
+                              for route in (resource,other_route)]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        urls = {}
+        for role in ("migration", "runtime"):
+            password = Path(f"/fixture/first-{role}").read_text().strip()
+            urls[role] = f"postgresql://fp_authorization_{role}:{password}@postgres/fp_authorization?sslrootcert=/fixture/ca.crt"
+            (folder / role).write_text(urls[role])
+        key = Ed25519PrivateKey.generate()
+        public = folder / "public.pem"
+        public.write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        (folder / "trust.json").write_text(json.dumps(
+            {"caller":{"public_key_file":str(public),"scopes":["authorization:check"]}}))
+        (folder / "ceiling.json").write_text(json.dumps({"allow":[action]}))
+        admission = folder / "group-check.json"
+        admission.write_text(json.dumps([{**body,"groupIds":["readers","unassigned"]}]))
+        admin = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "migration"))
+        runtime = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "runtime"),
+                       FP_WORKLOAD_TRUST_FILE=str(folder / "trust.json"),
+                       FP_INSTALLATION_CEILING_FILE=str(folder / "ceiling.json"),
+                       FP_GROUP_CHECK_POLICY_FILE=str(admission))
+        for _ in range(2):
+            subprocess.run([executable,"migrate"], env=admin, check=True)
+
+        subprocess.run([executable,"workload-key","admit","fixture","caller",str(public)], env=admin, check=True)
+
+        def install(expected, *, allowed=True):
+            path = folder / "policy.json"
+            path.write_text(json.dumps(policy))
+            rc = subprocess.run([executable,"install-policy","fixture-operator",org,str(expected),str(path)],
+                                env=admin, capture_output=True).returncode
+            assert (rc == 0) == allowed, rc
+
+        def check(payload=body, *, endpoint="check", **overrides):
+            now = int(time.time())
+            claims = {"iss":"caller","aud":"fp.authorization","sub":actor,"iat":now,"nbf":now,"exp":now+5,
+                      "jti":str(uuid4()),"scope":"authorization:check","organization_id":org,
+                      "action":action,"resource_owner":resource["owner"],"resource_type":resource["type"],
+                      "resource_id":resource["id"],"capability_version":resource["capabilityVersion"],**overrides}
+            data = b".".join(urlsafe_b64encode(chunk).rstrip(b"=") for chunk in
+                             (b'{"alg":"EdDSA","typ":"JWT"}',json.dumps(claims).encode()))
+            proof = (data+b"."+urlsafe_b64encode(key.sign(data)).rstrip(b"=")).decode()
+            req = Request(f"https://localhost:8443/api/v1/authorization/{endpoint}", data=json.dumps(payload).encode(),
+                          headers={"Content-Type":"application/json","Authorization":f"Bearer {proof}"})
+            try:
+                with urlopen(req, context=tls, timeout=5) as res:
+                    assert res.headers["Cache-Control"] == "no-store"
+                    return res.status, json.load(res)
+            except HTTPError as res:
+                return res.status, json.load(res)
+
+        def wait_ready(server):
+            for _ in range(80):
+                assert server.poll() is None
+                try:
+                    with urlopen("https://localhost:8443/health/ready", context=tls, timeout=1):
+                        return
+                except URLError:
+                    time.sleep(.05)
+            raise AssertionError("readiness timeout")
+
+        with subprocess.Popen([executable], env=runtime) as server:
+            try:
+                wait_ready(server)
+                assert check()[1]["decision"] == "deny"
+                install(0)
+                assert check()[1]["decision"] == "allow"
+                group_check = {"check":body,"groupIds":["readers","unassigned"]}
+                group_api = "group-membership/check"
+                assert check(group_check, endpoint=group_api) == (
+                    200, {"matchedGroupIds":["readers"],"policyRevision":1})
+                assert check(group_check, endpoint=group_api, sub=foreign_actor)[0] == 403
+                assert check(group_check, endpoint=group_api, organization_id="foreign")[0] == 403
+                assert check(group_check, endpoint=group_api, iss="untrusted")[0] == 401
+                assert check({**group_check,"groupIds":["unapproved"]}, endpoint=group_api)[0] == 403
+                assert check({**group_check,"check":{**body,"resource":other_route}}, endpoint=group_api,
+                             resource_id=other_route["id"])[0] == 403
+                assert check(sub=foreign_actor)[1]["decision"] == "deny"
+                assert check({**body,"resource":{**resource,"organizationId":"foreign"}})[1]["decision"] == "deny"
+                for field, value in (("organization_id","foreign"),("resource_owner","fp.other"),
+                                     ("resource_type","contacts.other"),("resource_id","different"),
+                                     ("capability_version","2.0.0"),("action","contacts.write")):
+                    assert check(**{field:value})[0] == 403
+                assert check(aud="other")[0] == 401
+                assert check(exp=int(time.time())-1)[0] == 401
+                assert check(exp=int(time.time())+30)[0] == 401
+                install(0, allowed=False)
+                policy["members"][actor]["groupIds"] = []
+                install(1)
+                assert check(group_check, endpoint=group_api) == (
+                    200, {"matchedGroupIds":[],"policyRevision":2})
+                assert check()[1]["decision"] == "allow"
+                print("PASS scoped current-subject membership, nonmembership, cross-organization and unauthorized route denial, immediate membership withdrawal")
+                policy["members"][actor]["groupIds"] = ["readers"]
+                policy["groups"]["readers"]["deny"] = [action]
+                install(2)
+                started = time.monotonic()
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(lambda _: check()[1], range(32)))
+                delay = time.monotonic()-started
+                assert delay < 5 and all(
+                    result["decision"] == "deny" and result["policyRevision"] == 3 for result in results)
+                with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                    try:
+                        db.execute("UPDATE organization_policy SET revision=revision+1")
+                    except psycopg.errors.InsufficientPrivilege:
+                        pass
+                    else:
+                        raise AssertionError("runtime role can change policy")
+                print(f"PASS default deny, tenant and delegation binding, stale revision rejection, 32 post-commit denials in {delay:.3f}s, isolated runtime role")
+            finally:
+                server.terminate()
+        with subprocess.Popen([executable], env=runtime) as restarted:
+            try:
+                wait_ready(restarted)
+                status, result = check()
+                assert status == 200 and result["decision"] == "deny" and result["policyRevision"] == 3
+                assert check(exp=int(time.time())-1)[0] == 401
+                print("PASS authorization restart preserves committed policy denial and rejects expired credentials")
+            finally:
+                restarted.terminate()
+
+
+if __name__ == "__main__":
+    main()

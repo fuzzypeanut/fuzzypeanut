@@ -1,0 +1,14 @@
+{
+  "postgres-trixie": "postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328",
+  "otel-core-156": "otel/opentelemetry-collector@sha256:0beba82d63792511591522a8d582904b9a8ae81710357bfcab731607b8b0ffe2",
+  "postgres-alpine": "postgres@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71",
+  "rabbitmq-alpine": "rabbitmq@sha256:f25fbfbdb2754040e334ec6d6290a72d789027fadf7ee1702fadc7695cc90c77",
+  "redis-alpine": "redis@sha256:1273af45b299d2b8b60d0e400d90aa6c2c5b1794f01d6a7ca60ff3ba6e65efb5",
+  "valkey-alpine": "valkey/valkey@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742",
+  "otel-core": "otel/opentelemetry-collector@sha256:6ed874ea083d67a3085acfc75343f2ad11d9abe6006d7ea4a16e2dba9af14e49",
+  "otel-otlp": "otel/opentelemetry-collector-otlp@sha256:f37a16edd41112696d1cf50f33f7fdad7a7d43fe2268362e96829f3ad3300e86",
+  "postgres": "postgres@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35",
+  "rabbitmq": "rabbitmq@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7",
+  "redis": "valkey/valkey@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66",
+  "otel": "otel/opentelemetry-collector-contrib@sha256:93aad750175cbf1a973ae1c5886c3371f4d800f61be25cdd26870b8441ffe9fa"
+}

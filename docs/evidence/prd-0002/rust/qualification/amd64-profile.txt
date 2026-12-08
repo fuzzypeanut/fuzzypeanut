@@ -1,0 +1,13 @@
+profile warm restart to Compose wait: 6944 ms
+identity 0.00% 908KiB / 384MiB
+fp-auth 0.00% 1.047MiB / 384MiB
+authorization 0.00% 888KiB / 384MiB
+audit 0.00% 892KiB / 384MiB
+postgres 0.02% 33.71MiB / 512MiB
+redis 0.14% 6.02MiB / 160MiB
+rabbitmq 0.14% 123.8MiB / 512MiB
+otel 0.06% 18.61MiB / 256MiB
+fp_audit| fp_audit_runtime| 1
+fp_authorization| fp_authorization_runtime| 1
+fp_fp_auth| fp_fp_auth_runtime| 1
+fp_identity| fp_identity_runtime| 1

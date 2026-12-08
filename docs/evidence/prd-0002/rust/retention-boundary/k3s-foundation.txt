@@ -1,0 +1,18 @@
+NAME                    STATUS     COMPLETIONS   DURATION   AGE
+migrate-audit           Complete   1/1           5s         4m51s
+migrate-authorization   Complete   1/1           5s         4m51s
+migrate-fp-auth         Complete   1/1           5s         4m51s
+migrate-identity        Complete   1/1           5s         4m51s
+NAME                        READY   UP-TO-DATE   AVAILABLE   AGE
+fp-identity-audit           1/1     1            1           4m45s
+fp-identity-authorization   1/1     1            1           4m45s
+fp-identity-fp-auth         1/1     1            1           4m45s
+fp-identity-identity        2/2     2            2           4m45s
+NAME                        TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+fp-identity-audit           ClusterIP   10.43.84.64     <none>        8443/TCP   4m45s
+fp-identity-authorization   ClusterIP   10.43.2.127     <none>        8443/TCP   4m45s
+fp-identity-fp-auth         ClusterIP   10.43.68.35     <none>        8443/TCP   4m45s
+fp-identity-identity        ClusterIP   10.43.50.55     <none>        8443/TCP   4m45s
+fp-postgres                 ClusterIP   10.43.113.149   <none>        5432/TCP   10m
+PASS four ready private HTTPS services, untrusted certificates rejected and unauthenticated routes denied
+PASS unlabeled pod denied TCP access to all four private foundation services

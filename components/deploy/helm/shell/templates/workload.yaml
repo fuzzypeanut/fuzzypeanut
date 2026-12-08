@@ -1,0 +1,75 @@
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" .Values.image) }}
+{{- fail "Select a digest-pinned approved Shell image" }}
+{{- end }}
+{{- $labels := dict "app.kubernetes.io/name" "fuzzypeanut-shell" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector: {{ $labels | toJson }}
+  ports:
+    - {name: https, port: 8443, targetPort: https}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{ $labels | toJson }}
+  template:
+    metadata:
+      labels: {{ merge (dict "fuzzypeanut.io/component" "gateway") $labels | toJson }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: shell
+          image: {{ .Values.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: https, containerPort: 8443}
+          env:
+            - {name: FP_GATEWAY_CONFIG_FILE, value: /run/fp/gateway.json}
+            - {name: FP_FRONTEND_BLOBS, value: /var/lib/fp/frontend}
+            - {name: FP_CARDDAV_ENABLED, value: {{ ternary "1" "0" .Values.carddavEnabled | quote }}}
+            - {name: FP_CALDAV_ENABLED, value: {{ ternary "1" "0" .Values.caldavEnabled | quote }}}
+          readinessProbe:
+            httpGet: {path: /, port: https, scheme: HTTPS}
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {cpu: "1", memory: 64Mi}
+          volumeMounts:
+            - {name: runtime, mountPath: /run/fp, readOnly: true}
+            - {name: frontend, mountPath: /var/lib/fp/frontend, readOnly: true}
+      volumes:
+        - name: runtime
+          secret:
+            secretName: {{ required "Supply a scoped Gateway configuration Secret" .Values.runtimeSecret | quote }}
+            defaultMode: 0440
+        - name: frontend
+          persistentVolumeClaim:
+            claimName: {{ required "Supply the approved artifact claim" .Values.frontendArtifactsClaim | quote }}
+            readOnly: true
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: {{ $labels | toJson }}
+  policyTypes: [Ingress, Egress]
+  ingress: {{ .Values.ingress | toJson }}
+  egress: {{ .Values.egress | toJson }}

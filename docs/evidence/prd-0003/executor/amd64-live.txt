@@ -1,0 +1,53 @@
+ Network fp-auto-flkskh26_postgres  Creating
+ Network fp-auto-flkskh26_postgres  Created
+ Volume fp-auto-flkskh26_postgres-data  Creating
+ Volume fp-auto-flkskh26_postgres-data  Created
+ Container fp-auto-flkskh26-postgres-1  Creating
+ Container fp-auto-flkskh26-postgres-1  Created
+ Container fp-auto-flkskh26-postgres-1  Starting
+ Container fp-auto-flkskh26-postgres-1  Started
+ Container fp-auto-flkskh26-postgres-1  Waiting
+ Container fp-auto-flkskh26-postgres-1  Healthy
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+docker.io/otel/opentelemetry-collector@sha256:5d0f9414e90e70cc7824534528e07324d0177a5daf5e88ae894b65d9e329778d none [] {}
+Compose workload memory 23.38MiB / 128MiB CPU 0.13%
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+PASS live execution on exact digest, concurrent replay and restart convergence
+Registry memory 1.461MiB / 92.13GiB CPU 0.55%
+Watching controller memory 928KiB / 92.13GiB CPU 0.57%
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+PASS unavailable authority failed closed and recovered after an authoritative check
+node/3eb92ecc0197 condition met
+validatingadmissionpolicy.admissionregistration.k8s.io/fp-isolated-workloads created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/fp-isolated-workloads created
+docker.io/library/fuzzypeanut deployment	saved
+application/vnd.oci.image.manifest.v1+json sha256:f77ee77439a5162f057f4abd831eb78cfc5dce4256af4fd2dc207c0e278d85f9
+Importing	elapsed: 0.1 s	total:   0.0 B	(0.0 B/s)
+namespace/fp-control created
+namespace/fp-workloads created
+serviceaccount/controller created
+role.rbac.authorization.k8s.io/executor created
+rolebinding.rbac.authorization.k8s.io/executor created
+service/client created
+endpointslice.discovery.k8s.io/fixture-registry created
+yes
+error: failed to create deployment: deployments.apps "disallowed" is forbidden: ValidatingAdmissionPolicy 'fp-isolated-workloads' with binding 'fp-isolated-workloads' denied request: An isolated workload requires the controller execution label and name.
+PASS admission denied arbitrary workload and workload namespace RBAC denied secret reads
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+Waiting for deployment "fp-f79fc73a5816d927fcbea60a6a725abb" rollout to finish: 0 of 1 updated replicas are available...
+deployment "fp-f79fc73a5816d927fcbea60a6a725abb" successfully rolled out
+true
+{"execution":"c63b77bbf29f42418ec7bc8415364ebd","state":"submitted"}
+PASS Restricted K3s ran exact OCI digest, reconciled existing workload and published no listener
+MEASURE pending fence denied in 18.81 ms from operator invocation and 8.29 ms after acknowledgement
+PASS revoked while workloads were running; stale execution denied and no active entry
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+HANDOFF_DENIED
+PASS stale authority removed owned K3s deployment and its pods

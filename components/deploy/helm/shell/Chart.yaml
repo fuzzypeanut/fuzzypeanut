@@ -1,0 +1,8 @@
+apiVersion: v2
+name: fuzzypeanut-shell
+description: Private FuzzyPeanut unified ingress with compiled Shell assets
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+annotations:
+  artifacthub.io/license: Apache-2.0

@@ -1,0 +1,50 @@
+# Native Files 1.0.0-dev.2 in persistent owner-dev (organization owner-contacts), 2026-12-07
+# Main at 498f544 (merge of prd/files-native 86f74a3); candidate sha256:f4c5819d47d5878aef0619b9975faa0d50eac96a497d182a8d6c8ac27c7e2b6f
+# OCI image fp-files-qual-files@sha256:7d9ffa7cc9fb1471d2430fc8fc5e84a9b2dc4e2d08039323e63fe5d4d55fcab2 (identical to the qualified release)
+# URL: https://fp-app.localhost:18443/apps/owner-contacts/org.example.files
+
+## Rollout: bash components/deploy/owner-dev.sh files  (stamp 1796678737)
+Pre-rollout backup: pg_dumpall + runtime configuration in the installation's backups/files-integration-1796678737
+Retired at generations 99-104 (Presentations, Spreadsheets, Documents, Calendar, Mail, Contacts; data retained)
+First run stopped at the cleanup guard: the controller had not yet reported cleanup when completion was checked.
+Resumed with: bash components/deploy/owner-dev.sh files-resume 1796678737 -> exit 0
+Approved all seven applications; final Registry generation 111; activated Contacts, then Mail, then Calendar, Documents, Spreadsheets, Presentations and Files.
+"Files installed in owner-contacts at Registry generation 111 as sha256:f4c5819d..."
+
+## Post-rollout state
+/fp-d0fae39a222c36e1fc537dd22415af41 running docker.io/fuzzypeanut-contacts@sha256:2e4e802b0bbc8496c9d3d8ee663940c2fa3e38e6e614a20f57a1aae21e7b060d
+/fp-9249255e396e0f2e249ab136a9d89ede running docker.io/fp-mail-qual-mail@sha256:55bab487d0d3ee20c49d766be783bc9e8a7269dd821b7c0386e6911f684015f7
+/fp-fad5669f0169370281529ad4c06e6b50 running registry.calendar.test/fp-calendar-mail-calendar@sha256:b6efddb8ad573515c96961c59277a903b3d4edff2ba7bbba242d07425e159af0
+/fp-4a59ca430eb38ade83d20d974ba55729 running registry.documents.test/documents@sha256:6c6f2dd87f772d055664b75dfe4991c0f92a55761abfbb830b88d43439efd89f
+/fp-b40eb818cdc4aecc9881b10b287a1191 running registry.spreadsheets.test/spreadsheets@sha256:2872b2ed6345a30af147f0b2edea806b37220e00273b35b418cffe2491d829d0
+/fp-a10eff1e2c55930bfcbc15405cbd7db7 running registry.presentations.test/presentations@sha256:754a014e457f48d3e6cbc231cf5c4ac342b4d87e80558f0ae468e5be25069f37
+/fp-9f2dd2836f17d099da4345260ff80f72 running docker.io/fp-files-qual-files@sha256:7d9ffa7cc9fb1471d2430fc8fc5e84a9b2dc4e2d08039323e63fe5d4d55fcab2
+Published ports: 127.0.0.1:18443->8443/tcp 127.0.0.1:18444->8443/tcp (loopback only)
+Storage: fuzzypeanut-owner-dev-storage-storage-1, no published ports; network fuzzypeanut-owner-dev-storage_storage internal=true, attached only to the storage provider and the Files workload; content on volume fuzzypeanut-owner-dev-storage_data
+Data preservation: 115 tables in 10 application and platform databases fingerprinted (row count + ordered content digest) before and after.
+  Unchanged except the expected changes: organization_policy (Files route added), +1 policy journal entry, +7 workload key admissions, identity proofs,
+  and Mail scheduler columns (last_sync_at, next_sync_at, leases, submission retry time). Mail account user data compared against the backup: identical (md5 00dc54ed...).
+
+## Authenticated verification (components/files/tests/owner-dev.mjs) with three temporary synthetic accounts
+
+PASS owner/recipient/member: signed in to the loopback Workspace Shell with password and authenticator code
+PASS owner: org.example.contacts, calendar, documents, mail, spreadsheets, presentations and files each mounted from its signed module in the unified workspace and answered an authenticated request
+PASS owner: created and opened a folder, uploaded a multi-chunk and a text file, and downloaded the large file with an identical SHA-256
+PASS owner: an interrupted upload resumed from the stored offset and completed with identical content
+PASS owner: uploaded a new version and restored the earlier version from version history
+PASS owner: moved a file to the trash and restored it
+PASS owner: downloaded the folder as a ZIP archive containing its files
+PASS owner: shared the folder with an individual as viewer and with the files-review group as editor
+PASS recipient: the recipient sees the folder in Shared with me, read-only, reads inherited content and cannot add to it
+PASS member: a current files-review member edits the folder through the inherited group grant
+PASS owner: withdrew the individual share from the Share dialog
+PASS recipient: withdrawn access denies the next request
+PASS member: withdrawn access denies the next request   (after a policy revision removed the member from files-review)
+PASS owner: the operator quota (50000000 bytes) is enforced before any content is stored   (owner-dev.sh files-quota set ..., then reset to default; overrides now [])
+PASS owner: folders, content and versions persisted across Files workload and storage provider restarts   (docker restart of both)
+PASS owner: removed the verification folder and its content
+
+## Cleanup
+Policy restored from the saved snapshot; set-identical to the pre-check policy (one member, seven entitlements).
+The three synthetic accounts were unlinked and disabled; their credential files were deleted.
+Test fixes found during the run (owner-dev.mjs only): a local variable shadowed the download helper; exact "Access" label; rerunnable owner phase; new unshare phase.

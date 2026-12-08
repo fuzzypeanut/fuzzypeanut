@@ -1,0 +1,141 @@
+# Local owner installation. Use with compose.yaml.
+x-runtime: &runtime
+  user: "999:999"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777"]
+  pids_limit: 128
+  restart: unless-stopped
+  networks: [postgres]
+x-db: &db
+  FP_DATABASE_URL_FILE: /run/fp/database-url
+x-auth: &auth
+  <<: *db
+  FP_PROOF_PRIVATE_KEY_FILE: /run/fp/proof.key
+  FP_TOTP_KEY_FILE: /run/fp/totp-key
+  FP_IDENTITY_CA_FILE: /run/fp/ca.crt
+  FP_IDENTITY_ORIGIN: https://identity:8443
+  FP_PROOF_ISSUER: fp.local.provider
+  FP_PROVIDER_ID: fp_auth
+  FP_LOCAL_ISSUER: urn:fp:auth:local
+x-gateway: &gateway
+  <<: *runtime
+  image: fuzzypeanut-shell:owner-dev
+  environment:
+    FP_GATEWAY_CONFIG_FILE: /run/fp/gateway.json
+x-controller-env: &controller-env
+  FP_REGISTRY_ORIGIN: https://registry:8443
+  FP_REGISTRY_CA_FILE: /run/fp/ca.crt
+  FP_CONTROLLER_ISSUER: owner-controller
+  FP_CONTROLLER_KEY_ID: default
+  FP_CONTROLLER_PRIVATE_KEY_FILE: /run/fp/controller.key
+services:
+  postgres:
+    networks: [postgres, connected]
+    volumes:
+      - "${FP_OWNER_DEV_POSTGRES_CONFIG_DIR:-./helm/fuzzypeanut}/postgresql.conf:/etc/fp/postgresql.conf:ro"
+      - "${FP_OWNER_DEV_POSTGRES_CONFIG_DIR:-./helm/fuzzypeanut}/pg_hba.conf:/etc/fp/pg_hba.conf:ro"
+      - "${FP_OWNER_DEV_POSTGRES_CONFIG_DIR:-./helm/fuzzypeanut}/provision-db.sh:/etc/fp/provision-db.sh:ro"
+  identity:
+    <<: *runtime
+    image: fuzzypeanut-identity:owner-dev
+    environment:
+      <<: *db
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+      FP_DELEGATION_ISSUER: owner-delegate
+      FP_DELEGATION_KEY_FILE: /run/fp/delegate.key
+      FP_DELEGATION_KEY_ID: default
+      FP_ENROLLMENT_PROVIDER_ID: fp_auth
+    volumes: ["${FP_SECRETS_DIR}/identity:/run/fp:ro"]
+  fp-auth:
+    <<: *runtime
+    image: fuzzypeanut-fp-auth:owner-dev
+    environment:
+      <<: *auth
+      FP_BROWSER_ORIGIN: https://fp-app.localhost:18443
+    volumes: ["${FP_SECRETS_DIR}/fp-auth:/run/fp:ro"]
+  admin-auth:
+    <<: *runtime
+    image: fuzzypeanut-fp-auth:owner-dev
+    environment:
+      <<: *auth
+      FP_BROWSER_ORIGIN: https://fp-admin.localhost:18444
+    volumes: ["${FP_SECRETS_DIR}/admin-auth:/run/fp:ro"]
+  authorization:
+    <<: *runtime
+    networks: [postgres, connected]
+    image: fuzzypeanut-authorization:owner-dev
+    environment:
+      <<: *db
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+      FP_INSTALLATION_CEILING_FILE: /run/fp/ceiling.json
+      FP_GROUP_CHECK_POLICY_FILE: /run/fp/group-admission.json
+    volumes: ["${FP_SECRETS_DIR}/authorization:/run/fp:ro"]
+  audit:
+    <<: *runtime
+    image: fuzzypeanut-audit:owner-dev
+    environment:
+      <<: *db
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+    volumes: ["${FP_SECRETS_DIR}/audit:/run/fp:ro"]
+  registry:
+    <<: *runtime
+    image: fuzzypeanut-registry:owner-dev
+    command: [serve-handoff]
+    environment:
+      <<: *db
+      FP_REGISTRY_PACKAGE_BLOBS: /packages
+      FP_REGISTRY_PACKAGE_ARCH: amd64
+      FP_REGISTRY_NATIVE_INSTALL_TARGET: compose
+    volumes: ["${FP_SECRETS_DIR}/registry:/run/fp:ro", "${FP_SECRETS_DIR}/packages:/packages:ro"]
+  app:
+    <<: *gateway
+    environment:
+      FP_GATEWAY_CONFIG_FILE: /run/fp/gateway.json
+      FP_FRONTEND_BLOBS: /packages
+      FP_CARDDAV_ENABLED: ${FP_OWNER_CARDDAV_ENABLED:-1}
+      FP_CALDAV_ENABLED: ${FP_OWNER_CALDAV_ENABLED:-1}
+    volumes: ["${FP_SECRETS_DIR}/app:/run/fp:ro", "${FP_SECRETS_DIR}/packages:/packages:ro"]
+    networks: [postgres, ingress, connected]
+    ports: ["127.0.0.1:18443:8443"]
+  admin:
+    <<: *gateway
+    volumes: ["${FP_SECRETS_DIR}/admin:/run/fp:ro"]
+    networks: [postgres, ingress]
+    ports: ["127.0.0.1:18444:8443"]
+  controller:
+    <<: *runtime
+    image: fuzzypeanut-deployment-controller:owner-dev
+    command: [watch-native-installs, compose, owner-development]
+    group_add: ["${FP_DOCKER_GROUP:?Set Docker socket group}"]
+    environment:
+      <<: *controller-env
+      FP_CONNECTED_DOCKER_NETWORK: ${FP_CONNECTED_ID}
+      FP_CONNECTED_CREDENTIAL_ROOT: ${FP_SECRETS_DIR}/workload-credentials
+      FP_APPLICATION_INPUT_POLICY: /run/fp/application-inputs.json
+      FP_APPLICATION_INPUT_ROOT: ${FP_SECRETS_DIR}/application-inputs
+    volumes:
+      - "${FP_SECRETS_DIR}/controller:/run/fp:ro"
+      - /var/run/docker.sock:/run/fp/docker.sock
+      - "${FP_SECRETS_DIR}/workload-credentials:${FP_SECRETS_DIR}/workload-credentials:ro"
+      - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs:ro"
+  activator:
+    <<: *runtime
+    image: fuzzypeanut-deployment-controller:owner-dev
+    command: [watch-native-activation, compose, owner-development]
+    networks: [postgres, connected]
+    environment:
+      <<: *controller-env
+      FP_IDENTITY_ORIGIN: https://identity:8443
+      FP_IDENTITY_CA_FILE: /run/fp/ca.crt
+      FP_ACTIVATION_ISSUER: owner-activator
+      FP_ACTIVATION_KEY_ID: default
+      FP_ACTIVATION_PRIVATE_KEY_FILE: /run/fp/activator.key
+      FP_CONNECTED_PROBE_CA_FILE: /run/fp/ca.crt
+      FP_CONNECTED_PROBE_IDENTITY_FILE: /run/fp/client.pem
+    volumes: ["${FP_SECRETS_DIR}/activator:/run/fp:ro"]
+networks:
+  ingress: {}
+  connected:
+    internal: true

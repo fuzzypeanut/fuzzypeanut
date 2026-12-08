@@ -1,0 +1,65 @@
+ Network fp-auto-4ftjtzba_postgres  Creating
+ Network fp-auto-4ftjtzba_postgres  Created
+ Volume fp-auto-4ftjtzba_postgres-data  Creating
+ Volume fp-auto-4ftjtzba_postgres-data  Created
+ Container fp-auto-4ftjtzba-postgres-1  Creating
+ Container fp-auto-4ftjtzba-postgres-1  Created
+ Container fp-auto-4ftjtzba-postgres-1  Starting
+ Container fp-auto-4ftjtzba-postgres-1  Started
+ Container fp-auto-4ftjtzba-postgres-1  Waiting
+ Container fp-auto-4ftjtzba-postgres-1  Healthy
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+PASS controller killed after Docker start and before durable observation; restart adopted the exact workload
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+MEASURE Compose reconcile including controller startup: 340 ms
+docker.io/otel/opentelemetry-collector@sha256:5d0f9414e90e70cc7824534528e07324d0177a5daf5e88ae894b65d9e329778d none [] {}
+Compose workload memory 18.16MiB / 128MiB CPU 0.17%
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+PASS live execution on exact digest, concurrent replay and restart convergence
+Registry memory 1.473MiB / 92.13GiB CPU 0.44%
+Watching controller memory 936KiB / 92.13GiB CPU 0.56%
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+PASS unavailable authority failed closed and recovered after an authoritative check
+node/17cc4d22c0aa condition met
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+validatingadmissionpolicy.admissionregistration.k8s.io/fp-isolated-workloads created
+validatingadmissionpolicybinding.admissionregistration.k8s.io/fp-isolated-workloads created
+docker.io/library/fuzzypeanut deployment	saved
+application/vnd.oci.image.manifest.v1+json sha256:8e11f7aebfbde9c1a3ed5e2f5ec43dccfd2a7bb5e8776ce3ffbaba9f3ee3163c
+Importing	elapsed: 0.1 s	total:   0.0 B	(0.0 B/s)
+namespace/fp-control created
+namespace/fp-workloads created
+serviceaccount/controller created
+role.rbac.authorization.k8s.io/executor created
+rolebinding.rbac.authorization.k8s.io/executor created
+service/client created
+endpointslice.discovery.k8s.io/fixture-registry created
+yes
+error: failed to create deployment: deployments.apps "disallowed" is forbidden: ValidatingAdmissionPolicy 'fp-isolated-workloads' with binding 'fp-isolated-workloads' denied request: An isolated workload requires the controller execution label and name.
+PASS admission denied arbitrary workload and workload namespace RBAC denied secret reads
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"submitted"}
+Waiting for deployment "fp-02d03a2bac3ca4ce7d48ea79b11a6e14" rollout to finish: 0 of 1 updated replicas are available...
+deployment "fp-02d03a2bac3ca4ce7d48ea79b11a6e14" successfully rolled out
+true
+{"execution":"f73ee9ce7d98bc32a3ecfc8be198e6c5","state":"running"}
+PASS Restricted K3s ran exact OCI digest, reconciled existing workload and published no listener
+PASS authenticated submissions and running observations survived controller restart without duplicate journal or activation
+HANDOFF_DENIED
+HANDOFF_DENIED
+true
+PASS terminal Compose observation prevented recreation while approval remained current
+MEASURE pending fence denied in 68.41 ms from operator invocation and 29.93 ms after acknowledgement
+PASS revoked while workloads were running; stale execution denied and no active entry
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+HANDOFF_DENIED
+HANDOFF_DENIED
+PASS stale authority removed owned K3s deployment and its pods
+PASS exact durable cleanup recorded once per target after workload exit

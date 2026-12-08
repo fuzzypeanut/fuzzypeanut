@@ -1,0 +1,10 @@
+registry sha256:94f6cbd698939a5ff01c60675b6a074f511ac6fac05bce77f1a239c8a3a9b641 linux/amd64 6141296 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+The Registry image was built using the pinned Dockerfile under tag prd0003-route-plan.
+The TLS fixture used fresh PostgreSQL, the existing pinned controller image and the signed manifest
+with approved GET and ungranted optional POST declarations for the same logical route prefix.
+Scanner tools, advisory snapshot and unchanged Cargo dependency evidence are under ../executor.

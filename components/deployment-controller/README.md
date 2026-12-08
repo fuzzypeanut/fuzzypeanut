@@ -1,0 +1,191 @@
+# Deployment controller
+
+`fp-deployment-controller render-isolated compose|kubernetes` reads one bounded JSON workload plan on stdin. The plan names the scoped namespace, workload, explicit repository and SHA-256 image digest, CPU limit in millicores and memory limit in MiB.
+
+The renderer emits a no-network Compose workload or a Kubernetes deployment paired with a deny-ingress and deny-egress policy. Apply Kubernetes output only to a dedicated Restricted namespace with no overlapping network permits. The render operation has no daemon credentials and performs no execution. Gateway routes, activation, scoped connectivity, trust checks and durable reconciliation are separate controller obligations. Do not apply output from a caller-supplied plan as authorization. The authenticated controller must obtain its plan from current sealed registry state and verify staged digests at execution.
+
+Build with `docker build -t fuzzypeanut-deployment-controller:templates components/deployment-controller`.
+
+The live fixture in `tests/live_fixture.py` exercises the administrator-operated path. It needs the isolated TLS database fixture, an extracted registry executable under `/live/bin`, staged OCI blobs under `/live/blobs`, a pinned image reference under `/live/image`, writable `/live/state`, and the contract directory and pinned test wheels. The fixture signs a synthetic manifest that binds real OCI bytes. Run `prepare`, render the resulting workload digest, and use the isolated Compose and Restricted Kubernetes targets to start the image. Run `resume` in a fresh fixture process and `observe` after checking both runtimes. Revoke with `withdraw` while they are still running. Remove only the generated workload objects, check their absence, then run `clean`. All credentials and signing materials are synthetic. This procedure provides live evidence for manual deployment and has no gateway or application activation.
+
+`inspect-handoff ORG REQUEST FENCE` obtains a current pending-intent snapshot from the private Registry API. Configure `FP_REGISTRY_ORIGIN`, `FP_REGISTRY_CA_FILE`, `FP_CONTROLLER_ISSUER`, `FP_CONTROLLER_KEY_ID` and `FP_CONTROLLER_PRIVATE_KEY_FILE` in the protected controller environment. The key file is a PKCS#8 DER Ed25519 private key. The client pins the configured CA and disables redirects and proxies. Keep its identity and secrets outside the renderer, gateway and application plugins. The response alone does not publish routes or perform an adapter action.
+
+### Isolated automatic execution
+
+`reconcile-isolated TARGET ORG REQUEST FENCE` reconciles one operator-prepared
+fence. `watch-isolated` repeats the same operation with a one-second delay
+between passes. A supervisor can restart the command with the same arguments.
+The exact fence and image/resource plan persist in the Registry. Deterministic
+workload names and execution labels let a new process discover orphaned
+objects without starting a second copy. The Registry verifies current authority
+before each create or start and again before the controller reports submission.
+
+Run the Compose adapter only as the dedicated management agent with its daemon
+socket at `/run/fp/docker.sock`. Stage the approved child digest on that engine
+before reconciling. The agent sends fixed typed container operations to the
+local engine. Keep the socket out of the registry, gateway and plugin containers.
+
+Run the Kubernetes adapter with a dedicated service account and set
+`FP_WORKLOAD_NAMESPACE` to its dedicated Restricted target namespace. Its
+Role needs get, list, create and delete on Deployments, get, list and create on
+NetworkPolicies, get on ReplicaSets and list on Pods in the target namespace. Keep admission enforcement enabled
+and exclude other controllers and policies that could inject credentials or
+allow traffic for the isolated workloads. The adapter uses the projected
+service account token and CA only for Kubernetes API access. The managed
+plugin pods receive no service account token.
+
+On an unsuccessful reconcile, the adapter removes only objects labeled with
+that exact execution identity. Kubernetes foreground deletion retains the
+deny policy during Pod termination. These policies have a lifecycle tied to the
+dedicated namespace and must be removed by the operator after confirming their
+pods are gone. The controller reports terminal cleanup only after the adapter
+confirms workload removal and Registry confirms a stale or quarantined fence.
+A transient loss of Registry access can remove a workload without terminating
+the durable intent. Submission confirms the constrained runtime accepted the plan.
+A running observation records the exact runtime workload after checking its
+backend status. Kubernetes also checks Pod ownership through the ReplicaSet
+and Deployment, along with the exact reported image digest. Authenticated
+workload readiness, capability activation and gateway publication are separate
+gates.
+
+Use `inspect-handoff TARGET ORG REQUEST FENCE` for the adapter-scoped plan
+and expected workload identity names used by the readiness proof contract.
+
+Run `watch-native-installs TARGET ORG` with the existing reconciliation identity and adapter permissions. Run `watch-native-activation TARGET ORG` in the protected readiness environment with the existing, separately admitted activation key. Both commands poll the private Registry for browser-created requests recorded for that organization and adapter. The first reuses connected reconciliation and exact owned cleanup. The second selects running workloads and reuses the authenticated readiness challenge and activation operation. Project and admit workload credentials through the existing deployment process. The watchers neither generate those credentials nor publish an application before readiness.
+
+Use the existing per-fence watch command when a deployment needs continuous health reconciliation after activation. The native install queue closes an active request and rediscovers it after approval withdrawal for exact cleanup.
+
+`verify-workload-readiness TARGET ORG REQUEST FENCE SERVICE CHALLENGE` reads
+a signed workload readiness proof from stdin. Set `FP_IDENTITY_ORIGIN` and
+`FP_IDENTITY_CA_FILE` to the private Identity authority. The controller
+obtains the expected principal from Registry, verifies the proof at Identity
+and rechecks the fence before returning the exact workload and challenge.
+The caller generates and binds the challenge before requesting a proof.
+
+`activate-workloads TARGET ORG REQUEST FENCE` accepts a JSON array on stdin with
+one challenged workload proof per service
+(`[{"service":"api","challenge":"…","proof":"…"}]`). The controller verifies the entire set
+before submitting a catalog activation. The Registry requires an independent
+key admitted with `catalog controller-key admit-activator`. Configure its
+`FP_ACTIVATION_ISSUER`, `FP_ACTIVATION_KEY_ID` and
+`FP_ACTIVATION_PRIVATE_KEY_FILE` in the activation process. Ordinary
+execution agents use their existing inspection and observation keys.
+
+## Connected execution
+
+Use `reconcile-connected` and `watch-connected` with the same target, org,
+request and fence. The current signed intent must declare each service port.
+Provision separate TLS and Identity readiness credentials per expected
+workload principal. The credential bundle contains `tls.crt`, `tls.key`,
+`gateway-ca.crt`, and `readiness.pk8`. Only the operator provisions or
+rotates those credentials. Admit its readiness key through Identity's
+authoritative workload-key interface.
+
+Compose mounts each file read-only from
+`${FP_CONNECTED_CREDENTIAL_ROOT}/<workload-identity>/`. Mount the root
+read-only into the controller at the same host path. Supply the immutable ID
+of an operator-owned internal Docker bridge in `FP_CONNECTED_DOCKER_NETWORK`.
+Only use a bridge whose members are explicitly approved peers of the security
+boundary. The adapter publishes no host port.
+
+On Kubernetes use `kubernetes/connected-admission.yaml` with Restricted Pod
+Security Admission. Label the workload namespace
+`fuzzypeanut.io/connected-workloads=true`. Allow the agent get, list, create
+and delete for Services within that namespace. Provision a workload Secret
+named `fp-workload-<first 48 hex digits of the bound principal>` in that
+namespace. The agent requires no Secret read permission. Workload Pods use
+an internal ClusterIP service. NetworkPolicy permits only gateway and
+activator pods in the `fuzzypeanut-system` namespace. The controller's policy
+denies workload egress. The installer must control the namespace and
+component labels.
+
+For an application that requires runtime configuration, put
+`application.json` in that same fence-bound Secret and list the exact
+`fp.workload.<hash>` identity in the controller's whitespace-separated
+`FP_KUBERNETES_APPLICATION_CONFIG` setting. Existing credentials-only
+workloads keep the four-file projection. For a data service or authorization
+dependency, an operator with NetworkPolicy update permission can install a
+separate egress-only policy named `fp-egress-<workload suffix>`. It selects
+only that workload and admits explicit ports and operator-approved peers.
+Keep NetworkPolicy update and Secret permissions away from the controller
+role. Provision these inputs before execution and retire them with the
+fence. Automated key, application configuration and egress provisioning
+remain outside this procedure.
+
+### Application secrets and egress profiles
+
+A connected service may declare `secretRefs` and `egressProfiles` in its
+signed manifest. Registry 1.10 copies those names into the intent as
+`workloadSecrets` and `workloadEgress`. The names grant nothing. The
+operator approves them in a read-only file named by
+`FP_APPLICATION_INPUT_POLICY`:
+
+```json
+{"egressProfiles": {"mail-destinations": {"composeNetwork": "<64-hex Docker network ID>"}},
+ "approvals": [{"organization": "org-a", "plugin": "org.example.mail",
+                "secretRefs": ["mail-credential-key"], "egressProfiles": ["mail-destinations"]}]}
+```
+
+The controller refuses a service with `WORKLOAD_POLICY` when the setting is
+absent, the organization and plugin have no approval, a declared name is
+not approved, or a profile has no definition for the target. A configured
+file that is missing, oversized or malformed is `ADAPTER_CONFIGURATION`.
+Isolated (non-connected) workloads cannot receive inputs.
+
+Values live in one application-scoped location per organization and
+plugin. `fp-deployment-controller application-scope ORG PLUGIN` prints its
+name, `fp-application-<48 hex>`. It holds `secret.<name>` for each secret
+reference and `egress.<name>.json` for each egress profile. The egress
+document is the operator's statement of approved destinations, written in
+the format the application documents. The workload sees
+`/run/fp/application/secrets/<name>` and
+`/run/fp/application/egress/<name>.json`, read-only, group 999.
+
+- Compose: create the directory under `FP_APPLICATION_INPUT_ROOT` (default
+  `/run/fp/application-inputs`) and mount that root read-only into the
+  controller at the same host path. Files must be regular files of at most
+  1 MiB with no world permissions; use owner root or the operator, group
+  999 and mode 0440. Otherwise the controller reports
+  `APPLICATION_INPUT_UNAVAILABLE` and starts nothing. It checks metadata
+  only and never reads the values. Each egress profile's
+  `composeNetwork` is an operator-owned local bridge, distinct from the
+  connected network; the controller attaches it before the first start
+  and verifies the exact network set on every pass. Docker cannot filter
+  destinations on a bridge, so the network design determines reachable
+  destinations; route it through filtering egress when hosts must be
+  constrained at the network layer.
+- Kubernetes: create a Secret with the scope name in the workload namespace,
+  with the same keys. The controller still needs no Secret read
+  permission. It projects only the declared keys with mode 0440 and
+  `fsGroup` 999; kubelet will not start the Pod while a key or the Secret is
+  missing, so the workload never becomes ready or active. For each approved
+  profile, the Pod receives label `egress.fuzzypeanut.io/<name>: approved`.
+  The operator installs one egress NetworkPolicy per profile, named
+  `fp-egress-profile-<name>`, that selects only that label and admits
+  explicit ports and address blocks. Without that policy the controller's
+  deny policy still blocks egress. `kubernetes/connected-admission.yaml`
+  admits the extra `application-inputs` volume only with the scoped Secret
+  name, the declared key and path forms and a read-only mount at
+  `/run/fp/application`, accepts no other Pod labels than the workload and
+  `approved` profile labels, and admits profile policies only from a user
+  allowed to update NetworkPolicies.
+
+Approval, values and network policy remain operator-only. Rotate a value by
+replacing it in place (Compose files keep their inode) or updating the
+Secret, then restart the workload. Withdraw an approval to stop the next
+reconcile; the controller removes the fence-owned workload on refusal.
+
+Run `activate-connected TARGET ORG REQUEST FENCE` as the separate activator
+with no daemon socket. Set `FP_CONNECTED_PROBE_CA_FILE` and
+`FP_CONNECTED_PROBE_IDENTITY_FILE` to the private CA and mTLS identity.
+The activator resolves only controller-derived private workload names and
+signed ports, sends a fresh challenge over mTLS to
+`/.well-known/fp/readiness`, and verifies the proof at Identity. It uses the
+same catalog activation function as the manual proof path. A running
+observation alone grants neither application access nor route eligibility.
+
+Kubernetes readiness uses the fully qualified Service DNS name. Set
+`FP_KUBERNETES_CLUSTER_DOMAIN` when it differs from `cluster.local` and
+issue the workload certificate for the resulting name. A transient
+unreachable endpoint triggers a bounded retry with a current fence and
+a fresh challenge. Authorization denial and unavailable Identity fail closed.

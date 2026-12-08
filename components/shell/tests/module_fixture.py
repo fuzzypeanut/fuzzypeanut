@@ -1,0 +1,338 @@
+"""Signed synthetic UI package for browser catalog and mount conformance."""
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from shutil import copyfile
+import os
+from pathlib import Path
+import ssl
+from sqlite3 import connect as open_settings
+import time
+from threading import Thread
+from uuid import UUID, uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
+from psycopg import connect
+
+
+def encoded(data):
+    return urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def prepare(folder, admin, registry_url):
+    plugin = "org.example.calendar"
+    test_optional = os.environ.get("FP_TEST_OPTIONAL_BINDINGS") == "1"
+    test_navigation = os.environ.get("FP_TEST_APP_NAVIGATION") == "1"
+    org = "org-household"
+    blobs = folder / "blobs"
+    blobs.mkdir()
+    def stage(data):
+        digest = sha256(data).hexdigest()
+        (blobs / digest).write_bytes(data)
+        return {"digest":"sha256:"+digest,"size":len(data)}
+
+    fixture = b"""
+export async function mount(container, context) {
+  const label = document.createElement('p');
+  const response = await context.request("/summary");
+  if (response.status !== "fixture-ready") throw new Error("Application API unavailable");
+  label.textContent = 'Signed fixture module in ' + context.organization;
+  const toolbar = document.createElement('div');
+  toolbar.className = 'fp-actions';
+  toolbar.setAttribute('role', 'toolbar');
+  toolbar.setAttribute('aria-label', 'Fixture application actions');
+  const agenda = document.createElement('button');
+  agenda.type = 'button';
+  agenda.textContent = 'View fixture agenda';
+  agenda.addEventListener('click', () => context.navigate('/agenda?day=today'), {signal: context.signal});
+  toolbar.append(agenda);
+  const heading = document.createElement('h1');
+  heading.textContent = context.location?.startsWith('/agenda') ? 'Fixture agenda' : 'Calendar fixture';
+  container.append(heading, toolbar, label);
+  const optional = document.createElement('p');
+  optional.textContent = 'Fixture provider available';
+  context.subscribeOptionalCapabilities?.(bindings => {
+    if (bindings['org.example.provider.events']) toolbar.append(optional);
+    else optional.remove();
+  });
+  if (sessionStorage.getItem('fixture.fail-mount') === 'yes') {
+    sessionStorage.removeItem('fixture.fail-mount');
+    throw new Error('Synthetic mount failure');
+  }
+  return {unmount() {
+    const count = Number(sessionStorage.getItem('fixture.unmounts') ?? '0');
+    sessionStorage.setItem('fixture.unmounts', String(count + 1));
+    container.replaceChildren();
+  }};
+}
+"""
+    if os.environ.get("FP_TEST_PUBLIC_STYLING") == "1":
+        fixture = fixture.replace(b"  return {unmount() {", b"  mountStylingExample(container, context);\n  return {unmount() {")
+        example = Path("/shell-tests/styling-example.mjs").read_bytes()
+        fixture += example.replace(b"export function mount(", b"function mountStylingExample(", 1)
+    module = stage(fixture)
+    config = stage(b'{"architecture":"amd64","os":"linux"}')
+    layer = stage(b'declared synthetic workload layer')
+    image = stage(json.dumps({"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",
+                             "config":config,"layers":[layer]}).encode())
+    manifest = json.loads(Path("/contracts/fixtures/application.json").read_text())
+    manifest["name"] = "Calendar"
+    manifest["services"] = manifest["services"][:1]
+    service = manifest["services"][0]
+    service.pop("migration", None)
+    service["storage"] = {"database":False}
+    service["image"]["digest"] = image["digest"]
+    manifest["dependencies"] = []
+    manifest["capabilities"]["consumed"] = []
+    manifest["registrations"]["contributions"] = []
+    manifest["events"]["subscribed"] = []
+    def bind(value):
+        if isinstance(value, dict):
+            if "path" in value and "digest" in value:
+                value["digest"] = module["digest"]
+            for item in value.values():
+                bind(item)
+        elif isinstance(value, list):
+            for item in value:
+                bind(item)
+    bind(manifest)
+    test_configuration = os.environ.get("FP_TEST_PLUGIN_CONFIGURATION") == "1"
+    configuration_permission = plugin + ".configure"
+    configuration_path = f"/api/v1/plugins/{plugin}/settings"
+    configuration_schema = {"type":"object","additionalProperties":False,"required":["limit","credential"],
+                            "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
+                                          "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
+    if test_configuration:
+        route = manifest["registrations"]["routes"][0]
+        route["prefix"] += "/summary"
+        contract = "/contracts/plugin-configuration/v1.openapi.yaml"
+        contract_blob = stage(Path(contract).read_bytes())
+        manifest["registrations"]["routes"].append({**route,"id":"settings","prefix":configuration_path,
+            "permission":configuration_permission,"methods":["GET","PUT"],
+            "contract":{"path":contract,"digest":contract_blob["digest"]}})
+        manifest["permissions"]["definitions"].append({"id":configuration_permission,"description":"Configure calendar"})
+        manifest["permissions"]["requests"].append({"id":configuration_permission,"optional":False})
+        with open_settings(folder / "settings.sqlite") as db:
+            db.execute("CREATE TABLE settings (organization text PRIMARY KEY, revision integer, document text)")
+            db.execute("CREATE TABLE journal (organization text, request text, actor text, command text, revision integer, PRIMARY KEY(organization, request))")
+            db.execute("INSERT INTO settings VALUES (?,0,?)",(org,json.dumps({"limit":10,"credential":"secret:fixture-calendar"})))
+    key = Ed25519PrivateKey.generate()
+    def sign(package):
+        package["integrity"].pop("signature", None)
+        canonical = json.dumps(package, sort_keys=True, separators=(",", ":")).encode()
+        package["integrity"]["signature"] = encoded(key.sign(canonical))
+
+    if os.environ.get("FP_TEST_PLUGIN_ADMISSION") == "1":
+        source = Path("/admission-oci")
+        for blob in (source/"blobs"/"sha256").iterdir():
+            copyfile(blob,blobs/blob.name)
+        package = json.loads(json.dumps(manifest))
+        package["version"] = "1.1.0"
+        package["services"][0]["image"]["digest"] = (source/"image").read_text().strip().split("@")[1]
+        sign(package)
+        Path("/fixture-ready/admission-manifest.json").write_text(json.dumps(package))
+        package["version"] = "1.2.0"
+        package["services"][0]["image"]["digest"] = "sha256:" + "0"*64
+        sign(package)
+        Path("/fixture-ready/admission-missing.json").write_text(json.dumps(package))
+
+    def publish(package, generation, frontend, port):
+        plugin_id = package["id"]
+        permission = plugin_id + ".read"
+        sign(package)
+        description = folder / f"{plugin_id}.json"
+        description.write_text(json.dumps(package))
+        approval = folder / f"{plugin_id}-approval.json"
+        grants = [permission]
+        if test_configuration and plugin_id == plugin:
+            grants.append(configuration_permission)
+        approval.write_text(json.dumps({"grants":grants,"frontend":frontend}))
+        candidate = catalog("stage",description,blobs,"amd64")["candidate"]
+        catalog("approve",org,candidate,"amd64",generation,approval)
+        operation = f"browser-{port}"
+        plan = catalog("intent",org,candidate,"amd64",generation + 1,operation)
+        fence = catalog("prepare-execution",org,operation,blobs)["fence"]
+        artifact = plan["workloads"]["api"]
+        fields = ("fp.workload.v1", org, operation, fence, "compose", "api", candidate, artifact)
+        principal = "fp.workload." + sha256("\0".join(fields).encode()).hexdigest()
+        workload_key = Ed25519PrivateKey.generate()
+        workload_public = folder/f"{plugin_id}.pub"
+        workload_public.write_bytes(workload_key.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
+        admin("identity","first","workload-key","admit","fixture",principal,str(workload_public))
+        identity_trust = folder/"trust.json"
+        items = json.loads(identity_trust.read_text())
+        items[principal] = {"public_key_file":str(workload_public),"scopes":["identity:workload-readiness"]}
+        updated = folder/"trust.next"
+        updated.write_text(json.dumps(items))
+        updated.replace(identity_trust)
+        gateway_config = folder/"gateway.json"
+        settings = json.loads(gateway_config.read_text())
+        settings["workloads"][principal] = {"origin":f"https://localhost:{port}","caFile":"/fixture/ca.crt",
+            "clientIdentityFile":str(client_identity),"candidate":candidate,"image":artifact}
+        gateway_config.write_text(json.dumps(settings))
+
+        def activate():
+            # The test adapter supplies the runtime observation.
+            with connect(registry_url) as db:
+                db.execute("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
+                           "VALUES (%s,%s,'compose','running')", (org,operation))
+                public = db.execute("SELECT public_key FROM registry_controller_key WHERE issuer='fixture-activator' "
+                                    "AND organization=%s",(org,)).fetchone()[0]
+                activated = db.execute("SELECT registry_activate_runtime(%s,%s,%s,'compose','fixture-activator','default',%s,%s)",
+                                       (org,operation,fence,public,int(time.time())+5)).fetchone()[0]
+                assert activated
+        return workload(port, plugin_id, principal, workload_key), activate
+
+    def catalog(*args):
+        return json.loads(admin("registry", "third", "catalog", *map(str, args)))
+
+    client_identity = folder/"fixture-client.pem"
+    client_identity.write_bytes(Path("/run/fp/tls.crt").read_bytes()+Path("/run/fp/tls.key").read_bytes())
+    trust = folder / "publisher.json"
+    trust.write_text(json.dumps({manifest["integrity"]["keyId"]:{
+        "publisher":manifest["publisher"],"namespace":manifest["publisher"],"status":"active",
+        "public_key":encoded(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}}))
+    catalog("trust",0,trust)
+    catalog("controller-key","admit-activator","fixture-activator",org,"default",str(folder/"shell.pub"))
+
+    def workload(port, plugin_id, principal, workload_key):
+        class Workload(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def settings_actor(self):
+                try:
+                    scheme, proof = self.headers["Authorization"].split()
+                    head, payload, signature = proof.split(".")
+                    assert scheme == "Bearer" and not self.headers.get("Cookie")
+                    public = load_pem_public_key((folder/"delegate.pub").read_bytes())
+                    public.verify(urlsafe_b64decode(signature+"=="),f"{head}.{payload}".encode())
+                    claims = json.loads(urlsafe_b64decode(payload+"==="))
+                    assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
+                    assert claims["organization_id"] == org and claims["resource_owner"] == plugin
+                    assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
+                    assert claims["resource_type"] == "platform.route" and claims["nbf"] <= time.time() < claims["exp"]
+                    return str(UUID(claims["sub"]))
+                except (AssertionError, AttributeError, KeyError, ValueError, InvalidSignature):
+                    self.send_error(403)
+                    return None
+
+            def settings_response(self, status, data):
+                body = json.dumps(data).encode()
+                self.send_response(status)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                if not test_configuration or self.path != configuration_path:
+                    self.send_error(404)
+                    return
+                actor = self.settings_actor()
+                if not actor:
+                    return
+                try:
+                    command = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    request = str(UUID(command["requestId"]))
+                    values = command["values"]
+                    assert type(command["revision"]) is int and set(command) == {"revision","requestId","values"}
+                    assert set(values) == {"limit","credential"} and type(values["limit"]) is int
+                    assert 1 <= values["limit"] <= 50 and values["credential"] == "secret:fixture-calendar"
+                except (AssertionError, KeyError, TypeError, ValueError):
+                    self.settings_response(400,{"code":"INVALID_SETTINGS"})
+                    return
+                serialized = sha256(json.dumps(command,sort_keys=True).encode()).hexdigest()
+                with open_settings(folder/"settings.sqlite") as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    prior = db.execute("SELECT actor,command,revision FROM journal WHERE organization=? AND request=?",(org,request)).fetchone()
+                    (revision,) = db.execute("SELECT revision FROM settings WHERE organization=?",(org,)).fetchone()
+                    if prior:
+                        status, payload = (200,{"revision":prior[2]}) if prior[:2] == (actor,serialized) else (409,{"code":"STALE_SETTINGS"})
+                    elif revision != command["revision"]:
+                        status, payload = 409,{"code":"STALE_SETTINGS"}
+                    else:
+                        db.execute("UPDATE settings SET revision=?, document=? WHERE organization=?",(revision+1,json.dumps(values),org))
+                        db.execute("INSERT INTO journal VALUES (?,?,?,?,?)",(org,request,actor,serialized,revision+1))
+                        status, payload = 200,{"revision":revision+1}
+                self.settings_response(status,payload)
+
+            def do_GET(self):
+                if test_configuration and self.path == configuration_path:
+                    if self.settings_actor():
+                        with open_settings(folder/"settings.sqlite") as db:
+                            revision, data = db.execute("SELECT revision,document FROM settings WHERE organization=?",(org,)).fetchone()
+                        self.settings_response(200,{"revision":revision,"schema":configuration_schema,"values":json.loads(data)})
+                    return
+                assert self.path == f"/api/v1/plugins/{plugin_id}/summary"
+                assert self.headers.get("Authorization", "").startswith("Bearer ")
+                assert self.headers.get("Cookie") is None
+                body = b'{"status":"fixture-ready"}'
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                assert self.path == "/.well-known/fp/readiness"
+                challenge = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["challenge"]
+                now = int(time.time())
+                jwt = {"iss":principal,"sub":principal,"aud":"fp.identity","scope":"identity:workload-readiness",
+                       "iat":now,"nbf":now,"exp":now+5,"jti":challenge}
+                signed = ".".join(encoded(json.dumps(item).encode()) for item in ({"alg":"EdDSA","typ":"JWT"},jwt))
+                proof = signed+"."+encoded(workload_key.sign(signed.encode()))
+                body = json.dumps({"proof":proof}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        listen = "0.0.0.0" if os.environ.get("FP_TEST_WORKSPACE_K3S") == "1" else "127.0.0.1"
+        server = ThreadingHTTPServer((listen,port),Workload)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain("/run/fp/tls.crt","/run/fp/tls.key")
+        tls.load_verify_locations(cafile="/fixture/ca.crt")
+        tls.verify_mode = ssl.CERT_REQUIRED
+        server.socket = tls.wrap_socket(server.socket,server_side=True)
+        Thread(target=server.serve_forever,daemon=True).start()
+
+        return server
+
+    servers = []
+    generation = 0
+    if test_optional or test_navigation:
+        provider = json.loads(json.dumps(manifest).replace("org.example.calendar", "org.example.provider"))
+        if test_navigation:
+            provider["name"] = "Fixture parent"
+            manifest["registrations"]["navigation"] = {"version":"1.0.0","parent":provider["id"]}
+        else:
+            provider["category"] = "shared-capability-service"
+            provider.pop("frontend")
+        provider_server, activate_provider = publish(provider, generation, test_navigation, 8451)
+        servers.append(provider_server)
+        activate_provider()
+        generation += 1
+    if test_optional:
+        manifest["capabilities"]["consumed"] = [
+            {"id":"org.example.provider.events","range":">=1.0.0 <2.0.0","optional":True,
+             "contract":provider["capabilities"]["provided"][0]["contract"]}
+        ]
+
+    server, activate = publish(manifest, generation, True, 8448)
+    servers.append(server)
+    generation += 1
+
+    def disable_optional():
+        nonlocal generation
+        catalog("revoke-approval",org,"org.example.provider",generation)
+        generation += 1
+
+    def disable():
+        catalog("revoke-approval",org,plugin,generation)
+
+    return servers, activate, disable, disable_optional

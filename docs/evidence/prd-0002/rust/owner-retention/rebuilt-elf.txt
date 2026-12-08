@@ -1,0 +1,30 @@
+amd64 fp-audit   Machine:                           Advanced Micro Devices X86-64
+No PT_INTERP or DT_NEEDED
+463b39f04d835dc098236ae2b8c6e6ea0b57e15e7abc91f3188c8d11aad1a513  /amd64/fp-audit
+amd64 fp-identity   Machine:                           Advanced Micro Devices X86-64
+No PT_INTERP or DT_NEEDED
+dfbac4084b80db182bd6b6f6845d33828837426ff2ec9b783fedaa93a2eedc57  /amd64/fp-identity
+amd64 fp-authorization   Machine:                           Advanced Micro Devices X86-64
+No PT_INTERP or DT_NEEDED
+1b093055ec80c8e70a71fbfd1ab895edac4d7f11b744276f88b44924d083fe59  /amd64/fp-authorization
+amd64 fp-auth   Machine:                           Advanced Micro Devices X86-64
+No PT_INTERP or DT_NEEDED
+14cd7118c90b00ad4e8569ac15645564369f8da3d6aef23cefeefeb96efb4db5  /amd64/fp-auth
+amd64 fp-oidc-wrapper   Machine:                           Advanced Micro Devices X86-64
+No PT_INTERP or DT_NEEDED
+0128209fcb42ec87d8d6dcaddd0e90593a970a0cce10735e4c045237db74d520  /amd64/fp-oidc-wrapper
+arm64 fp-audit   Machine:                           AArch64
+No PT_INTERP or DT_NEEDED
+33e8d0f85fbb8993610534face0e45819376a7c953f1b83dc99a1407caf1636b  /arm64/fp-audit
+arm64 fp-identity   Machine:                           AArch64
+No PT_INTERP or DT_NEEDED
+b79459274d71e847b83fd27798d498dd7fbe8614e865c83d56cb2b57f99be128  /arm64/fp-identity
+arm64 fp-authorization   Machine:                           AArch64
+No PT_INTERP or DT_NEEDED
+b8a29f2d5fa67e767a1113eaa165c8446d2933452080586669073ac660397df6  /arm64/fp-authorization
+arm64 fp-auth   Machine:                           AArch64
+No PT_INTERP or DT_NEEDED
+f140cab4988e9b5f66329cc18f119129ffa2341bd8a2bbe366fca9331fd20bf5  /arm64/fp-auth
+arm64 fp-oidc-wrapper   Machine:                           AArch64
+No PT_INTERP or DT_NEEDED
+0d68f1f2f0d32ef1a53b1d37eb7ba425eb2eaccf9a610acb0d7ffe125cba4aa3  /arm64/fp-oidc-wrapper

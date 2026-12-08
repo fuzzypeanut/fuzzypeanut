@@ -1,0 +1,384 @@
+use super::*;
+use axum::body::Bytes;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Request {
+    handle: String,
+    account_id: Uuid,
+    change: Option<Change>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Change {
+    enabled: bool,
+    revision: i64,
+    request_id: Uuid,
+}
+
+async fn command_expiry(app: &App, headers: &HeaderMap, bytes: &[u8])
+    -> std::result::Result<DateTime<Utc>, Response>
+{
+    scoped_command_expiry(app,headers,bytes,"identity:administer-accounts").await
+}
+
+async fn scoped_command_expiry(app: &App, headers: &HeaderMap, bytes: &[u8], scope: &str)
+    -> std::result::Result<DateTime<Utc>, Response>
+{
+    let claims = match app.trust.verify(&app.db, headers, scope).await {
+        Ok(Some(claims)) if claims.sub == claims.iss && claims.exp - claims.iat <= 5 => claims,
+        Ok(_) => return Err(unauthorized()),
+        Err(_) => return Err(unavailable()),
+    };
+    let body_digest = URL_SAFE_NO_PAD.encode(Sha256::digest(bytes));
+    if claims.account_command_digest.as_deref() != Some(&body_digest) { return Err(unauthorized()); }
+    DateTime::from_timestamp(claims.exp, 0).ok_or_else(unauthorized)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct OrganizationAuthentication {
+    handle: String,
+    organization_id: String,
+    change: Option<ProviderPolicyChange>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct ProviderPolicyChange {
+    restricted: bool,
+    allowed_providers: Vec<String>,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn organization_authentication(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let expires = match scoped_command_expiry(&app,&headers,&bytes,"identity:administer-provider-policy").await {
+        Ok(expires) => expires,
+        Err(response) => return response,
+    };
+    let Ok(body) = serde_json::from_slice::<OrganizationAuthentication>(&bytes) else { return invalid(); };
+    let Some(handle) = session_digest(&body.handle) else { return invalid(); };
+    if !identifier(&body.organization_id) { return invalid(); }
+    let org = body.organization_id;
+    let denied = || failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
+    if let Some(mut change) = body.change {
+        if !(0..=9_007_199_254_740_991).contains(&change.revision) || change.allowed_providers.len()>128
+            || change.allowed_providers.iter().any(|id| !identifier(id)) { return invalid(); }
+        change.allowed_providers.sort_unstable();
+        if change.allowed_providers.windows(2).any(|ids| ids[0]==ids[1]) { return invalid(); }
+        let result = sqlx::query_as::<_,(String,Option<i64>)>(
+            "SELECT outcome,revision FROM update_organization_auth_policy($1,$2,$3,$4,$5,$6,$7)")
+            .bind(handle.as_slice()).bind(&org).bind(change.restricted).bind(&change.allowed_providers)
+            .bind(change.request_id).bind(change.revision).bind(expires).fetch_one(&app.db).await;
+        return match result {
+            Ok((outcome,Some(revision))) if outcome=="saved" => response(StatusCode::OK,json!({"revision":revision})),
+            Ok((outcome,_)) if outcome=="conflict" => failure(StatusCode::CONFLICT,"AUTHENTICATION_POLICY_CONFLICT"),
+            Ok(_) => denied(),
+            Err(_) => unavailable(),
+        };
+    }
+    let result = sqlx::query_as::<_,(String,Value)>("
+        SELECT s.provider_id,jsonb_build_object(
+            'revision',coalesce(p.revision,0),'restricted',coalesce(p.restricted,false),
+            'providers',coalesce((
+                SELECT jsonb_agg(jsonb_build_object('id',candidate.id,'enabled',candidate.enabled,
+                    'allowed',selected.provider_id IS NOT NULL) ORDER BY candidate.id)
+                FROM provider candidate LEFT JOIN organization_provider selected
+                    ON selected.provider_id=candidate.id AND selected.organization_id=$2
+            ),'[]'::jsonb))
+        FROM current_platform_session s JOIN account_administrator a ON a.account_id=s.user_id
+        LEFT JOIN organization_auth_policy p ON p.organization_id=$2
+        WHERE s.digest=$1 AND clock_timestamp()<$3 AND NOT pg_is_in_recovery()")
+        .bind(handle.as_slice()).bind(&org).bind(expires).fetch_optional(&app.db).await;
+    match result {
+        Ok(Some((provider,mut policy))) => {
+            policy["currentProvider"] = json!(provider);
+            response(StatusCode::OK,policy)
+        }
+        Ok(None) => denied(),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CreateAccount {
+    handle: String,
+    display_name: String,
+    request_id: Uuid,
+}
+
+pub async fn create(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let expires = match command_expiry(&app, &headers, &bytes).await {
+        Ok(expires) => expires,
+        Err(response) => return response,
+    };
+    let Ok(body) = serde_json::from_slice::<CreateAccount>(&bytes) else { return invalid() };
+    let Some(digest) = session_digest(&body.handle) else { return invalid() };
+    if !bounded(&body.display_name, 160) || body.display_name.trim() != body.display_name { return invalid(); }
+    let result = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        "SELECT outcome,account_id FROM provision_canonical_account($1,$2,$3,$4)")
+        .bind(digest.as_slice()).bind(&body.display_name).bind(body.request_id).bind(expires)
+        .fetch_one(&app.db).await;
+    match result {
+        Ok((outcome, Some(account_id))) if outcome == "saved" =>
+            response(StatusCode::OK, json!({"accountId":account_id})),
+        Ok((outcome, _)) if outcome == "conflict" => failure(StatusCode::CONFLICT, "ACCOUNT_CONFLICT"),
+        Ok(_) => failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Invitation {
+    handle: String,
+    account_id: Uuid,
+    token: String,
+    request_id: Uuid,
+}
+
+pub async fn invite(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let expires = match command_expiry(&app, &headers, &bytes).await {
+        Ok(expires) => expires,
+        Err(response) => return response,
+    };
+    let Some(provider) = app.enrollment_provider.as_deref() else {
+        return failure(StatusCode::NOT_FOUND, "ENROLLMENT_UNAVAILABLE");
+    };
+    let Ok(body) = serde_json::from_slice::<Invitation>(&bytes) else { return invalid() };
+    let (Some(handle), Some(token)) = (session_digest(&body.handle),session_digest(&body.token))
+        else { return invalid() };
+    let result = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
+        "SELECT outcome,expiration FROM issue_account_invitation($1,$2,$3,$4,$5,$6)")
+        .bind(handle.as_slice()).bind(body.account_id).bind(provider).bind(token.as_slice())
+        .bind(body.request_id).bind(expires).fetch_one(&app.db).await;
+    match result {
+        Ok((outcome, Some(expiration))) if outcome == "saved" =>
+            response(StatusCode::OK, json!({"expiresAt":expiration})),
+        Ok((outcome, _)) if outcome == "conflict" => failure(StatusCode::CONFLICT, "INVITATION_CONFLICT"),
+        Ok(_) => failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enrollment {
+    token: String,
+    subject: Option<Uuid>,
+}
+
+pub async fn enroll(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<Enrollment>, JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let claims = match app.trust.verify(&app.db, &headers, "identity:enroll-local").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Ok(Json(body)) = supplied else { return invalid() };
+    let Some(token) = session_digest(&body.token) else { return invalid() };
+    let (Some(provider), Some(issuer), Some(expires)) = (
+        claims.provider_id.as_deref(),claims.upstream_issuer.as_deref(),DateTime::from_timestamp(claims.exp,0))
+        else { return unauthorized() };
+    let expected = body.subject.map(|subject| subject.to_string());
+    if app.enrollment_provider.as_deref() != Some(provider) ||
+        claims.sub != expected.as_deref().unwrap_or(&claims.iss) { return unauthorized(); }
+    let result = sqlx::query_scalar::<_, Option<Uuid>>("SELECT accept_account_invitation($1,$2,$3,$4,$5,$6)")
+        .bind(token.as_slice()).bind(provider).bind(issuer).bind(&claims.iss)
+        .bind(body.subject).bind(expires).fetch_one(&app.db).await;
+    match result {
+        Ok(Some(subject)) => response(StatusCode::OK,json!({"subject":subject})),
+        Ok(None) => unauthorized(),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct AdministratorChange {
+    handle: String,
+    account_id: Uuid,
+    assigned: bool,
+    revision: i64,
+    request_id: Uuid,
+}
+
+pub async fn manage_administrator(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes));
+    let claims = match app.trust.verify(&app.db,&headers,"identity:manage-account-administrators").await {
+        Ok(Some(claims)) if claims.exp-claims.iat<=5 &&
+            claims.account_command_digest.as_deref()==Some(digest.as_str()) => claims,
+        Ok(_) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Ok(body) = serde_json::from_slice::<AdministratorChange>(&bytes) else { return invalid(); };
+    let Some(handle) = session_digest(&body.handle) else { return invalid(); };
+    let (Some(provider),Some(issuer),Some(deadline)) = (claims.provider_id,claims.upstream_issuer,
+        DateTime::from_timestamp(claims.exp,0)) else { return unauthorized(); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision) { return invalid(); }
+    let result = sqlx::query_as::<_,(String,Option<i64>)>(
+        "SELECT outcome,revision FROM manage_account_administrator($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(handle.as_slice()).bind(body.account_id).bind(body.assigned).bind(body.request_id).bind(body.revision)
+        .bind(claims.sub).bind(provider).bind(issuer).bind(claims.iss).bind(deadline).fetch_one(&app.db).await;
+    match result {
+        Ok((outcome,Some(revision))) if outcome=="saved" =>
+            response(StatusCode::OK,json!({"administratorRevision":revision,"protected":body.assigned})),
+        Ok((outcome,_)) if outcome=="conflict" => failure(StatusCode::CONFLICT,"ADMINISTRATOR_CONFLICT"),
+        Ok(_) => failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct AccountDetails {
+    allowed: bool,
+    enabled: Option<bool>,
+    revision: Option<i64>,
+    protected: Option<bool>,
+    unbound: bool,
+    administrator_revision: Option<i64>,
+    operator_managed: Option<bool>,
+    can_manage_administrators: bool,
+    administrator_eligible: bool,
+}
+
+pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let expires = match command_expiry(&app, &headers, &bytes).await {
+        Ok(expires) => expires,
+        Err(response) => return response,
+    };
+    let Ok(body) = serde_json::from_slice::<Request>(&bytes) else { return invalid() };
+    let Some(digest) = session_digest(&body.handle) else { return invalid() };
+    let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+
+    if let Some(change) = body.change {
+        if !(1..=9_007_199_254_740_991).contains(&change.revision) { return invalid(); }
+        let result = sqlx::query_as::<_, (String, Option<i64>)>(
+            "SELECT outcome,revision FROM administer_account($1,$2,$3,$4,$5,$6)")
+            .bind(digest.as_slice()).bind(body.account_id).bind(change.enabled)
+            .bind(change.revision).bind(change.request_id).bind(expires).fetch_one(&app.db).await;
+        return match result {
+            Ok((outcome, Some(revision))) if outcome == "saved" => response(StatusCode::OK,
+                json!({"accountId":body.account_id,"enabled":change.enabled,"revision":revision})),
+            Ok((outcome, _)) if outcome == "conflict" => failure(StatusCode::CONFLICT, "ACCOUNT_CONFLICT"),
+            Ok(_) => denied(),
+            Err(_) => unavailable(),
+        };
+    }
+    let current = sqlx::query_as::<_, AccountDetails>("
+        WITH administrator AS (
+            SELECT a.operator_managed FROM current_platform_session s JOIN account_administrator a
+                ON a.account_id=s.user_id WHERE s.digest=$1 AND clock_timestamp() < $3
+        )
+        SELECT EXISTS (SELECT 1 FROM administrator) AS allowed,
+            u.enabled,u.session_generation*2 + u.enabled::integer AS revision,
+            (target_role.account_id IS NOT NULL) AS protected,
+            NOT EXISTS (SELECT 1 FROM identity_binding WHERE user_id=u.id) AS unbound,
+            u.administrator_revision,target_role.operator_managed,
+            EXISTS (SELECT 1 FROM administrator WHERE operator_managed) AS can_manage_administrators,
+            EXISTS (SELECT 1 FROM identity_binding b JOIN provider p ON p.id=b.provider_id
+                WHERE b.user_id=u.id AND b.enabled AND p.enabled) AS administrator_eligible
+        FROM (SELECT $2::uuid AS target) wanted LEFT JOIN canonical_user u ON u.id=wanted.target
+        LEFT JOIN account_administrator target_role ON target_role.account_id=u.id")
+        .bind(digest.as_slice()).bind(body.account_id).bind(expires).fetch_one(&app.db).await;
+    match current {
+        Ok(AccountDetails {allowed:false,..}) => denied(),
+        Ok(AccountDetails {enabled:Some(enabled),revision:Some(revision),protected:Some(protected),
+            administrator_revision:Some(admin_revision),operator_managed,can_manage_administrators,
+            administrator_eligible,unbound,..}) =>
+            response(StatusCode::OK,json!({"accountId":body.account_id,"enabled":enabled,"revision":revision,
+                "protected":protected,"administratorRevision":admin_revision,"operatorManaged":operator_managed.unwrap_or(false),
+                "canManageAdministrators":can_manage_administrators,
+                "administratorEligible":enabled && administrator_eligible,
+                "enrollmentEligible":enabled && !protected && unbound && app.enrollment_provider.is_some()})),
+        Ok(_) => failure(StatusCode::NOT_FOUND, "ACCOUNT_NOT_FOUND"),
+        Err(_) => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct ProviderAdministration {
+    handle: String,
+    organization_id: String,
+    profile: ProviderProfile,
+    change: Option<ProviderAdministrationChange>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct ProviderProfile {
+    provider_id: String,
+    issuer: String,
+    workload: String,
+    profile: Uuid,
+    endpoint_reference: Option<String>,
+    credential_reference: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct ProviderAdministrationChange {
+    operation: String,
+    generation: i64,
+    request_id: Uuid,
+}
+
+pub async fn provider_administration(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let expires = match scoped_command_expiry(&app,&headers,&bytes,"identity:activate-provider").await {
+        Ok(expires) => expires,
+        Err(response) => return response,
+    };
+    let Ok(body) = serde_json::from_slice::<ProviderAdministration>(&bytes) else { return invalid(); };
+    let Some(handle) = session_digest(&body.handle) else { return invalid(); };
+    let profile = body.profile;
+    if !identifier(&body.organization_id) || !identifier(&profile.provider_id) || !identifier(&profile.workload)
+        || !bounded(&profile.issuer,512) || !profile.issuer.starts_with("https://")
+        || profile.endpoint_reference.as_deref().is_some_and(|value| !identifier(value))
+        || profile.credential_reference.as_deref().is_some_and(|value| !identifier(value)) { return invalid(); }
+    let denied = || failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
+    if let Some(change) = body.change {
+        if !matches!(change.operation.as_str(),"stage-oidc-provider"|"activate-oidc-provider")
+            || !(0..=9_007_199_254_740_991).contains(&change.generation) { return invalid(); }
+        let result: Result<String,_> = sqlx::query_scalar(
+            "SELECT administer_oidc_provider($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            .bind(handle.as_slice()).bind(&body.organization_id).bind(&profile.provider_id)
+            .bind(&profile.issuer).bind(&profile.workload).bind(profile.profile).bind(&change.operation)
+            .bind(change.request_id).bind(change.generation).bind(expires).fetch_one(&app.db).await;
+        return match result.as_deref() {
+            Ok("saved") => response(StatusCode::OK,json!({"status":"saved"})),
+            Ok("conflict") => failure(StatusCode::CONFLICT,"PROVIDER_CONFIGURATION_CONFLICT"),
+            Ok(_) => denied(),
+            Err(_) => unavailable(),
+        };
+    }
+    let result: Result<Option<Value>,_> = sqlx::query_scalar("SELECT jsonb_build_object(
+        'id',$2::text,'issuer',$3::text,'generation',coalesce(p.revision,0),
+        'state',CASE WHEN p.id IS NULL THEN 'available'
+          WHEN (p.issuer,p.asserting_workload) IS DISTINCT FROM ($3,$4) THEN 'conflict'
+          WHEN p.enabled THEN 'active' ELSE 'staged' END)
+        FROM current_platform_session s JOIN account_administrator a ON a.account_id=s.user_id
+        LEFT JOIN provider p ON p.id=$2
+        WHERE s.digest=$1 AND $5>clock_timestamp() AND NOT pg_is_in_recovery()")
+        .bind(handle.as_slice()).bind(&profile.provider_id).bind(&profile.issuer).bind(&profile.workload)
+        .bind(expires).fetch_optional(&app.db).await;
+    match result {
+        Ok(Some(mut value)) => {
+            value["endpointReference"] = json!(profile.endpoint_reference);
+            value["credentialReference"] = json!(profile.credential_reference);
+            response(StatusCode::OK,value)
+        }
+        Ok(None) => denied(),
+        Err(_) => unavailable(),
+    }
+}

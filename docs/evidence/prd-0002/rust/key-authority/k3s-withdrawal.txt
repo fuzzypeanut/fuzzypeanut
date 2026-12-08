@@ -1,0 +1,8 @@
+OP_BEGIN_NS 1796336749548599605
+job.batch/key-withdraw-old created
+job.batch/key-withdraw-old condition met
+OP_ACK_NS 1796336754117516878
+DB_WRITE_NS 1796336751808933000
+1796336748859121091 ((400, 400), (400, 400)) sample_ms=44.50
+1796336752067479434 ((401, 400), (401, 400)) sample_ms=21.13
+Both replicas denied by 2518.9 ms from operator invocation and at most 258.5 ms after commit. The job completion acknowledgement followed the observations.

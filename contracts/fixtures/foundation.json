@@ -1,0 +1,159 @@
+[
+  {
+    "id": "resource",
+    "kind": "resource",
+    "payload": {
+      "organizationId": "org-1",
+      "owner": "org.example.calendar",
+      "type": "org.example.calendar.event",
+      "id": "evt-1",
+      "capabilityVersion": "1.0.0"
+    },
+    "valid": true
+  },
+  {
+    "id": "missing-owner",
+    "kind": "resource",
+    "payload": {
+      "organizationId": "org-1",
+      "owner": null,
+      "type": "org.example.calendar.event",
+      "id": "evt-1",
+      "capabilityVersion": "1.0.0"
+    },
+    "valid": false
+  },
+  {
+    "id": "authorization",
+    "kind": "authCheck",
+    "payload": {
+      "organizationId": "org-1",
+      "action": "org.example.calendar.read",
+      "resource": {
+        "organizationId": "org-1",
+        "owner": "org.example.calendar",
+        "type": "org.example.calendar.event",
+        "id": "evt-1",
+        "capabilityVersion": "1.0.0"
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "spoofed-principal",
+    "kind": "authCheck",
+    "payload": {
+      "organizationId": "org-1",
+      "action": "org.example.calendar.read",
+      "resource": {
+        "organizationId": "org-1",
+        "owner": "org.example.calendar",
+        "type": "org.example.calendar.event",
+        "id": "evt-1",
+        "capabilityVersion": "1.0.0"
+      },
+      "actorId": "admin"
+    },
+    "valid": false
+  },
+  {
+    "id": "error",
+    "kind": "error",
+    "payload": {
+      "code": "NOT_FOUND",
+      "message": "Resource unavailable",
+      "requestId": "request-1"
+    },
+    "valid": true
+  },
+  {
+    "id": "error-leak-field",
+    "kind": "error",
+    "payload": {
+      "code": "NOT_FOUND",
+      "message": "Resource unavailable",
+      "requestId": "request-1",
+      "trace": "internal"
+    },
+    "valid": false
+  },
+  {
+    "id": "operation",
+    "kind": "lifecycleOperation",
+    "payload": {
+      "id": "operation-1",
+      "pluginId": "org.example.calendar",
+      "action": "enable",
+      "state": "queued",
+      "desiredState": "enabled",
+      "observedState": "installed",
+      "generation": 1
+    },
+    "valid": true
+  },
+  {
+    "id": "bad-state",
+    "kind": "lifecycleOperation",
+    "payload": {
+      "id": "operation-1",
+      "pluginId": "org.example.calendar",
+      "action": "enable",
+      "state": "unknown",
+      "desiredState": "enabled",
+      "observedState": "installed",
+      "generation": 1
+    },
+    "valid": false
+  },
+  {
+    "id": "audit",
+    "kind": "auditRecord",
+    "payload": {
+      "id": "audit-1",
+      "actorId": "administrator",
+      "action": "org.example.plugin.enable",
+      "outcome": "success",
+      "target": "org.example.calendar",
+      "occurredAt": "2026-12-02T12:00:00Z",
+      "requestId": "request-1"
+    },
+    "valid": true
+  },
+  {
+    "id": "event",
+    "kind": "event",
+    "payload": {
+      "eventId": "event-1",
+      "type": "org.example.calendar.created",
+      "schemaVersion": "1.0.0",
+      "producer": "org.example.calendar",
+      "organizationId": "org-1",
+      "occurredAt": "2026-12-02T12:00:00Z",
+      "correlationId": "request-1",
+      "resource": {
+        "organizationId": "org-1",
+        "owner": "org.example.calendar",
+        "type": "org.example.calendar.event",
+        "id": "evt-1",
+        "capabilityVersion": "1.0.0"
+      },
+      "payload": {}
+    },
+    "valid": true
+  },
+  {
+    "id": "bad-verb",
+    "kind": "route",
+    "payload": {
+      "pluginId": "org.example.calendar",
+      "routeId": "calendar",
+      "prefix": "/api/v1/plugins/org.example.calendar",
+      "methods": [
+        "CONNECT"
+      ],
+      "destinationId": "svc-1",
+      "permission": "org.example.calendar.read"
+    },
+    "valid": false
+  }
+]

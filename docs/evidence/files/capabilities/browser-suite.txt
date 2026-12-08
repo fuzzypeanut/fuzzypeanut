@@ -1,0 +1,33 @@
+# Browser suite: FP_TEST_SUITE=ui (same images; built bundle from components/files/Web.Dockerfile) -> exit 0. Office providers are the clearly identified in-memory test fixture in tests/ui/host.py.
+PASS Files ready for the browser verification
+PASS a folder was created from the toolbar
+PASS three files uploaded together with per-file progress, including a multi-chunk file
+PASS a file dropped onto a folder uploaded into that folder
+PASS folder navigation with breadcrumbs through Shell addresses
+PASS text and image previews render safely under the Shell CSP (text as text, images painted to canvas)
+PASS a 9 MiB file downloaded through verified chunks with an identical SHA-256
+PASS rename, favorite and properties with type, location and checksum
+PASS grid view with canvas thumbnails, list view, and sorting by size with folders first
+PASS search shows matches with their folder
+PASS bulk range selection with move into a folder and copy back
+PASS trash, restore, delete forever and empty trash
+PASS favorites follow the trash and Recent lists opened files
+PASS a folder was shared with a person as viewer from the share dialog
+PASS a new version was uploaded in place; an earlier version downloaded and was restored from version history
+PASS a folder downloaded as a ZIP archive containing its files
+PASS retention settings saved from the settings dialog
+PASS the recipient sees the folder in Shared with me, read-only, with a path starting at the shared folder
+PASS removing access took effect on the recipient’s next request
+PASS an upload in progress was cancelled
+PASS the Office view lists each bound provider separately and reports an unavailable provider without breaking the page
+PASS a Documents resource was added to My files as a link that resolves its title and opens the document through the Shell
+PASS New document created the resource in Documents, linked it in the current folder and opened it
+PASS a stored file was imported into Documents through verified chunks, linked beside the source file and opened
+PASS a Documents resource was exported, verified against the provider digest and saved into Files with its source label
+PASS search shows Files results and each bound provider’s own authorized results separately
+PASS a deleted or unbound target shows as not available, and unbinding removes the Office view and creation actions
+PASS dark theme renders from design-system tokens
+PASS narrow 390 px layout without horizontal scrolling
+PASS no page errors, external requests or CSP violations
+PASS the service state matches the browser actions: moves, copies, permanent deletion and the cancelled upload
+PASS Files browser verification

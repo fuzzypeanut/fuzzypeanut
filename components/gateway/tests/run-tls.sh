@@ -1,0 +1,40 @@
+set -eu
+root=$(mktemp -d /tmp/fp-submission-registry.XXXXXXXX)
+chmod 755 "$root"
+project="fp-submit-test-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
+export FP_SECRETS_DIR="$root/secrets"
+mkdir "$FP_SECRETS_DIR" "$root/bin"
+postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml -f components/gateway/tests/compose.commit-time.yaml "$@"; }
+cleanup() {
+ compose down --volumes >/dev/null 2>&1 || true
+ docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
+ rmdir "$root"
+}
+trap cleanup EXIT
+for component in registry deployment-controller identity authorization gateway; do
+ case "$component" in
+   registry) image=${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-route-bound} ;;
+   deployment-controller) image=fuzzypeanut-deployment-controller:prd0003-activation-bound ;;
+   gateway) image=${FP_TEST_GATEWAY_IMAGE:-fuzzypeanut-gateway:prd0003} ;;
+   authorization) image=fuzzypeanut-authorization:prd0003-readiness-fixture ;;
+   identity) image=fuzzypeanut-identity:prd0003-readiness ;;
+ esac
+ cid=$(docker create --pull never --network none "$image")
+ docker cp "$cid:/usr/local/bin/fp-$component" "$root/bin/fp-$component"
+ docker rm "$cid" >/dev/null
+done
+docker run --rm --network none -v "$FP_SECRETS_DIR:/fixtures" -v "$PWD/components/deploy/tests:/tests:ro" --entrypoint sh "$postgres" /tests/make-fixtures.sh
+compose up -d --wait postgres
+compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)";
+  sh /etc/fp/provision-db.sh registry /fixture/first-migration /fixture/first-runtime >/dev/null
+  sh /etc/fp/provision-db.sh identity /fixture/second-migration /fixture/second-runtime >/dev/null
+  sh /etc/fp/provision-db.sh authorization /fixture/third-migration /fixture/third-runtime >/dev/null'
+docker run --rm --network "${project}_postgres" --user 999:999 \
+ -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF=1 -e FP_TEST_HANDOFF_CLIENT=1 -e FP_TEST_READINESS=1 -e FP_TEST_GATEWAY=1 \
+ -v "$root/bin:/app:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro" \
+ -v "$PWD/components/gateway/tests:/gateway-tests:ro" -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/registry/tests:/tests:ro" \
+ -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro" -v /tmp/fp-auth-wheels:/wheels:ro \
+ python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 sh -ec \
+ 'python -m pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
+  PYTHONPATH=/tmp/deps:/gateway-tests python -Bu /tests/conformance.py'

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FuzzyPeanut public styling pilot</title>
+<style>
+body{margin:1.5rem;font:16px/1.5 system-ui;color:#18252e;background:#f5f7f9}
+main{max-width:112rem;margin:auto}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-block:1rem 2rem}
+figure{margin:0;background:white;border:1px solid #d5dfe5;border-radius:.4rem;padding:.5rem}
+img{display:block;width:100%;height:auto}
+.mobile img{width:min(100%,390px);margin:auto}
+figcaption{margin-top:.35rem}
+@media(max-width:600px){section{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body><main>
+<h1>Public styling pilot</h1>
+<p>Open an image for its original size. The plain HTML example and catalog were captured in the signed Compose fixture. Documents was captured from the compiled pilot with read-only synthetic API responses.</p>
+<h2>Framework-free signed application</h2>
+<section>
+  <figure><a href="public-styling-example-light.png"><img src="public-styling-example-light.png" alt="Plain HTML library in a light Shell"></a><figcaption>Light workspace</figcaption></figure>
+  <figure><a href="public-styling-example-dark.png"><img src="public-styling-example-dark.png" alt="Plain HTML library in a dark Shell"></a><figcaption>Dark workspace</figcaption></figure>
+</section>
+<h2>Catalog at 1440 × 900</h2>
+<section>
+  <figure><a href="public-styling-catalog-1440-light.png"><img src="public-styling-catalog-1440-light.png" alt="Light preview with HTML and Svelte controls side by side"></a><figcaption>Light preview</figcaption></figure>
+  <figure><a href="public-styling-catalog-1440-dark.png"><img src="public-styling-catalog-1440-dark.png" alt="Dark preview with HTML and Svelte controls side by side"></a><figcaption>Dark preview</figcaption></figure>
+</section>
+<h2>Documents pilot at 1440 × 900</h2>
+<section>
+  <figure><a href="documents-1440-light.png"><img src="documents-1440-light.png" alt="Documents grid after adopting public styling in light mode"></a><figcaption>Light workspace</figcaption></figure>
+  <figure><a href="documents-1440-dark.png"><img src="documents-1440-dark.png" alt="Documents grid after adopting public styling in dark mode"></a><figcaption>Dark workspace</figcaption></figure>
+</section>
+<h2>Narrow workspaces at 390 × 844</h2>
+<section class="mobile">
+  <figure><a href="public-styling-catalog-390-light.png"><img src="public-styling-catalog-390-light.png" alt="Catalog at phone width in light mode"></a><figcaption>Catalog light</figcaption></figure>
+  <figure><a href="public-styling-catalog-390-dark.png"><img src="public-styling-catalog-390-dark.png" alt="Catalog at phone width in dark mode"></a><figcaption>Catalog dark</figcaption></figure>
+  <figure><a href="documents-390-light.png"><img src="documents-390-light.png" alt="Documents grid at phone width in light mode"></a><figcaption>Documents light</figcaption></figure>
+  <figure><a href="documents-390-dark.png"><img src="documents-390-dark.png" alt="Documents grid at phone width in dark mode"></a><figcaption>Documents dark</figcaption></figure>
+</section>
+</main></body></html>

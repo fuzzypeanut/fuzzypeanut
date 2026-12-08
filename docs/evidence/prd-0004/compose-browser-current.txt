@@ -1,0 +1,113 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  30.45MB
+
+Step 1/12 : ARG FP_GATEWAY_IMAGE
+Step 2/12 : FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS web
+ ---> 49f7adaf9f15
+Step 3/12 : WORKDIR /work/components/shell
+ ---> Using cache
+ ---> bd9bb3edb46e
+Step 4/12 : COPY components/shell/package.json components/shell/package-lock.json ./
+ ---> Using cache
+ ---> 09c9fd421f56
+Step 5/12 : RUN npm ci && ln -s shell/node_modules ../node_modules
+ ---> Using cache
+ ---> edcbbb314386
+Step 6/12 : COPY components/shell/ ./
+ ---> abafb84f2595
+Step 7/12 : COPY components/design-system ../design-system/
+ ---> 718639f1fcb6
+Step 8/12 : COPY components/sdk-typescript ../sdk-typescript/
+ ---> 3536c7eaa06a
+Step 9/12 : RUN npm run check && npm run build
+ ---> Running in 87f79deddc99
+
+> @fuzzypeanut/shell@0.1.0 check
+> svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: /work/components/shell
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+
+> @fuzzypeanut/shell@0.1.0 build
+> vite build
+
+4:19:32 PM [vite-plugin-svelte] no Svelte config found at /work/components/shell - using default configuration.
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 126 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                  0.35 kB │ gzip:  0.26 kB
+dist/assets/index-Dg4SNn9Z.css   5.29 kB │ gzip:  1.53 kB
+dist/assets/index-DimLyPS1.js   68.47 kB │ gzip: 25.33 kB
+✓ built in 641ms
+ ---> Removed intermediate container 87f79deddc99
+ ---> ae0ab1bcb264
+Step 10/12 : FROM ${FP_GATEWAY_IMAGE}
+ ---> a4c1b8da4e05
+Step 11/12 : COPY --from=web /work/components/shell/dist /usr/share/fuzzypeanut/shell
+ ---> 1c7800e461e5
+Step 12/12 : ENV FP_SHELL_DIST=/usr/share/fuzzypeanut/shell
+ ---> Running in e2df2a1b6a5c
+ ---> Removed intermediate container e2df2a1b6a5c
+ ---> bd7012cedbea
+Successfully built bd7012cedbea
+Successfully tagged fuzzypeanut-shell:prd0004-current
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon    130kB
+
+Step 1/6 : FROM mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+ ---> 2f05f8a73450
+Step 2/6 : WORKDIR /fixture-test
+ ---> Using cache
+ ---> a5d239e349c8
+Step 3/6 : COPY package.json package-lock.json ./
+ ---> Using cache
+ ---> 0a72bfc8de2f
+Step 4/6 : RUN npm ci --ignore-scripts
+ ---> Using cache
+ ---> 911797eee471
+Step 5/6 : COPY tests/browser.mjs ./
+ ---> 197a7414ecbb
+Step 6/6 : ENTRYPOINT ["node","browser.mjs"]
+ ---> Running in 956c91647307
+ ---> Removed intermediate container 956c91647307
+ ---> f7bf721eb02b
+Successfully built f7bf721eb02b
+Successfully tagged fuzzypeanut-shell-browser:prd0004-current
+ Network fp-shell-14gybdcs_postgres  Creating
+ Network fp-shell-14gybdcs_postgres  Created
+ Volume fp-shell-14gybdcs_postgres-data  Creating
+ Volume fp-shell-14gybdcs_postgres-data  Created
+ Container fp-shell-14gybdcs-postgres-1  Creating
+ Container fp-shell-14gybdcs-postgres-1  Created
+ Container fp-shell-14gybdcs-postgres-1  Starting
+ Container fp-shell-14gybdcs-postgres-1  Started
+ Container fp-shell-14gybdcs-postgres-1  Waiting
+ Container fp-shell-14gybdcs-postgres-1  Healthy
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+MEASURE approval withdrawal request to visible module teardown 1301ms
+PASS authorized signed module discovery, mounting, close and live disablement
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator
+PASS live Dex redirect, callback without flow cookie denial, canonical actor and platform logout
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 9.1ms
+MEASURE fp_auth startup to TLS readiness 55.2ms
+MEASURE Shell Gateway startup to HTTPS page 53.2ms
+MEASURE Shell Gateway idle RSS 5576 KiB, CPU 0.000s over 1s

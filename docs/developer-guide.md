@@ -1,0 +1,134 @@
+# Developer guide
+
+This guide is the starting point for working on FuzzyPeanut, or for building an application that runs on it. FuzzyPeanut is a development preview: contracts are versioned, but several are still at `1.0.0-dev` maturity, and production release is blocked.
+
+## Repository organization
+
+FuzzyPeanut is one monorepo of **independently built components**. Components never import each other's internal code or query each other's databases.
+
+| Path | Contents |
+| --- | --- |
+| `components/identity`, `fp-auth`, `authorization`, `audit` | Rust platform authorities: accounts and sessions, native credentials (password, TOTP, recovery codes, passkeys), permissions and groups, append-only audit |
+| `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
+| `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
+| `components/contacts-starter`, `calendar`, `mail`, `documents`, `spreadsheets`, `presentations`, `files` | Native applications. Each has its own backend, migrations, frontend module, OpenAPI contract, packaging and tests. |
+| `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
+| `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
+| `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
+| `components/oidc-wrapper` | External OpenID Connect provider wrapper |
+| `contracts/` | Platform contracts: plugin manifest schema, Shell, Authorization, Registry handoff, plugin configuration, installation and AI |
+| `docs/` | Architecture, ADRs, security, verification records and evidence |
+| `prds/` | Product requirements and acceptance criteria per feature |
+
+## Architecture in brief
+
+- The browser talks to one HTTPS **Gateway** in front of the **Shell**. The Gateway authenticates the session and authorizes each application route against current permissions. It forwards requests only to the workload the Registry has approved and fenced for that organization.
+- **Applications** are signed packages. Each runs as its own workload with its own database, migration role and runtime role, and its own workload key for calling Authorization and Audit.
+- The **Registry** stores immutable signed candidates, organization approvals, install intents and execution fences. The **deployment controller** turns those into running containers or pods with exactly the approved inputs and network access.
+- Applications cooperate through **optional capabilities**. A provider declares a versioned capability with an OpenAPI contract. A consumer declares that it optionally consumes it, and the Shell reports at runtime whether it is bound. Every app must keep working when its counterparts are absent.
+
+Further reading: [architecture](architecture.md), [contracts](contracts.md), [security](security.md) and [decisions](decisions.md). Accepted decisions are recorded as ADRs, for example the [Rust core](rust-core-adr.md), the [developer ecosystem](developer-ecosystem-adr.md) and [networking](networking-adr.md).
+
+## Application-owned data
+
+- Each application owns its PostgreSQL database and migrations, under `components/<app>/migrations`. Nothing else reads or writes it.
+- Large content belongs in an operator-approved provider. For example, Files keeps content in S3-compatible storage under an organization namespace.
+- Cross-application features exchange **references**, never copies of another app's records. Bytes move only through the member's own authorized requests. Each provider re-checks the member's access on every call.
+- Uninstalling keeps data by default. Purging is a separate, explicitly confirmed operation.
+
+## Public API and capability contracts
+
+| Contract | Location |
+| --- | --- |
+| Plugin manifest 1.0.0 (schema and semantics) | [contracts/plugin-manifest.md](../contracts/plugin-manifest.md), [schema](../contracts/plugin-manifest.schema.json) |
+| Shell mount and discovery API | [contracts/shell/v1.openapi.yaml](../contracts/shell/v1.openapi.yaml) |
+| Authorization for workloads | [contracts/authorization/v1.openapi.json](../contracts/authorization/v1.openapi.json) |
+| Registry–controller handoff | [contracts/registry](../contracts/registry) |
+| Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
+| Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
+| Contact suggestions capability | [components/contacts-starter/contact-suggestions.openapi.json](../components/contacts-starter/contact-suggestions.openapi.json) |
+| Mail scheduling delivery capability | [components/mail/mail-scheduling.openapi.json](../components/mail/mail-scheduling.openapi.json) |
+
+A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
+
+## SDKs
+
+| SDK | Use it for | Build and test |
+| --- | --- | --- |
+| [TypeScript](../components/sdk-typescript) | Browser modules. Provides same-origin platform requests, discovery, optional-capability state and module lifecycle. It never sees tokens. | `npm ci`, `npm pack` in the pinned Node container |
+| [Rust](../components/sdk-rust) | Workloads. Provides typed resource references, scoped workload proofs over pinned TLS and capability decisions. | `cargo test --locked` in the pinned build container |
+| [Python](../components/sdk-python) | Workloads in Python, with the same contract as the Rust SDK | `python -m unittest discover -s tests` in a container |
+
+The three SDKs share conformance fixtures under [contracts/conformance](../contracts/conformance), so they behave identically.
+
+## Building a native application
+
+A FuzzyPeanut application has the following parts:
+
+1. **Backend.** Any language that can serve HTTPS inside a container, hold its own database credentials, and call Authorization and Audit with its workload identity. First-party apps use Rust and build static binaries into minimal images.
+2. **Frontend module.** An ES module that the Shell mounts into the workspace with a supplied context: organization, abort signal, theme and optional-capability subscription. First-party apps use Svelte 5 and TypeScript. Any framework works if the module honors the mount contract and cleans up when unmounted.
+3. **Manifest.** Declares the plugin ID, routes, permissions, provided and consumed capabilities, required operator inputs (secrets and egress profiles) and frontend artifacts.
+4. **Signed package.** The manifest, OCI image digest and frontend artifact, signed by the publisher's key. Each app has a `package.py` that builds the package from exact local build outputs. See [components/files/package.py](../components/files/package.py) for a complete example.
+
+A good model to copy is a recent app such as [Files](../components/files) or [Mail](../components/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
+
+Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
+
+**Licensing your plugin.** FuzzyPeanut, its SDKs and its contracts are Apache-2.0, so you may license your own plugin however you choose, including under a proprietary or commercial license. Declare that license in the manifest's `license` field. The FuzzyPeanut name and logo are covered by [TRADEMARKS.md](../TRADEMARKS.md).
+
+## Styling and components
+
+- **Integrated today:** the [design system](../components/design-system) used by the Shell and first-party apps. It provides CSS tokens for light, dark and system themes and three densities, plus accessible Svelte components (Button, Dialog, Menu, Tabs, SplitPane, Status, Toolbar, Table, Navigation, PageHeader and others). The authenticated Shell includes a component catalog under Account → Developer tools.
+- **Under development, not on `main`:** a framework-independent public styling SDK and portable themes, so third-party apps built with any framework can match the workspace. Until it lands, non-Svelte apps should use the semantic CSS tokens from `tokens.css`.
+
+## Docker-based development
+
+All builds and tests run in containers. You need Docker, `bash` and `git` on the host, and nothing else.
+
+```bash
+# Build an application's backend and frontend images
+docker build -f components/files/Dockerfile -t fp-files-dev:local .
+docker build -f components/files/Web.Dockerfile -t fp-files-web-dev:local .
+
+# Run its service and browser suites against disposable PostgreSQL and fixtures
+bash components/files/tests/run.sh
+```
+
+Other entry points include:
+
+- `components/mail/tests/run.sh`
+- `components/contacts-starter/tests/run.sh`
+- `components/calendar/tests/run-service.sh`
+- `components/documents/tests/run-backend.sh`
+- `components/gateway/tests/run-tls.sh`
+- `components/shell/tests/run-browser.sh`
+
+Each component's README and VERIFICATION document list its exact commands.
+
+## Isolated test environments
+
+- Test suites create their own uniquely named Compose projects, networks and volumes, and remove only what they created. Never run global Docker cleanup, and never touch containers or volumes you did not create.
+- Use fixture certificates and generated credentials only for tests. Never reuse them in a deployment.
+- Signed qualification runs (`components/<app>/tests/signed/qualify.sh` and `k3s.sh`) bootstrap a complete isolated platform on Compose or in a disposable K3s cluster with Restricted Pod Security.
+- Limit build parallelism on shared machines (for example `CARGO_BUILD_JOBS=2`).
+
+## Git worktree development
+
+Work on one feature branch per PRD, ideally in its own worktree, so parallel work never collides:
+
+```bash
+git worktree add -b prd/my-feature ../fuzzypeanut-my-feature main
+```
+
+- Keep commits component-local. Put a change to a shared contract, the Shell or a common engine in its own small, reviewable commit.
+- Never commit secrets, generated credentials, database dumps or private deployment state. `.gitignore` covers the standard locations, but always check `git status` before committing.
+- Rebase or merge from `main` through the normal Git workflow. Do not rewrite shared history.
+
+## Testing and contribution requirements
+
+- Write measurable acceptance criteria in the PRD before implementing, and keep a traceability table from criteria to tests.
+- Every change needs tests that actually exercise it: unit tests, service tests against real PostgreSQL, and browser tests for UI. Fixtures and mocks must be clearly identified as such and must never stand in for production behavior.
+- Report exact commands and results. Never claim a check passed if it was not run.
+- Keep KISS: no speculative infrastructure, and no new dependency without a reason.
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for the pull request process.

@@ -1,0 +1,11 @@
+✔ organization-scoped discovery and credential-safe transport (18.304547ms)
+✔ rejects path escapes and preserves typed API errors (0.994305ms)
+✔ optional AI contributions remain unavailable without an eligible capability (0.322114ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 102.991309

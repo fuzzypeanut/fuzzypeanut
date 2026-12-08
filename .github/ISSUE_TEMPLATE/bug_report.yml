@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FuzzyPeanut is a development preview. **Do not report security vulnerabilities here**; see SECURITY.md.
+        Remove personal data, passwords, tokens and keys from everything you paste.
+  - type: input
+    id: commit
+    attributes: {label: Commit, description: "Output of `git rev-parse --short HEAD`"}
+    validations: {required: true}
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations, Files, Shell or sign-in, Administration, Deployment, SDK, Other]
+    validations: {required: true}
+  - type: textarea
+    id: environment
+    attributes: {label: Environment, description: "OS and architecture, Docker and Compose versions, browser, and Compose or Kubernetes"}
+  - type: textarea
+    id: steps
+    attributes: {label: Steps to reproduce}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: Expected and actual behavior}
+    validations: {required: true}
+  - type: textarea
+    id: logs
+    attributes: {label: Relevant logs (redacted), render: text}

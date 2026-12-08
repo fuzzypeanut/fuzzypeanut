@@ -1,0 +1,56 @@
+# Each private service accepts only pods with its matching access label.
+# Set the corresponding label only on approved workload templates.
+services:
+  postgres:
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    secretName: fp-postgres
+    uid: 999
+    command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
+    ports: [5432]
+    files: ["postgresql.conf","pg_hba.conf","provision-db.sh"]
+    env:
+      POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"
+      PGHOST: "/var/run/postgresql"
+      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256"
+    probe: ["pg_isready","-h","127.0.0.1","-U","postgres"]
+    dataPath: /var/lib/postgresql
+    storage: 5Gi
+    memory: 512Mi
+    cpu: "1"
+  rabbitmq:
+    image: rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7
+    secretName: fp-rabbitmq
+    uid: 999
+    command: ["rabbitmq-server"]
+    ports: [5671]
+    files: ["rabbitmq.conf", "rabbitmq-plugins"]
+    env:
+      RABBITMQ_CONFIG_FILE: "/etc/fp/rabbitmq.conf"
+      RABBITMQ_ENABLED_PLUGINS_FILE: "/etc/fp/rabbitmq-plugins"
+      RABBITMQ_NODENAME: "rabbit@localhost"
+      ERL_EPMD_ADDRESS: "127.0.0.1"
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+    probe: ["rabbitmq-diagnostics","-q","ping"]
+    dataPath: /var/lib/rabbitmq
+    storage: 5Gi
+    memory: 512Mi
+    cpu: "1"
+  redis:
+    image: valkey/valkey:9.2.1-alpine@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+    secretName: fp-redis
+    uid: 999
+    command: ["valkey-server","/etc/fp/redis.conf"]
+    ports: [6379]
+    files: ["redis.conf","redis-health.sh"]
+    probe: ["sh","/etc/fp/redis-health.sh"]
+    memory: 160Mi
+    cpu: "1"
+  otel:
+    image: otel/opentelemetry-collector:0.156.0@sha256:0beba82d63792511591522a8d582904b9a8ae81710357bfcab731607b8b0ffe2
+    secretName: fp-otel
+    uid: 10001
+    command: ["--config=/etc/fp/otel.yaml"]
+    ports: [4317,9464]
+    files: ["otel.yaml"]
+    memory: 256Mi
+    cpu: "1"

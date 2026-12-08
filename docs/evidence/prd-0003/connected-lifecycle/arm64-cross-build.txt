@@ -1,0 +1,6 @@
+fp-registry
+  Machine:                           AArch64
+fp-deployment-controller
+  Machine:                           AArch64
+fp-gateway
+  Machine:                           AArch64

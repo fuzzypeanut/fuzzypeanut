@@ -1,0 +1,12 @@
+✔ organization-scoped discovery and credential-safe transport (34.172147ms)
+✔ rejects path escapes and preserves typed API errors (1.776714ms)
+✔ optional capability decisions match the shared contract (0.377438ms)
+✔ membership addition binds the tenant, target, revision and retry key (0.602771ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 172.381272

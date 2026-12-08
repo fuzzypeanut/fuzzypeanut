@@ -1,0 +1,88 @@
+openapi: 3.1.0
+info:
+  title: FuzzyPeanut application configuration
+  version: 1.0.0
+  description: |
+    Publish this contract on a signed application route accepting GET and PUT.
+    Substitute the registered prefix for /settings. The workspace Gateway
+    authorizes the current application route and forwards a scoped delegation.
+    The application verifies that delegation, owns the schema and values, and
+    commits revision checks, validation, persistence and actor audit together.
+    It rejects unsupported properties and secret values. Secret fields carry
+    opaque references only and must be authorized by the owning application.
+paths:
+  /settings:
+    get:
+      operationId: readPluginConfiguration
+      security: [{workloadDelegation: []}]
+      responses:
+        '200':
+          description: Current settings and the schema used to edit them
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, schema, values]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  schema: {$ref: '#/components/schemas/SettingsSchema'}
+                  values: {type: object}
+        '403': {description: Access denied}
+    put:
+      operationId: writePluginConfiguration
+      security: [{workloadDelegation: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, requestId, values]
+              additionalProperties: false
+              properties:
+                revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                requestId: {type: string, format: uuid}
+                values: {type: object}
+      responses:
+        '200':
+          description: Committed settings revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        '400': {description: Invalid settings or unauthorized secret reference}
+        '403': {description: Access denied}
+        '409': {description: Stale revision or request ID used with a different payload}
+components:
+  securitySchemes:
+    workloadDelegation: {type: http, scheme: bearer}
+  schemas:
+    SettingsSchema:
+      description: Flat JSON Schema profile for the Shell form. The owner validates complete values. Text fields marked x-secret-reference accept references only.
+      type: object
+      required: [type, additionalProperties, properties]
+      properties:
+        type: {const: object}
+        additionalProperties: {const: false}
+        required:
+          type: array
+          items: {type: string}
+          uniqueItems: true
+        properties:
+          type: object
+          maxProperties: 64
+          additionalProperties:
+            type: object
+            required: [type, title]
+            properties:
+              type: {enum: [string, integer, number, boolean]}
+              title: {type: string}
+              description: {type: string}
+              minimum: {type: number}
+              maximum: {type: number}
+              minLength: {type: integer, minimum: 0}
+              maxLength: {type: integer, minimum: 0}
+              x-secret-reference: {type: boolean}

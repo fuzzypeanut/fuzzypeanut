@@ -1,0 +1,75 @@
+/* Printing: only the pages, edge to edge, at 100%. Pagination is re-run without gaps before printing. */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .fp-app {
+    display: block !important;
+    height: auto !important;
+  }
+  .fp-chrome,
+  .fp-toasts,
+  .fp-editor-menu,
+  .fp-popover,
+  .fp-scrim,
+  .fp-outline,
+  .fp-side-panel,
+  .fp-comments-col,
+  .fp-floating,
+  .fp-preview-bar,
+  .fp-ruler,
+  .fp-statusbar {
+    display: none !important;
+  }
+  .fp-body,
+  .fp-canvas,
+  .fp-canvas-inner {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    width: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #fff !important;
+  }
+  .fp-stack-wrap {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+  }
+  .fp-stack {
+    transform: none !important;
+  }
+  .fp-page {
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .fp-hf-zone:hover {
+    background: none !important;
+  }
+  .fp-editor .fp-comment,
+  .fp-editor .fp-comment-active,
+  .fp-editor .fp-find-match,
+  .fp-editor .fp-find-current {
+    background: none !important;
+    border: none !important;
+  }
+  .fp-editor .selectedCell::after,
+  .fp-editor .column-resize-handle,
+  .fp-img-handle {
+    display: none !important;
+  }
+  .fp-editor .ProseMirror-selectednode {
+    outline: none !important;
+  }
+  .fp-editor .fp-highlight,
+  .fp-editor td,
+  .fp-editor th {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

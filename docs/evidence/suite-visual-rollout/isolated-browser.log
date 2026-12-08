@@ -1,0 +1,8 @@
+PASS signed exact asset, authorized live API and themes contacts
+PASS signed exact asset, authorized live API and themes calendar
+PASS signed exact asset, authorized live API and themes mail
+PASS signed exact asset, authorized live API and themes documents
+PASS signed exact asset, authorized live API and themes spreadsheets
+PASS signed exact asset, authorized live API and themes presentations
+PASS signed exact asset, authorized live API and themes files
+PASS two authenticated native invitations and pending badge 2 → 1 → 0 after RSVP and reload

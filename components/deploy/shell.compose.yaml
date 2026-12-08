@@ -1,0 +1,38 @@
+services:
+  shell:
+    image: "${FP_SHELL_IMAGE_REPOSITORY:?Set the approved Shell image repository}@sha256:${FP_SHELL_IMAGE_DIGEST:?Set the approved Shell image SHA-256 digest}"
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 1
+    restart: unless-stopped
+    environment:
+      FP_GATEWAY_CONFIG_FILE: /run/fp/gateway.json
+      FP_FRONTEND_BLOBS: /var/lib/fp/frontend
+      FP_CARDDAV_ENABLED: ${FP_SHELL_CARDDAV_ENABLED:-0}
+      FP_CALDAV_ENABLED: ${FP_SHELL_CALDAV_ENABLED:-0}
+    volumes:
+      - type: bind
+        source: "${FP_SHELL_RUNTIME_SECRETS_DIR:?Set the scoped Shell input directory}"
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${FP_SHELL_BLOBS_DIR:?Set the verified frontend artifact directory}"
+        target: /var/lib/fp/frontend
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [shell-ingress, shell-peers]
+
+networks:
+  shell-ingress:
+    external: true
+    name: "${FP_SHELL_INGRESS_NETWORK:?Set the approved ingress network}"
+  shell-peers:
+    external: true
+    name: "${FP_SHELL_PEER_NETWORK:?Set the segmented service network}"

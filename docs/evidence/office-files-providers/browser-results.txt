@@ -1,0 +1,7 @@
+PASS real signed Files binds both providers and creates and opens initial native revisions
+PASS Files Office view exports both editable formats and reimports each as an independently owned resource
+PASS native format validation rejects invalid content before creating a resource
+PASS resumable two-part import across a workload restart, SHA-256, identical retry, per-member scope, limits, completion replay and cancellation
+OBSERVED Files preserves a stored title-derived alias after provider denial
+OBSERVED Files refuses link content with 400 where its contract specifies 404
+PASS live group withdrawal denies the next export chunk and shared Files references confer no Office access

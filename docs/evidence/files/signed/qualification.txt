@@ -1,0 +1,35 @@
+# Signed Files 1.0.0-dev.2 (Increment 2) qualification at 4916b40 (baseline e621a79): isolated Compose and Restricted K3s
+# FP_FILES_QUAL_K3S=1 bash components/files/tests/signed/qualify.sh -> exit 0
+Files image docker.io/fp-files-qual-files@sha256:7d9ffa7cc9fb1471d2430fc8fc5e84a9b2dc4e2d08039323e63fe5d4d55fcab2
+PASS isolated Compose platform bootstrapped from this checkout (4916b40) with its own project, ports and secrets
+Candidate sha256:f4c5819d47d5878aef0619b9975faa0d50eac96a497d182a8d6c8ac27c7e2b6f
+PASS Registry verified the publisher signature and staged OCI, frontend and contract bytes as sha256:f4c5819d47d5878aef0619b9975faa0d50eac96a497d182a8d6c8ac27c7e2b6f
+PASS signed intent carries workloadSecrets and workloadEgress names from the manifest, with no values
+PASS controller refused to start Files without an operator policy, without approval for this organization, with a missing secret or destination document, and with world-readable inputs
+PASS approved inputs mounted read-only at /run/fp/application, exactly the connected and approved egress networks attached, and the storage secret absent from manifest, intent and controller logs
+PASS Files passed fresh mTLS readiness (database and approved storage) and was activated through the signed lifecycle
+PASS native enrollment through the administrative Shell with password and authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS signed Files route denied in an organization where the account has no Files entitlement
+PASS Files mounted in the signed Shell; a folder was created and a multi-chunk file and a text file were uploaded through the Gateway
+PASS text preview and a verified download with an identical SHA-256 through the signed Shell
+PASS move into a folder, trash and restore through the signed Shell
+PASS version upload, history and restore, and a folder ZIP download through the signed Shell
+PASS narrow layout at 390 px without horizontal scrolling
+PASS uploaded content was stored as chunk objects in the organization's namespace of the approved S3-compatible storage
+PASS folders, files and content persisted across workload replacement and Shell reload with identical content
+PASS Compose leg complete
+PASS K3s agent RBAC cannot read or create Secrets or change NetworkPolicies
+PASS K3s controller refused an unapproved organization and kubelet held the Pod while the application Secret was missing
+PASS K3s Pod received the application Secret read-only at /run/fp/application (mode 0440) and the approved egress profile label
+PASS K3s Files passed workload-bound mTLS readiness (database and approved storage) and was activated
+PASS actual Shell installed with Helm on Restricted K3s at a digest-pinned image with the Registry-verified Files module
+PASS Files mounted in the signed Shell; a folder was created and a multi-chunk file and a text file were uploaded through the Gateway
+PASS text preview and a verified download with an identical SHA-256 through the signed Shell
+PASS move into a folder, trash and restore through the signed Shell
+PASS version upload, history and restore, and a folder ZIP download through the signed Shell
+PASS narrow layout at 390 px without horizontal scrolling
+PASS K3s Files stored uploaded content in its own organization namespace of the approved storage
+PASS folders, files and content persisted across workload replacement and Shell reload with identical content
+PASS K3s leg complete
+PASS signed Files qualification

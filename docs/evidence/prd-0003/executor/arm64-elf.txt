@@ -1,0 +1,4 @@
+  Machine:                           AArch64
+PASS deployment-controller cross-built with no ELF interpreter or dynamic dependencies
+  Machine:                           AArch64
+PASS registry cross-built with no ELF interpreter or dynamic dependencies

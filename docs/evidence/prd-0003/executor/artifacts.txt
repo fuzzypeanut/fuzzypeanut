@@ -1,0 +1,16 @@
+AMD64 scratch images built with the component Dockerfiles and pinned Rust base.
+registry sha256:faa31f8e94bb4db110f078c562ccf4d5bcb7f1ae7de04c6326d253f36a3b71ed linux/amd64 6115803 bytes UID:GID 999:999
+deployment-controller sha256:f77ee77439a5162f057f4abd831eb78cfc5dce4256af4fd2dc207c0e278d85f9 linux/amd64 1849933 bytes UID:GID 999:999
+readelf -h reported AMD64 for both binaries. readelf -l showed no interpreter and readelf -d showed no dynamic dependency for either binary.
+
+Syft image anchore/syft@sha256:5999d209a342e55e9edf70bf8930fb5b86d8f2a783fa401178372c50e21b1d36
+Grype image anchore/grype@sha256:391bfda62888fb4e98ff5c4c81598f7431a3c1eac3f8519d69d1ff00df247c1d
+Syft targets docker-archive:/scan/<component>.tar (docker save) and file:/scan/Cargo.lock.
+Grype target sbom:/scan/<component>.<runtime|cargo>.spdx.json (--network none, GRYPE_DB_AUTO_UPDATE=false, read-only retained database).
+
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+registry.cargo matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller.cargo matches 0, advisory database 2026-12-03T06:27:31Z
+
+Grype's offline update check could not reach the version endpoint. All four scans completed with the valid retained advisory database. Inherited infrastructure findings remain open.

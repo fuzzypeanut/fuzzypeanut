@@ -1,0 +1,7 @@
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities calendar 1.0.0-dev.13
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities contacts 1.0.0-dev.21
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities documents 1.0.0-dev.19
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities files 1.0.0-dev.6
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities mail 1.0.0-dev.7
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities presentations 1.0.0-dev.12
+PASS owner-dev approved manifest, grants, frontend admission, registrations and capabilities spreadsheets 1.0.0-dev.15

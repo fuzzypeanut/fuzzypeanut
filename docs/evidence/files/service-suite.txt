@@ -1,0 +1,42 @@
+# Files service suite with Increment 2 (sharing, groups, revisions, retention, operator quotas, folder archives) on baseline e621a79
+# FP_TEST_AUTHORIZATION_IMAGE=fp-mail-qual-authorization:d193cc4 (Authorization unchanged through e621a79; scoped group membership with an admitted files-team group) bash components/files/tests/run.sh -> exit 0
+# Storage: versitygw v1.11.0 over TLS, POSIX backend on a disposable volume
+PASS folders with breadcrumbs; names reject separators, traversal segments, controls and case-insensitive duplicates
+PASS content type sniffed from bytes, never trusted from the name; previews only for canvas images and text
+PASS 10 MiB file uploaded in verified chunks, streamed back identically with ranges and chunked reads, checksum recorded
+PASS corrupted and out-of-order chunks refused, repeated chunks acknowledged once, cancellation releases quota and removes stored chunks
+PASS rename and move with optimistic revisions; cycles refused; a conflicting bulk move changes nothing
+PASS recursive copy duplicates content inside the organization namespace and numbers the new name
+PASS trash hides whole subtrees from listing, search and download; restore returns to the folder or My files; deleting forever removes stored content and frees quota
+PASS favorites, recent files and case-insensitive name search with literal wildcards
+PASS sorting by name, size and modified with folders first and stable keyset pagination
+PASS other members and organizations cannot read, list, change or upload into a member's files; storage namespaces are organization-scoped
+PASS per-member quota counts stored content and active reservations; oversize uploads refused
+PASS a folder shared with a viewer appears in Shared with me; everything inside is readable through inherited access
+PASS viewers cannot create, upload, rename, revise or trash; copying into their own files charges their own quota
+PASS editors add, rename and move inside the shared folder (owner charged); they cannot move items out or trash the shared folder; their deletions go to the owner's trash
+PASS withdrawing a share denies the very next request and removes the items from Shared with me, Favorites and Recent
+PASS an admitted group grant gives current members inherited editor access; unadmitted groups are refused
+PASS leaving the group withdrew group-derived access on the next request
+PASS new versions upload resumably as revisions; earlier revisions download and restore without new storage; viewers cannot restore
+PASS retention settings validated; keeping one revision pruned older revisions and their unshared content
+PASS trash older than the member's retention period was deleted automatically
+PASS an operator quota override applies to that member only
+PASS clearing the override restores the storage profile default
+PASS folder downloads are valid ZIP archives with verified content, exclude trash, follow shared access and stop when access is withdrawn
+PASS an upload was interrupted after its first chunk and an unreferenced object was planted
+PASS after a Files restart the interrupted upload resumed from the stored offset with identical content; the unreferenced object was reconciled away
+PASS an expired upload released its reservation and its stored chunks were removed
+PASS 256 MiB file uploaded and streamed back with an identical SHA-256
+MEASURE {"upload_256mib_seconds": 3.07, "upload_mib_per_s": 83.4, "download_256mib_seconds": 1.3, "download_mib_per_s": 197.7}
+PASS four concurrent 32 MiB transfers completed with identical content
+MEASURE {"concurrent_4x32mib_round_trip_seconds": 1.21}
+PASS a 5,000-item folder lists completely and in order through keyset pages; search answers across it
+MEASURE {"create_5000_folders_seconds": 15.8, "list_page_500_p50_ms": 25.5, "list_page_500_max_ms": 27.8, "list_all_5000_seconds": 0.25, "search_p50_ms": 14.5, "search_max_ms": 17.9}
+MEASURE {"service": "files", "cpu_avg_percent": 45.5, "cpu_peak_percent": 78.9, "memory_peak_mib": 8.6, "samples": 7}
+MEASURE {"service": "storage", "cpu_avg_percent": 4.8, "cpu_peak_percent": 30.6, "memory_peak_mib": 30.2, "samples": 7}
+PASS with storage unreachable, folders stay browsable and transfers fail with a clear storage error
+PASS transfers resume after storage recovers
+PASS withdrawn permission denies the next request while other members keep access
+PASS independent PostgreSQL ownership with metadata only, append-only and content-free audit
+PASS Files verification

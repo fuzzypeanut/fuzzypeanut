@@ -1,0 +1,6529 @@
+{
+  "catalog": [
+    {
+      "pluginId": "org.example.contacts",
+      "label": "Contacts",
+      "entryDigest": "sha256:5772401caceadd19807dd14600b865a8fae68b496f37784871e336d7a12f4810"
+    },
+    {
+      "pluginId": "org.example.mail",
+      "label": "Mail",
+      "entryDigest": "sha256:83c3cead0d9b7a300f8d28029004e3b831294da41335f05cd15651c9ee0d4eab"
+    },
+    {
+      "pluginId": "org.example.calendar",
+      "label": "Calendar",
+      "entryDigest": "sha256:d084576d18e296ae715532ed4a98cc881dbbbbff83ba811cf4dd29e70ec8895f"
+    },
+    {
+      "pluginId": "org.example.documents",
+      "label": "Documents",
+      "entryDigest": "sha256:884451ce36951cc7bafc9c142d3b5fe0e73a1cb44fb7ca5332a2af2ab7ca6501"
+    },
+    {
+      "pluginId": "org.example.spreadsheets",
+      "label": "Spreadsheets",
+      "entryDigest": "sha256:d1ce603734c3228c7afbf9d07a12f155888310860afca825a0abf873397b0c8f"
+    },
+    {
+      "pluginId": "org.example.presentations",
+      "label": "Presentations",
+      "entryDigest": "sha256:d81a45591c422b4d62c7b86d4f9222680323bccea55fa9bf4b22207274cf99c1"
+    },
+    {
+      "pluginId": "org.example.files",
+      "label": "Files",
+      "entryDigest": "sha256:192f631ef116fd128718cbcd0e411b1d8a8079a2fbc6da4c10211094bacb975f"
+    }
+  ],
+  "output": [
+    {
+      "name": "contacts-populated-1920x1080-light.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 931,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 144,
+          "w": 93,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1634,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 1634,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "mail-populated-1920x1080-light.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 454,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "calendar-populated-1920x1080-light.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 965,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1756,
+          "y": 59,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-1920x1080-light.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 474,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 148,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-1920x1080-light.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(32, 33, 36)",
+          "background": "rgb(248, 249, 250)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 144,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-1920x1080-light.png",
+      "app": "files",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 434,
+          "y": 77,
+          "w": 1245,
+          "h": 30,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.2px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-1920x1080-light.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 504,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 120,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-1920x1080-dark.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 931,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 144,
+          "w": 93,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1634,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 1634,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "calendar-populated-1920x1080-dark.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 965,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1756,
+          "y": 59,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "mail-populated-1920x1080-dark.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 454,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-1920x1080-dark.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 474,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 148,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-1920x1080-dark.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 504,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 120,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-1920x1080-dark.png",
+      "app": "files",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 434,
+          "y": 77,
+          "w": 1245,
+          "h": 30,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.2px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-1920x1080-dark.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 1920,
+      "height": 1080,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1724,
+          "h": 1031,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(232, 234, 237)",
+          "background": "rgb(31, 31, 31)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 144,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1920,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-1440x900-light.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 805,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 144,
+          "w": 93,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1154,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 1154,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "mail-populated-1440x900-light.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 454,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "calendar-populated-1440x900-light.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 785,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1276,
+          "y": 59,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-1440x900-light.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 504,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 120,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-1440x900-light.png",
+      "app": "files",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 434,
+          "y": 77,
+          "w": 765,
+          "h": 30,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.2px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-1440x900-light.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 474,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 148,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-1440x900-light.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(32, 33, 36)",
+          "background": "rgb(248, 249, 250)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 144,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "calendar-populated-1440x900-dark.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 785,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1276,
+          "y": 59,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-1440x900-dark.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 805,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 144,
+          "w": 93,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 1154,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 1154,
+          "y": 142,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "mail-populated-1440x900-dark.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 454,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 452,
+          "y": 58,
+          "w": 319,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-1440x900-dark.png",
+      "app": "files",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 434,
+          "y": 77,
+          "w": 765,
+          "h": 30,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.2px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 434,
+          "y": 127,
+          "w": 364,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-1440x900-dark.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 474,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 148,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 174,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-1440x900-dark.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 504,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 120,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 180,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-1440x900-dark.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 1244,
+          "h": 851,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(232, 234, 237)",
+          "background": "rgb(31, 31, 31)"
+        },
+        "h1": {
+          "x": 228,
+          "y": 81,
+          "w": 144,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "25.9px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 228,
+          "y": 181,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 1440,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-768x1024-light.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 688,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 142,
+          "w": 73,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 491,
+          "y": 134,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 491,
+          "y": 134,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "calendar-populated-768x1024-light.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 534,
+          "y": 167,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "mail-populated-768x1024-light.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 237,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 270,
+          "y": 58,
+          "w": 284,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 270,
+          "y": 58,
+          "w": 284,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-768x1024-light.png",
+      "app": "files",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 426,
+          "y": 72,
+          "w": 109,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "19.6px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 426,
+          "y": 119,
+          "w": 322,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 426,
+          "y": 119,
+          "w": 322,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-768x1024-light.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 486,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 75,
+          "w": 94,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 171,
+          "w": 282,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 171,
+          "w": 282,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-768x1024-light.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(32, 33, 36)",
+          "background": "rgb(248, 249, 250)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 78,
+          "w": 113,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 172,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 172,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-768x1024-light.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 456,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 75,
+          "w": 116,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 165,
+          "w": 247,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 165,
+          "w": 247,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-768x1024-dark.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 688,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 142,
+          "w": 73,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 491,
+          "y": 134,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 491,
+          "y": 134,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "mail-populated-768x1024-dark.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 237,
+          "y": 102,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 270,
+          "y": 58,
+          "w": 284,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 270,
+          "y": 58,
+          "w": 284,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-768x1024-dark.png",
+      "app": "files",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 426,
+          "y": 72,
+          "w": 109,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "19.6px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 426,
+          "y": 119,
+          "w": 322,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 426,
+          "y": 119,
+          "w": 322,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "calendar-populated-768x1024-dark.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 1012,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        "h1": {
+          "x": 224,
+          "y": 67,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 534,
+          "y": 167,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-768x1024-dark.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 486,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 75,
+          "w": 94,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 171,
+          "w": 282,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 171,
+          "w": 282,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-768x1024-dark.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 456,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 75,
+          "w": 116,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 165,
+          "w": 247,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 165,
+          "w": 247,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-768x1024-dark.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 768,
+      "height": 1024,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 768,
+          "h": 49,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 49,
+          "w": 196,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 196,
+          "y": 49,
+          "w": 572,
+          "h": 975,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(232, 234, 237)",
+          "background": "rgb(31, 31, 31)"
+        },
+        "h1": {
+          "x": 219,
+          "y": 78,
+          "w": 113,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 219,
+          "y": 172,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 219,
+          "y": 172,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 768,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "calendar-populated-390x844-light.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        "h1": {
+          "x": 21,
+          "y": 366,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 121,
+          "y": 1042,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-390x844-light.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 432,
+          "w": 73,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 122,
+          "y": 423,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 122,
+          "y": 423,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "mail-populated-390x844-light.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 290,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 478,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 41,
+          "y": 428,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 74,
+          "y": 384,
+          "w": 274,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 74,
+          "y": 384,
+          "w": 274,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-390x844-light.png",
+      "app": "files",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(245, 247, 249)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 455,
+          "w": 267,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "19.6px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 501,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 501,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-390x844-light.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 284,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(32, 33, 36)",
+          "background": "rgb(248, 249, 250)"
+        },
+        "h1": {
+          "x": 12,
+          "y": 387,
+          "w": 113,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 12,
+          "y": 479,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 12,
+          "y": 479,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-390x844-light.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 362,
+          "w": 94,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 495,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 495,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-390x844-light.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(248, 250, 251)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 364,
+          "w": 116,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 488,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 488,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(24, 37, 46)",
+          "background": "rgb(255, 255, 255)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "contacts-populated-390x844-dark.png",
+      "app": "contacts",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 670,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 432,
+          "w": 73,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 122,
+          "y": 423,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 122,
+          "y": 423,
+          "w": 224,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Contacts",
+        "New address book",
+        "Bulk contact actions",
+        "Address books",
+        "Import or export contacts",
+        "Review possible duplicates",
+        "All contacts"
+      ],
+      "status": [
+        "No matching names or primary email addresses."
+      ]
+    },
+    {
+      "name": "calendar-populated-390x844-dark.png",
+      "app": "calendar",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 1409,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        "h1": {
+          "x": 21,
+          "y": 366,
+          "w": 78,
+          "h": 26,
+          "font": "system-ui, sans-serif",
+          "fontSize": "21.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 121,
+          "y": 1042,
+          "w": 150,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Calendar",
+        "Calendars",
+        "Mon, Dec 7 – Sun, Dec 13",
+        "Export calendar",
+        "Working hours",
+        "New calendar"
+      ],
+      "status": []
+    },
+    {
+      "name": "mail-populated-390x844-dark.png",
+      "app": "mail",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 290,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 505,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 375,
+          "w": 390,
+          "h": 478,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 41,
+          "y": 428,
+          "w": 33,
+          "h": 22,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14.7px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 74,
+          "y": 384,
+          "w": 274,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 74,
+          "y": 384,
+          "w": 274,
+          "h": 31,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "design@example.invalid",
+        "Inbox"
+      ],
+      "status": []
+    },
+    {
+      "name": "files-populated-390x844-dark.png",
+      "app": "files",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 795,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(17, 27, 32)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 455,
+          "w": 267,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "19.6px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 501,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 501,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "My files"
+      ],
+      "status": []
+    },
+    {
+      "name": "documents-populated-390x844-dark.png",
+      "app": "documents",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 583,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 362,
+          "w": 94,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 495,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 495,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Documents"
+      ],
+      "status": []
+    },
+    {
+      "name": "spreadsheets-populated-390x844-dark.png",
+      "app": "spreadsheets",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 262,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 348,
+          "w": 390,
+          "h": 589,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        "h1": {
+          "x": 14,
+          "y": 364,
+          "w": 116,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 14,
+          "y": 488,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 14,
+          "y": 488,
+          "w": 362,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Spreadsheets",
+        "Rename workbook",
+        "Share "
+      ],
+      "status": []
+    },
+    {
+      "name": "presentations-populated-390x844-dark.png",
+      "app": "presentations",
+      "state": "populated",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "mode": "deployed-frontend-synthetic-replay",
+      "parts": {
+        ".fp-topbar": {
+          "x": 0,
+          "y": 0,
+          "w": 390,
+          "h": 85,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-sidebar": {
+          "x": 0,
+          "y": 85,
+          "w": 390,
+          "h": 284,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(21, 31, 37)"
+        },
+        ".fp-main": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-workspace": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host > *": {
+          "x": 0,
+          "y": 369,
+          "w": 390,
+          "h": 511,
+          "font": "Roboto, Arial, sans-serif",
+          "fontSize": "14px",
+          "radius": "0px",
+          "color": "rgb(232, 234, 237)",
+          "background": "rgb(31, 31, 31)"
+        },
+        "h1": {
+          "x": 12,
+          "y": 387,
+          "w": 113,
+          "h": 24,
+          "font": "system-ui, sans-serif",
+          "fontSize": "20.3px",
+          "radius": "0px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgba(0, 0, 0, 0)"
+        },
+        ".fp-app-host [type=search]": {
+          "x": 12,
+          "y": 479,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        },
+        ".fp-app-host input[placeholder]": {
+          "x": 12,
+          "y": 479,
+          "w": 336,
+          "h": 33,
+          "font": "system-ui, sans-serif",
+          "fontSize": "14px",
+          "radius": "5.6px",
+          "color": "rgb(229, 238, 241)",
+          "background": "rgb(24, 35, 41)"
+        }
+      },
+      "scrollWidth": 390,
+      "headings": [
+        "Presentations",
+        "Delete presentation"
+      ],
+      "status": []
+    }
+  ]
+}

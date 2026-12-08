@@ -1,0 +1,29 @@
+WARNING: The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v4) and no specific platform was requested
+ Network fp-shell-fyfwtgsk_postgres  Creating
+ Network fp-shell-fyfwtgsk_postgres  Created
+ Volume fp-shell-fyfwtgsk_postgres-data  Creating
+ Volume fp-shell-fyfwtgsk_postgres-data  Created
+ Container fp-shell-fyfwtgsk-postgres-1  Creating
+ Container fp-shell-fyfwtgsk-postgres-1  Created
+ Container fp-shell-fyfwtgsk-postgres-1  Starting
+ Container fp-shell-fyfwtgsk-postgres-1  Started
+ Container fp-shell-fyfwtgsk-postgres-1  Waiting
+ Container fp-shell-fyfwtgsk-postgres-1  Healthy
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+Fixture API response status 200
+Fixture API response status 200
+Fixture API response status 200
+MEASURE approval withdrawal request to visible module teardown 1301ms
+PASS authorized signed module discovery, mounting, close and live disablement
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator
+PASS live Dex redirect, callback without flow cookie denial, canonical actor and platform logout
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 10.1ms
+MEASURE fp_auth startup to TLS readiness 56.4ms
+MEASURE Shell Gateway startup to HTTPS page 147.0ms
+MEASURE Shell Gateway idle RSS 26076 KiB, CPU 0.000s over 1s

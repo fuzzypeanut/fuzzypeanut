@@ -1,0 +1,4 @@
+  Machine:                           Advanced Micro Devices X86-64
+4f58d2d73ead1b27424dd272a93e599f7213a91d75e35bd54e99c6eb9d83a2cc  /registry/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+15bddd0ca1dd3cf3dd1eee54c5e3890c4fd59efb06927cef2ce331315ec498d1  /controller/fp-deployment-controller

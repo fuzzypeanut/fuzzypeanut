@@ -1,0 +1,8 @@
+deployment-controller sha256:4bc2029f6aee022c5842e272042a6e0cfdf841266dd1d1bfa006a6486c816822 linux/amd64 1971401 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+    Finished `release` profile [optimized] target(s) in 7.00s
+  Machine:                           AArch64

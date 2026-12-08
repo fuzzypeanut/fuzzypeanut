@@ -1,0 +1,4 @@
+MEASURE authorization startup to TLS readiness 199.0ms
+MEASURE identity startup to TLS readiness 193.8ms
+PASS identity proof accepted only for bound resource; revoked session denied; outstanding proof rejected 4.635s after acknowledgement and 4.648s after revocation request began
+PASS canonical actor mapping, atomic replay, provider and session revocation, scoped proof rejection, tenant provider restrictions, signed delegation, conflict-safe binding migration, and least privilege

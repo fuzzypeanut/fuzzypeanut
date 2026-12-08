@@ -1,0 +1,133 @@
+name: fuzzypeanut
+x-workload: &workload
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777"]
+  cpus: 1
+  pids_limit: 256
+  restart: unless-stopped
+services:
+  postgres:
+    <<: *workload
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    hostname: postgres
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777", "/var/run/postgresql:rw,nosuid,nodev,noexec,mode=1777"]
+    user: "999:999"
+    mem_limit: 512m
+    command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
+    environment:
+      POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"
+      PGHOST: "/var/run/postgresql"
+      POSTGRES_INITDB_ARGS: "--auth=scram-sha-256"
+    volumes:
+      - type: bind
+        source: ${FP_SECRETS_DIR:?Set FP_SECRETS_DIR to the absolute operator secrets directory}/postgres
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./helm/fuzzypeanut/postgresql.conf:/etc/fp/postgresql.conf:ro
+      - ./helm/fuzzypeanut/pg_hba.conf:/etc/fp/pg_hba.conf:ro
+      - ./helm/fuzzypeanut/provision-db.sh:/etc/fp/provision-db.sh:ro
+      - postgres-data:/var/lib/postgresql
+    networks: [postgres]
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+  rabbitmq:
+    <<: *workload
+    image: rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7
+    hostname: rabbitmq
+    user: "999:999"
+    mem_limit: 512m
+    command: ["rabbitmq-server"]
+    environment:
+      RABBITMQ_CONFIG_FILE: "/etc/fp/rabbitmq.conf"
+      RABBITMQ_ENABLED_PLUGINS_FILE: "/etc/fp/rabbitmq-plugins"
+      RABBITMQ_NODENAME: "rabbit@localhost"
+      ERL_EPMD_ADDRESS: "127.0.0.1"
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2"
+    volumes:
+      - type: bind
+        source: ${FP_SECRETS_DIR:?Set FP_SECRETS_DIR to the absolute operator secrets directory}/rabbitmq
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./helm/fuzzypeanut/rabbitmq.conf:/etc/fp/rabbitmq.conf:ro
+      - ./helm/fuzzypeanut/rabbitmq-plugins:/etc/fp/rabbitmq-plugins:ro
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks: [rabbitmq]
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+  redis:
+    <<: *workload
+    image: valkey/valkey:9.2.1-alpine@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+    hostname: redis
+    user: "999:999"
+    mem_limit: 160m
+    command: ["valkey-server","/etc/fp/redis.conf"]
+    volumes:
+      - type: bind
+        source: ${FP_SECRETS_DIR:?Set FP_SECRETS_DIR to the absolute operator secrets directory}/redis
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./helm/fuzzypeanut/redis.conf:/etc/fp/redis.conf:ro
+      - ./helm/fuzzypeanut/redis-health.sh:/etc/fp/redis-health.sh:ro
+    networks: [redis]
+    healthcheck:
+      test: ["CMD","sh","/etc/fp/redis-health.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+  otel:
+    <<: *workload
+    image: otel/opentelemetry-collector:0.156.0@sha256:0beba82d63792511591522a8d582904b9a8ae81710357bfcab731607b8b0ffe2
+    hostname: otel
+    user: "10001:10001"
+    mem_limit: 256m
+    command: ["--config=/etc/fp/otel.yaml"]
+    volumes:
+      - type: bind
+        source: ${FP_SECRETS_DIR:?Set FP_SECRETS_DIR to the absolute operator secrets directory}/otel
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./helm/fuzzypeanut/otel.yaml:/etc/fp/otel.yaml:ro
+    networks: [otel]
+networks:
+  postgres:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+  rabbitmq:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+  redis:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+  otel:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
+volumes:
+  postgres-data:
+  rabbitmq-data:

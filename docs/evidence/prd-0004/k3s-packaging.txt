@@ -1,0 +1,26 @@
+node/11ff49ebaf77 condition met
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-shell@sha256:bd7012cedbea60e4f7979cbdd1831974b593e98dc08b67a50043fc3e65ff28b9
+secret/runtime created
+persistentvolumeclaim/frontend created
+NAME: fp-client
+LAST DEPLOYED: Sat Dec  5 16:26:45 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+pod/probe-allowed created
+pod/probe-allowed condition met
+PASS restricted K3s Shell serves HTTPS assets and rejects anonymous session reads
+pod/probe-denied created
+pod/probe-denied condition met
+PASS unlabeled probe denied by default (ConnectionRefusedError)
+PASS authorized path remained available after the denial test
+ClusterIP

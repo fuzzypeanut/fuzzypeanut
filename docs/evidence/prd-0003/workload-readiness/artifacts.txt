@@ -1,0 +1,27 @@
+registry sha256:396cc3cb036cab3ad11b5738fb20a30456c21c36475d99d41d0dcd47d0d8cbce linux/amd64 6143881 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller sha256:868f7294281b3abcfca8db5e3b4b9e05feaa068e3534fe5101ef06c59f5034e5 linux/amd64 1888890 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+identity sha256:9a22472ca6d9794754b8a3de109f6781b0471499cb60cb5943a242db96fab3e6 linux/amd64 3509689 999:999
+identity.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-identity
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+Build Registry, deployment-controller and Identity under tag prd0003-readiness.
+Use the prior isolated TLS catalog fixture and also provision the independent Identity
+database using the second migration/runtime fixture secrets. Extract all three binaries
+to /app and set FP_TEST_CATALOG=1, FP_TEST_HANDOFF=1, FP_TEST_HANDOFF_CLIENT=1,
+FP_TEST_READINESS=1 in the pinned Python fixture on the private database network.
+Architecture binaries for the emulated case are run through qemu-aarch64-static.
+Run the separate Identity/Authorization tests with the previous TLS fixture procedure.
+The registry-controller-identity suite creates a synthetic workload signing key and an
+independent short-lived controller key for the concurrency case.
+Runtime SBOMs/Grype reports use the same pins and commands as ../executor/artifacts.txt.
+The component lockfiles were unchanged. Structural validation is a separate suite.

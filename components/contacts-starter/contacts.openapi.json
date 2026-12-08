@@ -1,0 +1,987 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Contacts Starter personal address book",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/plugins/org.example.contacts/contacts": {
+      "get": {
+        "operationId": "readContacts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "name",
+                "name-desc",
+                "recent"
+              ],
+              "default": "name"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            }
+          },
+          {
+            "name": "groups",
+            "in": "query",
+            "description": "Comma-separated groups. A contact must match every supplied value.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1219
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "Comma-separated labels. A contact must match every supplied value.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1219
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One contact or a page of up to 50 private contacts"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createContact",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Contact"
+        },
+        "responses": {
+          "201": {
+            "description": "Created contact"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "editContact",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Revision"
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Contact"
+        },
+        "responses": {
+          "200": {
+            "description": "Updated contact"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteContact",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Revision"
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted contact"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/books": {
+      "get": {
+        "operationId": "listBooks",
+        "responses": {
+          "200": {
+            "description": "Book or list of visible books"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createBook",
+        "responses": {
+          "201": {
+            "description": "Book or list of visible books"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "access"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "access": {
+                    "enum": [
+                      "private",
+                      "view",
+                      "edit"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "editBook",
+        "responses": {
+          "200": {
+            "description": "Book or list of visible books"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Revision"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "access"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "access": {
+                    "enum": [
+                      "private",
+                      "view",
+                      "edit"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/bulk": {
+      "post": {
+        "operationId": "bulkContacts",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "selection",
+                  "operation"
+                ],
+                "properties": {
+                  "selection": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "revision"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      }
+                    }
+                  },
+                  "operation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "action"
+                    ],
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "delete",
+                          "addGroup",
+                          "removeGroup",
+                          "addLabel",
+                          "removeLabel"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "maxLength": 60
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Affected contacts"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/import": {
+      "post": {
+        "operationId": "importContacts",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "vcard"
+              ]
+            }
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Required when confirming import."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV column inspection, a read-only import preview, or the import receipt."
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "confirmation": {
+                    "type": "string"
+                  },
+                  "inspect": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Inspect CSV column names without importing."
+                  },
+                  "mapping": {
+                    "type": "object",
+                    "description": "Map Contact field names to zero-based CSV column indexes.",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 79
+                    }
+                  },
+                  "skip_duplicates": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Skip probable duplicates based on display name or primary email. A previously imported vCard UID is always skipped within the selected address book."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/export": {
+      "get": {
+        "operationId": "exportContacts",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "vcard"
+              ]
+            }
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File chunk and continuation"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/duplicates": {
+      "get": {
+        "operationId": "findDuplicates",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Possible duplicate pairs"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/merge": {
+      "post": {
+        "operationId": "mergeContacts",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Surviving contact identifier and revision"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "survivor",
+                  "duplicate",
+                  "survivorRevision",
+                  "duplicateRevision",
+                  "takeFromDuplicate"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "survivor": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "duplicate": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "survivorRevision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "duplicateRevision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "takeFromDuplicate": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "name",
+                        "email",
+                        "telephone",
+                        "profile"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/suggestions": {
+      "get": {
+        "operationId": "suggestContactRecipients",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "At most twenty authorized matching addresses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "contactId",
+                          "name",
+                          "email"
+                        ],
+                        "properties": {
+                          "contactId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/categories": {
+      "get": {
+        "operationId": "suggestContactCategories",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "group",
+                "label"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 matching values from the current authorized book.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The address book is not available."
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "delegation": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "delegation": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "parameters": {
+      "Id": {
+        "name": "id",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Idempotency": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Revision": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^\"[1-9][0-9]*\"$"
+        }
+      }
+    },
+    "requestBodies": {
+      "Contact": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "email",
+                "telephone"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                },
+                "email": {
+                  "type": "string",
+                  "maxLength": 254
+                },
+                "telephone": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "profile": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "givenName": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "familyName": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "organization": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "notes": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "emails": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "value"
+                        ],
+                        "properties": {
+                          "label": {
+                            "enum": [
+                              "home",
+                              "work",
+                              "mobile",
+                              "other"
+                            ]
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 254
+                          }
+                        }
+                      }
+                    },
+                    "phones": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "value"
+                        ],
+                        "properties": {
+                          "label": {
+                            "enum": [
+                              "home",
+                              "work",
+                              "mobile",
+                              "other"
+                            ]
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60
+                          }
+                        }
+                      }
+                    },
+                    "addresses": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "label",
+                          "value"
+                        ],
+                        "properties": {
+                          "label": {
+                            "enum": [
+                              "home",
+                              "work",
+                              "mobile",
+                              "other"
+                            ]
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        }
+                      }
+                    },
+                    "photo": {
+                      "type": "string",
+                      "minLength": 65536,
+                      "maxLength": 65536,
+                      "contentEncoding": "base64",
+                      "description": "128 by 128 row-major RGB pixels."
+                    }
+                  },
+                  "description": "Optional profile. Omission on edit preserves existing profile details."
+                },
+                "groups": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  }
+                },
+                "labels": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  }
+                },
+                "gallery": {
+                  "type": "object",
+                  "description": "Primary caption and ordered additional photographs. Omission preserves the stored gallery.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "primaryCaption": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "additional": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "pixels",
+                          "caption"
+                        ],
+                        "properties": {
+                          "pixels": {
+                            "type": "string",
+                            "contentEncoding": "base64",
+                            "minLength": 65536,
+                            "maxLength": 65536,
+                            "description": "128 by 128 row-major RGB pixels."
+                          },
+                          "caption": {
+                            "type": "string",
+                            "maxLength": 160
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

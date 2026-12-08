@@ -1,0 +1,23 @@
+# Unified workspace and Public Styling SDK qualification
+
+The usability branch reconciles approved main `7224be2` with the previously qualified recipient discovery branch at `22b2e0d`. Public CSS remains the source of sharing dialog, input, button, toolbar and workspace styling. Documents isolates private editor modal and control selectors from the shared CSS. Contacts named address-book grants are tracked independently in the [approved follow-up](../../../../prds/contacts-address-book-sharing.md).
+
+The isolated Compose Identity database first applied the deployed appearance migration, then applied the new directory migration. Both versions remained successful in the database after upgrade. The reconciled Shell, Identity, Authorization and six application frontends built. Calendar's five backend tests passed. Compilation was serial for Rust with four Cargo jobs. Existing Shell and Spreadsheets diagnostics remain.
+
+The first isolated signed workspace used synthetic native accounts and exact-fence fixture workload credentials. Separate authenticated Chromium sessions exercised Documents account and group grants, existing labels, duplicate names, stale search selection, disabled accounts, live group membership withdrawal, cross-organization denial and unauthorized broker access. Calendar, Spreadsheets, Presentations, Files and Mail passed named sharing and removal. Files used isolated S3-compatible storage. Mail used an isolated TLS IMAP/SMTP server.
+
+The consolidated workspace passed navigation, keyboard and library tests at 1440 and 390 pixels in light and dark. The directory policy run withdrew email and username discovery, excluded a private member, returned bounded pages, and rejected query/cursor mismatches. See the individual result files and screenshots in this directory. The consolidated captures preceded the last Documents editor control selector isolation.
+
+During a retained Documents replacement attempt, Registry rejected an execution fence issued before independent catalog changes advanced the organization generation. Browser evidence was preserved and the disposable workspace was retired. The last Documents visual fix is verified independently with a fresh signed qualification, so the stale execution fence is never reused.
+
+The fresh signed Documents 1.0.0-dev.23 candidate passed the authenticated recipient and authorization checks again. The final dialog, picker input and primary action passed computed contrast, keyboard opening, Escape and focus restoration in both themes at 1440 and 390 pixels. The final screenshots use the shared public CSS. Fixture provisioning and previous production qualifications remain open.
+
+## Persistent owner-dev rollout
+
+Local main integrated the qualified branch at `c26b496`. The existing publisher signed the six replacement manifests using the qualified frontend and backend artifacts. Registry verified each replacement and its active recovery package before retirement. PostgreSQL and private runtime configuration backups were checked before changes. Each application was replaced separately with retained data and a fresh exact-fence workload credential. Contacts stayed on its already signed release.
+
+Authenticated Chromium verified all seven admitted application digests and a successful application API call in the unified owner-contacts organization. It verified distinct compact keyboard navigation, theme inheritance without remount, persisted appearance in a fresh browser context, Contacts lookup bindings in Mail and Calendar, and the Mail scheduling binding in Calendar. A synthetic Documents owner selected a named recipient, verified the label, granted access and confirmed access through a second browser session. Removing the grant withdrew access. The temporary Documents records were deleted through the application API, the synthetic witnesses were disabled and unlinked, and the original organization policy was restored. Directory visibility remains explicit and organization-controlled.
+
+Row fingerprints confirmed the pre-existing records, app grants and credentials. The PostgreSQL cluster and volume, object storage container and volume, unrelated Registry activations, Contacts activation and both trusted loopback HTTPS endpoints matched the baseline. [Active versions](owner-dev-versions.txt) · [Live verification](owner-dev-verification.txt)
+
+This rollout qualifies private development on Compose. Restricted K3s replacement parity, automated workload credential provisioning, manual accessibility qualification and production release remain separately tracked. Contacts named address-book sharing and its equivalent CardDAV authorization remain a follow-up.

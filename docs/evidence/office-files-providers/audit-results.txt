@@ -1,0 +1,6 @@
+org.example.documents.document.create|4
+org.example.documents.document.export|2
+org.example.documents.document.import|2
+org.example.spreadsheets.workbook.create|2
+org.example.spreadsheets.workbook.export|4
+org.example.spreadsheets.workbook.import|4

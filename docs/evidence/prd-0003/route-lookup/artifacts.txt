@@ -1,0 +1,9 @@
+registry sha256:e09c499d89705bf0e72462bb1665e0a52ee9a86bf80af9f0cd76e06c525f8230 linux/amd64 6177798 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+This records the earlier scoped lookup image before it returned the exact
+workload destination descriptor. The later destination-bound evidence is
+under ../route-bound. Both use the isolated TLS conformance fixture.

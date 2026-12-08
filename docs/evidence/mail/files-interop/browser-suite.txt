@@ -1,0 +1,25 @@
+# FP_TEST_SUITE=ui bash components/mail/tests/run.sh (Mail 18a881e, fixture Files and Documents providers) -> exit 0
+PASS synthetic mailbox seeded for the browser run
+PASS guided account setup tested both servers and connected; Inbox populated from real IMAP
+PASS three-pane desktop workspace with unread indicators
+PASS sanitized HTML in an isolated shadow root, inline image drawn, remote images blocked until requested and fetched by Mail
+PASS attachment downloaded through authorized chunked requests
+PASS rich-text compose with Cc and attachment autosaved, sent after the undo window and reported Sent
+PASS undo send cancelled delivery, reopened the draft, and the draft was discarded
+PASS reply prefilled recipient, subject and quote and sent with Ctrl+Enter
+PASS keyboard navigation and archive shortcut
+PASS bulk selection and bulk star
+PASS full-text body search from the workspace
+PASS server-saved signature inserted as the default for new messages
+PASS dark theme from shared design tokens
+PASS narrow-screen single-pane navigation with reader, back and navigation drawer
+PASS authorized Contacts suggestions offered when the optional lookup is bound, with manual entry still available
+PASS attached a 9 MB stored file and exported .odt and .docx copies of Documents resources, each copied into the draft completely in bounded chunks
+PASS access withdrawn at transfer time and a failed whole-file checksum were reported, and their partial attachments were removed
+PASS the draft with Files and Documents copies was sent; the compose window closed without an error
+PASS saved a received attachment into a chosen Files folder with an identical SHA-256, and a second save was numbered predictably
+PASS view-only folders cannot be chosen, a quota refusal is explained without leaving a partial upload, and a shared folder the member can edit accepts the copy
+PASS without the Files capability, Mail hides Attach from Files and Save to Files and keeps local attachments working
+PASS no page errors, no CSP violations and no external requests
+PASS browser-composed rich text, Cc and attachment delivered; reply threaded; undone message never delivered
+PASS Mail browser verification

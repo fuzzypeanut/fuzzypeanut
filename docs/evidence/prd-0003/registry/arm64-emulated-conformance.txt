@@ -1,0 +1,9 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS staged OCI selection, architecture denial, layer corruption and linked blob rejection
+PASS independent Ed25519 signature, SHA-256 candidate identity, mutation, revoked key and namespace binding
+MEASURE 20 local validation invocations median 120.61 ms, maximum 149.08 ms; maximum child RSS 37800 KiB

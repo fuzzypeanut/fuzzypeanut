@@ -1,0 +1,3 @@
+PASS digest pin, isolated templates, default-deny workload networking and runtime restrictions
+PASS rejected tags, uncontrolled repository layouts, unsafe fields, and invalid resource limits
+MEASURE 20 isolated Compose renders median 10.27 ms, maximum 11.42 ms

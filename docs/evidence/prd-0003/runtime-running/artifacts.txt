@@ -1,0 +1,16 @@
+registry sha256:b7f9d2cad1554415a817214a7708be01ea6fd1248bb359f0f1266ccefcb9e7f2 linux/amd64 6140556 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller sha256:94334cb8c17b93ec70b78b94f898d7a9053e2ba2d0ed122193a6711f1c3d786c linux/amd64 1866804 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+The runtime SBOMs and Grype scans used the same pinned commands as the executor report.
+Cargo lockfiles were unchanged. Reproduce native AMD64 lifecycle with FP_TEST_K3S=1
+and FP_TEST_TERMINAL=1 on the isolated automatic lifecycle fixture.
+The ARM64 TLS conformance ran under QEMU with AMD64 PostgreSQL. Live ARM64 runtime
+and native ARM64 hardware were not exercised.

@@ -1,0 +1,22 @@
+sha256:0eb7764091344e98367a088a69fc83d9f0a2bf6fb55b12c4c55f4338078d778a linux/amd64 3512298 bytes, user 999:999
+Application:   syft
+Version:       1.42.3
+BuildDate:     2026-03-19T17:00:58Z
+GitCommit:     860126c650c2d05b63b83a3895e41268162315a3
+GitDescription: v1.42.3
+Platform:      linux/amd64
+GoVersion:     go1.26.1
+Compiler:      gc
+SchemaVersion: 16.1.3
+Application:         grype
+Version:             0.112.0
+BuildDate:           2026-05-01T18:57:12Z
+GitCommit:           244f2a10a5668078fcf771454bbd832b3a5b9e8a
+GitDescription:      v0.112.0
+Platform:            linux/amd64
+GoVersion:           go1.26.2
+Compiler:            gc
+Syft Version:        v1.44.0
+Supported DB Schema: 6
+runtime matches 0, database 2026-12-03T06:27:31Z
+identity matches 0, database 2026-12-03T06:27:31Z

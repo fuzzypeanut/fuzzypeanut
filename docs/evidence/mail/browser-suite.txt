@@ -1,0 +1,28 @@
+ Network fp-mail-s7bbjddu_postgres  Creating
+ Network fp-mail-s7bbjddu_postgres  Created
+ Volume fp-mail-s7bbjddu_postgres-data  Creating
+ Volume fp-mail-s7bbjddu_postgres-data  Created
+ Container fp-mail-s7bbjddu-postgres-1  Creating
+ Container fp-mail-s7bbjddu-postgres-1  Created
+ Container fp-mail-s7bbjddu-postgres-1  Starting
+ Container fp-mail-s7bbjddu-postgres-1  Started
+ Container fp-mail-s7bbjddu-postgres-1  Waiting
+ Container fp-mail-s7bbjddu-postgres-1  Healthy
+PASS synthetic mailbox seeded for the browser run
+PASS guided account setup tested both servers and connected; Inbox populated from real IMAP
+PASS three-pane desktop workspace with unread indicators
+PASS sanitized HTML in an isolated shadow root, inline image drawn, remote images blocked until requested and fetched by Mail
+PASS attachment downloaded through authorized chunked requests
+PASS rich-text compose with Cc and attachment autosaved, sent after the undo window and reported Sent
+PASS undo send cancelled delivery, reopened the draft, and the draft was discarded
+PASS reply prefilled recipient, subject and quote and sent with Ctrl+Enter
+PASS keyboard navigation and archive shortcut
+PASS bulk selection and bulk star
+PASS full-text body search from the workspace
+PASS server-saved signature inserted as the default for new messages
+PASS dark theme from shared design tokens
+PASS narrow-screen single-pane navigation with reader, back and navigation drawer
+PASS authorized Contacts suggestions offered when the optional lookup is bound, with manual entry still available
+PASS no page errors, no CSP violations and no external requests
+PASS browser-composed rich text, Cc and attachment delivered; reply threaded; undone message never delivered
+PASS Mail browser verification

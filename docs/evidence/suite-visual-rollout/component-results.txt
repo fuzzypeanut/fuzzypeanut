@@ -1,0 +1,19 @@
+presentations.log:svelte-check found 0 errors and 0 warnings
+spreadsheets.log:svelte-check found 0 errors and 12 warnings in 4 files
+files.log:svelte-check found 0 errors and 0 warnings
+mail.log:svelte-check found 0 errors and 0 warnings
+shell.log:svelte-check found 0 errors and 1 warning in 1 file
+documents.log:svelte-check found 0 errors and 0 warnings
+Calendar Chromium fixture passed navigation, event editing, drag, resize, responsive and dark layouts, recurrence, Contacts binding withdrawal, manual and suggested attendees, reminder selection and scheduling assistance.
+PASS live mTLS and Authorization, organization and actor isolation, concurrent retries and revision checks
+PASS persisted event, revision and personal scheduling preferences after Calendar restart
+PASS real platform Audit delivery after outage and restart, with actor attribution and metadata only
+documents
+ Test Files  5 passed (5)
+      Tests  50 passed (50)
+spreadsheets
+ Test Files  7 passed (7)
+      Tests  313 passed (313)
+presentations
+ Test Files  5 passed | 1 skipped (6)
+      Tests  41 passed | 1 skipped (42)

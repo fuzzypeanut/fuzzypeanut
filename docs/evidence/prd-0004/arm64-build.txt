@@ -1,0 +1,307 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  135.7kB
+
+Step 1/6 : FROM rust@sha256:c0a38f5662afdb298898da1d70b909af4bda4e0acff2dc52aea6360a9b9c6956 AS rust
+ ---> c0a38f5662af
+Step 2/6 : FROM ghcr.io/cross-rs/aarch64-unknown-linux-musl@sha256:f5078e4b9f09da5db33152452498b44a25623a2fa756a91ada0a739466226e69
+ ---> f5078e4b9f09
+Step 3/6 : COPY --from=rust /usr/local/rustup /usr/local/rustup
+ ---> Using cache
+ ---> 19bb34415a3e
+Step 4/6 : COPY --from=rust /usr/local/cargo /usr/local/cargo
+ ---> Using cache
+ ---> fec2e4610f1b
+Step 5/6 : ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+ ---> Using cache
+ ---> 94ee7ba222ec
+Step 6/6 : RUN rustup target add aarch64-unknown-linux-musl && rustc --version && command -v aarch64-unknown-linux-musl-gcc && command -v qemu-aarch64
+ ---> Using cache
+ ---> 7a0cd184a5b5
+Successfully built 7a0cd184a5b5
+Successfully tagged fuzzypeanut-shell-toolchain:prd0004-arm64
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded arc-swap v1.9.5
+  Downloaded httpdate v1.0.3
+  Downloaded tower-layer v0.3.3
+  Downloaded atomic-waker v1.1.2
+  Downloaded tower-service v0.3.3
+  Downloaded tokio-macros v2.6.1
+  Downloaded tokio-rustls v0.26.6
+  Downloaded tinyvec v1.13.3
+  Downloaded utf8_iter v1.1.0
+  Downloaded want v0.3.2
+  Downloaded zerofrom v0.1.8
+  Downloaded try-lock v0.2.5
+  Downloaded yoke-derive v0.8.4
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded untrusted v0.9.0
+  Downloaded tokio-util v0.7.19
+  Downloaded zerovec-derive v0.11.7
+  Downloaded utf_types v1.0.0
+  Downloaded zmij v1.0.23
+  Downloaded zeroize v1.9.2
+  Downloaded sync_wrapper v1.0.2
+  Downloaded yoke v0.8.4
+  Downloaded unicode-ident v1.0.27
+  Downloaded writeable v0.6.4
+  Downloaded equivalent v1.0.3
+  Downloaded uuid v1.21.0
+  Downloaded tracing-core v0.1.36
+  Downloaded futures-sink v0.3.34
+  Downloaded futures-io v0.3.34
+  Downloaded url v2.5.9
+  Downloaded zerotrie v0.2.5
+  Downloaded futures-macro v0.3.32
+  Downloaded tower-http v0.6.11
+  Downloaded zerovec v0.11.9
+  Downloaded tower v0.5.3
+  Downloaded webpki-roots v1.0.12
+  Downloaded http-body v1.1.0
+  Downloaded tracing v0.1.44
+  Downloaded cpufeatures v0.3.1
+  Downloaded itoa v1.0.19
+  Downloaded tokio v1.50.0
+  Downloaded idna_adapter v1.2.2
+  Downloaded rustc-hash v2.1.4
+  Downloaded futures-task v0.3.34
+  Downloaded futures-core v0.3.34
+  Downloaded rand_pcg v0.10.3
+  Downloaded percent-encoding v2.3.2
+  Downloaded lru-slab v0.1.3
+  Downloaded cfg-if v1.0.5
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded potential_utf v0.1.6
+  Downloaded cfg_aliases v0.2.2
+  Downloaded fnv v1.0.7
+  Downloaded form_urlencoded v1.2.3
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded axum-core v0.5.6
+  Downloaded autocfg v1.5.1
+  Downloaded quote v1.0.47
+  Downloaded http-body-util v0.1.5
+  Downloaded fs-err v3.3.2
+  Downloaded subtle v2.6.1
+  Downloaded hyper-rustls v0.27.10
+  Downloaded slab v0.4.12
+  Downloaded thiserror-impl v2.0.21
+  Downloaded shlex v2.0.1
+  Downloaded mime v0.3.18
+  Downloaded displaydoc v0.2.7
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded synstructure v0.14.0
+  Downloaded rustversion v1.0.23
+  Downloaded tinystr v0.8.5
+  Downloaded rand_core v0.10.1
+  Downloaded axum-server v0.8.0
+  Downloaded either v1.19.0
+  Downloaded thiserror v2.0.21
+  Downloaded once_cell v1.21.4
+  Downloaded find-msvc-tools v0.1.17
+  Downloaded ipnet v2.12.3
+  Downloaded smallvec v1.16.6
+  Downloaded rustls-pki-types v1.16.0
+  Downloaded quinn-udp v0.5.16
+  Downloaded chacha20 v0.10.2
+  Downloaded httparse v1.10.1
+  Downloaded futures-channel v0.3.34
+  Downloaded matchit v0.8.4
+  Downloaded getrandom v0.2.17
+  Downloaded pin-project-lite v0.2.19
+  Downloaded icu_provider v2.4.0
+  Downloaded bitflags v2.13.2
+  Downloaded getrandom v0.4.3
+  Downloaded serde_derive v1.0.228
+  Downloaded litemap v0.8.3
+  Downloaded log v0.4.35
+  Downloaded socket2 v0.6.5
+  Downloaded proc-macro2 v1.0.107
+  Downloaded serde_core v1.0.228
+  Downloaded ryu v1.0.23
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded base64 v0.23.1
+  Downloaded base64 v0.22.1
+  Downloaded bytes v1.12.2
+  Downloaded icu_locale_core v2.4.0
+  Downloaded rustls-webpki v0.103.17
+  Downloaded icu_collections v2.4.0
+  Downloaded serde v1.0.228
+  Downloaded indexmap v2.14.2
+  Downloaded memchr v2.8.3
+  Downloaded rand v0.10.4
+  Downloaded quinn v0.11.12
+  Downloaded hyper-util v0.1.21
+  Downloaded mio v1.2.5
+  Downloaded http v1.6.0
+  Downloaded idna v1.1.0
+  Downloaded serde_json v1.0.149
+  Downloaded cc v1.13.0
+  Downloaded hashbrown v0.17.2
+  Downloaded futures-util v0.3.32
+  Downloaded axum v0.8.8
+  Downloaded reqwest v0.12.28
+  Downloaded icu_properties v2.4.0
+  Downloaded hyper v1.13.0
+  Downloaded icu_properties_data v2.4.0
+  Downloaded h2 v0.4.21
+  Downloaded quinn-proto v0.11.19
+  Downloaded syn v2.0.119
+  Downloaded syn v3.0.10
+  Downloaded rustls v0.23.46
+  Downloaded icu_normalizer v2.4.0
+  Downloaded libc v0.2.191
+  Downloaded ring v0.17.14
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling bytes v1.12.2
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling stable_deref_trait v1.2.1
+   Compiling itoa v1.0.19
+   Compiling once_cell v1.21.4
+   Compiling smallvec v1.16.6
+   Compiling log v0.4.35
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.17
+   Compiling slab v0.4.12
+   Compiling cfg-if v1.0.5
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling percent-encoding v2.3.2
+   Compiling litemap v0.8.3
+   Compiling icu_properties_data v2.4.0
+   Compiling cc v1.13.0
+   Compiling serde_core v1.0.228
+   Compiling equivalent v1.0.3
+   Compiling tracing-core v0.1.36
+   Compiling futures-task v0.3.34
+   Compiling tower-service v0.3.3
+   Compiling icu_normalizer_data v2.4.0
+   Compiling httparse v1.10.1
+   Compiling futures-sink v0.3.34
+   Compiling hashbrown v0.17.2
+   Compiling zeroize v1.9.2
+   Compiling try-lock v0.2.5
+   Compiling untrusted v0.9.0
+   Compiling utf8_iter v1.1.0
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling want v0.3.2
+   Compiling futures-channel v0.3.34
+   Compiling rustls-pki-types v1.16.0
+   Compiling rustls v0.23.46
+   Compiling httpdate v1.0.3
+   Compiling form_urlencoded v1.2.3
+   Compiling sync_wrapper v1.0.2
+   Compiling zmij v1.0.23
+   Compiling tower-layer v0.3.3
+   Compiling base64 v0.23.1
+   Compiling ipnet v2.12.3
+   Compiling http v1.6.0
+   Compiling tracing v0.1.44
+   Compiling subtle v2.6.1
+   Compiling serde v1.0.228
+   Compiling serde_json v1.0.149
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling indexmap v2.14.2
+   Compiling autocfg v1.5.1
+   Compiling rustversion v1.0.23
+   Compiling ryu v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.5
+   Compiling getrandom v0.2.17
+   Compiling memchr v2.8.3
+   Compiling webpki-roots v1.0.12
+   Compiling mime v0.3.18
+   Compiling bitflags v2.13.2
+   Compiling fs-err v3.3.2
+   Compiling http-body v1.1.0
+   Compiling base64 v0.22.1
+   Compiling http-body-util v0.1.5
+   Compiling either v1.19.0
+   Compiling matchit v0.8.4
+   Compiling arc-swap v1.9.5
+   Compiling uuid v1.21.0
+   Compiling axum-core v0.5.6
+   Compiling ring v0.17.14
+   Compiling serde_path_to_error v0.1.20
+   Compiling synstructure v0.14.0
+   Compiling zerovec-derive v0.11.7
+   Compiling displaydoc v0.2.7
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling tokio-macros v2.6.1
+   Compiling futures-macro v0.3.32
+   Compiling serde_derive v1.0.228
+   Compiling zerofrom v0.1.8
+   Compiling yoke v0.8.4
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling tokio v1.50.0
+   Compiling futures-util v0.3.32
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling icu_locale_core v2.4.0
+   Compiling icu_provider v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling idna_adapter v1.2.2
+   Compiling idna v1.1.0
+   Compiling url v2.5.9
+   Compiling tokio-util v0.7.19
+   Compiling tower v0.5.3
+   Compiling h2 v0.4.21
+   Compiling tower-http v0.6.11
+   Compiling rustls-webpki v0.103.17
+   Compiling hyper v1.13.0
+   Compiling hyper-util v0.1.21
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-rustls v0.27.10
+   Compiling axum-server v0.8.0
+   Compiling axum v0.8.8
+   Compiling reqwest v0.12.28
+   Compiling fp-gateway v0.1.0 (/src)
+    Finished `release` profile [optimized] target(s) in 29.14s
+  Machine:                           AArch64
+PASS no ELF interpreter or shared library dependency
+Gateway startup failed (400)
+PASS QEMU execution reached configuration validation
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon   5.73MB
+
+Step 1/6 : FROM scratch
+ --->
+Step 2/6 : COPY fp-gateway /usr/local/bin/fp-gateway
+ ---> e397a45c79e0
+Step 3/6 : COPY dist/ /usr/share/fuzzypeanut/shell/
+ ---> 589a42c11e7a
+Step 4/6 : ENV FP_SHELL_DIST=/usr/share/fuzzypeanut/shell
+ ---> [Warning] The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v4) and no specific platform was requested
+ ---> Running in 423f96b8f97e
+ ---> Removed intermediate container 423f96b8f97e
+ ---> 813a63c23009
+Step 5/6 : USER 999:999
+ ---> [Warning] The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v4) and no specific platform was requested
+ ---> Running in 51610ef9046b
+ ---> Removed intermediate container 51610ef9046b
+ ---> 97eb81d68048
+Step 6/6 : ENTRYPOINT ["/usr/local/bin/fp-gateway"]
+ ---> [Warning] The requested image's platform (linux/arm64) does not match the detected host platform (linux/amd64/v4) and no specific platform was requested
+ ---> Running in 6a1f3f587ad5
+ ---> Removed intermediate container 6a1f3f587ad5
+ ---> c216ff4094b2
+Successfully built c216ff4094b2
+Successfully tagged fuzzypeanut-shell:prd0004-arm64
+sha256:c216ff4094b2845039d2bf5d13252e96dfe7d68419a0c12deaddb30f3ab35b89 linux/arm64 2751948 bytes, user 999:999

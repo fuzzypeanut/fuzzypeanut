@@ -1,0 +1,12 @@
+services:
+  postgres:
+    volumes:
+      - ./tests/postgres.sh:/verification/postgres.sh:ro
+      - ./tests/private-network.sh:/verification/private-network.sh:ro
+      - ${FP_SECRETS_DIR:?Fixture path required}/client:/fixture:ro
+  redis:
+    volumes:
+      - ${FP_SECRETS_DIR:?Fixture path required}/client:/fixture:ro
+  rabbitmq:
+    volumes:
+      - ${FP_SECRETS_DIR:?Fixture path required}/client:/fixture:ro

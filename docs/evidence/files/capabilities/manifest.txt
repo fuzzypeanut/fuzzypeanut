@@ -1,0 +1,4 @@
+# bash components/files/tests/manifest.sh and cargo test --locked
+PASS signed Files manifest validates against the platform manifest schema
+PASS Files provides org.example.files.resources and optionally consumes the three Office identifiers with the byte-identical common contract
+cargo test: 4 passed; 0 failed

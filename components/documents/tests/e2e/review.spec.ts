@@ -1,0 +1,35 @@
+import { expect, test } from '@playwright/test';
+import { blank, docJSON, menu, MOD } from './fixtures';
+
+test('suggest text, navigate, decide individual changes and accept all after reopening', async ({page})=>{
+  const errors=await blank(page);
+  await expect(page).toHaveURL(/#doc=/);
+  await page.keyboard.insertText('Draft');
+  await menu(page,'View','Mode','Suggesting');
+  const editor=page.locator('.fp-editor');
+  const panel=page.getByRole('complementary',{name:'Review changes'});
+  await expect(panel).toBeVisible();
+  await editor.press('End');
+  await page.keyboard.insertText(' proposal');
+  await expect(editor.locator('.fp-review-insertion')).toHaveText(' proposal');
+  await panel.getByRole('button',{name:'Previous change'}).click();
+  expect(await page.evaluate(()=>getSelection()?.toString())).toBe(' proposal');
+  await panel.getByRole('button',{name:'Reject',exact:true}).click();
+  await expect(editor).toHaveText('Draft');
+  await editor.press('End');
+  await page.keyboard.press('Backspace');
+  await expect(editor.locator('.fp-review-deletion')).toHaveText('t');
+  expect((await docJSON(page)).content[0].content.at(-1).marks[0].attrs.kind).toBe('deletion');
+  await page.keyboard.press(MOD+'+s');
+  await expect(page.getByText('All changes saved.')).toBeVisible();
+  const storedUrl=page.url();
+  await page.goto('about:blank');
+  await page.goto(storedUrl);
+  await expect(editor.locator('.fp-review-deletion')).toHaveText('t');
+  await menu(page,'View','Review changes');
+  await panel.getByRole('button',{name:'Accept all'}).click();
+  await page.getByRole('dialog',{name:'Accept all changes'}).getByRole('button',{name:'Accept all changes'}).click();
+  await expect(editor).toHaveText('Draf');
+  await expect(panel.getByText('No pending changes.')).toBeVisible();
+  expect(errors).toEqual([]);
+});

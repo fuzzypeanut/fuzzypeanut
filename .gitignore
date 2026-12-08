@@ -1,0 +1,34 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+dist/
+coverage/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+target/
+*.log
+# Operator and disposable deployment inputs
+/components/deploy/.secrets/
+/components/deploy/.fixtures/
+*.key
+*.p12
+# Private keys, certificates, kubeconfigs and database backups never belong in Git
+*.pem
+*.crt
+*.csr
+*.pfx
+*.jks
+*.dump
+*.sql.gz
+*.partial
+kubeconfig
+*.kubeconfig
+**/.secrets/
+**/.fixtures/
+**/backups/
+.aws/

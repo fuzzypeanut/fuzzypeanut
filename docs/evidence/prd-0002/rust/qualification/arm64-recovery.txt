@@ -1,0 +1,5 @@
+MEASURE identity startup to TLS readiness 209.1ms
+MEASURE fp_auth startup to TLS readiness 296.4ms
+PASS WebAuthn resident passkey enrollment and assertion, required ceremony cookie, and replay rejection
+PASS operator recovery to replacement credentials preserves canonical actor; retired credentials cannot establish a session
+PASS one-time bootstrap, canonical login, exact origin, password rejection, replay-resistant TOTP and recovery, cookie policy, logout and rate enforcement

@@ -1,0 +1,9 @@
+Reproduce the automatic fixture using FP_TEST_K3S=1 and FP_TEST_TERMINAL=1.
+The terminal exercise quarantines Compose with the organization's approval still current.
+The same registry intent continued to authorize Kubernetes until approval was withdrawn.
+
+registry sha256:b6bc5b919e0b9db030226ca3982cd12bb56141a5850d14ba675772e519b41a68 linux/amd64 6136517 bytes UID:GID 999:999
+deployment-controller sha256:4b4369927b85c8041285eb73d3f5ecce2d29313776a655aa38e00e1da8c928fe linux/amd64 1856289 bytes UID:GID 999:999
+
+Both runtime image SBOMs and scans used the prior executor's Syft/Grype pins and retained database.
+The database built 2026-12-03T06:27:31Z returned zero matches for each runtime. The lockfiles are unchanged.

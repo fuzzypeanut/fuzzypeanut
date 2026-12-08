@@ -1,0 +1,15 @@
+PASS inspected actual signed contacts in owner-dev; both themes at four sizes
+PASS inspected actual signed mail in owner-dev; both themes at four sizes
+PASS inspected actual signed calendar in owner-dev; both themes at four sizes
+PASS inspected actual signed documents in owner-dev; both themes at four sizes
+PASS inspected actual signed spreadsheets in owner-dev; both themes at four sizes
+PASS inspected actual signed presentations in owner-dev; both themes at four sizes
+PASS inspected actual signed files in owner-dev; both themes at four sizes
+PASS persisted keyboard disclosure, ten authorized optional bindings, mobile active child and exact pre-upgrade app digests
+PASS synthetic owner-dev account disabled and unlinked and original policy restored
+PASS activated documents sha256:d68a83b4dfa800176ebcffea1d33ae55c153ff49ea11f279e160d6a9718611a5
+PASS activated spreadsheets sha256:150a758bb97acd9adee479d8b7b526f154a12b42c180811df5978cf8e90a7dfd
+PASS activated presentations sha256:af11d1294cb151d2775b89acfe3cee2906744c6786c17c5b2b98c7f1b0545bbe
+PASS activated files sha256:55db0b72bee91518b6120438b395ba0a8ba4c883c62baf2104d35f66f66003e2
+PASS activated mail sha256:f8de02a3b3d95688f0b5bda5429ffa89330b59752ec0c66ffe9f528588b047d0
+PASS activated calendar sha256:c02b90aec906cc897e9e7250a67b9611de032afb7788c67a0163add5108845eb

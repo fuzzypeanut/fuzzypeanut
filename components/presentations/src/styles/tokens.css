@@ -1,0 +1,110 @@
+/*
+ * Design tokens for the application chrome. Slide content never reads these:
+ * slides carry their own colours and fonts, so switching the app theme never
+ * changes how a slide looks.
+ */
+:root {
+  --font-ui: Roboto, Arial, sans-serif;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --fs-title: 24px;
+
+  --sp-1: 3px;
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 14px;
+  --sp-5: 16px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --h-menubar: 28px;
+  --h-toolbar: 40px;
+  --w-filmstrip: 200px;
+  --w-panel: 300px;
+  --ruler: 20px;
+
+  --c-accent: #1a73e8;
+  --c-accent-hover: #1765cc;
+  --c-on-accent: #ffffff;
+  --c-danger: #d93025;
+  --c-guide: #ea4335;
+  --c-smart-guide: #e91e63;
+  --c-select: #1a73e8;
+
+  --shadow-1: 0 1px 2px rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+  --shadow-2: 0 2px 6px 2px rgba(60, 64, 67, 0.15), 0 1px 2px rgba(60, 64, 67, 0.3);
+  --dur-fast: 120ms;
+}
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --c-bg: #f8f9fa;
+  --c-surface: #ffffff;
+  --c-surface-2: #f1f3f4;
+  --c-surface-3: #e8eaed;
+  --c-canvas: #e8eaed;
+  --c-text: #202124;
+  --c-text-2: #5f6368;
+  --c-text-3: #80868b;
+  --c-border: #dadce0;
+  --c-border-strong: #bdc1c6;
+  --c-hover: rgba(60, 64, 67, 0.08);
+  --c-active: rgba(26, 115, 232, 0.12);
+  --c-active-text: #1967d2;
+  --c-input-bg: #ffffff;
+  --c-ruler: #ffffff;
+  --c-ruler-text: #5f6368;
+  --c-scrim: rgba(32, 33, 36, 0.6);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --c-bg: #1f1f1f;
+  --c-surface: #2a2a2b;
+  --c-surface-2: #333436;
+  --c-surface-3: #3c3d40;
+  --c-canvas: #141414;
+  --c-text: #e8eaed;
+  --c-text-2: #bdc1c6;
+  --c-text-3: #9aa0a6;
+  --c-border: #444547;
+  --c-border-strong: #5f6368;
+  --c-hover: rgba(232, 234, 237, 0.08);
+  --c-active: rgba(138, 180, 248, 0.18);
+  --c-active-text: #8ab4f8;
+  --c-input-bg: #202124;
+  --c-ruler: #2a2a2b;
+  --c-ruler-text: #9aa0a6;
+  --c-accent: #8ab4f8;
+  --c-accent-hover: #aecbfa;
+  --c-on-accent: #202124;
+  --c-select: #8ab4f8;
+  --c-scrim: rgba(0, 0, 0, 0.7);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 3px 1px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 2px 6px 2px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+/* Narrow windows: slimmer slide list and side panel. */
+@media (max-width: 700px) {
+  :root {
+    --w-filmstrip: 92px;
+    --w-panel: 260px;
+  }
+}
+
+@container (max-width: 700px) {
+  .hosted .workspace {
+    --w-filmstrip: 92px;
+    --w-panel: min(260px, 38cqw);
+  }
+}

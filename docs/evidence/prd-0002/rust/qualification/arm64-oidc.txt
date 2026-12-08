@@ -1,0 +1,5 @@
+MEASURE identity startup to TLS readiness 197.7ms
+MEASURE oidc_wrapper startup to TLS readiness 193.7ms
+PASS Dex HTTPS discovery, code with S256 PKCE, canonical actor mapping, wrong state and callback replay rejection
+MEASURE oidc_wrapper idle RSS 35288 KiB, 0 CPU ticks over 2s, 1 PostgreSQL runtime connections
+PASS unreachable pinned provider fails closed without DNS fallback or a browser authentication transaction

@@ -1,0 +1,6 @@
+{
+  "identity": "fuzzypeanut-prd0002-identity:fixed-jwt@sha256:4ad69d19bff0168edabdc845336406a207a9dba8ea93410d476b806c8f3f5daa",
+  "fp-auth": "fuzzypeanut-prd0002-fp-auth:fixed-jwt@sha256:c83a587acfae5a8a7b9dd5b3ff54cc8750036c0431b62ac34cce495a0ee52e79",
+  "authorization": "fuzzypeanut-prd0002-authorization:fixed-jwt@sha256:b0f8ae386a13ff8a3c45f85121e9798dd421446817bfe80d4981cf00e01826f8",
+  "audit": "fuzzypeanut-prd0002-audit:fixed-jwt@sha256:7448c140f321184e0e9def2d76146a7658bccd2eb3485a562079e32fc7c64132"
+}

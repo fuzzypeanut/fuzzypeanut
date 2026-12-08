@@ -1,0 +1,104 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  30.03MB
+
+Step 1/12 : ARG FP_GATEWAY_IMAGE
+Step 2/12 : FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS web
+ ---> 49f7adaf9f15
+Step 3/12 : WORKDIR /work/components/shell
+ ---> Using cache
+ ---> bd9bb3edb46e
+Step 4/12 : COPY components/shell/package.json components/shell/package-lock.json ./
+ ---> Using cache
+ ---> 09c9fd421f56
+Step 5/12 : RUN npm ci && ln -s shell/node_modules ../node_modules
+ ---> Using cache
+ ---> edcbbb314386
+Step 6/12 : COPY components/shell/ ./
+ ---> 7880352543b6
+Step 7/12 : COPY components/design-system ../design-system/
+ ---> 65a9fcc5a497
+Step 8/12 : COPY components/sdk-typescript ../sdk-typescript/
+ ---> 8fb778a6c6ee
+Step 9/12 : RUN npm run check && npm run build
+ ---> Running in 548b35c8f62e
+
+> @fuzzypeanut/shell@0.1.0 check
+> svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: /work/components/shell
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+
+> @fuzzypeanut/shell@0.1.0 build
+> vite build
+
+4:04:37 PM [vite-plugin-svelte] no Svelte config found at /work/components/shell - using default configuration.
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 119 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                  0.35 kB │ gzip:  0.26 kB
+dist/assets/index-BYzAH1C2.css   4.85 kB │ gzip:  1.43 kB
+dist/assets/index-DiOdNgRj.js   60.66 kB │ gzip: 23.13 kB
+✓ built in 528ms
+ ---> Removed intermediate container 548b35c8f62e
+ ---> 20dd089ed8b2
+Step 10/12 : FROM ${FP_GATEWAY_IMAGE}
+ ---> 99fc381eddd3
+Step 11/12 : COPY --from=web /work/components/shell/dist /usr/share/fuzzypeanut/shell
+ ---> d04a83e8e07f
+Step 12/12 : ENV FP_SHELL_DIST=/usr/share/fuzzypeanut/shell
+ ---> Running in 9e31aec1ffd0
+ ---> Removed intermediate container 9e31aec1ffd0
+ ---> 8f60ae080c9a
+Successfully built 8f60ae080c9a
+Successfully tagged fuzzypeanut-shell:prd0004-qualified
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon    108kB
+
+Step 1/6 : FROM mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+ ---> 2f05f8a73450
+Step 2/6 : WORKDIR /fixture-test
+ ---> Using cache
+ ---> a5d239e349c8
+Step 3/6 : COPY package.json package-lock.json ./
+ ---> Using cache
+ ---> 0a72bfc8de2f
+Step 4/6 : RUN npm ci --ignore-scripts
+ ---> Using cache
+ ---> 911797eee471
+Step 5/6 : COPY tests/browser.mjs ./
+ ---> ab4c2eca9236
+Step 6/6 : ENTRYPOINT ["node","browser.mjs"]
+ ---> Running in f5e94e03efa5
+ ---> Removed intermediate container f5e94e03efa5
+ ---> 35385bcef259
+Successfully built 35385bcef259
+Successfully tagged fuzzypeanut-shell-browser:prd0004
+ Network fp-shell-uuei0bdh_postgres  Creating
+ Network fp-shell-uuei0bdh_postgres  Created
+ Volume fp-shell-uuei0bdh_postgres-data  Creating
+ Volume fp-shell-uuei0bdh_postgres-data  Created
+ Container fp-shell-uuei0bdh-postgres-1  Creating
+ Container fp-shell-uuei0bdh-postgres-1  Created
+ Container fp-shell-uuei0bdh-postgres-1  Starting
+ Container fp-shell-uuei0bdh-postgres-1  Started
+ Container fp-shell-uuei0bdh-postgres-1  Waiting
+ Container fp-shell-uuei0bdh-postgres-1  Healthy
+PASS authorized signed module discovery, mounting, close and live disablement
+PASS same-origin enforcement, browser recovery and single-use code rejection
+PASS real browser sign-in, canonical session, logout and revoked-cookie rejection
+PASS live organization membership filtering, selection and empty application catalog
+PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 11.1ms
+MEASURE fp_auth startup to TLS readiness 55.2ms

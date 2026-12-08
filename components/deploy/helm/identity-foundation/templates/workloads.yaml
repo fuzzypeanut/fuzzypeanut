@@ -1,0 +1,171 @@
+{{- $origin := required "An HTTPS browser origin is required" .Values.browserOrigin }}
+{{- range $name, $service := .Values.services }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $service.image) }}
+{{- fail (printf "%s must select a digest-pinned approved image" $name) }}
+{{- end }}
+{{- $labels := dict "fuzzypeanut.io/identity-component" $name "app.kubernetes.io/instance" $.Release.Name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  selector: {{ $labels | toJson }}
+  ports:
+    - name: https
+      port: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{ $labels | toJson }}
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+{{ $labels | toYaml | indent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $name }}
+          image: {{ $service.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8443
+              scheme: HTTPS
+          ports:
+            - containerPort: 8443
+          env:
+            - name: FP_DATABASE_URL_FILE
+              value: /run/fp/database-url
+{{- if eq $name "fp-auth" }}
+            - name: FP_IDENTITY_ORIGIN
+              value: https://{{ $.Release.Name }}-identity:8443
+            - name: FP_BROWSER_ORIGIN
+              value: {{ $origin | quote }}
+            - name: FP_IDENTITY_CA_FILE
+              value: /run/fp/identity-ca.crt
+            - name: FP_TOTP_KEY_FILE
+              value: /run/fp/totp-key
+            - name: FP_PROOF_PRIVATE_KEY_FILE
+              value: /run/fp/proof.key
+            - name: FP_PROOF_ISSUER
+              value: fp.local.provider
+{{- with $service.proofKeyId }}
+            - name: FP_PROOF_KEY_ID
+              value: {{ . | quote }}
+{{- end }}
+            - name: FP_PROVIDER_ID
+              value: fp_auth
+            - name: FP_LOCAL_ISSUER
+              value: urn:fp:auth:local
+{{- else }}
+            - name: FP_WORKLOAD_TRUST_FILE
+              value: /run/fp/trust.json
+{{- end }}
+{{- if eq $name "authorization" }}
+            - name: FP_INSTALLATION_CEILING_FILE
+              value: /run/fp/ceiling.json
+{{- end }}
+{{- if and (eq $name "identity") $service.enrollmentProviderId }}
+            - name: FP_ENROLLMENT_PROVIDER_ID
+              value: {{ $service.enrollmentProviderId | quote }}
+{{- end }}
+{{- if and (eq $name "identity") $service.delegationIssuer }}
+            - name: FP_DELEGATION_ISSUER
+              value: {{ $service.delegationIssuer | quote }}
+            - name: FP_DELEGATION_KEY_FILE
+              value: /run/fp/delegation.key
+{{- with $service.delegationKeyId }}
+            - name: FP_DELEGATION_KEY_ID
+              value: {{ . | quote }}
+{{- end }}
+{{- end }}
+          volumeMounts:
+            - name: credentials
+              mountPath: /run/fp
+              readOnly: true
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ required "Existing component-specific operator Secret is required" $service.secretName | quote }}
+            defaultMode: 0440
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  podSelector:
+    matchLabels: {{ $labels | toJson }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              fuzzypeanut.io/access-{{ $name }}: "true"
+{{- if eq $name "identity" }}
+        - podSelector:
+            matchLabels:
+              fuzzypeanut.io/identity-component: fp-auth
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+{{- end }}
+      ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $.Values.databaseRelease }}
+              app.kubernetes.io/component: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- if eq $name "fp-auth" }}
+    - to:
+        - podSelector:
+            matchLabels:
+              fuzzypeanut.io/identity-component: identity
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+      ports:
+        - protocol: TCP
+          port: 8443
+{{- end }}
+{{- end }}

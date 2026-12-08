@@ -1,0 +1,18 @@
+ Network fp-shell-1keq3gqx_postgres  Creating
+ Network fp-shell-1keq3gqx_postgres  Created
+ Volume fp-shell-1keq3gqx_postgres-data  Creating
+ Volume fp-shell-1keq3gqx_postgres-data  Created
+ Container fp-shell-1keq3gqx-postgres-1  Creating
+ Container fp-shell-1keq3gqx-postgres-1  Created
+ Container fp-shell-1keq3gqx-postgres-1  Starting
+ Container fp-shell-1keq3gqx-postgres-1  Started
+ Container fp-shell-1keq3gqx-postgres-1  Waiting
+ Container fp-shell-1keq3gqx-postgres-1  Healthy
+PASS organization profile save, live label, replay, stale state, account lookup and authorization boundaries
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 10.5ms
+MEASURE fp_auth startup to TLS readiness 55.1ms
+MEASURE Shell Gateway startup to HTTPS page 55.2ms
+MEASURE Shell Gateway idle RSS 5588 KiB, CPU 0.000s over 1s
+PASS one durable profile receipt with canonical actor attribution

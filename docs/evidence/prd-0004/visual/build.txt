@@ -1,0 +1,85 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  31.73MB
+
+Step 1/12 : ARG FP_GATEWAY_IMAGE
+Step 2/12 : FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS web
+ ---> 49f7adaf9f15
+Step 3/12 : WORKDIR /work/components/shell
+ ---> Using cache
+ ---> bd9bb3edb46e
+Step 4/12 : COPY components/shell/package.json components/shell/package-lock.json ./
+ ---> Using cache
+ ---> 09c9fd421f56
+Step 5/12 : RUN npm ci && ln -s shell/node_modules ../node_modules
+ ---> Using cache
+ ---> edcbbb314386
+Step 6/12 : COPY components/shell/ ./
+ ---> 606106720ab1
+Step 7/12 : COPY components/design-system ../design-system/
+ ---> 3ef3bdf9a3d5
+Step 8/12 : COPY components/sdk-typescript ../sdk-typescript/
+ ---> be6b95f1b4a9
+Step 9/12 : RUN npm run check && npm run build
+ ---> Running in 0d292d33e651
+
+> @fuzzypeanut/shell@0.1.0 check
+> svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: /work/components/shell
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+
+> @fuzzypeanut/shell@0.1.0 build
+> vite build
+
+10:24:47 PM [vite-plugin-svelte] no Svelte config found at /work/components/shell - using default configuration.
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 130 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                  0.35 kB │ gzip:  0.26 kB
+dist/assets/index-pD67ntCC.css   8.95 kB │ gzip:  2.40 kB
+dist/assets/index-CRtn6xb5.js   75.46 kB │ gzip: 27.71 kB
+✓ built in 969ms
+ ---> Removed intermediate container 0d292d33e651
+ ---> 64d41e4e0713
+Step 10/12 : FROM ${FP_GATEWAY_IMAGE}
+ ---> 381b9cf64bc1
+Step 11/12 : COPY --from=web /work/components/shell/dist /usr/share/fuzzypeanut/shell
+ ---> 21b3701b3193
+Step 12/12 : ENV FP_SHELL_DIST=/usr/share/fuzzypeanut/shell
+ ---> Running in 1142a2aa3b9a
+ ---> Removed intermediate container 1142a2aa3b9a
+ ---> 977839f46f2f
+Successfully built 977839f46f2f
+Successfully tagged fuzzypeanut-shell:prd0004-visual
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  167.9kB
+
+Step 1/6 : FROM mcr.microsoft.com/playwright@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f
+ ---> 2f05f8a73450
+Step 2/6 : WORKDIR /fixture-test
+ ---> Using cache
+ ---> a5d239e349c8
+Step 3/6 : COPY package.json package-lock.json ./
+ ---> Using cache
+ ---> 0a72bfc8de2f
+Step 4/6 : RUN npm ci --ignore-scripts
+ ---> Using cache
+ ---> 911797eee471
+Step 5/6 : COPY tests/browser.mjs ./
+ ---> 7108c8971ea4
+Step 6/6 : ENTRYPOINT ["node","browser.mjs"]
+ ---> Running in 57d5de712861
+ ---> Removed intermediate container 57d5de712861
+ ---> 90541fb92513
+Successfully built 90541fb92513
+Successfully tagged fuzzypeanut-shell-browser:prd0004-visual

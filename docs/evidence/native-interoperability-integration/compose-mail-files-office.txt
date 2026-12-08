@@ -1,0 +1,36 @@
+PASS isolated Compose platform bootstrapped from this checkout (dd54f32) with its own project, ports, address ranges and secrets
+PASS Registry verified five publisher signatures and staged Documents, Spreadsheets, Presentations and Files (each providing its resources capability) and Mail (optionally consuming all four)
+PASS the three Office providers, then Files, then Mail installed through the controller at generation 5; Files' intent binds all three Office capabilities and Mail's binds Files and all three; every workload activated through the signed lifecycle
+PASS Authorization's recipient broker admits exactly the Files and Office workloads for their own resource types and the office-team group
+PASS seeded a message with a 3 MB attachment over SMTPS
+PASS native enrollment through the administrative Shell with password and authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS signed Files stored a 6.5 MB file in two verified chunks in the approved S3-compatible storage
+PASS Attach from Files copied the stored file into the draft through the member-authorized Files capability
+PASS a file whose access ended between listing and transfer was refused at transfer time and left nothing in the draft
+PASS sent through SMTP with Mail’s own copy; the original in Files gained no grants
+PASS saved a received attachment into a chosen Files folder with an identical SHA-256 and a Mail source label; the duplicate was numbered
+PASS no page errors, external requests or CSP violations
+delivered interop.bin with SHA-256 e66bb01b9bfbd6fbab40d7270624ef07661057a8f8e8e6e75f4199d9c2a3758e
+PASS the recipient's mailbox received interop.bin with the SHA-256 of the original stored in Files
+PASS the owner created a second account and issued its enrollment invitation through the administrative Shell
+PASS the second member enrolled with a password and authenticator and signed in to the workspace Shell
+PASS a second synthetic member was created and enrolled through the administrative Shell and admitted to interop in the office-team group
+PASS the signed providers advertise exactly one editable native export format each: Documents .fpdoc, Spreadsheets .json, Presentations .fpslides
+PASS created a document, a workbook with a formula, a presentation and a two-chunk workbook through the signed providers
+PASS Files added links to a document and a workbook from its Office view, storing neutral aliases rather than the provider titles
+PASS an unsupported export format was refused by the real provider with UNSUPPORTED_FORMAT and Mail explained it without keeping a partial attachment
+PASS attached native copies of a Documents resource, a Presentations resource and a workbook reached through a Files link; Mail checked each provider SHA-256 while streaming
+PASS sent once through SMTP; the copies match fresh provider exports and the recipient gained no access to any original
+PASS the recipient saved a received Office copy into Files with an identical SHA-256; the second save was numbered
+PASS a shared folder showed Bob only neutral aliases marked Not available for resources he cannot open; listing, search and page text disclosed no title
+PASS revoking Bob’s individual grant while his copy was being prepared refused the next chunk; Mail kept nothing
+PASS withdrawing Bob’s office-team membership after the first chunk of a group-shared workbook refused the second chunk; Mail kept nothing
+PASS after individual and group withdrawal, listings, search and in-page navigation showed only neutral aliases without any provider title
+PASS requests naming another organization were denied without metadata, and link content is NOT_FOUND in the link’s own organization
+PASS no page errors, external requests or CSP violations for either member
+delivered Budget.json with SHA-256 1f90336acdc23e4f0a92326d742da5593e95ba21935251c6d65e73dfe8c75a35
+delivered Quarterly plan.fpdoc with SHA-256 3f2d1852765f3126a816e8363156faee85ba7478ccdbc057c6b57e68c7527e21
+delivered Roadmap.fpslides with SHA-256 d05b9c50d674fbd9bf9c2d3490f6867c0a76ca96254ab49d8aa6b5e837c7dcde
+PASS the recipient's mailbox received every Office copy and the Files file with the SHA-256 each provider and Files published
+PASS signed Mail, Files and Office interoperability qualification

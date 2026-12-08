@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+project=fuzzypeanut-owner-dev
+export FP_SECRETS_DIR="${FP_OWNER_DEV_SECRETS_DIR:-$PWD/components/deploy/.secrets/owner-dev}"
+if [[ "$FP_SECRETS_DIR" != /* ]]; then
+    echo 'FP_OWNER_DEV_SECRETS_DIR must be absolute.' >&2
+    exit 2
+fi
+export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
+if [[ "${1:-}" == bootstrap ]]; then
+    install -d -m 755 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
+    for file in postgresql.conf pg_hba.conf provision-db.sh; do
+        target="$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
+        [[ -f "$target" ]] || install -m 644 "components/deploy/helm/fuzzypeanut/$file" "$target"
+    done
+fi
+if [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && "${1:-}" =~ ^(start|update|contacts|contacts-refresh|mail|files|conformance)$ ]]; then
+    for file in postgresql.conf pg_hba.conf provision-db.sh; do
+        if [[ ! -f "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file" ]]; then
+            echo "Missing canonical PostgreSQL configuration at $FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file." >&2
+            exit 1
+        fi
+    done
+fi
+# Operator-delivered application inputs; the controller mounts this root read-only.
+if [[ -d "$FP_SECRETS_DIR" ]]; then mkdir -p "$FP_SECRETS_DIR/application-inputs"; fi
+if [[ "${1:-}" == qr ]]; then
+    if [[ ! -t 1 ]]; then
+        echo "Run qr in a private terminal with output connected directly to the screen." >&2
+        exit 1
+    fi
+    key="$FP_SECRETS_DIR/credentials/authenticator-key"
+    if [[ ! -f "$key" ]]; then
+        echo "This installation has no legacy authenticator setup key." >&2
+        exit 1
+    fi
+    if ! docker image inspect fuzzypeanut-owner-qr:local >/dev/null 2>&1; then
+        docker build -q -f components/deploy/owner-dev-qr.Dockerfile -t fuzzypeanut-owner-qr:local . >/dev/null
+    fi
+    exec docker run --rm --network none --log-driver none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+        --mount "type=bind,source=$key,target=/run/enrollment-key,readonly" fuzzypeanut-owner-qr:local
+fi
+export FP_DOCKER_GROUP
+FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock)
+python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+network="${project}_postgres"
+export FP_CONNECTED_ID
+set_connected_id() {
+    FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null ||
+        printf '%064d' 0)
+}
+set_connected_id
+dc() {
+    local overlays=()
+    if [[ -f "$FP_SECRETS_DIR/authorization/sharing-enabled" ]]; then
+        overlays=(-f components/deploy/owner-dev-sharing.compose.yaml)
+    fi
+    docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml "${overlays[@]}" "$@"
+}
+operator() {
+    local service=$1 database=$2
+    shift 2
+    dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
+}
+migrate() {
+    operator identity identity migrate
+    operator fp-auth fp_auth migrate
+    operator authorization authorization migrate
+    operator audit audit migrate
+    operator registry registry catalog migrate
+}
+build_images() {
+    for component in identity fp-auth authorization audit gateway deployment-controller; do
+        docker build -t "fuzzypeanut-$component:owner-dev" "components/$component"
+    done
+    docker build -f components/registry/Dockerfile -t fuzzypeanut-registry:owner-dev .
+    docker build --build-arg FP_GATEWAY_IMAGE=fuzzypeanut-gateway:owner-dev \
+        -f components/shell/Dockerfile -t fuzzypeanut-shell:owner-dev .
+}
+native_application() {
+    local operation=$1 organization=$2 marker="$FP_SECRETS_DIR/$3" expected_request=$4
+    local execution host actual
+    local -a workload
+    [[ -f "$marker" ]] || return 0
+    mapfile -t workload <"$marker"
+    [[ ${#workload[@]} == 3 && ( "${workload[2]}" == $expected_request ||
+        "${workload[2]}" == "$expected_request"-scheduling-[0-9]* ||
+        "${workload[2]}" == "$expected_request"-refresh-[0-9]* ) ]]
+    execution=$(printf '%s' "${organization}/${workload[2]}/${workload[0]}" | sha256sum | cut -c1-32)
+    host="fp-$(printf '%s' "$execution/api" | sha256sum | cut -c1-32)"
+    [[ "${workload[1]}" == "$host" ]]
+    if [[ "$operation" == start ]]; then
+        docker network inspect "${project}_connected" --format '{{.Internal}}' | grep -qx true
+        if ! docker inspect "${project}-audit-1" --format '{{range $network, $_ := .NetworkSettings.Networks}}{{println $network}}{{end}}' |
+            grep -qx "${project}_connected"; then
+            docker network connect --alias audit "${project}_connected" "${project}-audit-1"
+        fi
+        dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected \
+            compose "$organization" "${workload[2]}" "${workload[0]}"
+    else
+        actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+        if [[ "$actual" == "$execution" ]]; then docker stop "$host" >/dev/null; fi
+    fi
+}
+unified_workloads() {
+    local operation=$1 application
+    for application in calendar documents mail spreadsheets presentations files; do
+        native_application "$operation" owner-contacts "unified-$application-workload" "unified-$application"
+    done
+}
+services=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator)
+case "${1:-}" in
+  bootstrap)
+    if ! docker image inspect fuzzypeanut-shell:owner-dev fuzzypeanut-identity:owner-dev \
+        fuzzypeanut-fp-auth:owner-dev fuzzypeanut-registry:owner-dev fuzzypeanut-audit:owner-dev \
+        fuzzypeanut-authorization:owner-dev fuzzypeanut-deployment-controller:owner-dev >/dev/null 2>&1; then
+        build_images
+    fi
+    umask 077
+    if [[ -f "$FP_SECRETS_DIR/bootstrap-complete" ]]; then
+        echo 'Owner development installation is already bootstrapped.' >&2
+        exit 1
+    fi
+    if [[ ! -f "$FP_SECRETS_DIR/development-ca.crt" ]]; then
+        mkdir -p "$FP_SECRETS_DIR"
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+            -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
+            python /generate.py "$(id -u)" "$(id -g)"
+    fi
+    dc up -d --wait postgres
+    docker run --rm --network "$network" --user 999:999 --entrypoint sh \
+        -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$PWD/components/deploy/helm/fuzzypeanut/provision-db.sh:/etc/fp/provision-db.sh:ro" \
+        postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 -ec '
+      export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt
+      export PGUSER=postgres PGPASSWORD="$(cat /bootstrap/admin-password)"
+      for service in identity fp_auth authorization audit registry; do
+        sh /etc/fp/provision-db.sh "$service" "/bootstrap/$service-migration-password" "/bootstrap/$service-runtime-password"
+      done'
+    migrate
+    for key in owner-app owner-admin owner-accounts fp.local.provider; do
+        operator identity identity workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub"
+    done
+    for key in owner-app owner-admin owner-delegate; do
+        operator authorization authorization workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub"
+    done
+    operator audit audit workload-key admit owner-bootstrap owner-admin /bootstrap/owner-admin.pub
+    operator identity identity operator owner-bootstrap add-provider fp_auth urn:fp:auth:local fp.local.provider
+    operator identity identity operator owner-bootstrap enable-provider fp_auth
+    actor=$(operator identity identity operator owner-bootstrap create-user 'Development owner')
+    dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$FP_SECRETS_DIR/credentials:/enrollment:ro" -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator owner-bootstrap bootstrap-enrollment "$actor" fp_auth /enrollment/enrollment-invitation
+    docker run --rm --network none -v "$FP_SECRETS_DIR/operator:/bootstrap" \
+        "$python_image" python -c '
+import json,os,sys
+from pathlib import Path
+p=Path("/bootstrap")
+actor=sys.argv[1]
+org="owner-development"
+actions=json.loads((p/"actions.json").read_text())
+entitlements=[]
+for action in actions:
+    if action=="org.example.calendar.read": continue
+    owner, kind, target=("fp.audit","platform.audit","records") if action=="platform.audit.read" else (
+        "fp.authorization","platform.organization",org)
+    entitlements.append(dict(actorId=actor,action=action,effect="allow",resource=dict(
+        organizationId=org,owner=owner,type=kind,id=target,capabilityVersion="1.0.0")))
+(p/"policy.json").write_text(json.dumps(dict(organization={"allow":actions},
+    members={actor:{"scopes":{"allow":actions}}},groups={},entitlements=entitlements)))
+os.chown(p/"policy.json",int(sys.argv[2]),999)
+(p/"policy.json").chmod(0o640)
+' "$actor" "$(id -u)"
+    operator authorization authorization install-policy owner-bootstrap owner-development 0 /bootstrap/policy.json
+    for key in owner-app owner-admin; do
+        operator registry registry catalog controller-key admit-gateway "$key" owner-development default "/bootstrap/$key.pub"
+    done
+    operator registry registry catalog controller-key admit-admin owner-registry owner-development default /bootstrap/owner-registry.pub
+    operator registry registry catalog controller-key admit owner-controller owner-development default /bootstrap/owner-controller.pub
+    operator registry registry catalog controller-key admit-activator owner-activator owner-development default /bootstrap/owner-activator.pub
+    touch "$FP_SECRETS_DIR/bootstrap-complete"
+    dc up -d --wait "${services[@]}"
+    set_connected_id
+    dc up -d --wait --no-deps controller
+    ;;
+  conformance)
+    [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && ! -f "$FP_SECRETS_DIR/calendar-complete" ]]
+    fixture=fuzzypeanut/prd0003-app-readiness:ingress
+    image=$(docker image inspect "$fixture" --format 'docker.io/{{index .RepoDigests 0}}')
+    configure_calendar() {
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD:/source:ro" \
+            "$python_image" python /source/components/deploy/owner-dev-conformance.py "$@"
+    }
+    org=owner-development
+    request=owner-calendar
+    if [[ ! -f "$FP_SECRETS_DIR/app/client.pem" ]]; then
+        docker save "$fixture" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+            -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar \
+            postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
+            -xf - -C /packages --strip-components=2 --no-same-owner blobs/sha256
+        configure_calendar package "$image"
+        operator registry registry catalog trust 0 /bootstrap/calendar-trust.json
+        candidate=$(operator registry registry catalog stage /bootstrap/calendar-manifest.json /packages amd64 | jq -er .candidate)
+        generation=$(operator registry registry catalog approve "$org" "$candidate" amd64 0 /bootstrap/calendar-approval.json | jq -er .generation)
+        operator registry registry catalog intent "$org" "$candidate" amd64 "$generation" "$request" >/dev/null
+        fence=$(operator registry registry catalog prepare-execution "$org" "$request" /packages | jq -er .fence)
+        principal=$(dc exec -T controller /usr/local/bin/fp-deployment-controller inspect-handoff compose "$org" "$request" "$fence" |
+            jq -er .workloadIdentities.api)
+        owner=$(printf '%s' "$org/$request/$fence" | sha256sum | cut -c1-32)
+        host="fp-$(printf '%s' "$owner/api" | sha256sum | cut -c1-32)"
+        configure_calendar workload "$principal" "$host" "$candidate" "$image"
+        operator identity identity workload-key admit owner-bootstrap "$principal" "/bootstrap/$principal.pub"
+        operator authorization authorization install-policy owner-bootstrap "$org" 1 /bootstrap/calendar-policy.json
+        dc restart app
+    else
+        fence=$(operator registry registry catalog prepare-execution "$org" "$request" /packages | jq -er .fence)
+    fi
+    owner=$(printf '%s' "$org/$request/$fence" | sha256sum | cut -c1-32)
+    host="fp-$(printf '%s' "$owner/api" | sha256sum | cut -c1-32)"
+    printf '%s\n%s\n' "$fence" "$host" >"$FP_SECRETS_DIR/calendar-workload"
+    dc up -d --wait --no-deps controller
+    dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose "$org" "$request" "$fence"
+    for attempt in $(seq 1 15); do
+        if dc exec -T activator /usr/local/bin/fp-deployment-controller activate-connected compose "$org" "$request" "$fence"; then
+            touch "$FP_SECRETS_DIR/calendar-complete"
+            exit 0
+        fi
+        sleep 1
+    done
+    exit 1
+    ;;
+  contacts)
+    source components/deploy/owner-dev-contacts.sh
+    install_contacts
+    ;;
+  mail)
+    source components/deploy/owner-dev-mail.sh
+    docker image inspect "$mail_image" >/dev/null 2>&1 || docker build -f components/mail/Dockerfile -t "$mail_image" .
+    docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f components/mail/Web.Dockerfile -t "$mail_web_image" .
+    install_mail
+    ;;
+  mail-test)
+    source components/deploy/owner-dev-mail.sh
+    mail_test
+    ;;
+  mail-seed)
+    source components/deploy/owner-dev-mail.sh
+    mail_seed
+    ;;
+  files)
+    source components/deploy/owner-dev-files.sh
+    if ! docker image inspect "$files_image" "$files_web_image" >/dev/null 2>&1; then
+        docker build -f components/files/Dockerfile -t "$files_image" .
+        docker build -f components/files/Web.Dockerfile -t "$files_web_image" .
+    fi
+    install_files "${2:-1.0.0-dev.2}"
+    ;;
+  files-resume)
+    # Continue an interrupted rollout from its recorded state (backups/files-integration-STAMP).
+    source components/deploy/owner-dev-files.sh
+    activate_unified "${2:?Supply the rollout stamp}"
+    ;;
+  files-storage)
+    source components/deploy/owner-dev-files.sh
+    files_storage
+    ;;
+  files-quota)
+    source components/deploy/owner-dev-files.sh
+    shift
+    files_quota "$@"
+    ;;
+  contacts-refresh)
+    source components/deploy/owner-dev-contacts.sh
+    refresh_contacts "${2:?Supply the signed Contacts release version}"
+    ;;
+  start)
+    dc up -d --wait "${services[@]}"
+    if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
+        mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
+        dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose owner-contacts "${contacts[2]:-owner-contacts-first}" "${contacts[0]}"
+    fi
+    if [[ -f "$FP_SECRETS_DIR/calendar-complete" ]]; then
+        read -r fence <"$FP_SECRETS_DIR/calendar-workload"
+        if ! dc exec -T controller /usr/local/bin/fp-deployment-controller reconcile-connected compose owner-development owner-calendar "$fence"; then
+            echo "The Shells are running. The optional Calendar did not reconcile." >&2
+            exit 1
+        fi
+    fi
+    native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
+    native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'
+    if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then
+        source components/deploy/owner-dev-mail.sh
+        mail_test
+        native_application start owner-mail mail-native-workload 'mail-native-dev[0-9]*'
+    fi
+    if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
+    unified_workloads start
+    ;;
+  stop)
+    unified_workloads stop
+    dc stop "${services[@]}"
+    if [[ -f "$FP_SECRETS_DIR/contacts-workload" ]]; then
+        mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
+        expected=$(printf '%s' "owner-contacts/${contacts[2]:-owner-contacts-first}/${contacts[0]}" | sha256sum | cut -c1-32)
+        actual=$(docker inspect "${contacts[1]}" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+        if [[ "$actual" == "$expected" ]]; then docker stop "${contacts[1]}" >/dev/null; fi
+    fi
+    if [[ -f "$FP_SECRETS_DIR/calendar-workload" ]]; then
+        mapfile -t calendar <"$FP_SECRETS_DIR/calendar-workload"
+        expected=$(printf '%s' "owner-development/owner-calendar/${calendar[0]}" | sha256sum | cut -c1-32)
+        actual=$(docker inspect "${calendar[1]}" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+        if [[ "$actual" == "$expected" ]]; then docker stop "${calendar[1]}" >/dev/null; fi
+    fi
+    native_application stop owner-calendar calendar-native-workload 'calendar-native-dev[23]'
+    native_application stop owner-documents documents-native-workload 'documents-native-dev[0-9]*'
+    native_application stop owner-mail mail-native-workload 'mail-native-dev[0-9]*'
+    if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then source components/deploy/owner-dev-mail.sh; mail_test_compose stop; fi
+    if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; storage_compose stop; fi
+    ;;
+  status) dc ps;;
+  logs) shift; dc logs --tail 60 "$@";;
+  health)
+    dc ps
+    ca="$FP_SECRETS_DIR/development-ca.crt"
+    curl --noproxy '*' --resolve fp-app.localhost:18443:127.0.0.1 --cacert "$ca" --fail --silent --show-error https://fp-app.localhost:18443/api/v1/auth/methods
+    printf '\n'
+    curl --noproxy '*' --resolve fp-admin.localhost:18444:127.0.0.1 --cacert "$ca" --fail --silent --show-error https://fp-admin.localhost:18444/api/v1/auth/methods
+    printf '\n'
+    ;;
+  update)
+    [[ -f "$FP_SECRETS_DIR/bootstrap-complete" ]]
+    build_images
+    dc up -d --wait postgres
+    dc stop identity fp-auth admin-auth authorization audit registry app admin controller activator
+    mkdir -p "$FP_SECRETS_DIR/backups"
+    backup="$FP_SECRETS_DIR/backups/postgres-$(date -u +%Y%m%dT%H%M%SZ).sql"
+    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres' >"$backup.partial"
+    mv "$backup.partial" "$backup"
+    migrate
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
+        python /generate.py enable-carddav
+    dc up -d --wait "${services[@]}"
+    native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
+    native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'
+    if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then
+        source components/deploy/owner-dev-mail.sh
+        mail_test
+        native_application start owner-mail mail-native-workload 'mail-native-dev[0-9]*'
+    fi
+    if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
+    unified_workloads start
+    ;;
+  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
+esac

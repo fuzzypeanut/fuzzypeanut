@@ -1,0 +1,16 @@
+{
+  "id": "org.example.calendar.provider",
+  "capability": "org.example.calendar.events",
+  "contractRange": ">=1.0.0 <2.0.0",
+  "service": "api",
+  "configurationSchema": {
+    "path": "/configuration.schema.json",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "supportedFeatures": ["org.example.calendar.read"],
+  "unsupportedFeatures": ["org.example.calendar.archive"],
+  "permissions": ["org.example.calendar.read"],
+  "scopes": ["installation", "organization"],
+  "deploymentTargets": ["compose", "helm"],
+  "migration": "configuration-only"
+}

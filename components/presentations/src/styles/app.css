@@ -1,0 +1,180 @@
+@import './tokens.css';
+@import './slide.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  color: var(--c-text);
+  background: var(--c-bg);
+  -webkit-font-smoothing: antialiased;
+}
+#app {
+  height: 100%;
+}
+button {
+  font-family: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+/* The canvas draws its own frame around text being edited. */
+.fp-text-content.fp-editing:focus-visible,
+[data-testid='canvas']:focus-visible {
+  outline: none;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 36px;
+  padding: 0 var(--sp-5);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--c-surface-2);
+}
+.btn.primary {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-on-accent);
+}
+.btn.primary:hover {
+  background: var(--c-accent-hover);
+}
+.btn.small {
+  height: 28px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.btn.danger {
+  color: var(--c-danger);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 var(--sp-1);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--c-text-2);
+  cursor: pointer;
+  font-size: var(--fs-md);
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+.icon-btn.on {
+  background: var(--c-active);
+  color: var(--c-active-text);
+}
+.icon-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--c-text-2);
+}
+.input,
+select.input {
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-input-bg);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-md);
+  min-width: 0;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--c-accent);
+}
+textarea.input {
+  height: auto;
+  padding: var(--sp-2) var(--sp-3);
+  resize: vertical;
+}
+.row {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+.muted {
+  color: var(--c-text-2);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Print: only the print container is visible. */
+.print-root {
+  display: none;
+}
+@media print {
+  html,
+  body {
+    overflow: visible;
+    height: auto;
+    background: #fff;
+  }
+  .app-shell,
+  .toasts,
+  .overlay-layer {
+    display: none !important;
+  }
+  .print-root {
+    display: block;
+  }
+  .print-page {
+    break-after: page;
+    page-break-after: always;
+    overflow: hidden;
+  }
+  .print-page:last-child {
+    break-after: auto;
+  }
+}

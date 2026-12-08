@@ -1,0 +1,6 @@
+registry sha256:5e6cf5c3e9fa980580b1988fd39797f9217f3a40c3fbc529c95058b0668a8900 linux/amd64 6280567 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+registry.cargo packages matched 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies

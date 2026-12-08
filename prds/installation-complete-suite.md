@@ -1,0 +1,47 @@
+# PRD — Reproducible installation of the complete native suite
+
+Status: **Proposed, high priority.** The owner directive of 2026-12-07 recorded this requirement during the public relaunch. Not started. The publication assignment does not implement it.
+
+## Problem
+
+Today, installing the seven first-party applications means bootstrapping the development platform and then performing per-application signed operator procedures by hand. Those procedures include packaging, signing, staging, approval, install intents, fence credentials, egress approvals and a coordinated Registry generation. Only Contacts, Mail and Files have partial scripts, and each depends on earlier manual state ([INSTALL.md](../INSTALL.md#8-install-and-activate-applications)). A person who wants groupware should not need to understand the plugin architecture to install the default product.
+
+## Goal
+
+One documented, reproducible command installs the complete default product on a supported machine. The product consists of the platform, Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations and Files. The command finishes at administrator enrollment in the browser. This is the first concrete slice of [ADR 014](../docs/install-experience-adr.md): a single execution path that later sits behind the website blueprint and the CLI.
+
+## Requirements
+
+| ID | Requirement |
+| --- | --- |
+| I-1 | **Single entry point.** One command with an optional small configuration (hostname, data directory, ports). There is no per-application step. |
+| I-2 | **Infrastructure provisioning.** It creates the networks, persistent volumes and services for PostgreSQL and the default object storage, generates TLS material, and needs no host ports except the HTTPS ingress. |
+| I-3 | **Database initialization.** It creates each service's and application's database and its migration and runtime roles, then runs migrations in order. |
+| I-4 | **Packaging and signing.** It verifies published first-party packages and installs them by digest. Locally built packages are signed with a locally generated publisher key whose trust is admitted automatically. Neither path requires operator commands. |
+| I-5 | **Activation.** It approves all seven applications for the default organization, delivers their scoped secrets and egress approvals, and activates them at one Registry generation, with capability providers before consumers. |
+| I-6 | **Administrator enrollment.** It prints a one-time enrollment link and invitation. The administrator sets a password, an authenticator and recovery codes in the browser. No generated owner password is written to disk. |
+| I-7 | **Idempotent and resumable.** A rerun completes an interrupted installation without duplicating data. A completed installation is detected and left unchanged. |
+| I-8 | **Secure defaults.** Every existing boundary is preserved: per-service credentials, fenced workloads, operator-approved egress and loopback exposure unless configured otherwise. The installation produces no telemetry. Secrets are created with private permissions and never printed except the enrollment invitation. |
+| I-9 | **Lifecycle commands.** Start, stop, status, health, update, backup and removal operate on the whole product, with data retained by default. |
+| I-10 | **Both targets.** Docker Compose first. The Helm path must use the same blueprint, inputs and activation logic, not a parallel implementation. |
+
+## Non-goals
+
+- The hosted blueprint website, appliance images and bring-your-own-infrastructure profiles. ADR 014 covers these in follow-on increments.
+- Real mail provider onboarding beyond what Mail supports.
+- Production release, which stays gated by Phase 6.
+
+## Acceptance
+
+1. On a clean supported Linux AMD64 host with only Docker and Compose installed, the documented command completes without manual intervention.
+2. The administrator enrolls in the browser, and one session opens all seven applications, each loading its live API.
+3. A rerun after an interruption at each major stage (infrastructure, databases, packages, activation) completes successfully. A rerun on a finished installation changes nothing.
+4. Stop, start and update preserve accounts, data and permissions.
+5. An automated test performs steps 1–4 in a disposable environment. The same test runs on Restricted K3s for the Helm path.
+6. INSTALL.md replaces the development procedure with the new command. The development fixture remains only for contributors.
+
+## Dependencies
+
+- The existing Registry, controller, signing and generation contracts. The installer orchestrates them and does not bypass them.
+- A release signing identity and published trust roots, for installing published packages.
+- A Valkey default, if the cache is enabled at installation.

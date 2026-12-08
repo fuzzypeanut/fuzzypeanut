@@ -1,0 +1,18 @@
+registry sha256:adcf6d55c965ebd2615cc22884a99e8999592fbcbebc7347709d07cc0f2b173a linux/amd64 6145587 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller sha256:8e11f7aebfbde9c1a3ed5e2f5ec43dccfd2a7bb5e8776ce3ffbaba9f3ee3163c linux/amd64 1870977 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+Reproduce the isolated live fixture with FP_TEST_K3S=1, FP_TEST_TERMINAL=1,
+and FP_TEST_INTERRUPT=1. The interruption holds the isolated registry journal
+table lock while the controller starts the exact Docker workload, then uses
+SIGKILL on that fixture controller before the durable observation commits.
+Inspect the registry over its private database fixture before and after restarting the controller.
+The runtime SBOMs and Grype scans use the pins, commands and offline database
+described in ../executor/artifacts.txt. Cargo lockfiles were unchanged.

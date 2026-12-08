@@ -1,0 +1,14 @@
+PASS real signed Files binds both providers and creates and opens initial native revisions
+PASS Files Office view exports both editable formats and reimports each as an independently owned resource
+PASS Documents and Spreadsheets retain canonical recipient discovery, peer editing, comments and revision history
+PASS native format validation rejects invalid content before creating a resource
+PASS resumable two-part import across a workload restart, SHA-256, identical retry, per-member scope, limits, completion replay and cancellation
+PASS current Files scoped recipient search, labeled grants and non-owner denial
+PASS all Office reference types coexist in a Files folder and current Public Styling tokens reach the mounted consumer
+PASS live group withdrawal denies the next export chunk and shared Files references confer no Office access
+PASS signed Files binds Presentations, creates, discovers and opens the actual native editor with an incremental revision
+PASS actual Files editable export/reimport preserves formatted slide styling, editable text object, speaker notes and exact embedded image bytes
+PASS Presentations preserves scoped recipient lookup, peer editing, comments and revision history
+PASS member and cross-organization denial, idempotent create and bounded pagination
+PASS SHA-256 enforcement, bounded two-chunk import, restart, identical replay and per-member transfer ownership
+PASS group withdrawal blocks next export chunk and shared Files references confer no editable resource access

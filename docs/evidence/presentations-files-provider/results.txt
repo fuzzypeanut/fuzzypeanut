@@ -1,0 +1,41 @@
+Exact contract and signed Registry candidates
+Office resources OpenAPI SHA-256 7c9ca42784d7119b55f0ebbc600d4048c21958f4ba14faf800125bd7b4b1ce7c
+Presentations 1.0.0-dev.12 sha256:cc4d93b2069492cd9172c0c086c68e52b910c98b833e9b02cea926e0c3245a8f
+Files 1.0.0-dev.21 sha256:523aea22e4ed610dba7f77b8b48769db9847f7db12487ee0176f5b502d4f8405
+
+Authenticated signed Chromium and Audit
+PASS signed Files binds Presentations, creates, discovers and opens the actual native editor with an incremental revision
+PASS actual Files editable export/reimport preserves formatted slide styling, editable text object, speaker notes and exact embedded image bytes
+PASS member and cross-organization denial, idempotent create and bounded pagination
+PASS SHA-256 enforcement, bounded two-chunk import, restart, identical replay and per-member transfer ownership
+PASS group withdrawal blocks next export chunk and shared Files references confer no editable resource access
+org.example.presentations.deck.create|1
+org.example.presentations.deck.export|1
+org.example.presentations.deck.import|1
+
+Backend and shared transport tests
+test office::tests::rejects_invalid_links_between_parts_and_remote_css_or_assets ... ok
+test office::tests::native_roundtrip_parts_keep_editable_content_and_asset_ids ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test transfer::tests::checks_alignment_size_and_digest_of_all_parts ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Frontend diagnostics and Vitest
+svelte-check found 0 errors and 0 warnings
+      Tests  41 passed | 1 skipped (42)
+✓ built in 1.09s
+
+Standalone browser suite via intercepted loopback
+  3 skipped
+  26 passed (18.0s)
+The final AMD64 scratch image built in the pinned Rust container. Cargo was limited to four jobs. Presentations tests covered preservation of native parts and rejection of unsafe imports. The shared provider tested checksum validation, alignment and chunk size. The baseline frontend passed Svelte diagnostics, 41 Vitest cases and the native Vite build.
+The standalone editor browser suite passed 26 cases. Two optional Impress cases and the gallery capture were skipped. The existing intercepted `http://fp.test` harness initially lacked secure-context Web Crypto. The rerun used intercepted loopback in the disposable test copy and preserved the exact approved application source. The 300-slide browser fixture loaded in 180 ms, switched slides at 20.8 ms p95, and used 19 MB of JS heap in that run.
+
+Disposable cleanup
+ Volume fp-presentations-files-nrwzmjjo_postgres-data  Removed
+ Volume fp-presentations-files-nrwzmjjo_storage-data  Removed
+ Network fp-presentations-files-nrwzmjjo_ingress  Removed
+ Network fp-presentations-files-nrwzmjjo_storagenet  Removed
+ Network fp-presentations-files-nrwzmjjo_postgres  Removed
+ Network fp-presentations-files-nrwzmjjo_connected  Removed

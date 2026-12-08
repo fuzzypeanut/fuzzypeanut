@@ -1,0 +1,364 @@
+openapi: 3.1.0
+info:
+  title: FuzzyPeanut Private Registry Handoff
+  version: 1.9.0
+paths:
+  /internal/v1/registry/execution/inspect:
+    post:
+      operationId: inspectExecutionHandoff
+      security:
+        - controllerProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Current pending intent with exact digest and generation binding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingIntent'
+        '400':
+          description: Invalid request JSON
+        '403':
+          description: Invalid credential, scope, or current execution fence
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/inspect/{target}:
+    post:
+      operationId: inspectTargetExecutionHandoff
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Current execution plan for an adapter without a terminal observation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingIntent'
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Invalid proof or scope, stale fence, or a terminal observation
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/submitted/{target}:
+    post:
+      operationId: recordExecutionSubmission
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Submission recorded or already accepted for this fence and target
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  state:
+                    const: submitted
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Invalid proof or scope, stale fence, or a terminal observation
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/running/{target}:
+    post:
+      operationId: recordRunningExecution
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Running observation recorded or already accepted for this fence and target
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  state:
+                    const: running
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Invalid proof or scope, stale fence, or a terminal observation
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/cleaned/{target}:
+    post:
+      operationId: recordCleanedExecution
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Cleanup observed for a stale or quarantined fence and adapter
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  state:
+                    const: cleaned
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Invalid proof or scope, unknown fence, or a current nonquarantined operation
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/execution/activated/{target}:
+    post:
+      operationId: activateObservedWorkload
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionFence'
+      responses:
+        '200':
+          description: Catalog activation recorded or already accepted for this execution
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  state:
+                    const: activated
+        '400':
+          description: Invalid request or adapter
+        '403':
+          description: Scope, expiry, authoritative approval, running observation, binding or activation credential denied
+        '503':
+          description: Authoritative registry unavailable
+  /internal/v1/registry/routes/resolve:
+    post:
+      operationId: resolveActiveLogicalRoute
+      security:
+        - controllerProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization, method, path]
+              additionalProperties: false
+              properties:
+                organization:
+                  $ref: '#/components/schemas/Identifier'
+                method:
+                  enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+                path:
+                  type: string
+                  maxLength: 2048
+      responses:
+        '200':
+          description: One active matching logical route and its adapter target
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [route, target, destination]
+                properties:
+                  destination:
+                    type: object
+                    required: [workloadIdentity, image, candidate]
+                    properties:
+                      workloadIdentity:
+                        type: string
+                        pattern: '^fp[.]workload[.][a-f0-9]{64}$'
+                      image:
+                        type: string
+                        pattern: '@sha256:[a-f0-9]{64}$'
+                      candidate:
+                        type: string
+                        pattern: '^sha256:[a-f0-9]{64}$'
+                  route:
+                    $ref: '../foundation/v1.schema.json#/$defs/route'
+                  target:
+                    enum: [compose, kubernetes]
+        '400':
+          description: Invalid method or noncanonical path
+        '403':
+          description: Invalid or withdrawn gateway proof
+        '404':
+          description: No eligible approved route
+        '503':
+          description: Route authority unavailable or inconsistent
+components:
+  securitySchemes:
+    controllerProof:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ExecutionFence:
+      type: object
+      additionalProperties: false
+      required: [organization, request, fence]
+      properties:
+        organization:
+          $ref: '#/components/schemas/Identifier'
+        request:
+          $ref: '#/components/schemas/Identifier'
+        fence:
+          $ref: '#/components/schemas/Identifier'
+    Identifier:
+      type: string
+      pattern: '^[A-Za-z0-9_.:-]{1,128}$'
+    PendingIntent:
+      type: object
+      required: [state, organization, requestId, plugin, candidate, architecture, generation, trustGeneration, workloads, grants, bindings]
+      properties:
+        state:
+          const: pending
+        organization:
+          $ref: '#/components/schemas/Identifier'
+        requestId:
+          $ref: '#/components/schemas/Identifier'
+        plugin:
+          type: string
+        candidate:
+          type: string
+          pattern: '^sha256:[a-f0-9]{64}$'
+        architecture:
+          enum: [amd64, arm64]
+        generation:
+          type: integer
+          minimum: 0
+        trustGeneration:
+          type: integer
+          minimum: 0
+        workloads:
+          type: object
+          additionalProperties:
+            type: string
+            pattern: '@sha256:[a-f0-9]{64}$'
+        executionPlans:
+          description: Resource limits from the verified candidate, required by automated execution
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [cpuMillis, memoryMiB]
+            properties:
+              cpuMillis:
+                type: integer
+                minimum: 1
+                maximum: 64000
+              memoryMiB:
+                type: integer
+                minimum: 16
+                maximum: 262144
+        workloadIdentities:
+          description: Expected readiness proof issuer per manifest service, present on adapter-scoped inspection
+          type: object
+          additionalProperties:
+            type: string
+            pattern: '^fp[.]workload[.][a-f0-9]{64}$'
+        workloadSecrets:
+          description: Signed secret reference names per manifest service (1.10). Values are operator-provisioned.
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        workloadEgress:
+          description: Signed egress profile names per manifest service (1.10). Operator approval is separate.
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        routingPlans:
+          description: Approved pending logical route declarations ordered by the signed manifest
+          type: array
+          items:
+            $ref: '../foundation/v1.schema.json#/$defs/route'
+        grants:
+          type: array
+          items:
+            type: string
+        bindings:
+          type: object
+          additionalProperties:
+            type: object
+            required: [plugin, candidate, version]
+            properties:
+              plugin:
+                type: string
+              candidate:
+                type: string
+              version:
+                type: string

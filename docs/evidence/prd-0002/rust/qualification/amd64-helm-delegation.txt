@@ -1,0 +1,2 @@
+job.batch/verify-delegation-retry condition met
+PASS deployed native recovery to authorized workload delegation; wrong signer and scope rejected; prior grant denied within 4.602s of revocation request

@@ -1,0 +1,27 @@
+Version 5.9.3
+
+> @fuzzypeanut/sdk@0.1.0 prepack
+> npm run build
+
+
+> @fuzzypeanut/sdk@0.1.0 build
+> tsc --project tsconfig.json
+
+npm notice
+npm notice package: @fuzzypeanut/sdk@0.1.0
+npm notice Tarball Contents
+npm notice 856B README.md
+npm notice 2.8kB dist/index.d.ts
+npm notice 2.9kB dist/index.js
+npm notice 377B package.json
+npm notice Tarball Details
+npm notice name: @fuzzypeanut/sdk
+npm notice version: 0.1.0
+npm notice filename: fuzzypeanut-sdk-0.1.0.tgz
+npm notice package size: 2.5 kB
+npm notice unpacked size: 7.0 kB
+npm notice shasum: 9ad8dfae7e7f2b9ec30ec2b810a0676dc1aadf8f
+npm notice integrity: sha512-csNmU6xw7jBVj[...]9MsoxhcAf278w==
+npm notice total files: 4
+npm notice
+fuzzypeanut-sdk-0.1.0.tgz

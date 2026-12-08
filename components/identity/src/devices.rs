@@ -1,0 +1,295 @@
+use super::*;
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Protocol {
+    #[default]
+    CardDav,
+    CalDav,
+}
+
+impl Protocol {
+    fn name(self) -> &'static str {
+        match self { Self::CardDav => "carddav", Self::CalDav => "caldav" }
+    }
+
+    fn resource(self) -> (&'static str, &'static str) {
+        match self {
+            Self::CardDav => ("org.example.contacts", "org.example.contacts.personal"),
+            Self::CalDav => ("org.example.calendar", "org.example.calendar.personal"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Issue {
+    handle: String,
+    organization: String,
+    name: String,
+    books: Vec<String>,
+    #[serde(default)]
+    protocol: Protocol,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Manage {
+    handle: String,
+    organization: String,
+    revoke: Option<Uuid>,
+    #[serde(default)]
+    protocol: Protocol,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Access {
+    id: Uuid,
+    password: String,
+    book: Option<String>,
+    #[serde(default)]
+    protocol: Protocol,
+}
+
+fn book(value: &str) -> bool {
+    value == "personal" || Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
+}
+
+pub(crate) async fn issue(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else {
+        return unavailable();
+    };
+    let claims = match app
+        .trust
+        .verify(&app.db, &headers, "identity:issue-device")
+        .await
+    {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let command = URL_SAFE_NO_PAD.encode(Sha256::digest(&body));
+    if claims.account_command_digest.as_deref() != Some(command.as_str()) {
+        return unauthorized();
+    }
+    let Ok(mut input) = serde_json::from_slice::<Issue>(&body) else {
+        return invalid();
+    };
+    input.name = input.name.trim().into();
+    input.books.sort_unstable();
+    input.books.dedup();
+    if !identifier(&input.organization)
+        || !bounded(&input.name, 100)
+        || !(1..=32).contains(&input.books.len())
+        || !input.books.iter().all(|name| book(name))
+    {
+        return invalid();
+    }
+    let Some(handle) = session_digest(&input.handle) else {
+        return unauthorized();
+    };
+    let (Some(provider), Some(issuer)) = (
+        claims.provider_id.as_deref(),
+        claims.upstream_issuer.as_deref(),
+    ) else {
+        return unauthorized();
+    };
+    let mut secret = [0u8; 32];
+    if SystemRandom::new().fill(&mut secret).is_err() {
+        return unavailable();
+    }
+    let password = URL_SAFE_NO_PAD.encode(secret);
+    let Some(digest) = session_digest(&password) else {
+        return unavailable();
+    };
+    let id = Uuid::new_v4();
+    let result: Result<Option<Uuid>,sqlx::Error> = async {
+        let mut tx = app.db.begin().await?;
+        let account: Option<Uuid> = sqlx::query_scalar("SELECT s.user_id FROM platform_session s
+            JOIN current_platform_session current ON current.digest=s.digest
+            JOIN provider p ON p.id=s.provider_id
+            WHERE s.digest=$1 AND s.provider_id=$2 AND s.issuer=$3 AND s.subject=$4 AND p.asserting_workload=$5
+              AND (NOT EXISTS (SELECT FROM organization_auth_policy WHERE organization_id=$6 AND restricted)
+                   OR EXISTS (SELECT FROM organization_provider WHERE organization_id=$6 AND provider_id=s.provider_id))")
+            .bind(handle.as_slice()).bind(provider).bind(issuer).bind(&claims.sub).bind(&claims.iss)
+            .bind(&input.organization).fetch_optional(&mut *tx).await?;
+        let Some(account) = account else { return Ok(None) };
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))").bind(account.to_string()).execute(&mut *tx).await?;
+        let inserted = sqlx::query("INSERT INTO consumed_proof (workload,jti,expires_at)
+            SELECT $1,$2,to_timestamp($3) WHERE to_timestamp($3)>clock_timestamp() ON CONFLICT DO NOTHING")
+            .bind(&claims.iss).bind(&claims.jti).bind(claims.exp as f64).execute(&mut *tx).await?;
+        if inserted.rows_affected() != 1 { return Ok(None); }
+        let created = sqlx::query("INSERT INTO device_credential
+            (id,secret_digest,account,account_generation,provider,provider_revision,issuer,subject,organization,protocol,books,name)
+            SELECT $1,$2,s.user_id,s.account_generation,s.provider_id,s.provider_revision,s.issuer,s.subject,$3,$4,$5,$6
+            FROM platform_session s JOIN current_platform_session current ON current.digest=s.digest
+            WHERE s.digest=$7 AND s.user_id=$8 AND (SELECT count(*) FROM device_credential
+                WHERE account=$8 AND protocol=$4 AND revoked_at IS NULL) < 32")
+            .bind(id).bind(digest.as_slice()).bind(&input.organization).bind(input.protocol.name()).bind(&input.books)
+            .bind(&input.name).bind(handle.as_slice()).bind(account).execute(&mut *tx).await?;
+        if created.rows_affected() != 1 { return Ok(None); }
+        audit(&mut tx,id,account,&input.organization,"issue").await?;
+        tx.commit().await?;
+        Ok(Some(account))
+    }.await;
+    match result {
+        Ok(Some(_)) => response(StatusCode::CREATED, json!({"id":id,"password":password})),
+        Ok(None) => unauthorized(),
+        Err(_) => unavailable(),
+    }
+}
+
+pub(crate) async fn manage(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    supplied: Result<Json<Manage>, JsonRejection>,
+) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else {
+        return unavailable();
+    };
+    match app
+        .trust
+        .verify(&app.db, &headers, "identity:manage-devices")
+        .await
+    {
+        Ok(Some(_)) => (),
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    }
+    let Ok(Json(input)) = supplied else {
+        return invalid();
+    };
+    let Some(handle) = session_digest(&input.handle) else {
+        return invalid();
+    };
+    if !identifier(&input.organization) {
+        return invalid();
+    }
+    let account = match current_session(&app.db, handle, Some(&input.organization)).await {
+        Ok(Some((account, _, _))) => account,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    if let Some(id) = input.revoke {
+        let result: Result<(),sqlx::Error> = async {
+            let mut tx = app.db.begin().await?;
+            let changed = sqlx::query("UPDATE device_credential SET revoked_at=clock_timestamp()
+                WHERE id=$1 AND account=$2 AND organization=$3 AND protocol=$4 AND revoked_at IS NULL
+                  AND EXISTS (SELECT FROM current_platform_session WHERE digest=$5 AND user_id=$2)")
+                .bind(id).bind(account).bind(&input.organization).bind(input.protocol.name()).bind(handle.as_slice()).execute(&mut *tx).await?;
+            if changed.rows_affected()==1 { audit(&mut tx,id,account,&input.organization,"revoke").await?; }
+            tx.commit().await
+        }.await;
+        return match result {
+            Ok(()) => response(StatusCode::OK, json!({"status":"revoked"})),
+            Err(_) => unavailable(),
+        };
+    }
+    match sqlx::query_scalar::<_,Value>("SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'id',id,'name',name,'books',books,'createdAt',created_at) ORDER BY created_at DESC),'[]')
+        FROM device_credential WHERE account=$1 AND organization=$2 AND protocol=$3 AND revoked_at IS NULL")
+        .bind(account).bind(&input.organization).bind(input.protocol.name()).fetch_one(&app.db).await
+    {
+        Ok(items) => response(StatusCode::OK,json!({"items":items})), Err(_) => unavailable(),
+    }
+}
+
+pub(crate) async fn access(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    supplied: Result<Json<Access>, JsonRejection>,
+) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else {
+        return unavailable();
+    };
+    let claims = match app
+        .trust
+        .verify(&app.db, &headers, "identity:device-access")
+        .await
+    {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Ok(Json(input)) = supplied else {
+        return invalid();
+    };
+    let Some(digest) = session_digest(&input.password) else {
+        return unauthorized();
+    };
+    if input.book.as_deref().is_some_and(|name| !book(name)) {
+        return invalid();
+    }
+    let Some((issuer, key, key_id)) = &app.delegation else {
+        return unavailable();
+    };
+    let result: Result<Option<(Uuid,String,Vec<String>)>,sqlx::Error> = async {
+        let mut tx = app.db.begin().await?;
+        let row: Option<(Uuid,String,Vec<String>)> = sqlx::query_as("SELECT d.account,d.organization,d.books
+            FROM device_credential d JOIN canonical_user u ON u.id=d.account JOIN provider p ON p.id=d.provider
+            JOIN identity_binding b ON b.user_id=d.account AND b.provider_id=d.provider AND b.issuer=d.issuer AND b.subject=d.subject
+            WHERE d.id=$1 AND d.secret_digest=$2 AND d.protocol=$3 AND d.revoked_at IS NULL
+              AND ($4::text IS NULL OR $4=ANY(d.books)) AND NOT pg_is_in_recovery()
+              AND u.enabled AND u.session_generation=d.account_generation AND p.enabled AND p.revision=d.provider_revision AND b.enabled
+              AND (NOT EXISTS (SELECT FROM organization_auth_policy WHERE organization_id=d.organization AND restricted)
+                   OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
+            FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())
+            .bind(&input.book).fetch_optional(&mut *tx).await?;
+        if let Some((account,org,_)) = &row { audit(&mut tx,input.id,*account,org,"use").await?; }
+        tx.commit().await?;
+        Ok(row)
+    }.await;
+    let (account, organization, books) = match result {
+        Ok(Some(row)) => row,
+        Ok(None) => return unauthorized(),
+        Err(error) => {
+            let code = error.as_database_error().and_then(|value| value.code());
+            eprintln!(
+                "Connected-device credential verification database failure ({})",
+                code.as_deref().unwrap_or("driver")
+            );
+            return unavailable();
+        }
+    };
+    let now = Utc::now().timestamp();
+    let expiration = (now + 5).min(claims.exp);
+    if expiration <= now {
+        return unauthorized();
+    }
+    let (plugin, action) = input.protocol.resource();
+    let mut header = Header::new(Algorithm::EdDSA);
+    header.kid = key_id.clone();
+    match encode(
+        &header,
+        &json!({
+            "iss":issuer,"aud":"fp.authorization","sub":account,"jti":Uuid::new_v4(),"iat":now,"nbf":now,"exp":expiration,
+            "scope":"authorization:check","organization_id":organization,"action":action,"resource_owner":plugin,
+            "resource_type":"platform.route","resource_id":"personal","capability_version":"1.0.0","delegated_by":claims.iss,
+            "device_protocol":input.protocol.name(),"device_books":books
+        }),
+        key,
+    ) {
+        Ok(proof) => response(
+            StatusCode::OK,
+            json!({"proof":proof,"organization":organization}),
+        ),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn audit(
+    db: &mut sqlx::PgConnection,
+    id: Uuid,
+    account: Uuid,
+    org: &str,
+    action: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO device_credential_event (credential,account,organization,action) VALUES ($1,$2,$3,$4)")
+        .bind(id).bind(account).bind(org).bind(action).execute(db).await?;
+    Ok(())
+}

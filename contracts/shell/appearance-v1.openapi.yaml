@@ -1,0 +1,130 @@
+openapi: 3.1.0
+info:
+  title: FuzzyPeanut Shell appearance
+  version: 1.0.0
+paths:
+  /api/v1/session/appearance:
+    get:
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Current account settings. A null preferences object has revision zero.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountAppearance'}
+        '401': {description: Active session required}
+    put:
+      security: [{session: []}]
+      description: Requires the workspace origin. Account identity comes from the live session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountAppearanceWrite'}
+      responses:
+        '200':
+          description: New revision and stored settings
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccountAppearance'}
+        '400': {description: Invalid preferences}
+        '401': {description: Active session required}
+        '403': {description: Cross-origin write denied}
+        '409': {description: Revision conflict}
+  /api/v1/session/organization-appearance:
+    parameters: [{$ref: '#/components/parameters/Organization'}]
+    get:
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Appearance policy for a current organization member
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationAppearance'}
+        '401': {description: Active session required}
+        '403': {description: Organization access denied}
+  /api/v1/admin/organization-appearance:
+    parameters: [{$ref: '#/components/parameters/Organization'}]
+    get:
+      security: [{session: []}]
+      description: Requires Organization Profile management permission on the Administration origin.
+      responses:
+        '200': {description: Current policy and organization revision}
+        '403': {description: Organization Profile permission required}
+    put:
+      security: [{session: []}]
+      description: Requires Organization Profile management permission and the Administration origin.
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OrganizationAppearance'}
+      responses:
+        '200': {description: Policy saved with the new organization revision}
+        '400': {description: Invalid policy or palette}
+        '403': {description: Organization Profile permission required}
+        '409': {description: Revision or request conflict}
+components:
+  securitySchemes:
+    session: {type: apiKey, in: cookie, name: __Host-fp_session}
+  parameters:
+    Organization:
+      name: X-FP-Organization
+      in: header
+      required: true
+      schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+  schemas:
+    Palette:
+      type: object
+      additionalProperties: false
+      required: [accent, onAccent]
+      properties:
+        accent: {type: string, pattern: '^#[0-9A-Fa-f]{6}$'}
+        onAccent: {type: string, pattern: '^#[0-9A-Fa-f]{6}$'}
+    Theme:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, name, light, dark]
+      properties:
+        schemaVersion: {const: 1}
+        name: {type: string, minLength: 1, maxLength: 80}
+        light: {$ref: '#/components/schemas/Palette'}
+        dark: {$ref: '#/components/schemas/Palette'}
+        font: {enum: [system, sans, serif]}
+    Preferences:
+      type: object
+      additionalProperties: false
+      required: [appearance, density, selected, custom, font]
+      properties:
+        appearance: {enum: [system, light, dark]}
+        density: {enum: [standard, compact, comfortable]}
+        selected: {enum: [default, ocean, custom]}
+        custom:
+          anyOf: [{$ref: '#/components/schemas/Theme'}, {type: 'null'}]
+        font: {enum: [system, sans, serif]}
+    AccountAppearance:
+      type: object
+      additionalProperties: false
+      required: [revision, preferences]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        preferences:
+          anyOf: [{$ref: '#/components/schemas/Preferences'}, {type: 'null'}]
+    AccountAppearanceWrite:
+      type: object
+      additionalProperties: false
+      required: [revision, preferences]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740990}
+        preferences: {$ref: '#/components/schemas/Preferences'}
+    OrganizationAppearance:
+      type: object
+      additionalProperties: false
+      required: [branding, allowOverrides]
+      properties:
+        branding:
+          anyOf: [{$ref: '#/components/schemas/Theme'}, {type: 'null'}]
+        allowOverrides: {type: boolean}

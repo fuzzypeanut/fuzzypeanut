@@ -1,0 +1,179 @@
+/* Slide content styles. Self-contained: no app-theme tokens are used here. */
+.fp-slide {
+  position: relative;
+  overflow: hidden;
+  contain: layout paint;
+}
+.fp-slide-inner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  background: #ffffff;
+  color: #000000;
+  font-family: Roboto, Arial, sans-serif;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+.fp-slide-inner.fp-bleed {
+  overflow: visible;
+}
+.fp-el {
+  position: absolute;
+  box-sizing: border-box;
+  transform-origin: 50% 50%;
+}
+.fp-el.fp-line {
+  pointer-events: none;
+}
+.fp-el .fp-hit {
+  pointer-events: stroke;
+  cursor: move;
+}
+.fp-geom {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+.fp-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  line-height: 1.2;
+}
+.fp-text.va-middle {
+  justify-content: center;
+}
+.fp-text.va-bottom {
+  justify-content: flex-end;
+}
+.fp-text-content {
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-height: 1em;
+  counter-reset: fpn0 fpn1 fpn2 fpn3 fpn4;
+}
+.fp-nowrap .fp-text-content {
+  white-space: pre;
+}
+.fp-text-content p {
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+.fp-text-content p[data-list] {
+  padding-left: calc(var(--lvl, 0) * 1.6em + 1.3em);
+}
+.fp-text-content p[data-list]::before {
+  position: absolute;
+  left: calc(var(--lvl, 0) * 1.6em);
+  width: 1.3em;
+  display: inline-block;
+  white-space: nowrap;
+}
+.fp-text-content p[data-list='bullet']::before {
+  content: '\2022';
+}
+.fp-text-content p[data-list='bullet'][data-level='1']::before,
+.fp-text-content p[data-list='bullet'][data-level='3']::before {
+  content: '\25E6';
+}
+.fp-text-content p[data-list='bullet'][data-level='2']::before,
+.fp-text-content p[data-list='bullet'][data-level='4']::before {
+  content: '\25AA';
+}
+.fp-text-content p:not([data-list='number']) {
+  counter-reset: fpn0 fpn1 fpn2 fpn3 fpn4;
+}
+.fp-text-content p[data-list='number'][data-level='0'] {
+  counter-increment: fpn0;
+  counter-reset: fpn1 fpn2 fpn3 fpn4;
+}
+.fp-text-content p[data-list='number'][data-level='0']::before {
+  content: counter(fpn0) '.';
+}
+.fp-text-content p[data-list='number'][data-level='1'] {
+  counter-increment: fpn1;
+}
+.fp-text-content p[data-list='number'][data-level='1']::before {
+  content: counter(fpn1, lower-alpha) '.';
+}
+.fp-text-content p[data-list='number'][data-level='2'] {
+  counter-increment: fpn2;
+}
+.fp-text-content p[data-list='number'][data-level='2']::before {
+  content: counter(fpn2, lower-roman) '.';
+}
+.fp-text-content p[data-list='number'][data-level='3'] {
+  counter-increment: fpn3;
+}
+.fp-text-content p[data-list='number'][data-level='3']::before {
+  content: counter(fpn3) '.';
+}
+.fp-text-content p[data-list='number'][data-level='4'] {
+  counter-increment: fpn4;
+}
+.fp-text-content p[data-list='number'][data-level='4']::before {
+  content: counter(fpn4, lower-alpha) '.';
+}
+.fp-prompt::before {
+  content: attr(data-prompt);
+  color: #9aa0a6;
+  position: absolute;
+  pointer-events: none;
+  white-space: pre;
+}
+.fp-ph-outline {
+  position: absolute;
+  inset: 0;
+  border: 1px dashed rgba(128, 134, 139, 0.7);
+  pointer-events: none;
+}
+.fp-img {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.fp-img img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+.fp-img-missing {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(45deg, #e8eaed 0 10px, #f1f3f4 10px 20px);
+}
+.fp-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.fp-table td {
+  position: relative;
+  box-sizing: border-box;
+  vertical-align: top;
+  overflow: hidden;
+  padding: 0;
+}
+.fp-table td .fp-text {
+  position: relative;
+  inset: auto;
+  height: 100%;
+}
+.fp-link {
+  cursor: pointer;
+}
+.fp-chart {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}

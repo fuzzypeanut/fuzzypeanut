@@ -1,0 +1,46 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Resource sharing recipient discovery schemas",
+    "version": "1.0.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Search": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["query"],
+        "properties": {
+          "query": {"type": "string", "minLength": 2, "maxLength": 128},
+          "cursor": {"type": "string", "minLength": 1, "maxLength": 2048}
+        }
+      },
+      "Recipient": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "id", "displayName"],
+        "properties": {
+          "kind": {"enum": ["account", "group"]},
+          "id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "displayName": {"type": "string", "minLength": 1, "maxLength": 160},
+          "disambiguator": {"type": "string", "minLength": 1, "maxLength": 254}
+        },
+        "if": {"properties": {"kind": {"const": "account"}}},
+        "then": {"properties": {"id": {"format": "uuid"}}}
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array", "maxItems": 10,
+            "items": {"$ref": "#/components/schemas/Recipient"}
+          },
+          "nextCursor": {"type": "string", "minLength": 1, "maxLength": 2048}
+        }
+      }
+    }
+  }
+}

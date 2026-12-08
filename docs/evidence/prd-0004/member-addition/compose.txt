@@ -1,0 +1,19 @@
+ Network fp-shell-1mlqahg5_postgres  Creating
+ Network fp-shell-1mlqahg5_postgres  Created
+ Volume fp-shell-1mlqahg5_postgres-data  Creating
+ Volume fp-shell-1mlqahg5_postgres-data  Created
+ Container fp-shell-1mlqahg5-postgres-1  Creating
+ Container fp-shell-1mlqahg5-postgres-1  Created
+ Container fp-shell-1mlqahg5-postgres-1  Starting
+ Container fp-shell-1mlqahg5-postgres-1  Started
+ Container fp-shell-1mlqahg5-postgres-1  Waiting
+ Container fp-shell-1mlqahg5-postgres-1  Healthy
+PASS native membership addition, session membership refresh, exact replay and scope rejection
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 24.1ms
+MEASURE fp_auth startup to TLS readiness 61.0ms
+MEASURE Shell Gateway startup to HTTPS page 54.9ms
+MEASURE Shell Gateway idle RSS 5696 KiB, CPU 0.000s over 1s
+PASS membership addition stored no grants or groups and one actor-attributed receipt
+PASS direct owner rejected missing and altered membership target bindings

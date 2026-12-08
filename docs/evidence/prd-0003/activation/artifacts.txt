@@ -1,0 +1,16 @@
+registry sha256:3067fc7d6233c61a2092adcf78b1811f8caf4252e7154eb7c8fc4171736158d2 linux/amd64 6144783 999:999
+registry.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+deployment-controller sha256:a7f7fc9bb9100ff5c48a1a220d6cbc974e416010f08e030a21e05c38eb8fbb27 linux/amd64 1901287 999:999
+deployment-controller.runtime matches 0, advisory database 2026-12-03T06:27:31Z
+/scan/fp-deployment-controller
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+/scan/fp-registry
+  Machine:                           Advanced Micro Devices X86-64
+PASS no interpreter or dynamic dependencies
+
+The Registry and deployment-controller use the final tag prd0003-activation-bound.
+The Identity image and fixture commands remain those in ../workload-readiness/artifacts.txt.
+The fixture submits independent signed proofs for all services and an independently
+admitted activator. The running observation is a fixture input to the activation case.
+Grype used the same retained advisory database and Cargo lockfiles were unchanged.

@@ -1,0 +1,7 @@
+Build and run using the commands described in the live automatic execution section of PRD 0003. The registry runs migration 0005 through the migration credential. The live controller uses a separate workload identity and the registry runtime database principal.
+
+registry sha256:c5c65ab8d65ea671bda2bc45e78d04fdcb5df748f94dea7ef3c3119ac95e6faa linux/amd64 6128078 bytes UID:GID 999:999
+deployment-controller sha256:b924765206d4517c9d10fc9d5325330636ed763e514fd2b8f047bbfb4751eee8 linux/amd64 1854999 bytes UID:GID 999:999
+Both extracted ELF files reported AMD64 with no interpreter and no dynamic dependencies.
+
+Both runtime image SBOMs and scans were regenerated using the Syft and Grype pins and commands in ../executor/artifacts.txt. The Grype v6.1.10 database built 2026-12-03T06:27:31Z returned zero matches for each runtime. Neither Cargo.lock changed. The Cargo inventories and findings in ../executor remain applicable. Earlier infrastructure findings and the production gate remain open.

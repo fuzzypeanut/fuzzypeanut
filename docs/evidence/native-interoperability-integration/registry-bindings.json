@@ -1,0 +1,15 @@
+{
+  "files": [
+    "org.example.documents.resources",
+    "org.example.presentations.resources",
+    "org.example.spreadsheets.resources"
+  ]
+}
+{
+  "mail": [
+    "org.example.documents.resources",
+    "org.example.files.resources",
+    "org.example.presentations.resources",
+    "org.example.spreadsheets.resources"
+  ]
+}

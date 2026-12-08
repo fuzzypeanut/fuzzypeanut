@@ -1,0 +1,4 @@
+job.batch/foundation-probe condition met
+job.batch/foundation-network-denial condition met
+PASS four ready private HTTPS services, untrusted certificates rejected and unauthenticated routes denied
+PASS unlabeled pod denied TCP access to all four private foundation services

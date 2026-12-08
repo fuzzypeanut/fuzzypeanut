@@ -1,0 +1,189 @@
+mod appearance;
+mod admin;
+mod group_membership;
+mod policy;
+mod sharing;
+mod trust;
+
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use axum_server::tls_rustls::RustlsConfig;
+use chrono::Utc;
+use policy::{Check, Policy, Scope};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}, types::Json as DbJson};
+use std::{env, fs, io::Read, net::SocketAddr, path::Path, str::FromStr, sync::Arc, time::Duration};
+use trust::Trust;
+use uuid::Uuid;
+
+struct App {
+    db: PgPool,
+    trust: Trust,
+    ceiling: Scope,
+    group_check_policy: Option<std::path::PathBuf>,
+    capacity: tokio::sync::Semaphore,
+    sharing_broker: Option<sharing::Broker>,
+}
+
+fn identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
+fn response(status: StatusCode, payload: Value) -> Response {
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(payload)).into_response()
+}
+
+fn failure(status: StatusCode, code: &str) -> Response {
+    response(status, json!({"code":code,"message":"Authorization request rejected","requestId":Uuid::new_v4()}))
+}
+
+fn unavailable() -> Response {
+    failure(StatusCode::SERVICE_UNAVAILABLE, "POLICY_UNAVAILABLE")
+}
+
+async fn check(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<Check>, JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let claims = match app.trust.verify(&app.db, &headers, "authorization:check").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED"),
+        Err(_) => return unavailable(),
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else {
+        return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    };
+    let Ok(Json(check)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST") };
+    if !check.valid() {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    if claims.organization_id != check.organization_id || claims.action != check.action
+        || claims.resource_owner != check.resource.owner || claims.resource_type != check.resource.r#type
+        || claims.resource_id != check.resource.id || claims.capability_version != check.resource.capability_version {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    let snapshot = sqlx::query_as::<_, (i64, DbJson<Policy>)>("SELECT revision,snapshot
+        FROM organization_policy WHERE organization_id=$1")
+        .bind(&check.organization_id).fetch_optional(&app.db).await;
+    let (revision, allowed) = match snapshot {
+        Ok(Some((revision, DbJson(policy)))) if policy.valid(&check.organization_id) =>
+            (revision, policy.permits(actor, &check, &app.ceiling)),
+        Ok(None) => (1, false),
+        _ => return unavailable(),
+    };
+    if Utc::now().timestamp() >= claims.exp {
+        return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    }
+    response(StatusCode::OK, json!({"decision":if allowed {"allow"} else {"deny"},
+        "policyRevision":revision,"validUntil":Utc::now()}))
+}
+
+async fn organizations(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let claims = match app.trust.verify(&app.db, &headers, "authorization:list-organizations").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED"),
+        Err(_) => return unavailable(),
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else {
+        return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    };
+    let result = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT organization_id,display_name FROM organization_policy WHERE snapshot->'members' ? $1
+           AND NOT pg_is_in_recovery() ORDER BY organization_id LIMIT 101")
+        .bind(actor.to_string()).fetch_all(&app.db).await;
+    match result {
+        Ok(organizations) if organizations.len() <= 100 && claims.exp > Utc::now().timestamp() =>
+            response(StatusCode::OK, json!({
+                "organizations":organizations.iter().map(|(id,_)| id).collect::<Vec<_>>(),
+                "organizationLabels":organizations.iter().filter_map(|(id,label)| label.as_ref().map(|label|(id,label)))
+                    .collect::<std::collections::BTreeMap<_,_>>()
+            })),
+        _ => unavailable(),
+    }
+}
+
+async fn ready(State(app): State<Arc<App>>) -> Response {
+    match sqlx::query("SELECT revision FROM organization_policy LIMIT 1").execute(&app.db).await {
+        Ok(_) => response(StatusCode::OK, json!({"status":"ready"})),
+        Err(_) => unavailable(),
+    }
+}
+
+async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str) -> Result<()> {
+    ensure!(identifier(actor) && policy::bounded(org, 128), "invalid operator or organization");
+    let mut raw = Vec::new();
+    fs::File::open(path)?.take(2_000_001).read_to_end(&mut raw)?;
+    ensure!(raw.len() <= 2_000_000, "policy too large");
+    let policy: Policy = serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("invalid policy format"))?;
+    ensure!(policy.valid(org), "invalid organization policy");
+    let expected: i64 = expected.parse()?;
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(org).execute(&mut *tx).await?;
+    let current: Option<i64> = sqlx::query_scalar("SELECT revision FROM organization_policy WHERE organization_id=$1 FOR UPDATE")
+        .bind(org).fetch_optional(&mut *tx).await?;
+    ensure!(current.unwrap_or(0) == expected, "policy revision conflict");
+    let revision = expected + 1;
+    sqlx::query("INSERT INTO organization_policy (organization_id,revision,snapshot) VALUES ($1,$2,$3)
+        ON CONFLICT (organization_id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot")
+        .bind(org).bind(revision).bind(DbJson(policy)).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO policy_operator_journal (organization_id,revision,actor) VALUES ($1,$2,$3)")
+        .bind(org).bind(revision).bind(actor).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    rustls::crypto::ring::default_provider().install_default()
+        .map_err(|_| anyhow::anyhow!("TLS provider already initialized"))?;
+    let file = env::var("FP_DATABASE_URL_FILE").context("FP_DATABASE_URL_FILE required")?;
+    let url = fs::read_to_string(file).context("cannot read database configuration")?;
+    let options = PgConnectOptions::from_str(url.trim()).map_err(|_| anyhow::anyhow!("invalid database configuration"))?
+        .ssl_mode(PgSslMode::VerifyFull)
+        .options([("statement_timeout", "2000"), ("lock_timeout", "1500")]);
+    let db = PgPoolOptions::new().max_connections(8).acquire_timeout(Duration::from_secs(2))
+        .connect_with(options).await.map_err(|_| anyhow::anyhow!("database connection failed"))?;
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["migrate"] => sqlx::migrate!().run(&db).await?,
+        ["workload-key", action, actor, issuer, key] =>
+            trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
+        ["install-policy", actor, org, expected, path] => install(&db, actor, org, expected, path).await?,
+        [] | ["serve"] => {
+            let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
+            let trust = Trust::load(Path::new(&trust_file))?;
+            let ceiling: Scope = serde_json::from_slice(&fs::read(env::var("FP_INSTALLATION_CEILING_FILE")?)?)?;
+            ensure!(ceiling.valid(), "invalid installation policy");
+            let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
+            let app = Router::new()
+                .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
+                .route("/health/ready", get(ready))
+                .route("/api/v1/authorization/check", post(check))
+                .route("/api/v1/authorization/sharing-directory", post(sharing::discover))
+                .route("/api/v1/authorization/group-membership/check", post(group_membership::check))
+                .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
+                .route("/internal/v1/authorization/group-permissions", get(admin::group_rules))
+                .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
+                .route("/internal/v1/authorization/appearance", get(appearance::current))
+                .route("/internal/v1/authorization/organization-appearance", get(admin::appearance).put(admin::set_appearance))
+                .route("/internal/v1/authorization/organization-profile", get(admin::profile).put(admin::set_profile))
+                .route("/internal/v1/authorization/organization-members/addition", get(admin::member_addition).post(admin::add_member))
+                .route("/internal/v1/authorization/organization-members", get(admin::members).delete(admin::remove_member))
+                .route("/internal/v1/authorization/organizations", get(organizations))
+                .layer(DefaultBodyLimit::max(8192))
+                .with_state(Arc::new(App { db, trust, ceiling, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
+            let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
+            axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
+        }
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy ACTOR ORG EXPECTED_REVISION FILE]"),
+    }
+    Ok(())
+}

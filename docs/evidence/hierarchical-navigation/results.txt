@@ -1,0 +1,20 @@
+test browser::navigation_tests::hierarchy_uses_only_visible_parents_and_drops_cyclic_paths ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS optional navigation declaration version, parent format, self-reference and no dependency implication
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS staged OCI selection, architecture denial, layer corruption, linked blob and embedded volume rejection
+PASS independent Ed25519 signature, SHA-256 candidate identity, mutation, revoked key and namespace binding
+PASS documents packager signs Files navigation without a Files dependency
+PASS spreadsheets packager signs Files navigation without a Files dependency
+PASS presentations packager signs Files navigation without a Files dependency
+svelte-check found 0 errors and 1 warning in 1 file
+ℹ tests 2
+ℹ pass 2
+PASS hierarchical Shell browser navigation, native links, history, account preference, nested deep links, desktop keyboard, compact rail, 390 px mobile and live parent withdrawal
+PASS authenticated signed catalog hierarchy, tenant isolation, independent routing, expansion preference, active deep links, mobile and parent withdrawal
+PASS disposable Shell projects and final PostgreSQL volume and network removed

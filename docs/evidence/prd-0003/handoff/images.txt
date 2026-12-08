@@ -1,0 +1,2 @@
+deployment-controller sha256:1f729c0c4ecb78f8534d24b9ecb0042f0acbee9e2c7842df8a787bff73a0c90b linux/amd64 1773796 999:999
+registry sha256:f8d7addfd62a47f34e2ceb68f8c6b43e43ac0a3ed561385cfa854ce7e8760107 linux/amd64 6101539 999:999

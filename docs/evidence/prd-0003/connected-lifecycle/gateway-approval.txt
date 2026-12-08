@@ -1,0 +1,21 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS signed logical routing plan inherits HEAD and excludes the ungranted optional route
+PASS Rust controller client verified the pinned TLS authority and exact current handoff
+PASS logical route lookup required active approval, matching signed method and canonical namespace
+MEASURE unavailable route authority failed closed in 1.254s
+MEASURE gateway process startup through first TLS response 94.3 ms
+MEASURE gateway idle RSS 5160 KiB, CPU 0.00% of one core over one second, zero DB connections
+PASS session withdrawal ended active gateway response across 2 replica(s) in 910.5 ms after acknowledgement and 915.5 ms from invocation
+MEASURE session withdrawal latest denial 912.0 ms after authoritative commit
+PASS entitlement withdrawal ended active gateway response across 2 replica(s) in 948.5 ms after acknowledgement and 957.5 ms from invocation
+MEASURE entitlement withdrawal latest denial 949.6 ms after authoritative commit
+PASS pending upstream response denied 1031.2 ms after acknowledgement and 1041.6 ms from operator invocation
+PASS unavailable authorization ended active gateway response across 2 replica(s) in 2461.7 ms after acknowledgement and 2462.2 ms from invocation
+PASS unavailable registry ended active gateway response across 2 replica(s) in 2208.2 ms after acknowledgement and 2208.7 ms from invocation
+PASS approval withdrawal ended active gateway response across 2 replica(s) in 897.8 ms after acknowledgement and 920.2 ms from invocation
+MEASURE approval withdrawal latest denial 899.7 ms after authoritative commit

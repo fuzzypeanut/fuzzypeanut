@@ -1,0 +1,3 @@
+services:
+  postgres:
+    command: ["postgres", "-c", "config_file=/etc/fp/postgresql.conf", "-c", "track_commit_timestamp=on"]

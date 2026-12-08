@@ -1,0 +1,2 @@
+svelte-check found 0 errors and 0 warnings
+Calendar Chromium fixture passed navigation, event editing, drag, resize, responsive and dark layouts, recurrence, Contacts binding withdrawal, manual and suggested attendees, reminder selection and scheduling assistance.

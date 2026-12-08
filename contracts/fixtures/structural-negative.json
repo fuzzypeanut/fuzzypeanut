@@ -1,0 +1,171 @@
+[
+  {
+    "id": "no-runtime",
+    "base": "application",
+    "patch": [
+      [
+        "remove",
+        "/services"
+      ],
+      [
+        "remove",
+        "/frontend"
+      ],
+      [
+        "remove",
+        "/registrations/routes"
+      ],
+      [
+        "remove",
+        "/registrations/resourceTypes"
+      ],
+      [
+        "remove",
+        "/registrations/contributions"
+      ],
+      [
+        "replace",
+        "/events/published",
+        []
+      ],
+      [
+        "replace",
+        "/capabilities/provided",
+        []
+      ]
+    ],
+    "errorPath": ""
+  },
+  {
+    "id": "missing-ts",
+    "base": "ui-extension",
+    "patch": [
+      [
+        "remove",
+        "/sdks/typescript"
+      ]
+    ],
+    "errorPath": "/sdks"
+  },
+  {
+    "id": "ui-route",
+    "base": "ui-extension",
+    "patch": [
+      [
+        "add",
+        "/registrations/routes",
+        [
+          {
+            "id": "calendar",
+            "prefix": "/api/v1/plugins/org.example.calendar",
+            "service": "api",
+            "methods": [
+              "GET"
+            ],
+            "contract": {
+              "path": "/calendar.openapi.json",
+              "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "permission": "org.example.calendar.read"
+          }
+        ]
+      ]
+    ],
+    "errorPath": "/registrations/routes"
+  },
+  {
+    "id": "bad-semver",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/version",
+        "1.2.3-01"
+      ]
+    ],
+    "errorPath": "/version"
+  },
+  {
+    "id": "bad-range",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/platform",
+        "^1.2.3 || *"
+      ]
+    ],
+    "errorPath": "/platform"
+  },
+  {
+    "id": "invalid-path",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/frontend/entrypoint",
+        "/assets/../main.js"
+      ]
+    ],
+    "errorPath": "/frontend/entrypoint"
+  },
+  {
+    "id": "bad-digest",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/services/0/image/digest",
+        "latest"
+      ]
+    ],
+    "errorPath": "/services/0/image/digest"
+  },
+  {
+    "id": "self-trust",
+    "base": "application",
+    "patch": [
+      [
+        "add",
+        "/frontend/trust",
+        "trusted"
+      ]
+    ],
+    "errorPath": "/frontend"
+  },
+  {
+    "id": "empty-methods",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/registrations/routes/0/methods",
+        []
+      ]
+    ],
+    "errorPath": "/registrations/routes/0/methods"
+  },
+  {
+    "id": "missing-health",
+    "base": "connector",
+    "patch": [
+      [
+        "remove",
+        "/services/0/health"
+      ]
+    ],
+    "errorPath": "/services/0"
+  },
+  {
+    "id": "unexpected-version",
+    "base": "application",
+    "patch": [
+      [
+        "replace",
+        "/schemaVersion",
+        "2.0.0"
+      ]
+    ],
+    "errorPath": "/schemaVersion"
+  }
+]

@@ -1,0 +1,14 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS Rust controller client verified the pinned TLS authority and exact current handoff
+PASS unavailable controller authority failed closed in 1.259s
+PASS authenticated TLS handoff, scope negatives and permanent controller key withdrawal in 0.230s
+PASS staged-byte revalidation, concurrent fence replay, cross-organization rejection and invalidation without activation
+PASS TLS catalog migration, exact OCI child binding, organization isolation, grants, version reservation, repeat byte verification, concurrent admission, idempotency and authoritative revocation
+PASS staged OCI selection, architecture denial, layer corruption, linked blob and embedded volume rejection
+PASS independent Ed25519 signature, SHA-256 candidate identity, mutation, revoked key and namespace binding
+MEASURE 20 local validation invocations median 141.23 ms, maximum 148.33 ms; maximum child RSS 59004 KiB

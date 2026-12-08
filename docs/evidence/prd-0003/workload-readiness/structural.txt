@@ -1,0 +1,30 @@
+PASS meta-schema plugin-manifest.schema.json
+PASS accepted application
+PASS accepted connector
+PASS accepted ui-extension
+PASS rejected no-runtime
+PASS rejected missing-ts
+PASS rejected ui-route
+PASS rejected bad-semver
+PASS rejected bad-range
+PASS rejected invalid-path
+PASS rejected bad-digest
+PASS rejected self-trust
+PASS rejected empty-methods
+PASS rejected missing-health
+PASS rejected unexpected-version
+PASS structural eligibility of 15 registry vectors
+PASS infrastructure-provider declaration and three structural rejections
+PASS AI tool declaration and five structural rejections
+PASS meta-schema foundation/v1.schema.json
+PASS foundation resource
+PASS foundation missing-owner
+PASS foundation authorization
+PASS foundation spoofed-principal
+PASS foundation error
+PASS foundation error-leak-field
+PASS foundation operation
+PASS foundation bad-state
+PASS foundation audit
+PASS foundation event
+PASS foundation bad-verb

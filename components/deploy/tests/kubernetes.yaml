@@ -1,0 +1,154 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fp-database-conformance
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+          command: [sh, /verification/postgres.sh]
+          env:
+            - name: PGHOST
+              value: fp-postgres
+            - name: PG_VERIFY_HOST
+              value: fp-postgres
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /fixture/ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: admin
+              mountPath: /run/fp
+              readOnly: true
+            - name: client
+              mountPath: /fixture
+              readOnly: true
+            - name: provisioning
+              mountPath: /etc/fp
+              readOnly: true
+            - name: verification
+              mountPath: /verification
+              readOnly: true
+      volumes:
+        - name: admin
+          secret:
+            secretName: fp-postgres
+            defaultMode: 0440
+            items:
+              - key: admin-password
+                path: admin-password
+        - name: client
+          secret:
+            secretName: fp-client
+            defaultMode: 0440
+        - name: provisioning
+          configMap:
+            name: fp-postgres
+        - name: verification
+          configMap:
+            name: fp-verification
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fp-network-conformance
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+          command:
+            - sh
+            - -ec
+            - |
+              for address in fp-postgres:5432 fp-rabbitmq:5671 fp-redis:6379 fp-otel:4317 fp-otel:9464; do
+                host="${address%:*}"
+                port="${address#*:}"
+                getent hosts "$host" >/dev/null
+                if timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' bash "$host" "$port"; then
+                  echo "Unexpected network access to $address" >&2
+                  exit 1
+                fi
+                echo "PASS unlabelled pod denied access to $address"
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fp-network-positive-control
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        fuzzypeanut.io/access-postgres: "true"
+        fuzzypeanut.io/access-rabbitmq: "true"
+        fuzzypeanut.io/access-redis: "true"
+        fuzzypeanut.io/access-otel: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verify
+          image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+          command:
+            - sh
+            - -ec
+            - |
+              for address in fp-postgres:5432 fp-rabbitmq:5671 fp-redis:6379 fp-otel:4317 fp-otel:9464; do
+                host="${address%:*}"
+                port="${address#*:}"
+                attempt=0
+                until timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' bash "$host" "$port" 2>/dev/null; do
+                  attempt=$((attempt + 1))
+                  test "$attempt" -lt 30
+                  sleep 1
+                done
+                echo "PASS approved pod reached $address"
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

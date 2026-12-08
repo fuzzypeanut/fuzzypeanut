@@ -1,0 +1,22 @@
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+MEASURE Compose reconcile including controller startup: 547 ms
+PASS live execution on exact digest, concurrent replay and restart convergence
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+PASS unavailable authority failed closed and recovered after an authoritative check
+PASS admission denied arbitrary workload and workload namespace RBAC denied secret reads
+PASS Restricted K3s ran exact OCI digest, reconciled existing workload and published no listener
+PASS authenticated submissions and running observations survived controller restart without duplicate journal or activation
+MEASURE pending fence denied in 21.79 ms from operator invocation and 8.93 ms after acknowledgement
+PASS revoked while workloads were running; stale execution denied and no active entry
+PASS live uninstall recorded cleanupPending and retained data on replay
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+HANDOFF_DENIED
+HANDOFF_DENIED
+PASS stale authority removed owned K3s deployment, pods and service
+PASS exact durable cleanup recorded once per target after workload exit
+PASS live uninstall recorded uninstalled and retained data on replay
+PASS independent fresh approval and execution fence after live uninstall
+PASS fresh fenced application execution after uninstall
+PASS independent application database sentinel survived approval withdrawal and workload cleanup

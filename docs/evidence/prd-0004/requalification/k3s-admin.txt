@@ -1,0 +1,47 @@
+ Network fp-shell-rffubtzq_postgres  Creating
+ Network fp-shell-rffubtzq_postgres  Created
+ Volume fp-shell-rffubtzq_postgres-data  Creating
+ Volume fp-shell-rffubtzq_postgres-data  Created
+ Container fp-shell-rffubtzq-postgres-1  Creating
+ Container fp-shell-rffubtzq-postgres-1  Created
+ Container fp-shell-rffubtzq-postgres-1  Starting
+ Container fp-shell-rffubtzq-postgres-1  Started
+ Container fp-shell-rffubtzq-postgres-1  Waiting
+ Container fp-shell-rffubtzq-postgres-1  Healthy
+node/60e65a496998 condition met
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-shell@sha256:f98e9a6dfb5c40f3dd7aa820240abc21f1cd2b98e845c8a129b0d578451dc460
+secret/admin-runtime created
+persistentvolumeclaim/frontend created
+service/fp-client created
+endpointslice.discovery.k8s.io/fp-client-fixture created
+NAME: fp-admin
+LAST DEPLOYED: Sat Dec  5 23:10:48 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+Forwarding from 127.0.0.1:8446 -> 8443
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+PASS confirmed empty group removal, replay, cancellation and protection of active groups
+PASS an unavailable Authorization authority caused the write to fail closed
+MEASURE operator request to administrative denial 537ms
+MEASURE database transaction start to denial 24ms (commit-to-denial upper bound)
+PASS browser group creation, exact replay, stale and altered retry rejection, tenant isolation, foreign origin and revoked session rejection
+PASS administrative origin does not serve application contributions
+PASS separately authenticated ordinary organization member denied group administration
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 11.8ms
+MEASURE fp_auth startup to TLS readiness 55.2ms
+MEASURE Shell Gateway startup to HTTPS page 52.9ms
+MEASURE Shell Gateway idle RSS 5648 KiB, CPU 0.000s over 1s
+PASS exactly one removal was journaled with the canonical actor
+PASS exactly three durable group receipts match the actor-attributed journal

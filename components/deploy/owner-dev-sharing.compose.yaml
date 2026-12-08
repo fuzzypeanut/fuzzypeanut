@@ -1,0 +1,9 @@
+# Enable only after provisioning the directory broker and exact workload admissions.
+services:
+  authorization:
+    environment:
+      FP_SHARING_DIRECTORY_ADMISSION_FILE: /run/fp/sharing-admission.json
+      FP_SHARING_IDENTITY_ORIGIN: https://identity:8443
+      FP_SHARING_IDENTITY_CA_FILE: /run/fp/ca.crt
+      FP_SHARING_IDENTITY_KEY_FILE: /run/fp/sharing-identity.key
+      FP_SHARING_CURSOR_KEY_FILE: /run/fp/sharing-cursor.key

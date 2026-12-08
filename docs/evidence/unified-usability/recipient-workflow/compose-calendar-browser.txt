@@ -1,0 +1,1 @@
+PASS signed Calendar recipient search, labeled person and group grants, manager-only delegation and revocation

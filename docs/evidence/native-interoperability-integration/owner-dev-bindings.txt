@@ -1,0 +1,10 @@
+org.example.calendar|org.example.contacts.lookup|org.example.contacts|sha256:363842b78a85495dc49265e46b83b444601da41727e4471ff906f518b225deb6|1.0.0
+org.example.calendar|org.example.mail.scheduling|org.example.mail|sha256:f8de02a3b3d95688f0b5bda5429ffa89330b59752ec0c66ffe9f528588b047d0|1.0.0
+org.example.files|org.example.documents.resources|org.example.documents|sha256:b3aadce35bf1350f3d98fbf28529be046c2b5b9da8bf95880df22de68acb592c|1.0.0
+org.example.files|org.example.presentations.resources|org.example.presentations|sha256:b25dceedb529ab4c7dac538a8d22c364ae3e67f24939d3eb0a68dbc2d7a6d8b0|1.0.0
+org.example.files|org.example.spreadsheets.resources|org.example.spreadsheets|sha256:606cfc1b67babb7250129cdffad014cc106c77225097af72e5a360e0d608a4a4|1.0.0
+org.example.mail|org.example.contacts.lookup|org.example.contacts|sha256:363842b78a85495dc49265e46b83b444601da41727e4471ff906f518b225deb6|1.0.0
+org.example.mail|org.example.documents.resources|org.example.documents|sha256:b3aadce35bf1350f3d98fbf28529be046c2b5b9da8bf95880df22de68acb592c|1.0.0
+org.example.mail|org.example.files.resources|org.example.files|sha256:55db0b72bee91518b6120438b395ba0a8ba4c883c62baf2104d35f66f66003e2|1.0.0
+org.example.mail|org.example.presentations.resources|org.example.presentations|sha256:b25dceedb529ab4c7dac538a8d22c364ae3e67f24939d3eb0a68dbc2d7a6d8b0|1.0.0
+org.example.mail|org.example.spreadsheets.resources|org.example.spreadsheets|sha256:606cfc1b67babb7250129cdffad014cc106c77225097af72e5a360e0d608a4a4|1.0.0

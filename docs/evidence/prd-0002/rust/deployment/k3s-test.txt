@@ -1,0 +1,8 @@
+migrate-audit               Complete 1/1
+migrate-authorization       Complete 1/1
+migrate-fp-auth             Complete 1/1
+migrate-identity            Complete 1/1
+PASS four ready private HTTPS services, untrusted certificates rejected and unauthenticated routes denied
+PASS unlabeled pod denied TCP access to all four private foundation services
+All four foundation deployments reported Available before and after the negative network probe.
+All foundation and PostgreSQL Services had type ClusterIP and no external IP.

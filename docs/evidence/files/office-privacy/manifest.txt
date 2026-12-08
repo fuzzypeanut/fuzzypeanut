@@ -1,0 +1,3 @@
+# FP_TEST_DIST=<Files web from ae27477> bash components/files/tests/manifest.sh -> exit 0
+PASS signed Files manifest validates against the platform manifest schema
+PASS Files provides org.example.files.resources and optionally consumes the three Office identifiers with the byte-identical common contract

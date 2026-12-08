@@ -1,0 +1,11 @@
+✔ organization-scoped discovery and credential-safe transport (51.351901ms)
+✔ rejects path escapes and preserves typed API errors (1.968254ms)
+✔ optional capability decisions match the shared contract (0.657033ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 274.909532

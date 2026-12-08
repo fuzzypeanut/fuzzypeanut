@@ -1,0 +1,109 @@
+/*
+ * Design tokens. The application chrome follows the theme; the document page keeps its own
+ * colours (white paper, black text) in both themes, like printed output.
+ */
+:root {
+  /* Typography */
+  --fp-font-ui: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  --fp-font-doc: Arial, 'Liberation Sans', Helvetica, sans-serif;
+  --fp-text-xs: 11px;
+  --fp-text-sm: 12px;
+  --fp-text-md: 14px;
+  --fp-text-lg: 16px;
+  --fp-text-xl: 18px;
+  --fp-text-title: 24px;
+
+  /* Spacing */
+  --fp-space-1: 3px;
+  --fp-space-2: 6px;
+  --fp-space-3: 8px;
+  --fp-space-4: 14px;
+  --fp-space-5: 16px;
+  --fp-space-6: 24px;
+  --fp-space-7: 32px;
+  --fp-space-8: 40px;
+
+  /* Shape */
+  --fp-radius-sm: 4px;
+  --fp-radius-md: 8px;
+  --fp-radius-lg: 16px;
+  --fp-radius-pill: 999px;
+
+  /* Sizes */
+  --fp-titlebar-h: 64px;
+  --fp-toolbar-h: 40px;
+  --fp-ruler-h: 22px;
+  --fp-panel-w: 320px;
+  --fp-outline-w: 248px;
+  --fp-comment-w: 272px;
+  --fp-page-gap: 16px;
+
+  /* Motion */
+  --fp-ease: cubic-bezier(0.2, 0, 0, 1);
+  --fp-fast: 120ms;
+
+  /* Document page (never themed) */
+  --fp-page-text: #000000;
+  --fp-page-shadow: 0 1px 3px rgba(60, 64, 67, 0.15), 0 1px 2px rgba(60, 64, 67, 0.3);
+  --fp-comment-bg: rgba(251, 188, 4, 0.28);
+  --fp-comment-active-bg: rgba(251, 188, 4, 0.55);
+  --fp-comment-line: #f2b600;
+  --fp-find-bg: #fde293;
+  --fp-find-current-bg: #f9ab00;
+}
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --fp-bg: #f9fbfd;
+  --fp-surface: #ffffff;
+  --fp-surface-2: #edf2fa;
+  --fp-surface-3: #e1e7f1;
+  --fp-canvas: #f0f3f7;
+  --fp-text: #202124;
+  --fp-text-muted: #5f6368;
+  --fp-text-faint: #80868b;
+  --fp-border: #dadce0;
+  --fp-border-strong: #bdc1c6;
+  --fp-accent: #1a73e8;
+  --fp-accent-strong: #1765cc;
+  --fp-accent-soft: #d3e3fd;
+  --fp-on-accent: #ffffff;
+  --fp-hover: rgba(60, 64, 67, 0.08);
+  --fp-active: rgba(26, 115, 232, 0.14);
+  --fp-danger: #c5221f;
+  --fp-success: #188038;
+  --fp-shadow-1: 0 1px 2px rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+  --fp-shadow-2: 0 2px 6px 2px rgba(60, 64, 67, 0.15), 0 1px 2px rgba(60, 64, 67, 0.3);
+  --fp-scrim: rgba(32, 33, 36, 0.4);
+  --fp-ruler-bg: #ffffff;
+  --fp-ruler-margin: #e8eaed;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --fp-bg: #1b1c1f;
+  --fp-surface: #26272b;
+  --fp-surface-2: #303237;
+  --fp-surface-3: #3a3d43;
+  --fp-canvas: #131416;
+  --fp-text: #e8eaed;
+  --fp-text-muted: #aeb3ba;
+  --fp-text-faint: #8a9099;
+  --fp-border: #42454b;
+  --fp-border-strong: #5a5e66;
+  --fp-accent: #8ab4f8;
+  --fp-accent-strong: #a8c7fa;
+  --fp-accent-soft: #2c3e5c;
+  --fp-on-accent: #0b1a33;
+  --fp-hover: rgba(232, 234, 237, 0.08);
+  --fp-active: rgba(138, 180, 248, 0.2);
+  --fp-danger: #f28b82;
+  --fp-success: #81c995;
+  --fp-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 3px 1px rgba(0, 0, 0, 0.3);
+  --fp-shadow-2: 0 2px 6px 2px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.5);
+  --fp-scrim: rgba(0, 0, 0, 0.6);
+  --fp-ruler-bg: #2b2d31;
+  --fp-ruler-margin: #202124;
+  --fp-page-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}

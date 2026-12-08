@@ -1,0 +1,30 @@
+[package]
+name = "fp-presentations"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "fp-presentations"
+path = "backend/main.rs"
+
+[dependencies]
+base64 = "=0.22.1"
+ring = "=0.17.14"
+anyhow = "=1.0.102"
+axum = { version = "=0.8.8", features = ["json", "query"] }
+axum-server = { version = "=0.8.0", features = ["tls-rustls-no-provider"] }
+chrono = { version = "=0.4.44", default-features = false, features = ["clock", "serde"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.149"
+sha2 = "=0.10.9"
+fuzzypeanut-sdk = { path = "../sdk-rust" }
+fp-office-provider = { path = "../sdk-rust/office-provider" }
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "chrono", "uuid", "migrate", "macros"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+uuid = { version = "=1.21.0", features = ["serde", "v4"] }
+
+[profile.release]
+strip = true

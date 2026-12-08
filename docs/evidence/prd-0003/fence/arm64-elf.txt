@@ -1,0 +1,5 @@
+  Machine:                           AArch64
+1236dac424bb8769ac6b68e3d070b0ca26ab17821a0a5b1c99ba23a45e67ef87  /output/target/aarch64-unknown-linux-musl/release/fp-registry
+  Machine:                           AArch64
+92e376471b34763b76dad4df4ecd1406df165440825d2c338454212d16bfaadb  /output/target/aarch64-unknown-linux-musl/release/fp-deployment-controller
+Neither executable contains PT_INTERP or DT_NEEDED.

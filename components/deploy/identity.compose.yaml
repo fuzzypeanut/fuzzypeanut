@@ -1,0 +1,80 @@
+# Use with compose.yaml. No host ports are published by this overlay.
+x-identity-service: &identity-service
+  user: "999:999"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777"]
+  cpus: 1
+  mem_limit: 384m
+  pids_limit: 128
+  networks: [postgres]
+  depends_on:
+    postgres:
+      condition: service_healthy
+services:
+  identity:
+    <<: *identity-service
+    build: ../identity
+    environment:
+      FP_DATABASE_URL_FILE: /run/fp/database-url
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+      FP_DELEGATION_ISSUER:
+      FP_DELEGATION_KEY_FILE:
+      FP_DELEGATION_KEY_ID:
+      FP_ENROLLMENT_PROVIDER_ID:
+    volumes:
+      - type: bind
+        source: ${FP_IDENTITY_SECRETS_DIR:?Set the identity-scoped secret directory}/identity
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+  fp-auth:
+    <<: *identity-service
+    build: ../fp-auth
+    environment:
+      FP_DATABASE_URL_FILE: /run/fp/database-url
+      FP_PROOF_PRIVATE_KEY_FILE: /run/fp/proof.key
+      FP_TOTP_KEY_FILE: /run/fp/totp-key
+      FP_IDENTITY_CA_FILE: /run/fp/identity-ca.crt
+      FP_IDENTITY_ORIGIN: https://identity:8443
+      FP_BROWSER_ORIGIN: ${FP_BROWSER_ORIGIN:?Set the approved HTTPS browser origin}
+      FP_PROOF_ISSUER: fp.local.provider
+      FP_PROOF_KEY_ID:
+      FP_PROVIDER_ID: fp_auth
+      FP_LOCAL_ISSUER: urn:fp:auth:local
+    volumes:
+      - type: bind
+        source: ${FP_IDENTITY_SECRETS_DIR:?Set the identity-scoped secret directory}/fp-auth
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+  authorization:
+    <<: *identity-service
+    build: ../authorization
+    environment:
+      FP_DATABASE_URL_FILE: /run/fp/database-url
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+      FP_INSTALLATION_CEILING_FILE: /run/fp/ceiling.json
+    volumes:
+      - type: bind
+        source: ${FP_IDENTITY_SECRETS_DIR:?Set the identity-scoped secret directory}/authorization
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+  audit:
+    <<: *identity-service
+    build: ../audit
+    environment:
+      FP_DATABASE_URL_FILE: /run/fp/database-url
+      FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+    volumes:
+      - type: bind
+        source: ${FP_IDENTITY_SECRETS_DIR:?Set the identity-scoped secret directory}/audit
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false

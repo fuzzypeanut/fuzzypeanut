@@ -1,0 +1,14 @@
+PASS offline signature and package conformance contacts baseline
+PASS offline signature and package conformance contacts candidate
+PASS offline signature and package conformance documents baseline
+PASS offline signature and package conformance documents candidate
+PASS offline signature and package conformance spreadsheets baseline
+PASS offline signature and package conformance spreadsheets candidate
+PASS offline signature and package conformance presentations baseline
+PASS offline signature and package conformance presentations candidate
+PASS offline signature and package conformance files baseline
+PASS offline signature and package conformance files candidate
+PASS offline signature and package conformance mail baseline
+PASS offline signature and package conformance mail candidate
+PASS offline signature and package conformance calendar baseline
+PASS offline signature and package conformance calendar candidate

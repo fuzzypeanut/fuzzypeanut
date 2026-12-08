@@ -1,0 +1,7 @@
+Machine:                           AArch64
+63b158d44d2ca53a2755dc878ea81097367eb3312fb1ef8d67d878a409651fa4  /output/target/aarch64-unknown-linux-musl/release/fp-identity
+Machine:                           AArch64
+982dacb89bb92818798ecd367f3e68c4fefdd60f04c2a72f0bc682204e5db85f  /output/target/aarch64-unknown-linux-musl/release/fp-authorization
+Machine:                           AArch64
+9c62e70da552e5f9ae99370ba4711d8452a47ad8589cf2a9e498d9e5f32a8b88  /output/target/aarch64-unknown-linux-musl/release/fp-audit
+All three passed the PT_INTERP and DT_NEEDED absence checks.

@@ -1,0 +1,1633 @@
+import assert from 'node:assert/strict'
+import { createHmac, randomUUID } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+
+const origin = 'https://localhost:8446'
+const credentials = JSON.parse(await readFile('/fixture-ready/credentials.json', 'utf8'))
+function totp(seed = credentials.seed) {
+  const time = Buffer.alloc(8)
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const hmac = createHmac('sha1', Buffer.from(seed, 'hex')).update(time).digest()
+  return String((hmac.readUInt32BE(hmac.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+function seedFromBase32(value) {
+  let bits = 0, pending = 0
+  const bytes = []
+  for (const char of value) {
+    pending = (pending << 5) | 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char)
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      bytes.push((pending >> bits) & 255)
+    }
+  }
+  return Buffer.from(bytes).toString('hex')
+}
+const browser = await chromium.launch({args:['--no-sandbox']})
+async function signInWithDex(page) {
+  await page.getByRole('button', {name:'Sign in with your identity provider'}).click()
+  await authenticateDex(page)
+}
+
+async function authenticateDex(page) {
+  await page.waitForURL(url => url.origin === 'https://fp-client:5556' && url.pathname.startsWith('/dex/auth/local'))
+  await page.locator('input[name=login]').fill('admin@example.com')
+  await page.locator('input[name=password]').fill('password')
+  await page.locator('button[type=submit]').click()
+}
+
+try {
+  // The fixture CA is private and disposable. Every upstream authority uses strict TLS.
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:320, height:640}})
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('response', response => {
+    if (response.url().endsWith('/summary')) console.log('Fixture API response status', response.status())
+  })
+  page.on('requestfailed', request => {
+    if (request.url().endsWith('/summary')) console.log('Fixture API request failed', request.failure()?.errorText)
+  })
+  const response = await page.goto(origin)
+  assert.equal(response.status(), 200)
+  assert.match(await response.headerValue('content-security-policy'), /frame-ancestors 'none'/)
+  await page.getByRole('heading', {name:'Sign in', exact:true}).waitFor()
+  await page.keyboard.press('Tab')
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Skip to content')
+  await page.getByLabel('Theme').selectOption('dark')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  await page.reload()
+  await page.getByLabel('Verification code').waitFor()
+  assert.equal(await page.getByLabel('Theme').inputValue(), 'dark')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.evaluate(() => document.documentElement.style.fontSize = '200%')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+  await page.setViewportSize({width:768,height:900})
+  await page.emulateMedia({forcedColors:'active',reducedMotion:'reduce'})
+  assert.ok(await page.evaluate(() => matchMedia('(forced-colors: active)').matches &&
+    matchMedia('(prefers-reduced-motion: reduce)').matches && document.documentElement.scrollWidth <= innerWidth))
+  await page.emulateMedia({forcedColors:'none',reducedMotion:'no-preference'})
+  await page.setViewportSize({width:320,height:640})
+
+  if (credentials.bootstrapInvitation) {
+    await page.getByRole('button',{name:'Use an enrollment invitation'}).click()
+    await page.getByLabel('Invitation code',{exact:true}).fill(credentials.bootstrapInvitation)
+    const setup = page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/enrollment/setup'))
+    await page.getByRole('button',{name:'Open invitation'}).click()
+    const prepared = await setup
+    assert.ok(prepared.request().postDataJSON().token===credentials.bootstrapInvitation,
+      'Browser submitted a different invitation')
+    if (prepared.status()!==200) {
+      const retried = await context.request.post(origin+'/api/v1/auth/local/enrollment/setup',{
+        headers:{Origin:origin},data:{token:credentials.bootstrapInvitation}
+      })
+      const result = await prepared.json()
+      throw new Error(`Bootstrap setup returned ${prepared.status()} (${result.code}) and direct Gateway retry returned ${retried.status()}`)
+    }
+    await page.getByRole('img',{name:'Scan to set up your authenticator'}).waitFor()
+    await page.getByText('Enter the setup key manually',{exact:true}).click()
+    credentials.seed = seedFromBase32(await page.getByLabel('Authenticator setup key').inputValue())
+    await page.getByLabel('Choose a sign-in name').fill(credentials.login)
+    await page.getByLabel('Choose a password').fill(credentials.password)
+    if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+    await page.getByLabel('Authenticator verification code').fill(totp())
+    await page.getByRole('checkbox',{name:'I saved the recovery codes'}).check()
+    const finish = page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/enrollment/finish'))
+    await page.getByRole('button',{name:'Finish enrollment'}).click()
+    assert.equal((await finish).status(),200)
+    await page.getByText('Enrollment complete.',{exact:false}).waitFor()
+    assert.equal(await page.getByLabel('Authenticator setup key').count(),0)
+    await page.getByRole('button',{name:'Return to sign in'}).click()
+  }
+
+  async function signIn(password) {
+    await page.getByLabel('Sign-in name').fill(credentials.login)
+    await page.getByLabel('Password', {exact:true}).fill(password)
+    await page.getByLabel('Verification code').fill(totp())
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/login'), {timeout:6000})
+    await page.getByRole('button', {name:'Sign in', exact:true}).click()
+    return (await pending).status()
+  }
+  assert.equal(await signIn('incorrect-password'), 401)
+  await page.getByRole('alert').filter({hasText:'Check your sign-in'}).waitFor()
+  const protectedRoles = process.env.FP_TEST_PROTECTED_ROLES === '1'
+  if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100))
+  const signInStep = Math.floor(Date.now() / 30_000)
+  if (protectedRoles) {
+    assert.equal((await context.request.post(origin+'/api/v1/auth/local/recover',{
+      headers:{Origin:origin},data:{login:credentials.login,password:credentials.password,code:credentials.recovery}
+    })).status(),200)
+    await page.reload()
+  } else {
+    assert.equal(await signIn(credentials.password), 200)
+  }
+  await page.getByRole('navigation', {name:'Workspace'}).waitFor()
+  const session = (await context.cookies(origin)).find(cookie => cookie.name === '__Host-fp_session')
+  assert.ok(session?.httpOnly && session.secure && session.path === '/' && session.sameSite === 'Lax')
+  assert.equal(await page.evaluate(() => document.cookie.includes('__Host-fp_session')), false)
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).join(',')), 'fp.theme')
+  const organization = page.getByRole('combobox', {name:'Organization'})
+  const nav = page.getByRole('navigation', {name:'Workspace'})
+  assert.equal(await nav.getByRole('button', {name:'Component catalog'}).count(), 0)
+
+  async function captureThemes(surface) {
+    await page.setViewportSize({width:1280,height:820})
+    for (const theme of ['light','dark']) {
+      await page.getByLabel('Theme').selectOption(theme)
+      const contrasts = await page.evaluate(() => {
+        const root = getComputedStyle(document.documentElement)
+        const luminance = name => {
+          const color = root.getPropertyValue(name).trim()
+          const channels = (color.length === 4 ? [...color.slice(1)].map(n => n + n) : color.slice(1).match(/../g))
+          return channels.reduce((sum, channel, index) => {
+            const rgb = Number.parseInt(channel, 16) / 255
+            return sum + [0.2126,0.7152,0.0722][index] *
+              (rgb <= 0.04045 ? rgb / 12.92 : ((rgb + 0.055) / 1.055) ** 2.4)
+          }, 0)
+        }
+        return [['--text','--canvas'],['--muted','--sidebar'],['--accent','--selected'],
+                ['--on-accent','--accent'],['--danger','--danger-surface'],['--success','--success-surface']].map(
+          pair => {
+            const levels = pair.map(luminance).sort((a,b) => a-b)
+            return (levels[1] + 0.05) / (levels[0] + 0.05)
+          })
+      })
+      assert.ok(contrasts.every(ratio => ratio >= 4.5), `${theme} text contrast ${contrasts.join(', ')}`)
+      await page.screenshot({path:`/fixture-ready/${surface}-${theme}.png`})
+    }
+  }
+  if (credentials.bootstrapInvitation) {
+    const result = await context.request.get(origin+'/api/v1/session')
+    assert.equal(result.status(),200)
+    assert.equal((await result.json()).actorId,credentials.actor)
+    console.log('PASS first administrator completed browser invitation enrollment and signed in as the canonical actor')
+  } else if (process.env.FP_TEST_PLUGIN_DISABLE === '1') {
+    const org = 'org-household', pluginId = 'org.example.calendar'
+    const path = origin+'/api/v1/admin/plugins'
+    const headers = {'X-FP-Organization':org}
+    const initial = await context.request.get(path,{headers})
+    assert.equal(initial.status(),200)
+    const catalog = await initial.json()
+    assert.ok(catalog.plugins.some(plugin=>plugin.pluginId===pluginId))
+    assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-work'}})).status(),403)
+    assert.equal((await context.request.put(path,{
+      headers:{...headers,Origin:'https://applications.invalid','If-Match':`"${catalog.generation}"`,'Idempotency-Key':randomUUID()},
+      data:{pluginId}
+    })).status(),403)
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login,password,code:recovery}
+      })).status(),200)
+      assert.equal((await ordinary.request.get(path,{headers})).status(),403)
+      if (process.env.FP_TEST_PLUGIN_UNINSTALL === '1') {
+        assert.equal((await ordinary.request.get(path+'/uninstall',{headers})).status(),403)
+      }
+      if (process.env.FP_TEST_PLUGIN_ADMISSION === '1') {
+        const manifest = await readFile('/fixture-ready/admission-manifest.json','utf8')
+        assert.equal((await ordinary.request.post(path+'/admission',{
+          headers:{...headers,Origin:origin,'Content-Type':'application/json'},data:manifest
+        })).status(),403)
+      }
+    } finally { await ordinary.close() }
+    await nav.getByRole('button',{name:'Manage plugins'}).click()
+    if (process.env.FP_TEST_PLUGIN_ADMISSION === '1') {
+      const admissionPath = path+'/admission'
+      const manifest = await readFile('/fixture-ready/admission-manifest.json','utf8')
+      const uploadHeaders = {...headers,Origin:origin,'Content-Type':'application/json'}
+      const request = (data, overrides = {}) => context.request.post(admissionPath,{
+        headers:{...uploadHeaders,...overrides},data
+      })
+      assert.equal((await request(manifest,{Origin:'https://applications.invalid'})).status(),403)
+      assert.equal((await request(manifest,{'X-FP-Organization':'org-work'})).status(),403)
+      assert.equal((await request('{"id":"duplicate",'+manifest.slice(1))).status(),400)
+      assert.equal((await request(await readFile('/fixture-ready/admission-missing.json','utf8'))).status(),409)
+      const input = page.getByLabel('Signed plugin manifest')
+      const submit = page.getByRole('button',{name:'Verify and admit package'})
+      const tampered = {...JSON.parse(manifest),name:'Tampered name'}
+      await input.setInputFiles({name:'tampered.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(tampered))})
+      await submit.click()
+      await page.getByText('Registry could not verify the signed manifest and staged artifacts.',{exact:true}).waitFor()
+      await input.setInputFiles('/fixture-ready/admission-manifest.json')
+      await submit.click()
+      await page.getByText('Admitted Calendar 1.1.0.',{exact:true}).waitFor()
+      const replay = await request(manifest)
+      assert.equal(replay.status(),200)
+      assert.match((await replay.json()).candidate,/^sha256:[a-f0-9]{64}$/)
+      assert.deepEqual(await (await context.request.get(path,{headers})).json(),catalog)
+      console.log('PASS browser signed admission of real OCI bytes, exact replay, malformed and tampered rejection, and scoped grant checks')
+    }
+    const disable = page.getByRole('button',{name:'Disable Calendar',exact:true})
+    const dialog = page.getByRole('dialog',{name:'Disable plugin'})
+    await disable.click()
+    await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
+    await disable.click()
+    const original = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
+    await dialog.getByRole('button',{name:'Confirm plugin disablement'}).click()
+    const sent = await original
+    await page.getByText('Disabled Calendar.',{exact:true}).waitFor()
+    await page.getByText('This organization has no approved plugins.').waitFor()
+    const replay = await context.request.put(path,{
+      headers:{...headers,Origin:origin,'If-Match':sent.headers()['if-match'],'Idempotency-Key':sent.headers()['idempotency-key']},
+      data:{pluginId}
+    })
+    assert.equal(replay.status(),200)
+    assert.equal((await replay.json()).generation,catalog.generation+1)
+    assert.equal((await context.request.put(path,{
+      headers:{...headers,Origin:origin,'If-Match':sent.headers()['if-match'],'Idempotency-Key':randomUUID()},
+      data:{pluginId}
+    })).status(),409)
+    console.log('PASS native plugin disablement, confirmation and cancellation, scoped authorization, replay and stale generation')
+    if (process.env.FP_TEST_PLUGIN_UNINSTALL === '1') {
+      const uninstallPath = path+'/uninstall'
+      assert.equal((await context.request.get(uninstallPath,{headers:{'X-FP-Organization':'org-work'}})).status(),403)
+      const uninstall = page.getByRole('button',{name:`Uninstall ${pluginId}`,exact:true})
+      const confirm = page.getByRole('dialog',{name:'Uninstall plugin and keep its data'})
+      await uninstall.click()
+      await confirm.getByRole('button',{name:'Close',exact:true}).click()
+      assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
+      await uninstall.click()
+      const pending = page.waitForRequest(req=>req.method()==='PUT' && req.url()===uninstallPath)
+      await confirm.getByRole('button',{name:'Confirm uninstall'}).click()
+      const started = await pending
+      const originalHeaders = {...headers,Origin:origin,'If-Match':started.headers()['if-match'],
+        'Idempotency-Key':started.headers()['idempotency-key']}
+      await page.getByText('Uninstall requested. Workload cleanup is pending.',{exact:true}).waitFor()
+      const unchanged = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
+      assert.deepEqual(await unchanged.json(),{state:'cleanupPending',data:'retained'})
+      assert.equal((await context.request.put(uninstallPath,{
+        headers:{...originalHeaders,Origin:'https://applications.invalid'},data:{pluginId}
+      })).status(),403)
+      assert.equal((await context.request.put(uninstallPath,{
+        headers:{...originalHeaders,'Idempotency-Key':randomUUID()},data:{pluginId}
+      })).status(),409)
+      await writeFile('/fixture-ready/cleanup-uninstall','')
+      for (let attempt=0;attempt<50;attempt++) {
+        try { await readFile('/fixture-ready/cleanup-uninstall-observed'); break }
+        catch (failure) { if (failure.code!=='ENOENT' || attempt===49) throw failure }
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+      await page.reload()
+      await nav.getByRole('button',{name:'Manage plugins'}).click()
+      await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
+      await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
+      const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
+      assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
+      console.log('PASS native retained uninstall waits for cleanup, resumes after reload and replays exactly')
+    }
+  } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {
+    const org = 'org-household'
+    const path = origin+'/api/v1/admin/authentication-policy'
+    const discoveryPath = path+'/test-discovery'
+    const header = {'X-FP-Organization':org}
+    if (process.env.FP_TEST_PROVIDER_ACTIVATION === '1') {
+      const profilePath = origin+'/api/v1/admin/authentication-provider'
+      const activationPath = profilePath+'/activate'
+      const setupHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
+      const profile = async () => await (await context.request.get(profilePath,{headers:header})).json()
+      assert.equal((await profile()).state,'available')
+      assert.equal((await context.request.put(profilePath,{headers:setupHeaders,data:{issuer:'https://unapproved.invalid'}})).status(),400)
+      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await page.getByRole('button',{name:'Review provider configuration'}).click()
+      if (process.env.FP_TEST_OIDC_PROFILE_CATALOG === '1') {
+        const review = page.getByRole('dialog',{name:'Stage provider configuration'})
+        await review.getByText('Approved endpoint primary',{exact:true}).waitFor()
+        await review.getByText('Credential reference calendar-auth',{exact:true}).waitFor()
+        const configured = await profile()
+        assert.equal(configured.endpointReference,'primary')
+        assert.equal(configured.credentialReference,'calendar-auth')
+        assert.equal(JSON.stringify(configured).includes('fixture-profile-credential'),false)
+        assert.equal(JSON.stringify(configured).includes('approved-provider-credential'),false)
+      }
+      const staged = page.waitForResponse(response=>response.url()===profilePath && response.request().method()==='PUT')
+      await page.getByRole('button',{name:'Confirm provider configuration'}).click()
+      const stageResult = await staged
+      assert.equal(stageResult.status(),200,await stageResult.text())
+      await page.getByText('Staged and disabled.',{exact:false}).waitFor()
+      assert.equal((await profile()).state,'staged')
+      assert.equal((await context.request.put(activationPath,{headers:setupHeaders})).status(),409)
+      assert.equal((await context.request.put(activationPath,{
+        headers:{...setupHeaders,'X-FP-Organization':'org-work'}
+      })).status(),403)
+      await page.getByRole('button',{name:'Test configured provider sign-in'}).click()
+      await authenticateDex(page)
+      await page.getByText('Provider sign-in test passed. Provider activation is unchanged.',{exact:true}).waitFor()
+      assert.equal((await profile()).state,'staged')
+      assert.equal((await context.request.put(activationPath,{
+        headers:{...setupHeaders,'If-Match':'"1"'}
+      })).status(),409)
+      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await page.getByRole('button',{name:'Review provider activation'}).click()
+      const submitted = page.waitForRequest(req=>req.url()===activationPath && req.method()==='PUT')
+      const activated = page.waitForResponse(response=>response.url()===activationPath && response.request().method()==='PUT')
+      await page.getByRole('button',{name:'Confirm provider activation'}).click()
+      const request = await submitted
+      const activationResult = await activated
+      assert.equal(activationResult.status(),200,await activationResult.text())
+      await page.getByText('Provider is active.',{exact:true}).waitFor()
+      assert.equal((await profile()).state,'active')
+      assert.equal((await context.request.put(activationPath,{
+        headers:{...request.headers(),Origin:origin}
+      })).status(),200)
+      await context.clearCookies({domain:'fp-client'})
+      console.log('PASS staged the pinned OIDC profile, required a real test and explicitly activated with replay protection')
+    }
+    const read = await context.request.get(path,{headers:header})
+    assert.equal(read.status(),200)
+    const policy = await read.json()
+    assert.equal(policy.restricted,false)
+    assert.equal(policy.revision,0)
+    assert.ok(policy.providers.some(provider=>provider.id==='fixture-oidc' && provider.enabled))
+    const revisionHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
+    assert.equal((await context.request.put(path,{headers:revisionHeaders,data:{
+      restricted:true,allowedProviders:['fixture-oidc']
+    }})).status(),409)
+    assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-work'}})).status(),403)
+    assert.equal((await context.request.post(discoveryPath,{
+      headers:{...header,Origin:'https://applications.invalid'}
+    })).status(),403)
+    assert.equal((await context.request.post(discoveryPath,{
+      headers:{...header,Origin:origin},data:{issuer:'https://applications.invalid'}
+    })).status(),400)
+    assert.equal((await context.request.put(path,{headers:{...revisionHeaders,Origin:'https://applications.invalid'},data:{
+      restricted:true,allowedProviders:[policy.currentProvider]
+    }})).status(),403)
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login,password,code:recovery}
+      })).status(),200)
+      assert.equal((await ordinary.request.get(path,{headers:header})).status(),403)
+      assert.equal((await ordinary.request.post(discoveryPath,{headers:{...header,Origin:origin}})).status(),403)
+      assert.equal((await ordinary.request.post(path+'/test-sign-in',{headers:{...header,Origin:origin}})).status(),403)
+      if (process.env.FP_TEST_PROVIDER_LINK === '1') {
+        const start = origin+'/api/v1/auth/oidc/link'
+        assert.equal((await ordinary.request.post(start,{headers:{Origin:'https://applications.invalid'}})).status(),403)
+        const noSession = await browser.newContext({ignoreHTTPSErrors:true})
+        try { assert.equal((await noSession.request.post(start,{headers:{Origin:origin}})).status(),401) }
+        finally { await noSession.close() }
+        const original = (await context.cookies(origin)).find(cookie => cookie.name==='__Host-fp_session')
+        const other = (await ordinary.cookies(origin)).find(cookie => cookie.name==='__Host-fp_session')
+        assert.ok(original && other)
+        await nav.getByRole('button',{name:'Account',exact:true}).click()
+        await page.getByRole('button',{name:'Link an identity provider',exact:true}).click()
+        await page.getByRole('button',{name:'Continue to identity provider'}).click()
+        await page.waitForURL(url => url.origin==='https://fp-client:5556')
+        await context.addCookies([other])
+        await authenticateDex(page)
+        await page.getByText('Federated sign-in could not be completed.',{exact:true}).waitFor()
+        assert.equal((await (await context.request.get(origin+'/api/v1/session')).json()).actorId,credentials.ordinary.actor)
+        await context.addCookies([original])
+        await context.clearCookies({domain:'fp-client'})
+        await page.reload()
+        await nav.getByRole('button',{name:'Account',exact:true}).click()
+        await page.getByRole('button',{name:'Link an identity provider',exact:true}).click()
+        await page.getByRole('button',{name:'Continue to identity provider'}).click()
+        await authenticateDex(page)
+        await page.getByText('Identity provider linked.',{exact:true}).waitFor()
+        assert.equal((await context.cookies(origin)).find(cookie=>cookie.name===original.name).value,original.value)
+        const conflictingPage = await ordinary.newPage()
+        await conflictingPage.goto(origin)
+        await conflictingPage.getByRole('button',{name:'Account',exact:true}).click()
+        await conflictingPage.getByRole('button',{name:'Link an identity provider',exact:true}).click()
+        await conflictingPage.getByRole('button',{name:'Continue to identity provider'}).click()
+        await authenticateDex(conflictingPage)
+        await conflictingPage.getByText('The identity provider could not be linked.',{exact:true}).waitFor()
+        console.log('PASS native real Dex linking, signed-in session substitution denial, and duplicate binding denial')
+      }
+    } finally { await ordinary.close() }
+    const testSignInPath = path+'/test-sign-in'
+    assert.equal((await context.request.post(testSignInPath,{
+      headers:{...header,Origin:'https://applications.invalid'}
+    })).status(),403)
+    assert.equal((await context.request.post(testSignInPath,{
+      headers:{'X-FP-Organization':'org-work',Origin:origin}
+    })).status(),403)
+    assert.equal((await context.request.post(testSignInPath,{
+      headers:{...header,Origin:origin},data:{issuer:'https://applications.invalid'}
+    })).status(),400)
+    async function providerFixture(action) {
+      await writeFile('/fixture-ready/'+action,'')
+      for (let attempt=0;attempt<50;attempt++) {
+        try { await readFile('/fixture-ready/'+action+'-complete'); return }
+        catch (failure) { if (failure.code!=='ENOENT' || attempt===49) throw failure }
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+    }
+    await providerFixture('stage-provider-test')
+    await context.clearCookies({domain:'fp-client'})
+    const beforeTest = (await context.cookies(origin)).find(cookie=>cookie.name==='__Host-fp_session')
+    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await page.getByRole('button',{name:'Test configured provider sign-in',exact:true}).click()
+    const callback = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/auth/oidc/callback?'))
+    await authenticateDex(page)
+    const completed = await callback
+    await page.getByText('Provider sign-in test passed. Provider activation is unchanged.',{exact:true}).waitFor()
+    assert.equal((await context.cookies(origin)).find(cookie=>cookie.name===beforeTest.name).value,beforeTest.value)
+    assert.equal((await (await context.request.get(path,{headers:header})).json()).providers
+      .find(provider=>provider.id==='fixture-oidc').enabled,false)
+    assert.equal((await context.request.get(completed.url(),{maxRedirects:0})).status(),403)
+    await providerFixture('restore-provider-test')
+    await context.clearCookies({domain:'fp-client'})
+    console.log('PASS browser tested the disabled OIDC provider with Dex, preserved the existing session, and rejected callback replay')
+    const external = await browser.newContext({ignoreHTTPSErrors:true})
+    const externalPage = await external.newPage()
+    await externalPage.goto(origin)
+    await signInWithDex(externalPage)
+    await externalPage.waitForURL(origin+'/')
+    const externalSession = await external.request.get(origin+'/api/v1/session')
+    assert.equal(externalSession.status(),200)
+    assert.equal((await externalSession.json()).actorId,credentials.actor)
+    async function checkPolicy(status) {
+      assert.equal((await external.request.get(path,{headers:header})).status(),status)
+    }
+    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await page.getByRole('button',{name:'Test configured provider discovery'}).click()
+    await page.getByText('Provider discovery passed.',{exact:true}).waitFor()
+    const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
+    await restriction.check()
+    await page.getByRole('button',{name:'Review sign-in policy'}).click()
+    const first = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
+    await page.getByRole('button',{name:'Confirm sign-in policy'}).click()
+    const sent = await first
+    await page.getByText('Organization sign-in policy updated.',{exact:true}).waitFor()
+    await checkPolicy(403)
+    const replayHeaders = {...revisionHeaders,'Idempotency-Key':sent.headers()['idempotency-key']}
+    assert.equal((await context.request.put(path,{headers:replayHeaders,data:sent.postDataJSON()})).status(),200)
+    assert.equal((await context.request.put(path,{headers:replayHeaders,data:{
+      restricted:false,allowedProviders:[policy.currentProvider]
+    }})).status(),409)
+    assert.equal((await context.request.put(path,{headers:revisionHeaders,data:sent.postDataJSON()})).status(),409)
+    await restriction.uncheck()
+    await page.getByRole('button',{name:'Review sign-in policy'}).click()
+    await page.getByRole('button',{name:'Confirm sign-in policy'}).click()
+    await page.getByText('Organization sign-in policy updated.',{exact:true}).waitFor()
+    await checkPolicy(200)
+    if (process.env.FP_TEST_PROVIDER_LINK === '1') {
+      async function beginUnlink(currentPage) {
+        await currentPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Account',exact:true}).click()
+        await currentPage.getByRole('button',{name:'Unlink an identity provider'}).click()
+        await currentPage.getByRole('button',{name:'Continue to identity provider'}).click()
+        await authenticateDex(currentPage)
+      }
+      await external.clearCookies({domain:'fp-client'})
+      await beginUnlink(externalPage)
+      await externalPage.getByText('The identity provider could not be unlinked.',{exact:false}).waitFor()
+      await checkPolicy(200)
+      await context.clearCookies({domain:'fp-client'})
+      await beginUnlink(page)
+      await page.getByText('Identity provider unlinked.',{exact:true}).waitFor()
+      assert.equal((await external.request.get(origin+'/api/v1/session')).status(),401)
+      const remaining = await context.request.get(origin+'/api/v1/session')
+      assert.equal(remaining.status(),200)
+      assert.equal((await remaining.json()).actorId,credentials.actor)
+      await externalPage.reload()
+      await external.clearCookies({domain:'fp-client'})
+      await signInWithDex(externalPage)
+      await externalPage.getByText('Federated sign-in could not be completed.',{exact:true}).waitFor()
+      assert.equal((await external.request.get(origin+'/api/v1/session')).status(),401)
+      console.log('PASS native Dex unlinking protects the current sign-in method, revokes existing sessions, and denies future sign-in')
+    }
+    await external.close()
+    console.log('PASS native provider policy, current-provider protection, organization and origin denial, and live Dex-authenticated session restrictions')
+  } else if (process.env.FP_TEST_REMOVE_PASSKEYS === '1') {
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('WebAuthn.enable')
+    const {authenticatorId} = await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{
+      protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,
+      isUserVerified:true,automaticPresenceSimulation:true
+    }})
+    let previousStep = signInStep
+    const fresh = async () => {
+      const next = (previousStep+1)*30_000
+      if (Date.now()<next) await new Promise(resolve=>setTimeout(resolve,next-Date.now()+300))
+      if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+      previousStep = Math.floor(Date.now()/30_000)
+      return totp()
+    }
+    const removal = origin+'/api/v1/auth/local/passkeys/remove-all'
+    const factors = {login:credentials.login,password:credentials.password,code:totp()}
+    assert.equal((await context.request.post(removal,{
+      headers:{Origin:'https://applications.invalid'},data:factors
+    })).status(),403)
+    const enroll = async () => {
+      await page.getByRole('button',{name:'Enroll a passkey'}).click()
+      await page.getByLabel('Sign-in name',{exact:true}).fill(credentials.login)
+      await page.getByLabel('Password',{exact:true}).fill(credentials.password)
+      await page.getByLabel('Verification code').fill(await fresh())
+      await page.getByRole('button',{name:'Verify and enroll'}).click()
+    }
+    await nav.getByRole('button',{name:'Account',exact:true}).click()
+    await enroll()
+    await page.getByText('Passkey enrolled.',{exact:true}).waitFor()
+    const original = (await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials[0]
+    if (process.env.FP_TEST_INDIVIDUAL_PASSKEY === '1') {
+      await enroll()
+      await page.getByText('Passkey enrolled.',{exact:true}).waitFor()
+      const inventory = origin+'/api/v1/auth/local/passkeys/list'
+      const listing = await context.request.post(inventory,{headers:{Origin:origin},data:{login:credentials.login}})
+      assert.equal(listing.status(),200)
+      const {keys} = await listing.json()
+      assert.equal(keys.length,2)
+      assert.equal((await context.request.post(inventory,{
+        headers:{Origin:origin},data:{login:'another-account'}
+      })).status(),401)
+      await page.getByRole('button',{name:'Remove a passkey',exact:true}).click()
+      const selected = page.getByRole('dialog',{name:'Remove a passkey'})
+      await selected.getByLabel('Local sign-in name').fill(credentials.login)
+      await selected.getByRole('button',{name:'List passkeys'}).click()
+      await selected.getByLabel('Passkey to remove').selectOption(keys[1].id)
+      await selected.getByLabel('Current password').fill(credentials.password)
+      await selected.getByLabel('Authenticator code').fill(await fresh())
+      await selected.getByRole('button',{name:'Verify and remove passkey',exact:true}).click()
+      await selected.getByText('Passkey removed.',{exact:true}).waitFor()
+      await selected.getByRole('button',{name:'Close',exact:true}).click()
+      const retained = await context.request.post(inventory,{headers:{Origin:origin},data:{login:credentials.login}})
+      assert.deepEqual((await retained.json()).keys,[keys[0]])
+      const second = (await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials
+        .find(key=>key.credentialId!==original.credentialId)
+      assert.ok(second)
+      const currentKeys = (await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials
+      if (currentKeys.some(key=>key.credentialId===original.credentialId)) {
+        await cdp.send('WebAuthn.removeCredential',{authenticatorId,credentialId:original.credentialId})
+      }
+      await page.getByRole('button',{name:'Sign out',exact:true}).click()
+      const removed = page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
+      await page.getByRole('button',{name:'Sign in with a passkey'}).click()
+      assert.equal((await removed).status(),401)
+      await cdp.send('WebAuthn.removeCredential',{authenticatorId,credentialId:second.credentialId})
+      await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:original})
+      const assertion = page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
+      await page.getByRole('button',{name:'Sign in with a passkey'}).click()
+      const remaining = await assertion
+      assert.equal(remaining.status(),200)
+      assert.equal((await remaining.json()).actorId,credentials.actor)
+      await nav.getByRole('button',{name:'Account',exact:true}).click()
+      console.log('PASS selected passkey removal preserved the other authenticator and canonical actor')
+    }
+    const finishPath = origin+'/api/v1/auth/local/passkeys/enroll/finish'
+    let stale
+    await page.route(finishPath,async route=> {
+      stale = route.request().postDataJSON()
+      await route.abort()
+    })
+    await enroll()
+    await page.getByText('Passkey enrollment could not be completed.',{exact:true}).waitFor()
+    await page.unroute(finishPath)
+    assert.ok(stale)
+    const keys = (await cdp.send('WebAuthn.getCredentials',{authenticatorId})).credentials
+    for (const key of keys) if (key.credentialId!==original.credentialId) {
+      await cdp.send('WebAuthn.removeCredential',{authenticatorId,credentialId:key.credentialId})
+    }
+    if (!keys.some(key=>key.credentialId===original.credentialId)) {
+      await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:original})
+    }
+    await page.getByRole('button',{name:'Remove all passkeys'}).click()
+    const dialog = page.getByRole('dialog',{name:'Remove all passkeys'})
+    await dialog.getByLabel('Local sign-in name').fill(credentials.login)
+    await dialog.getByLabel('Current password').fill(credentials.password)
+    await dialog.getByLabel('Authenticator code').fill(await fresh())
+    await dialog.getByRole('button',{name:'Verify and remove passkeys'}).click()
+    await dialog.getByText('Passkeys removed.',{exact:false}).waitFor()
+    await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    assert.equal((await context.request.post(finishPath,{headers:{Origin:origin},data:stale})).status(),401)
+    await page.getByRole('button',{name:'Sign out',exact:true}).click()
+    const assertion = page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
+    await page.getByRole('button',{name:'Sign in with a passkey'}).click()
+    assert.equal((await assertion).status(),401)
+    const native = await context.request.post(origin+'/api/v1/auth/local/login',{
+      headers:{Origin:origin},data:{...factors,code:await fresh()}
+    })
+    assert.equal(native.status(),200)
+    assert.equal((await native.json()).actorId,credentials.actor)
+    console.log('PASS removed passkey and unfinished registration denial, origin enforcement and native recovery of access')
+  } else if (protectedRoles) {
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    const target = credentials.ordinary
+    const path = origin+'/api/v1/admin/accounts/administrators'
+    const lookup = (client,accountId) => client.post(origin+'/api/v1/admin/accounts/lookup',{
+      headers:{Origin:origin},data:{accountId}
+    })
+    let previousStep = -1
+    async function freshCode() {
+      const next = (previousStep+1)*30_000
+      if (Date.now()<next) await new Promise(resolve=>setTimeout(resolve,next-Date.now()+300))
+      if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+      previousStep = Math.floor(Date.now()/30_000)
+      return totp()
+    }
+    try {
+      assert.equal((await ordinary.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login:target.login,password:target.password,code:target.recovery}
+      })).status(),200)
+      assert.equal((await lookup(ordinary.request,target.actor)).status(),403)
+      const anchor = await lookup(context.request,target.backupAdministrator)
+      const anchorInfo = await anchor.json()
+      assert.equal(anchorInfo.operatorManaged,true)
+      const protectedChange = {login:credentials.login,password:credentials.password,code:await freshCode(),
+        accountId:target.backupAdministrator,assigned:false}
+      const revision = { 'If-Match':`"${anchorInfo.administratorRevision}"`,'Idempotency-Key':randomUUID() }
+      assert.equal((await context.request.post(path,{
+        headers:{Origin:'https://applications.invalid',...revision},data:protectedChange
+      })).status(),403)
+      assert.equal((await context.request.post(path,{headers:{Origin:origin,...revision},data:protectedChange})).status(),403)
+      await nav.getByRole('button',{name:'Manage accounts'}).click()
+      await page.getByRole('textbox',{name:'Account ID',exact:true}).fill(target.actor)
+      await page.getByRole('button',{name:'Look up account'}).click()
+      const change = async (title,result) => {
+        await page.getByRole('button',{name:title,exact:true}).click()
+        const modal = page.getByRole('dialog',{name:title,exact:true})
+        await modal.getByLabel('Administrator sign-in name').fill(credentials.login)
+        await modal.getByLabel('Administrator password').fill(credentials.password)
+        await modal.getByLabel('Administrator authenticator code').fill(await freshCode())
+        await modal.getByRole('button',{name:'Confirm administrator change'}).click()
+        await page.getByText(result,{exact:true}).waitFor()
+      }
+      await change('Appoint account administrator','Account administrator appointed.')
+      const granted = await lookup(ordinary.request,target.actor)
+      assert.equal(granted.status(),200)
+      assert.equal((await granted.json()).canManageAdministrators,false)
+      if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+      assert.equal((await ordinary.request.post(path,{
+        headers:{Origin:origin,'If-Match':'"1"','Idempotency-Key':randomUUID()},
+        data:{login:target.login,password:target.password,code:totp(target.seed),accountId:randomUUID(),assigned:true}
+      })).status(),403)
+      await change('Remove account administrator','Account administrator removed.')
+      assert.equal((await lookup(ordinary.request,target.actor)).status(),403)
+      console.log('PASS native administrator appointment and withdrawal, no delegation, protected recovery and live revocation')
+    } finally { await ordinary.close() }
+  } else if (process.env.FP_TEST_APPLICATION_ACCESS === '1') {
+    const org = 'org-household'
+    const path = origin+'/api/v1/admin/application-access'
+    const memberId = credentials.ordinary.actor
+    const action = 'org.example.calendar.read'
+    const resource = {organizationId:org,owner:'org.example.calendar',type:'platform.route',id:'calendar',capabilityVersion:'1.0.0'}
+    const current = async () => (await (await context.request.get(path,{headers:{'X-FP-Organization':org}})).json()).revision
+    const write = async (change, revision, key = randomUUID(), organization = org, from = origin) =>
+      (await context.request.put(path,{
+        headers:{Origin:from,'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':key},data:change
+      })).status()
+    const verifyDecision = async decision => {
+      const marker = '/fixture-ready/application-access-'+decision
+      await writeFile(marker,'')
+      for (let i=0;i<30;i++) {
+        try { await readFile(marker+'-verified'); return }
+        catch (error) { if (error.code!=='ENOENT') throw error }
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+      assert.fail('Authorization decision was not verified')
+    }
+    const role = {kind:'role',memberId,groupId:'calendar-reader',assigned:true}
+    const grant = {kind:'grant',memberId,action,resource,assigned:true}
+    const revision = await current()
+    assert.equal(await write(role,revision),403)
+    assert.equal(await write({...grant,resource:{...resource,id:'private-calendar'}},revision),403)
+    assert.equal(await write({...role,groupId:'platform-operators'},revision),403)
+    const rule = {kind:'rule',groupId:'calendar-reader',action,effect:'deny',assigned:true}
+    assert.equal(await write({...rule,groupId:'platform-operators'},revision),403)
+    assert.equal(await write({...rule,action:'org.example.unapproved.read'},revision),403)
+    assert.equal(await write(rule,revision,randomUUID(),'org-work'),403)
+    assert.equal(await write(role,revision,randomUUID(),'org-work'),403)
+    assert.equal(await write(role,revision,randomUUID(),org,'https://applications.invalid'),403)
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login,password,code:recovery}
+      })).status(),200)
+      assert.equal((await ordinary.request.get(path,{headers:{'X-FP-Organization':org}})).status(),403)
+    } finally { await ordinary.close() }
+    assert.equal(await write({...grant,assigned:false,resource:{...resource,id:'private-calendar'}},revision),200)
+    await nav.getByRole('button',{name:'Application access',exact:true}).click()
+    await page.getByLabel('Member account ID').fill(memberId)
+    await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
+    const confirm = async message => {
+      await page.getByRole('button',{name:'Review access change'}).click()
+      const sent = page.waitForRequest(request=>request.url()===path && request.method()==='PUT')
+      await page.getByRole('button',{name:'Confirm access change'}).click()
+      await page.getByText(message,{exact:true}).waitFor()
+      return sent
+    }
+    const assigned = await confirm('Role assignment updated.')
+    const originalRevision = Number(assigned.headers()['if-match'].replaceAll('"',''))
+    const originalKey = assigned.headers()['idempotency-key']
+    assert.equal(await write(role,originalRevision,originalKey),200)
+    assert.equal(await write({...role,assigned:false},originalRevision,originalKey),409)
+    assert.equal(await write(grant,revision),409)
+    assert.equal(await write(rule,await current()),403)
+    await page.getByLabel('Access type').selectOption('grant')
+    await page.getByLabel('Permission',{exact:true}).fill(action)
+    await page.getByLabel('Resource owner').fill(resource.owner)
+    await page.getByLabel('Resource type').fill(resource.type)
+    await page.getByLabel('Resource ID').fill(resource.id)
+    await confirm('Resource entitlement updated.')
+    await verifyDecision('allow')
+    await page.getByLabel('Change',{exact:true}).selectOption({label:'Withdraw access'})
+    await confirm('Resource entitlement updated.')
+    await verifyDecision('deny')
+    await page.getByLabel('Access type').selectOption('role')
+    await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
+    await page.getByLabel('Change',{exact:true}).selectOption({label:'Withdraw access'})
+    await confirm('Role assignment updated.')
+    await page.getByLabel('Access type').selectOption('rule')
+    await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
+    await page.getByLabel('Permission',{exact:true}).fill(action)
+    await page.getByLabel('Effect',{exact:true}).selectOption('deny')
+    const defined = await confirm('Role rule updated.')
+    const ruleRevision = Number(defined.headers()['if-match'].replaceAll('"',''))
+    const ruleKey = defined.headers()['idempotency-key']
+    assert.equal(await write(rule,ruleRevision,ruleKey),200)
+    assert.equal(await write({...rule,assigned:false},ruleRevision,ruleKey),409)
+    assert.equal(await write({...rule,assigned:false},ruleRevision),409)
+    await page.getByLabel('Change',{exact:true}).selectOption({label:'Remove rule'})
+    await confirm('Role rule updated.')
+    console.log('PASS native role definition, assignments and resource grants, current authorization, fencing and escalation prevention')
+  } else if (process.env.FP_TEST_CHANGE_PASSWORD === '1') {
+    const path = origin+'/api/v1/auth/local/password/change'
+    const ordinary = credentials.ordinary
+    const newPassword = 'changed test password '+ randomUUID()
+    if (Date.now()%30_000>28_000) await new Promise(resolve => setTimeout(resolve,2100))
+    const different = {login:ordinary.login,password:ordinary.password,code:totp(ordinary.seed),newPassword}
+    const update = (data,from=origin) => context.request.post(path,{headers:{Origin:from},data})
+    assert.equal((await update(different,'https://applications.invalid')).status(),403)
+    assert.equal((await update(different)).status(),401)
+    assert.equal((await update({login:credentials.login,password:'wrong-password',code:totp(),newPassword})).status(),401)
+    await nav.getByRole('button',{name:'Account',exact:true}).click()
+    await page.getByRole('button',{name:'Change password',exact:true}).click()
+    const dialog = page.getByRole('dialog',{name:'Change password',exact:true})
+    await dialog.getByLabel('Local sign-in name').fill(credentials.login)
+    await dialog.getByLabel('Current password').fill(credentials.password)
+    await dialog.getByLabel('New password').fill(newPassword)
+    const nextStep = (signInStep + 1)*30_000
+    if (Date.now()<nextStep) await new Promise(resolve=>setTimeout(resolve,nextStep-Date.now()+300))
+    if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+    await dialog.getByLabel('Authenticator code').fill(totp())
+    await dialog.getByRole('button',{name:'Verify and change password'}).click()
+    await dialog.getByText('Password changed.',{exact:false}).waitFor()
+    const recover = password => context.request.post(origin+'/api/v1/auth/local/recover',{
+      headers:{Origin:origin},data:{login:credentials.login,password,code:credentials.recovery}
+    })
+    assert.equal((await recover(credentials.password)).status(),401)
+    const changed = await recover(newPassword)
+    assert.equal(changed.status(),200)
+    assert.equal((await changed.json()).actorId,credentials.actor)
+    console.log('PASS native password change, account binding, origin denial, old-password rejection and canonical sign-in')
+  } else if (process.env.FP_TEST_ROTATE_RECOVERY === '1') {
+    const route = origin + '/api/v1/auth/local/recovery-codes/rotate'
+    const ordinary = credentials.ordinary
+    if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve, 2100))
+    const different = {login:ordinary.login,password:ordinary.password,code:totp(ordinary.seed)}
+    assert.equal((await context.request.post(route, {
+      headers:{Origin:'https://applications.invalid'},data:different
+    })).status(),403)
+    assert.equal((await context.request.post(route, {headers:{Origin:origin},data:different})).status(),401)
+    assert.equal((await context.request.post(route, {
+      headers:{Origin:origin},data:{login:credentials.login,password:'wrong-password',code:totp()}
+    })).status(),401)
+    await nav.getByRole('button',{name:'Account',exact:true}).click()
+    await page.getByRole('button',{name:'Replace recovery codes'}).click()
+    const dialog = page.getByRole('dialog',{name:'Replace recovery codes'})
+    await dialog.getByLabel('Local sign-in name').fill(credentials.login)
+    await dialog.getByLabel('Current password').fill(credentials.password)
+    const nextStep = (signInStep + 1) * 30_000
+    if (Date.now() < nextStep) await new Promise(resolve => setTimeout(resolve,nextStep - Date.now() + 300))
+    if (Date.now() % 30_000 > 28_000) await new Promise(resolve => setTimeout(resolve,2100))
+    await dialog.getByLabel('Authenticator code').fill(totp())
+    await dialog.getByRole('button',{name:'Verify and replace codes'}).click()
+    const list = dialog.getByRole('list',{name:'New recovery codes'})
+    await list.waitFor()
+    const codes = await list.getByRole('listitem').allTextContents()
+    assert.equal(new Set(codes).size,8)
+    assert.ok(codes.every(code => /^[A-Za-z0-9_-]{43}$/.test(code)))
+    await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    await page.getByRole('button',{name:'Replace recovery codes'}).click()
+    await dialog.getByLabel('Current password').waitFor()
+    assert.equal(await list.count(),0)
+    const recover = code => context.request.post(origin+'/api/v1/auth/local/recover',{
+      headers:{Origin:origin},data:{login:credentials.login,password:credentials.password,code}
+    })
+    assert.equal((await recover(credentials.recovery)).status(),401)
+    const replacement = await recover(codes[0])
+    assert.equal(replacement.status(),200)
+    assert.equal((await replacement.json()).actorId,credentials.actor)
+    assert.equal((await recover(codes[0])).status(),401)
+    console.log('PASS native recovery rotation, origin and account binding, old-code invalidation and replacement single use')
+  } else if (process.env.FP_TEST_ACCOUNT_ADMIN === '1') {
+    const target = credentials.ordinary
+    const lookupPath = origin + '/api/v1/admin/accounts/lookup'
+    const statusPath = origin + '/api/v1/admin/accounts/status'
+    const lookup = (client, accountId, from = origin) => client.post(lookupPath, {
+      headers:{Origin:from},data:{accountId}
+    })
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const recover = code => ordinary.request.post(origin + '/api/v1/auth/local/recover', {
+        headers:{Origin:origin},data:{login:target.login,password:target.password,code}
+      })
+      assert.equal((await recover(target.recovery)).status(),200)
+      assert.equal((await lookup(ordinary.request,target.actor)).status(),403)
+      assert.equal((await lookup(context.request,target.actor,'https://applications.invalid')).status(),403)
+      await nav.getByRole('button',{name:'Manage accounts'}).click()
+      const createPath = origin + '/api/v1/admin/accounts'
+      const creationData = {displayName:'New household account'}
+      const foreign = await context.request.post(createPath,{
+        headers:{Origin:'https://applications.invalid','Idempotency-Key':crypto.randomUUID()},data:creationData
+      })
+      assert.equal(foreign.status(),403)
+      assert.equal((await ordinary.request.post(createPath,{
+        headers:{Origin:origin,'Idempotency-Key':crypto.randomUUID()},data:creationData
+      })).status(),403)
+      await page.getByRole('textbox',{name:'Account display name'}).fill(creationData.displayName)
+      const creationResponse = page.waitForResponse(response =>
+        response.url() === createPath && response.request().method() === 'POST')
+      await page.getByRole('button',{name:'Create account',exact:true}).click()
+      const created = await creationResponse
+      assert.equal(created.status(),200)
+      const {accountId} = await created.json()
+      await page.getByText(`Created account ${accountId}. Sign-in requires enrollment.`).waitFor()
+      const createHeaders = {Origin:origin,'Idempotency-Key':created.request().headers()['idempotency-key']}
+      const replay = await context.request.post(createPath,{headers:createHeaders,data:creationData})
+      assert.equal(replay.status(),200)
+      assert.deepEqual(await replay.json(),{accountId})
+      assert.equal((await context.request.post(createPath,{headers:createHeaders,
+        data:{displayName:'Changed request'}})).status(),409)
+      const input = page.getByRole('textbox',{name:'Account ID'})
+      assert.equal(await input.inputValue(),accountId)
+      await page.getByRole('button',{name:'Look up account'}).click()
+      await page.getByRole('heading',{name:'Account status'}).waitFor()
+      if (process.env.FP_TEST_ENROLLMENT === '1') {
+        const invitations = origin+'/api/v1/admin/accounts/invitations'
+        const responsePending = page.waitForResponse(response => response.url()===invitations)
+        await page.getByRole('button',{name:'Issue enrollment invitation'}).click()
+        const issued = await responsePending
+        assert.equal(issued.status(),200)
+        const invitation = page.getByRole('textbox',{name:'Enrollment invitation code'})
+        await invitation.waitFor()
+        const token = await invitation.inputValue()
+        const key = issued.request().headers()['idempotency-key']
+        const invite = (client,from,body) => client.post(invitations,{
+          headers:{Origin:from,'Idempotency-Key':key},data:body
+        })
+        assert.equal((await invite(ordinary.request,origin,{accountId,token})).status(),403)
+        assert.equal((await invite(context.request,'https://applications.invalid',{accountId,token})).status(),403)
+        const retry = await invite(context.request,origin,{accountId,token})
+        assert.equal(retry.status(),200)
+        assert.deepEqual(await retry.json(),await issued.json())
+        assert.equal((await invite(context.request,origin,{accountId,token:'A'.repeat(43)})).status(),409)
+        const recipient = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:320,height:640}})
+        try {
+          const setupPath = origin+'/api/v1/auth/local/enrollment/setup'
+          assert.equal((await recipient.request.post(setupPath,{
+            headers:{Origin:origin},data:{token:'A'.repeat(43)}
+          })).status(),401)
+          const enrollment = await recipient.newPage()
+          await enrollment.goto(origin)
+          await enrollment.getByRole('button',{name:'Use an enrollment invitation'}).click()
+          await enrollment.getByLabel('Invitation code',{exact:true}).fill(token)
+          await enrollment.getByRole('button',{name:'Open invitation'}).click()
+          const qr = enrollment.getByRole('img',{name:'Scan to set up your authenticator'})
+          await qr.waitFor()
+          assert.equal(await qr.evaluate(canvas => {
+            const pixels = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
+            return pixels.some((value,index) => index % 4 === 3 && value === 255)
+          }),true)
+          await enrollment.getByText('Enter the setup key manually',{exact:true}).click()
+          const seedInput = enrollment.getByLabel('Authenticator setup key')
+          await seedInput.waitFor()
+          const seed = seedFromBase32(await seedInput.inputValue())
+          const password = 'new household login password'
+          await enrollment.getByLabel('Choose a sign-in name').fill(target.login)
+          await enrollment.getByLabel('Choose a password').fill(password)
+          await enrollment.getByLabel('Authenticator verification code').fill(totp(seed))
+          await enrollment.getByRole('checkbox',{name:'I saved the recovery codes'}).check()
+          await enrollment.getByRole('button',{name:'Finish enrollment'}).click()
+          await enrollment.getByText('Choose a different sign-in name.',{exact:false}).waitFor()
+          await enrollment.getByLabel('Choose a sign-in name').fill('new-household-seat')
+          await enrollment.getByLabel('Choose a password').fill(password)
+          if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+          await enrollment.getByLabel('Authenticator verification code').fill(totp(seed))
+          const finishPath = origin+'/api/v1/auth/local/enrollment/finish'
+          const finishPending = enrollment.waitForResponse(response=>response.url()===finishPath)
+          await enrollment.getByRole('button',{name:'Finish enrollment'}).click()
+          const finished = await finishPending
+          assert.equal(finished.status(),200)
+          await enrollment.getByText('Enrollment complete.',{exact:false}).waitFor()
+          assert.equal((await recipient.request.post(finishPath,{
+            headers:{Origin:origin},data:finished.request().postDataJSON()
+          })).status(),409)
+          await enrollment.getByRole('button',{name:'Return to sign in'}).click()
+          await enrollment.getByLabel('Sign-in name',{exact:true}).fill('new-household-seat')
+          await enrollment.getByLabel('Password',{exact:true}).fill(password)
+          await enrollment.getByLabel('Verification code',{exact:true}).fill(totp(seed))
+          const loginPending = enrollment.waitForResponse(response=>response.url().endsWith('/api/v1/auth/local/login'))
+          await enrollment.getByRole('button',{name:'Sign in',exact:true}).click()
+          const login = await loginPending
+          assert.equal(login.status(),200)
+          assert.equal((await login.json()).actorId,accountId)
+          console.log('PASS account invitation, exact replay, login conflict, enrollment replay denial and canonical sign-in')
+        } finally { await recipient.close() }
+      }
+      const find = async id => {
+        await input.fill(id)
+        await page.getByRole('button',{name:'Look up account'}).click()
+      }
+      await find(credentials.actor)
+      await page.getByText('This administrator account is managed through the installation operator.').waitFor()
+      const protectedWrite = await context.request.put(statusPath, {
+        headers:{Origin:origin,'If-Match':'"1"','Idempotency-Key':crypto.randomUUID()},
+        data:{accountId:credentials.actor,enabled:false}
+      })
+      assert.equal(protectedWrite.status(),403)
+      await find(target.actor)
+      await page.getByRole('button',{name:'Suspend account'}).click()
+      const dialog = page.getByRole('dialog',{name:'Suspend account'})
+      await dialog.waitFor()
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({state:'hidden'})
+      assert.equal((await ordinary.request.get(origin+'/api/v1/session')).status(),200)
+      await page.getByRole('button',{name:'Suspend account'}).click()
+      const pending = page.waitForRequest(request => request.url().endsWith('/api/v1/admin/accounts/status'))
+      await dialog.getByRole('button',{name:'Confirm suspension'}).click()
+      const sent = await pending
+      await page.getByText('Account suspended.',{exact:true}).waitFor()
+      assert.equal((await ordinary.request.get(origin+'/api/v1/session')).status(),401)
+      const headers = {Origin:origin,'If-Match':sent.headers()['if-match'],
+        'Idempotency-Key':sent.headers()['idempotency-key']}
+      assert.equal((await context.request.put(statusPath,{headers,data:sent.postDataJSON()})).status(),200)
+      assert.equal((await context.request.put(statusPath,{headers,data:{accountId:target.actor,enabled:true}})).status(),409)
+      assert.equal((await context.request.put(statusPath,{headers:{...headers,'Idempotency-Key':crypto.randomUUID()},
+        data:{accountId:target.actor,enabled:true}})).status(),409)
+      await page.getByRole('button',{name:'Restore account'}).click()
+      await page.getByRole('button',{name:'Confirm restoration'}).click()
+      await page.getByText('Account restored.',{exact:true}).waitFor()
+      assert.equal((await ordinary.request.get(origin+'/api/v1/session')).status(),401)
+      assert.equal((await recover(target.secondRecovery)).status(),200)
+      const restored = await ordinary.request.get(origin+'/api/v1/session')
+      assert.equal(restored.status(),200)
+      assert.equal((await restored.json()).actorId,target.actor)
+    } finally { await ordinary.close() }
+    console.log('PASS native account creation, lookup, suspension and restoration, replay, stale revision, protection and old session rejection')
+  } else if (process.env.FP_TEST_ORGANIZATION_ADD === '1') {
+    const path = '/api/v1/admin/organization-members/addition'
+    const org = 'org-household'
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery,actor} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin + '/api/v1/auth/local/recover', {
+        headers:{Origin:origin}, data:{login,password,code:recovery}
+      })).status(),200)
+      const memberships = async () => (await (await ordinary.request.get(origin + '/api/v1/session/organizations')).json()).organizations
+      assert.deepEqual(await memberships(),[])
+      await nav.getByRole('button',{name:'Membership',exact:true}).click()
+      await page.getByLabel('Account ID to add').fill(actor)
+      const pending = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'POST')
+      await page.getByRole('button',{name:'Add membership',exact:true}).click()
+      const result = await pending
+      assert.equal(result.status(),200)
+      await page.getByText('Membership added.',{exact:true}).waitFor()
+      assert.deepEqual(await memberships(),[org])
+      const sent = await result.request().allHeaders()
+      const headers = {Origin:origin,'X-FP-Organization':org,
+        'If-Match':sent['if-match'],'Idempotency-Key':sent['idempotency-key']}
+      const add = (memberId,changes={}) => context.request.post(origin+path,{headers:{...headers,...changes},data:{memberId}})
+      assert.equal((await add(actor)).status(),200)
+      assert.equal((await add(actor,{Origin:'https://outside.invalid'})).status(),403)
+      assert.equal((await add(actor,{'X-FP-Organization':'org-work'})).status(),403)
+      assert.equal((await add(randomUUID(),{'If-Match':`"${(await result.json()).revision}"`,
+        'Idempotency-Key':randomUUID()})).status(),409)
+      assert.equal((await add(credentials.ordinary.disabled,{'If-Match':`"${(await result.json()).revision}"`,
+        'Idempotency-Key':randomUUID()})).status(),409)
+      assert.equal((await add(randomUUID())).status(),409)
+      assert.equal((await ordinary.request.post(origin+path,{headers,data:{memberId:credentials.actor}})).status(),403)
+    } finally { await ordinary.close() }
+    console.log('PASS native membership addition, session membership refresh, exact replay and scope rejection')
+  } else if (process.env.FP_TEST_ORGANIZATION_MEMBERS === '1') {
+    const path = '/api/v1/admin/organization-members'
+    const org = 'org-household'
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery,actor} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin + '/api/v1/auth/local/recover', {
+        headers:{Origin:origin}, data:{login,password,code:recovery}
+      })).status(), 200)
+      const memberships = async () => (await (await ordinary.request.get(origin + '/api/v1/session/organizations')).json()).organizations
+      assert.deepEqual(await memberships(), [org])
+      await nav.getByRole('button',{name:'Membership',exact:true}).click()
+      const member = page.getByRole('combobox',{name:'Member account ID'})
+      await member.selectOption(actor)
+      await page.getByRole('button',{name:'Remove membership',exact:true}).click()
+      await page.getByRole('dialog').waitFor()
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({state:'hidden'})
+      assert.deepEqual(await memberships(), [org])
+      await page.getByRole('button',{name:'Remove membership',exact:true}).click()
+      const pending = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'DELETE')
+      await page.getByRole('button',{name:'Confirm membership removal'}).click()
+      const result = await pending
+      assert.equal(result.status(), 200)
+      await page.getByText('Membership removed.',{exact:true}).waitFor()
+      assert.deepEqual(await memberships(), [])
+      const sent = await result.request().allHeaders()
+      const headers = {Origin:origin,'X-FP-Organization':org,
+        'If-Match':sent['if-match'],'Idempotency-Key':sent['idempotency-key']}
+      const remove = (memberId, changes = {}) =>
+        context.request.delete(origin+path,{headers:{...headers,...changes},data:{memberId}})
+      assert.equal((await remove(actor)).status(),200)
+      assert.equal((await remove(randomUUID())).status(),409)
+      assert.equal((await remove(actor,{Origin:'https://outside.invalid'})).status(),403)
+      assert.equal((await remove(actor,{'X-FP-Organization':'org-work'})).status(),403)
+      const revision = (await result.json()).revision
+      assert.equal((await remove(credentials.actor,{'If-Match':`"${revision}"`,
+        'Idempotency-Key':randomUUID()})).status(),409)
+      assert.equal((await ordinary.request.delete(origin+path,{headers,data:{memberId:credentials.actor}})).status(),403)
+    } finally { await ordinary.close() }
+    console.log('PASS native membership removal, cancellation, active membership withdrawal, scoped replay and protected administrator rejection')
+  } else if (process.env.FP_TEST_ORGANIZATION_PROFILE === '1') {
+    await nav.getByRole('button', {name:'Organization profile', exact:true}).click()
+    const input = page.getByLabel('Organization display name')
+    await input.fill('Household Workspace')
+    const path = '/api/v1/admin/organization-profile'
+    const pending = page.waitForResponse(response => response.url().endsWith(path) &&
+      response.request().method() === 'PUT')
+    await page.getByRole('button', {name:'Save organization profile'}).click()
+    const result = await pending
+    assert.equal(result.status(), 200)
+    await page.getByText('Organization profile saved.',{exact:true}).waitFor()
+    await organization.locator('option').filter({hasText:'Household Workspace'}).waitFor({state:'attached'})
+    const sent = await result.request().allHeaders()
+    const headers = {Origin:origin,'X-FP-Organization':'org-household',
+      'If-Match':sent['if-match'], 'Idempotency-Key':sent['idempotency-key']}
+    const data = {displayName:'Household Workspace'}
+    const update = (fields = data, overrides = {}) =>
+      context.request.put(origin + path, {data:fields, headers:{...headers,...overrides}})
+    assert.equal((await update()).status(), 200)
+    assert.equal((await update({displayName:'Altered'})).status(), 409)
+    assert.equal((await update(data, {'Idempotency-Key':randomUUID()})).status(), 409)
+    assert.equal((await update(data, {'X-FP-Organization':'org-work'})).status(), 403)
+    assert.equal((await update(data, {Origin:'https://outside.invalid'})).status(), 403)
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery} = credentials.ordinary
+      assert.equal((await ordinary.request.post(origin + '/api/v1/auth/local/recover', {
+        headers:{Origin:origin}, data:{login,password,code:recovery}
+      })).status(), 200)
+      assert.equal((await ordinary.request.put(origin + path,{data,headers})).status(), 403)
+    } finally { await ordinary.close() }
+    await nav.getByRole('button',{name:'Account',exact:true}).click()
+    await page.getByText('Local user',{exact:true}).waitFor()
+    console.log('PASS organization profile save, live label, replay, stale state, account lookup and authorization boundaries')
+  } else if (process.env.FP_TEST_GROUP_MEMBERSHIP === '1') {
+    await page.getByRole('button', {name:'Group permissions',exact:true}).click()
+    await page.getByLabel('Group to review').selectOption('restricted')
+    const rules = page.getByRole('table', {name:'Group rules'})
+    await rules.getByRole('rowheader', {name:'platform.audit.read'}).waitFor()
+    await rules.getByRole('cell', {name:'Deny'}).waitFor()
+    await page.getByLabel('Group to review').selectOption('privileged')
+    await rules.getByRole('cell', {name:'Allow'}).waitFor()
+    const permissions = '/api/v1/admin/group-permissions'
+    assert.equal((await context.request.get(origin + permissions, {
+      headers: {'X-FP-Organization':'org-work'}
+    })).status(),403)
+    assert.equal((await context.request.get(origin + permissions + '?groupId=missing', {
+      headers: {'X-FP-Organization':'org-household'}
+    })).status(),404)
+    await page.getByRole('button',{name:'Groups',exact:true}).click()
+    const current = await context.request.get(origin + '/api/v1/admin/groups', {
+      headers: {'X-FP-Organization':'org-household'}
+    })
+    assert.equal(current.status(), 200)
+    assert.deepEqual((await current.json()).membershipGroups, ['helpers'])
+    const group = page.getByRole('combobox', {name:'Group',exact:true})
+    await group.selectOption('helpers')
+    assert.equal(await group.locator('option[value="privileged"],option[value="restricted"]').count(), 0)
+    const actor = credentials.ordinary.actor
+    const response = () => page.waitForResponse(reply =>
+      reply.url().endsWith('/api/v1/admin/groups') && reply.request().method() === 'PUT')
+    const submit = page.getByRole('button', {name:'Update membership'})
+    await page.getByLabel('Organization member account ID').fill(actor)
+    const adding = response()
+    await submit.click()
+    const added = await adding
+    assert.equal(added.status(), 200)
+    await page.getByText('Added the account to the group.').waitFor()
+    const sent = added.request()
+    const headers = await sent.allHeaders()
+    const command = sent.postDataJSON()
+    const request = (data, changes = {}) => context.request.put(origin + '/api/v1/admin/groups', {
+      data, headers:{Origin:origin, 'X-FP-Organization':'org-household',
+        'If-Match':headers['if-match'], 'Idempotency-Key':headers['idempotency-key'], ...changes}
+    })
+    const currentRevision = (await added.json()).revision
+    assert.equal((await request(command)).status(), 200)
+    assert.equal((await request({...command,assigned:false})).status(), 409)
+    assert.equal((await request(command, {Origin:'https://outside.invalid'})).status(), 403)
+    assert.equal((await request(command, {'X-FP-Organization':'org-work'})).status(), 403)
+    for (const groupId of ['restricted','privileged']) {
+      assert.equal((await request({...command,groupId}, {'Idempotency-Key':randomUUID(),
+        'If-Match':`"${currentRevision}"`})).status(), 409)
+    }
+    assert.equal((await request({...command,memberId:randomUUID()}, {'Idempotency-Key':randomUUID(),
+      'If-Match':`"${currentRevision}"`})).status(), 409)
+    await page.getByLabel('Organization member account ID').fill(actor)
+    await page.getByLabel('Membership change').selectOption({label:'Remove from group'})
+    const removing = response()
+    await submit.click()
+    assert.equal((await removing).status(), 200)
+    await page.getByText('Removed the account from the group.').waitFor()
+    const ordinary = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const credential = credentials.ordinary
+      const login = await ordinary.request.post(origin + '/api/v1/auth/local/recover', {
+        headers:{Origin:origin}, data:{login:credential.login,password:credential.password,code:credential.recovery}
+      })
+      assert.equal(login.status(), 200)
+      assert.equal((await ordinary.request.get(origin + permissions, {
+        headers: {'X-FP-Organization':'org-household'}
+      })).status(),403)
+      const denied = await ordinary.request.put(origin + '/api/v1/admin/groups', {
+        headers:{Origin:origin,'X-FP-Organization':'org-household','If-Match':`"${currentRevision + 1}"`,
+          'Idempotency-Key':randomUUID()}, data:command
+      })
+      assert.equal(denied.status(), 403)
+    } finally { await ordinary.close() }
+    console.log('PASS group membership add, remove, replay, changed intent, foreign origin, tenant, ordinary member and permission-bearing group rejection')
+    console.log('PASS native group permission review, allow and deny rules, missing groups, cross-tenant and ordinary member denial')
+  } else if (process.env.FP_TEST_ADMIN_SHELL === '1') {
+    await page.setViewportSize({width:1280,height:820})
+    assert.equal((await context.request.get(origin + '/apps/org-household/org.example.calendar')).status(), 404)
+    await page.getByRole('heading',{name:'Groups'}).waitFor()
+    await page.getByRole('button', {name:'Audit',exact:true}).click()
+    await page.getByRole('heading', {name:'Security audit'}).waitFor()
+    await page.getByRole('cell', {name:'Fixture verified'}).waitFor()
+    assert.equal(await page.getByRole('cell', {name:'Work',exact:true}).count(), 0)
+    assert.equal(await nav.getByRole('button',{name:'Audit',exact:true}).getAttribute('aria-current'), 'page')
+    await captureThemes('admin-audit')
+    await page.getByRole('button', {name:'Groups',exact:true}).click()
+    assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/audit', {
+      headers: {'X-FP-Organization':'org-work'}
+    })).status), 403)
+    console.log('PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial')
+    const groupName = page.getByLabel('Group name')
+    await groupName.fill('Household helpers')
+    assert.equal(await groupName.getAttribute('aria-invalid'), 'true')
+    assert.equal(await groupName.evaluate(control => control.checkValidity()), false)
+    await groupName.fill('household-helpers')
+    assert.equal(await groupName.evaluate(control => control.checkValidity()), true)
+    await page.getByRole('button',{name:'Create group'}).click()
+    await page.getByText('Created group Household helpers.').waitFor()
+    await page.getByRole('table',{name:'Organization groups'}).getByRole('rowheader',{name:'Household helpers'}).waitFor()
+    await captureThemes('admin-groups')
+    if (process.env.FP_TEST_GROUP_REMOVAL === '1') {
+      assert.equal(await page.getByRole('button',{name:'Remove Assigned',exact:true}).count(),0)
+      assert.equal(await page.getByRole('button',{name:'Remove Restricted',exact:true}).count(),0)
+      await page.getByRole('button',{name:'Remove Disposable',exact:true}).click()
+      const confirmation = page.getByRole('dialog',{name:'Remove empty group'})
+      await confirmation.waitFor()
+      await page.keyboard.press('Escape')
+      await confirmation.waitFor({state:'hidden'})
+      await page.getByRole('rowheader',{name:'Disposable',exact:true}).waitFor()
+      await page.getByRole('button',{name:'Remove Disposable',exact:true}).click()
+      const request = page.waitForRequest(req => req.method() === 'DELETE' && req.url().endsWith('/api/v1/admin/groups'))
+      await confirmation.getByRole('button',{name:'Confirm removal'}).click()
+      const original = await request
+      await page.getByText('Removed group Disposable.').waitFor()
+      await page.getByRole('rowheader',{name:'Disposable',exact:true}).waitFor({state:'detached'})
+      const headers = {
+        'X-FP-Organization':'org-household', 'Content-Type':'application/json',
+        'If-Match': original.headers()['if-match'], 'Idempotency-Key': original.headers()['idempotency-key']
+      }
+      const results = await page.evaluate(async originalHeaders => {
+        const path = '/api/v1/admin/groups'
+        const remove = async (groupId, headers) =>
+          (await fetch(path,{method:'DELETE',headers,body:JSON.stringify({groupId})})).status
+        const policy = await (await fetch(path,{headers:{'X-FP-Organization':'org-household'}})).json()
+        return [
+          await remove('disposable',originalHeaders),
+          await remove('assigned',originalHeaders),
+          await remove('assigned',{...originalHeaders,'If-Match':`"${policy.revision}"`,'Idempotency-Key':crypto.randomUUID()}),
+          await remove('restricted',{...originalHeaders,'If-Match':`"${policy.revision}"`,'Idempotency-Key':crypto.randomUUID()})
+        ]
+      },headers)
+      assert.deepEqual(results,[200,409,409,409])
+      console.log('PASS confirmed empty group removal, replay, cancellation and protection of active groups')
+    }
+    const checks = await page.evaluate(async () => {
+      const path = '/api/v1/admin/groups'
+      const header = org => ({'X-FP-Organization':org, 'Content-Type':'application/json'})
+      const id = crypto.randomUUID()
+      const post = async (name, revision, key = id, org = 'org-household') =>
+        (await fetch(path, {method:'POST', headers:{...header(org), 'If-Match':`"${revision}"`,
+                                                   'Idempotency-Key':key}, body:JSON.stringify({groupId:name})})).status
+      const current = (await (await fetch(path, {headers:header('org-household')})).json()).revision
+      const created = await post('reviewers', current)
+      const replay = await post('reviewers', current)
+      const altered = await post('forged', current)
+      const stale = await post('stale', current, crypto.randomUUID())
+      const crossTenant = await post('cross-tenant', current, crypto.randomUUID(), 'org-work')
+      const injected = (await fetch(path, {method:'POST',
+        headers:{...header('org-household'),'If-Match':`"${current + 1}"`,'Idempotency-Key':crypto.randomUUID()},
+        body:JSON.stringify({groupId:'elevated',allow:['platform.groups.create']})})).status
+      const competing = await Promise.all([
+        post('parallel-one', current + 1, crypto.randomUUID()),
+        post('parallel-two', current + 1, crypto.randomUUID())
+      ])
+      const modules = (await fetch('/api/v1/registry/contributions', {headers:header('org-household')})).status
+      return [created,replay,altered,stale,crossTenant,injected,modules,...competing.sort()]
+    })
+    assert.deepEqual(checks, [200,200,409,409,403,400,404,200,409])
+    assert.equal((await context.request.post(origin + '/api/v1/admin/groups', {
+      headers:{Origin:'https://applications.invalid','X-FP-Organization':'org-household'},data:{groupId:'forged'}
+    })).status(),403)
+    const beforeOutage = await page.evaluate(async () => (await (await fetch('/api/v1/admin/groups', {
+      headers:{'X-FP-Organization':'org-household'}
+    })).json()).revision)
+    async function waitFixtureMarker(marker) {
+      for (let retry = 0; retry < 50; retry++) {
+        try { await readFile('/fixture-ready/' + marker); return }
+        catch (error) {
+          if (error.code !== 'ENOENT') throw error
+          await new Promise(resolve => setTimeout(resolve,100))
+        }
+      }
+      throw new Error('Fixture marker not reached')
+    }
+    await writeFile('/fixture-ready/pause-authorization','1')
+    await waitFixtureMarker('authorization-paused')
+    const outage = await page.evaluate(async revision => (await fetch('/api/v1/admin/groups', {method:'POST',
+      headers:{'X-FP-Organization':'org-household','If-Match':`"${revision}"`,
+               'Idempotency-Key':crypto.randomUUID(),'Content-Type':'application/json'},
+      body:JSON.stringify({groupId:'authority-unavailable'})
+    })).status, beforeOutage)
+    await writeFile('/fixture-ready/resume-authorization','1')
+    await waitFixtureMarker('authorization-resumed')
+    assert.equal(outage,503)
+    console.log('PASS an unavailable Authorization authority caused the write to fail closed')
+    await writeFile('/fixture-ready/revoke-groups','1')
+    const start = Date.now()
+    let revokedStatus
+    do {
+      revokedStatus = await page.evaluate(async () => (await fetch('/api/v1/admin/groups', {
+        headers:{'X-FP-Organization':'org-household'}
+      })).status)
+      if (revokedStatus !== 403) await new Promise(resolve => setTimeout(resolve,100))
+    } while (revokedStatus !== 403 && Date.now() - start < 5000)
+    assert.equal(revokedStatus,403)
+    const denial = Date.now()
+    let transactionStart
+    for (let retry = 0; retry < 25 && transactionStart === undefined; retry++) {
+      try { transactionStart = Number(await readFile('/fixture-ready/revocation-ms', 'utf8')) }
+      catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        await new Promise(resolve => setTimeout(resolve, 40))
+      }
+    }
+    assert.ok(Number.isFinite(transactionStart) && denial >= transactionStart && denial - transactionStart < 5000)
+    console.log(`MEASURE operator request to administrative denial ${denial - start}ms`)
+    console.log(`MEASURE database transaction start to denial ${denial - transactionStart}ms (commit-to-denial upper bound)`)
+    await page.getByRole('button',{name:'Sign out'}).click()
+    await page.getByRole('heading',{name:'Sign in',exact:true}).waitFor()
+    await context.addCookies([{...session,expires:-1}])
+    const expired = await page.evaluate(async () => (await fetch('/api/v1/admin/groups', {
+      headers:{'X-FP-Organization':'org-household'}
+    })).status)
+    assert.equal(expired,403)
+    assert.equal(await page.evaluate(async () => (await fetch('/api/v1/session')).status),401)
+    console.log('PASS browser group creation, exact replay, stale and altered retry rejection, tenant isolation, foreign origin and revoked session rejection')
+    console.log('PASS administrative origin does not serve application contributions')
+    const ordinaryContext = await browser.newContext({ignoreHTTPSErrors:true})
+    const ordinaryPage = await ordinaryContext.newPage()
+    await ordinaryPage.goto(origin)
+    await ordinaryPage.getByRole('button',{name:'Use a recovery code'}).click()
+    await ordinaryPage.getByLabel('Sign-in name').fill(credentials.ordinary.login)
+    await ordinaryPage.getByLabel('Password',{exact:true}).fill(credentials.ordinary.password)
+    await ordinaryPage.getByLabel('Recovery code').fill(credentials.ordinary.recovery)
+    await ordinaryPage.getByRole('button',{name:'Sign in',exact:true}).click()
+    await ordinaryPage.getByText('You do not have permission to manage groups in this organization.').waitFor()
+    const denied = await ordinaryPage.evaluate(async () => {
+      const response = await fetch('/api/v1/admin/groups', {method:'POST',
+        headers:{'X-FP-Organization':'org-household','If-Match':'"1"','Idempotency-Key':crypto.randomUUID(),
+                 'Content-Type':'application/json'}, body:JSON.stringify({groupId:'unprivileged'})})
+      return response.status
+    })
+    assert.equal(denied,403)
+    if (process.env.FP_TEST_GROUP_REMOVAL === '1') {
+      assert.equal(await ordinaryPage.evaluate(async () => (await fetch('/api/v1/admin/groups', {
+        method:'DELETE',headers:{'X-FP-Organization':'org-household','If-Match':'"1"',
+          'Idempotency-Key':crypto.randomUUID(),'Content-Type':'application/json'},
+        body:JSON.stringify({groupId:'household-helpers'})
+      })).status),403)
+    }
+    assert.equal(await ordinaryPage.getByRole('button',{name:'Create group'}).count(),0)
+    await ordinaryContext.close()
+    console.log('PASS separately authenticated ordinary organization member denied group administration')
+    process.exitCode = 0
+  } else {
+  await organization.waitFor({timeout:6000}).catch(async error => {
+    const membershipStatus = await page.evaluate(async () => (await fetch('/api/v1/session/organizations')).status)
+    throw new Error(`Organization selection unavailable (HTTP ${membershipStatus}): ${error.message}`)
+  })
+  assert.deepEqual(await organization.locator('option').allTextContents(), ['Household','Work'])
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/audit', {
+    headers: {'X-FP-Organization':'org-household'}
+  })).status), 404)
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/groups', {
+    headers: {'X-FP-Organization':'org-household'}
+  })).status), 404)
+  await organization.selectOption('org-work')
+  await page.getByText('No applications are available in this organization.').waitFor()
+  const listed = await page.evaluate(async () => (await (await fetch('/api/v1/session/organizations')).json()).organizations)
+  assert.deepEqual(listed, ['org-household','org-work'])
+  await organization.selectOption('org-household')
+  await writeFile('/fixture-ready/enable','1')
+  if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+    const configure = page.getByRole('button',{name:'Configure Calendar',exact:true})
+    await configure.click()
+    const dialog = page.getByRole('dialog',{name:'Configure Calendar'})
+    await dialog.getByRole('spinbutton',{name:'Event limit',exact:true}).fill('21')
+    const submitted = page.waitForRequest(req => req.url().endsWith('/settings') && req.method()==='PUT')
+    await dialog.getByRole('button',{name:'Save settings'}).click()
+    const command = (await submitted).postDataJSON()
+    await page.getByText('Application settings saved.',{exact:true}).waitFor()
+    await configure.click()
+    assert.equal(await dialog.getByRole('spinbutton',{name:'Event limit',exact:true}).inputValue(),'21')
+    await page.keyboard.press('Escape')
+    const rejection = await page.evaluate(async command => {
+      const path = '/api/v1/plugins/org.example.calendar/settings'
+      async function put(org,change) {
+        return (await fetch(path,{method:'PUT',headers:{'Content-Type':'application/json','X-FP-Organization':org},
+          body:JSON.stringify(change)})).status
+      }
+      return [
+        await put('org-household',command),
+        await put('org-household',{...command,requestId:crypto.randomUUID()}),
+        await put('org-household',{...command,revision:1,requestId:crypto.randomUUID(),values:{...command.values,limit:51}}),
+        await put('org-household',{...command,revision:1,requestId:crypto.randomUUID(),values:{...command.values,credential:'literal-secret'}}),
+        await put('org-work',{...command,revision:1,requestId:crypto.randomUUID()})
+      ]
+    },command)
+    assert.deepEqual(rejection.slice(0,4),[200,409,400,400])
+    assert.ok([403,404].includes(rejection[4]))
+    await writeFile('/fixture-ready/settings-saved',command.requestId)
+    console.log('PASS native schema-driven settings saved and reloaded with application validation, replay, and tenant denial')
+  }
+  await page.evaluate(() => sessionStorage.setItem('fixture.fail-mount', 'yes'))
+  const calendar = nav.getByRole('link',{name:'Calendar',exact:true})
+  await calendar.click()
+  await page.getByRole('alert').filter({hasText:'The application could not be loaded.'}).waitFor()
+  assert.equal(await page.getByText('Signed fixture module in org-household').count(), 0)
+  await nav.getByRole('button',{name:'Applications',exact:true}).click()
+  await calendar.click()
+  await page.getByText('Signed fixture module in org-household').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.equal(await calendar.getAttribute('aria-current'), 'page')
+  await page.getByRole('button',{name:'View fixture agenda'}).click()
+  await page.waitForURL('**/apps/org-household/org.example.calendar/agenda?day=today')
+  await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  await page.goBack()
+  await page.getByRole('heading',{name:'Calendar fixture'}).waitFor()
+  await page.goForward()
+  await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  assert.ok(await page.evaluate(() => Number(sessionStorage.getItem('fixture.unmounts')) >= 3))
+  await page.reload()
+  await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  await page.getByRole('button',{name:'Collapse navigation'}).click()
+  assert.equal(await calendar.getAttribute('aria-current'),'page')
+  await page.reload()
+  await page.getByRole('button',{name:'Expand navigation'}).click()
+  await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  await page.goto(origin + '/apps/org-work/org.example.calendar/agenda?day=today')
+  await page.getByText('This application is unavailable.').waitFor()
+  assert.equal(await calendar.count(), 0)
+  await page.goto(origin + '/apps/org-household/org.example.calendar/agenda?day=today')
+  await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  console.log('PASS first-class application navigation, scoped deep links, history, remount and collapsed preference')
+  await captureThemes('shell-workspace')
+  if (process.env.FP_TEST_PUBLIC_STYLING === '1') {
+    const filter = page.getByRole('searchbox', {name:'Filter briefs'})
+    await filter.fill('operations')
+    assert.equal(await page.getByRole('list', {name:'Briefs'}).getByRole('listitem').count(), 1)
+    await page.getByRole('button', {name:'Add brief'}).click()
+    await page.getByText('3 briefs', {exact:true}).waitFor()
+    const mounted = await page.getByRole('list',{name:'Briefs'}).elementHandle()
+    const lightBefore = await page.getByLabel('Theme').inputValue() === 'light'
+    const beforeColor = await page.getByRole('button',{name:'Add brief'}).evaluate(button => getComputedStyle(button).backgroundColor)
+    await page.getByLabel('Theme').selectOption(lightBefore ? 'dark' : 'light')
+    assert.equal(await mounted.evaluate(element => element.isConnected), true)
+    assert.notEqual(await page.getByRole('button',{name:'Add brief'}).evaluate(button => getComputedStyle(button).backgroundColor), beforeColor)
+    await page.getByText('3 briefs', {exact:true}).waitFor()
+
+    const add = page.getByRole('button', {name:'Add brief'})
+    await page.mouse.move(0, 0)
+    const fill = await add.evaluate(button => getComputedStyle(button).backgroundColor)
+    await add.hover()
+    assert.equal(await add.evaluate(button => getComputedStyle(button).backgroundColor), fill)
+    await page.mouse.move(0, 0)
+    await captureThemes('public-styling-example')
+    console.log('PASS signed framework-free library filters and adds briefs through public CSS controls')
+  }
+
+  const artifacts = await page.evaluate(async () => {
+    const catalog = await (await fetch('/api/v1/registry/contributions', {
+      headers: {'X-FP-Organization':'org-household'}
+    })).json()
+    const digest = catalog.applications[0].entryDigest.slice(7)
+    const uri = `/api/v1/ui/org-household/org.example.calendar/${digest}`
+    const approved = await fetch(uri)
+    const wrong = digest.slice(0, -1) + (digest.endsWith('0') ? '1' : '0')
+    const altered = await fetch(uri.slice(0,-64) + wrong)
+    const other = await fetch(uri.replace('/org-household/', '/org-work/'))
+    return [approved.status, approved.headers.get('cross-origin-resource-policy'),
+            approved.headers.get('cache-control'), altered.status, other.status]
+  })
+  assert.deepEqual(artifacts, [200, 'same-origin', 'no-store', 404, 404])
+  console.log('PASS approved module bytes are tenant-scoped and denied for an altered digest')
+  await nav.getByRole('button',{name:'Applications',exact:true}).click()
+  await page.getByText('Signed fixture module in org-household').waitFor({state:'detached'})
+  await calendar.click()
+  await page.getByText('Signed fixture module in org-household').waitFor()
+  if (process.env.FP_TEST_OPTIONAL_BINDINGS === '1') {
+    const optional = page.getByText('Fixture provider available', {exact:true})
+    await optional.waitFor()
+    const before = await page.evaluate(() => sessionStorage.getItem('fixture.unmounts'))
+    await writeFile('/fixture-ready/disable-optional','1')
+    await optional.waitFor({state:'detached',timeout:5000})
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture.unmounts')),before)
+    assert.equal(await page.getByText('Signed fixture module in org-household').count(),1)
+    console.log('PASS authorized optional contribution withdraws without unmounting the consumer')
+  }
+  const withdrawalRequested = Date.now()
+  await writeFile('/fixture-ready/disable','1')
+  await page.getByText('Signed fixture module in org-household').waitFor({state:'detached', timeout:5000})
+  const withdrawalMs = Date.now() - withdrawalRequested
+  assert.ok(withdrawalMs < 5000)
+  console.log(`MEASURE approval withdrawal request to visible module teardown ${withdrawalMs}ms`)
+  await page.getByText('This application is unavailable.').waitFor()
+  await calendar.waitFor({state:'detached'})
+  await page.reload()
+  await page.getByText('This application is unavailable.').waitFor()
+  console.log('PASS authorized signed module discovery, teardown and revoked deep-link rejection')
+  await page.reload()
+  await page.getByRole('button', {name:'Account'}).click()
+  await page.getByText('Account details',{exact:true}).click()
+  await page.getByText(credentials.actor, {exact:true}).waitFor()
+  if (process.env.FP_TEST_APPEARANCE === '1') {
+    await page.getByLabel('Workspace palette').selectOption('ocean')
+    await page.waitForFunction(async () => {
+      const response = await fetch('/api/v1/session/appearance')
+      return response.ok && (await response.json()).preferences?.selected === 'ocean'
+    })
+    const device = await browser.newContext({ignoreHTTPSErrors:true})
+    await device.addCookies((await page.context().cookies()).filter(cookie => cookie.name === '__Host-fp_session'))
+    const other = await device.newPage()
+    await other.goto(origin)
+    await other.getByRole('button',{name:'Account',exact:true}).click()
+    await other.waitForFunction(() => [...document.querySelectorAll('select')].some(control => control.value === 'ocean'))
+    await device.close()
+    await page.getByRole('button',{name:'Reset theme and typography'}).click()
+    await page.waitForFunction(async () => {
+      const response = await fetch('/api/v1/session/appearance')
+      return response.ok && (await response.json()).preferences?.selected === 'default'
+    })
+    console.log('PASS persisted palette across fresh browser contexts with no shared local storage and safe reset')
+  }
+  await page.getByLabel('Density').selectOption('compact')
+  await page.reload()
+  assert.equal(await page.locator('html').getAttribute('data-density'),'compact')
+  await page.getByRole('button', {name:'Account'}).click()
+  await page.getByLabel('Density').selectOption('standard')
+  await page.getByText('Developer tools', {exact:true}).click()
+  await page.getByRole('button', {name:'Component catalog'}).click()
+  if (process.env.FP_TEST_PUBLIC_STYLING === '1') {
+    const preview = page.locator('.fp-theme-preview')
+    await page.getByLabel('Preview appearance').selectOption('light')
+    const html = preview.getByRole('button', {name:'Add sample (HTML)'})
+    const svelte = preview.getByRole('button', {name:'Add sample (Svelte)'})
+    const appearance = button => button.evaluate(element => {
+      const style = getComputedStyle(element)
+      return [style.backgroundColor, style.color, style.minHeight]
+    })
+    const light = await appearance(html)
+    assert.deepEqual(light, await appearance(svelte))
+    const root = await page.locator('html').getAttribute('data-theme')
+    await page.getByLabel('Preview appearance').selectOption('dark')
+    assert.notDeepEqual(await appearance(html), light)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), root)
+    await page.getByLabel('Preview density').selectOption('comfortable')
+    assert.ok(parseFloat((await appearance(html))[2]) > parseFloat(light[2]))
+    await svelte.click()
+    await html.click()
+    await preview.getByRole('status').getByText('2 samples added.').waitFor()
+    const previousViewport = page.viewportSize()
+    for (const [width,height] of [[320,844],[390,844],[768,1024],[1440,900],[1920,1080]]) {
+      await page.setViewportSize({width,height})
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `catalog overflow at ${width}px`)
+      if (width === 390 || width === 1440) {
+        for (const theme of ['light','dark']) {
+          await page.getByLabel('Preview appearance').selectOption(theme)
+          await page.screenshot({path:`/fixture-ready/public-styling-catalog-${width}-${theme}.png`})
+        }
+      }
+    }
+    await page.setViewportSize(previousViewport)
+    console.log('PASS native HTML/Svelte parity, local appearance and density, five catalog viewport widths')
+  }
+
+  const splitTab = page.getByRole('tab', {name:'Split pane'})
+  await splitTab.focus()
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.getByRole('tab',{name:'Menu and status'}).getAttribute('aria-selected'), 'true')
+  await page.keyboard.press('Home')
+  assert.equal(await splitTab.getAttribute('aria-selected'), 'true')
+  await captureThemes('component-catalog')
+  await page.getByRole('button', {name:'Open example dialog'}).click()
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'Open example dialog')
+  await page.getByLabel('Theme').selectOption('light')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+  await page.setViewportSize({width:1440,height:900})
+  await page.getByLabel('Theme').selectOption('system')
+  await page.emulateMedia({colorScheme:'dark'})
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark')
+  await page.emulateMedia({colorScheme:'light'})
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light')
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.getByRole('button', {name:'Sign out'}).click()
+  await page.getByRole('heading', {name:'Sign in',exact:true}).waitFor()
+  assert.equal((await context.cookies(origin)).some(cookie => cookie.name === '__Host-fp_session'), false)
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/session')).status), 401)
+  await context.addCookies([{...session, expires:-1}])
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/session')).status), 401)
+  assert.equal((await context.request.post(origin + '/api/v1/auth/local/login', {
+    headers: {Origin: 'https://outside.invalid'}, data: {}
+  })).status(), 403)
+  await page.getByRole('button', {name:'Use a recovery code'}).click()
+  async function recover() {
+    await page.getByLabel('Sign-in name').fill(credentials.login)
+    await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+    await page.getByLabel('Recovery code').fill(credentials.recovery)
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/recover'))
+    await page.getByRole('button', {name:'Sign in', exact:true}).click()
+    return (await pending).status()
+  }
+  assert.equal(await recover(), 200)
+  await page.getByRole('button', {name:'Sign out'}).click()
+  await page.getByRole('button', {name:'Use a recovery code'}).click()
+  assert.equal(await recover(), 401)
+  console.log('PASS same-origin enforcement, browser recovery and single-use code rejection')
+  // Chromium's virtual authenticator performs real WebAuthn registration and assertion.
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {options:{
+    protocol:'ctap2', transport:'internal', hasResidentKey:true,
+    hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true
+  }})
+  await page.getByRole('button', {name:'Use a verification code'}).click()
+  await new Promise(resolve => setTimeout(resolve, 30_250 - Date.now() % 30_000))
+  assert.equal(await signIn(credentials.password), 200)
+  await page.getByRole('button', {name:'Account'}).click()
+  await page.getByRole('button', {name:'Enroll a passkey'}).click()
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await new Promise(resolve => setTimeout(resolve, 30_250 - Date.now() % 30_000))
+  await page.getByLabel('Verification code').fill(totp())
+  await page.getByRole('button', {name:'Verify and enroll'}).click()
+  await page.getByRole('status').filter({hasText:'Passkey enrolled.'}).waitFor()
+  await page.getByRole('button', {name:'Sign out'}).click()
+  await page.getByRole('button', {name:'Sign in with a passkey'}).click()
+  await page.getByRole('button', {name:'Account'}).click()
+  await page.getByText('Account details',{exact:true}).click()
+  await page.getByText(credentials.actor, {exact:true}).waitFor()
+  console.log('PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator')
+  await page.getByRole('button', {name:'Sign out'}).click()
+  const federatedReturn = origin + '/apps/org-household/org.example.calendar/agenda?day=today'
+  await page.goto(federatedReturn)
+  const federated = page.getByRole('button', {name:'Sign in with your identity provider'})
+  await federated.waitFor()
+  assert.equal((await context.request.get(origin + '/api/v1/auth/oidc/callback?state=invalid')).status(), 403)
+  await signInWithDex(page)
+  await page.waitForURL(federatedReturn)
+  await page.getByText('This application is unavailable.').waitFor()
+  await page.getByRole('button', {name:'Account'}).click()
+  await page.getByText('Account details',{exact:true}).click()
+  await page.getByText(credentials.actor, {exact:true}).waitFor()
+  assert.equal((await context.cookies(origin)).some(cookie => cookie.name === '__Host-fp_oidc'), false)
+  assert.deepEqual(await page.evaluate(async () =>
+    (await (await fetch('/api/v1/session/organizations')).json()).organizations), ['org-household'])
+  await page.getByRole('button', {name:'Sign out'}).click()
+  await federated.waitFor()
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/session')).status), 401)
+  console.log('PASS live Dex redirect, restored deep-link intent, callback without flow cookie denial, canonical actor and platform logout')
+  assert.deepEqual(errors, [])
+  console.log('PASS real browser sign-in, canonical session, logout and revoked-cookie rejection')
+  console.log('PASS live organization membership filtering, selection and empty application catalog')
+  console.log('PASS secure HttpOnly cookie, keyboard skip link, modal focus return, dark/light and 320px reflow')
+  }
+} finally {
+  await browser.close()
+}

@@ -1,0 +1,39 @@
+ Network fp-shell-uhsyjs3u_postgres  Creating
+ Network fp-shell-uhsyjs3u_postgres  Created
+ Volume fp-shell-uhsyjs3u_postgres-data  Creating
+ Volume fp-shell-uhsyjs3u_postgres-data  Created
+ Container fp-shell-uhsyjs3u-postgres-1  Creating
+ Container fp-shell-uhsyjs3u-postgres-1  Created
+ Container fp-shell-uhsyjs3u-postgres-1  Starting
+ Container fp-shell-uhsyjs3u-postgres-1  Started
+ Container fp-shell-uhsyjs3u-postgres-1  Waiting
+ Container fp-shell-uhsyjs3u-postgres-1  Healthy
+node/68c553773964 condition met
+Waiting for deployment spec update to be observed...
+Waiting for deployment spec update to be observed...
+Waiting for deployment "coredns" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "coredns" rollout to finish: 0 of 1 updated replicas are available...
+deployment "coredns" successfully rolled out
+namespace/fp-shell created
+namespace/fp-shell labeled
+docker.io/library/fp-shell@sha256:b67229102e701ef30c3aa4a5ddefd16db65fa9952af3de5b2399af776565ee21
+secret/admin-runtime created
+persistentvolumeclaim/frontend created
+service/fp-client created
+endpointslice.discovery.k8s.io/fp-client-fixture created
+NAME: fp-admin
+LAST DEPLOYED: Sun Dec  6 02:04:55 2026
+NAMESPACE: fp-shell
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None
+Forwarding from 127.0.0.1:8446 -> 8443
+PASS native membership removal, cancellation, active membership withdrawal, scoped replay and protected administrator rejection
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 22.7ms
+MEASURE fp_auth startup to TLS readiness 60.6ms
+MEASURE Shell Gateway startup to HTTPS page 55.8ms
+MEASURE Shell Gateway idle RSS 5632 KiB, CPU 0.000s over 1s
+PASS one durable membership removal with canonical actor attribution

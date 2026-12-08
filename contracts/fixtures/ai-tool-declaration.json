@@ -1,0 +1,28 @@
+{
+  "id": "org.example.calendar.ai.schedule",
+  "version": "1.0.0",
+  "description": "Propose scheduling a calendar event",
+  "route": "calendar",
+  "inputSchema": {
+    "path": "/input.schema.json",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "outputSchema": {
+    "path": "/output.schema.json",
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "permissions": [
+    "org.example.calendar.read"
+  ],
+  "resourceTypes": [
+    "org.example.calendar.event"
+  ],
+  "scope": "organization",
+  "sideEffect": "write",
+  "idempotency": "key-required",
+  "confirmation": "required",
+  "timeoutSeconds": 20,
+  "cancellation": "best-effort",
+  "dataHandlingPolicy": "org.example.calendar.restricted",
+  "audit": "required"
+}

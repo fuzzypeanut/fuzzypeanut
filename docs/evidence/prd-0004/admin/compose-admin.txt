@@ -1,0 +1,22 @@
+ Network fp-shell-isuhqkew_postgres  Creating
+ Network fp-shell-isuhqkew_postgres  Created
+ Volume fp-shell-isuhqkew_postgres-data  Creating
+ Volume fp-shell-isuhqkew_postgres-data  Created
+ Container fp-shell-isuhqkew-postgres-1  Creating
+ Container fp-shell-isuhqkew-postgres-1  Created
+ Container fp-shell-isuhqkew-postgres-1  Starting
+ Container fp-shell-isuhqkew-postgres-1  Started
+ Container fp-shell-isuhqkew-postgres-1  Waiting
+ Container fp-shell-isuhqkew-postgres-1  Healthy
+PASS authorization-filtered Audit navigation, real ledger data and cross-organization denial
+MEASURE operator request to administrative denial 111ms
+MEASURE database transaction start to denial 67ms (commit-to-denial upper bound)
+PASS browser group creation, exact replay, stale and altered retry rejection, tenant isolation, foreign origin and revoked session rejection
+PASS administrative origin does not serve application contributions
+0
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE identity startup to TLS readiness 61.6ms
+MEASURE fp_auth startup to TLS readiness 55.0ms
+MEASURE Shell Gateway startup to HTTPS page 54.0ms
+MEASURE Shell Gateway idle RSS 5564 KiB, CPU 0.000s over 1s
+PASS exactly three durable group receipts match the actor-attributed journal

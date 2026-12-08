@@ -1,0 +1,391 @@
+"""HTTP/TLS, PostgreSQL and independent-checkpoint tests for the Rust audit executable."""
+from base64 import urlsafe_b64encode
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import tempfile
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import psycopg
+
+BASE = "https://localhost:8443"
+RECORDS = "/api/v1/audit/records"
+MIGRATOR = "fp_audit_migration"
+RUNTIME = "fp_audit_runtime"
+
+
+def enc(value):
+    return urlsafe_b64encode(value).rstrip(b"=")
+
+
+def make_token(key, fields, **overrides):
+    now = int(time.time())
+    claims = {"iss":"fixture", "aud":"fp.audit", "sub":"actor", "iat":now, "nbf":now,
+              "exp":now + 5, "jti":str(uuid4()), **fields, **overrides}
+    data = enc(b'{"alg":"EdDSA","typ":"JWT"}') + b"." + enc(json.dumps(claims).encode())
+    return (data + b"." + enc(key.sign(data))).decode()
+
+
+def runtime_url(role, password):
+    return f"postgresql://{role}:{password}@postgres/fp_audit?sslmode=verify-full&sslrootcert=/fixture/ca.crt"
+
+
+def http(tls, path, token=None, event=None):
+    headers = {"Authorization":"Bearer " + token} if token else {}
+    data = None if event is None else json.dumps(event).encode()
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = Request(BASE + path, data=data, headers=headers)
+    try:
+        with urlopen(req, context=tls, timeout=5) as res:
+            return res.status, json.load(res)
+    except HTTPError as err:
+        return err.status, json.load(err)
+
+
+def ready(proc, tls):
+    for _ in range(80):
+        assert proc.poll() is None, "audit process exited during startup"
+        try:
+            if http(tls, "/health/ready")[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(0.05)
+    raise AssertionError("readiness timeout")
+
+
+def make_event(org):
+    return {"id":str(uuid4()), "organizationId":org, "actorId":"actor", "action":"test.write",
+            "outcome":"success", "target":str(uuid4()),
+            "occurredAt":datetime.now(timezone.utc).isoformat(), "requestId":str(uuid4())}
+
+
+def snapshot(proc):
+    pid = proc.pid
+    fields = {}
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith(("VmRSS:", "VmHWM:")):
+            name, value = line.split(":")
+            fields[name + "_KiB"] = int(value.split()[0])
+    ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    fields["cpu_seconds"] = (int(ticks[11]) + int(ticks[12])) / os.sysconf("SC_CLK_TCK")
+    return fields
+
+
+def main():
+    executable = "/app/fp-audit"
+    runtime = runtime_url(RUNTIME, Path("/fixture/first-runtime").read_text().strip())
+    migrator = runtime_url(MIGRATOR, Path("/fixture/first-migration").read_text().strip())
+    org = "rq01-" + uuid4().hex
+    tls = ssl.create_default_context(cafile="/fixture/ca.crt")
+    key = Ed25519PrivateKey.generate()
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        url = folder / "db-url"
+        conf = folder / "trust.json"
+        pub = folder / "fixture.pem"
+        pub.write_bytes(key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+        conf.write_text(json.dumps({"fixture":{"public_key_file":str(pub),"scopes":["audit:read","audit:write"]}}))
+        env = dict(os.environ, FP_DATABASE_URL_FILE=str(url), FP_WORKLOAD_TRUST_FILE=str(conf))
+        url.write_text(migrator)
+        for _ in range(2):
+            subprocess.run([executable, "migrate"], env=env, check=True)
+        subprocess.run([executable, "workload-key", "admit", "fixture", "fixture", str(pub)], env=env, check=True)
+        url.write_text(runtime)
+        custody_env = env
+        if os.environ.get("FP_TEST_CUSTODY") == "1":
+            custody = runtime_url("fp_audit_custodian", Path("/fixture/second-runtime").read_text().strip())
+            with psycopg.connect(migrator, autocommit=True) as db:
+                db.execute("GRANT USAGE ON SCHEMA public TO fp_audit_custodian")
+                db.execute("GRANT SELECT ON audit_record TO fp_audit_custodian")
+            with psycopg.connect(custody, autocommit=True) as db:
+                assert db.execute("SELECT count(*) FROM audit_record").fetchone() is not None
+                try:
+                    db.execute("UPDATE audit_record SET sequence=sequence WHERE false")
+                except psycopg.errors.InsufficientPrivilege:
+                    pass
+                else:
+                    raise AssertionError("checkpoint reader can mutate ledger")
+            custody_url = folder / "custody-url"
+            custody_url.write_text(custody)
+            custody_env = dict(env, FP_DATABASE_URL_FILE=str(custody_url))
+            print("PASS checkpoint custodian has an independent read-only PostgreSQL credential")
+        def spawn():
+            start = time.monotonic()
+            proc = subprocess.Popen([executable], env=env)
+            ready(proc, tls)
+            return proc, round((time.monotonic() - start)*1000, 2)
+        proc, first = spawn()
+        def stop():
+            proc.terminate()
+            proc.wait(timeout=5)
+
+        def write(event, **override):
+            token = make_token(key, {"scope":"audit:write", "organization_id":org,
+                "action":event["action"], "target":event["target"], "event_id":event["id"]}, **override)
+            return http(tls, RECORDS, token, event)
+
+        def query(target=org, **params):
+            token = make_token(key, {"scope":"audit:read", "organization_id":org})
+            return http(tls, RECORDS + "?" + urlencode({"organizationId":target, **params}), token)
+
+        try:
+            with socket.create_connection(("localhost", 8443), timeout=2) as connection:
+                connection.sendall(b"GET /health/live HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                try:
+                    assert not connection.recv(32).startswith(b"HTTP/")
+                except ConnectionResetError:
+                    pass
+            try:
+                http(ssl.create_default_context(), "/health/live")
+            except OSError as error:
+                assert isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError)
+            else:
+                raise AssertionError("untrusted audit certificate accepted")
+            assert http(tls, RECORDS)[0] == 401
+            event = make_event(org)
+            assert write(event, aud="other")[0] == 401
+            assert write(event, exp=1)[0] == 401
+            assert write(event, scope="audit:write admin")[0] == 401
+            assert write(event, organization_id="other")[0] == 403
+            assert write(event, sub="different")[0] == 403
+            assert write(event, event_id=str(uuid4()))[0] == 403
+            assert write(event, target="different")[0] == 403
+            assert write(event, exp=int(time.time())+30)[0] == 401
+            assert write({**event, "secret":"not-accepted"})[0] == 400
+            forged = make_token(Ed25519PrivateKey.generate(), {"scope":"audit:read","organization_id":org})
+            assert http(tls, RECORDS+"?organizationId="+org, forged)[0] == 401
+            assert write(event) == (201, {"sequence":1})
+            assert write(event) == (200, {"sequence":1})
+            assert write({**event, "outcome":"failure"})[0] == 409
+            assert query("other")[0] == 403
+            assert query(limit=0)[0] == 400
+            assert query(limit=101)[0] == 400
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                duplicate = make_event(org)
+                statuses = sorted(pool.map(lambda _: write(duplicate)[0], range(6)))
+                assert statuses == [200]*5 + [201], statuses
+            assert query(limit=1)[1]["nextSequence"] == 1
+            assert query(after=1)[1]["items"][0]["id"] == duplicate["id"]
+            with psycopg.connect(runtime, autocommit=True) as db:
+                for cmd in ("UPDATE audit_record SET issuer='other'", "DELETE FROM audit_record", "TRUNCATE audit_record"):
+                    try:
+                        db.execute(cmd)
+                    except psycopg.errors.InsufficientPrivilege:
+                        continue
+                    raise AssertionError("runtime allowed ledger mutation")
+            anchor = folder / "externally-retained-checkpoint"
+            exported = subprocess.check_output([executable, "checkpoint", org], env=env)
+            anchor.write_bytes(exported)
+            subprocess.run([executable, "verify", org, str(anchor)], env=env, check=True, capture_output=True)
+            anchor_key = Ed25519PrivateKey.generate()
+            private_key, public_key = folder / "anchor-key", folder / "anchor-public-key"
+            private_key.touch(mode=0o600)
+            private_key.write_bytes(anchor_key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            public_key.write_bytes(anchor_key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+            signed_anchor = folder / "signed-anchor"
+            signed_anchor.write_bytes(subprocess.check_output(
+                [executable, "sign-checkpoint", org, str(private_key)], env=custody_env))
+            verify_signed = [executable, "verify-signed", org, str(signed_anchor)]
+            assert subprocess.check_output([*verify_signed, str(public_key)], env=env) == exported
+            assert subprocess.run([*verify_signed, str(pub)], env=env, capture_output=True).returncode != 0
+            advance = [executable, "advance-checkpoint", org, str(private_key), str(signed_anchor), str(public_key)]
+            assert subprocess.run(advance, env=custody_env, capture_output=True).returncode != 0
+            assert write(make_event(org))[0] == 201
+            with psycopg.connect(migrator, autocommit=True) as db:
+                db.execute("UPDATE audit_record SET received_at=now()-interval '91 days' "
+                           "WHERE organization=%s AND sequence=1", (org,))
+                candidate = lambda: db.execute("SELECT audit_expiry_candidate(%s)", (org,)).fetchone()[0]
+                assert candidate() == 1
+                hold = uuid4()
+                db.execute("SELECT audit_establish_hold(%s,%s)", (org,hold))
+                assert candidate() is None
+                db.execute("SELECT audit_release_hold(%s,%s)", (org,hold))
+                assert candidate() == 1
+                db.execute("SELECT audit_set_retention(%s,NULL)", (org,))
+                assert candidate() is None
+                db.execute("SELECT audit_set_retention(%s,7)", (org,))
+                assert candidate() == 1
+                assert db.execute("SELECT count(*) FROM audit_retention_journal WHERE organization=%s",
+                                  (org,)).fetchone()[0] == 4
+            with psycopg.connect(runtime, autocommit=True) as db:
+                for cmd in ("SELECT audit_set_retention('fixture',9)",
+                            "SELECT audit_expiry_candidate('fixture')", "SELECT * FROM audit_retention_journal"):
+                    try:
+                        db.execute(cmd)
+                    except psycopg.errors.InsufficientPrivilege:
+                        continue
+                    raise AssertionError("runtime received audit retention permission")
+            print("PASS default and configurable expiry candidates, indefinite retention, hold precedence and journal isolation")
+            successor = folder / "successor-anchor"
+            successor.write_bytes(subprocess.check_output(advance, env=custody_env))
+            verified = subprocess.check_output(
+                [executable, "verify-signed", org, str(successor), str(public_key)], env=env)
+            assert json.loads(verified)["sequence"] == json.loads(exported)["sequence"] + 1
+            destination = folder / "destination"
+            destination.mkdir()
+            publish = [executable,"publish-local",org,str(successor),str(public_key),str(destination)]
+            published = Path(subprocess.check_output(publish, env=custody_env).decode().strip())
+            assert published.read_bytes() == successor.read_bytes()
+            assert subprocess.run(publish, env=custody_env, capture_output=True).returncode != 0
+            assert list(destination.iterdir()) == [published]
+            print("PASS local checkpoint custody verifies then durably publishes without overwrite")
+            # Simulate a privileged rewrite with a self-consistent digest chain.
+            with psycopg.connect(migrator, autocommit=True) as db:
+                rows = db.execute("SELECT sequence,issuer,payload FROM audit_record WHERE organization=%s ORDER BY sequence", (org,)).fetchall()
+                old = []
+                forced = bytes(32)
+                original = bytes(32)
+                for seq, issuer, item in rows:
+                    serialized = json.dumps([org,seq,issuer,item], sort_keys=True, separators=(",",":")).encode()
+                    original_digest = hashlib.sha256(original + serialized).digest()
+                    old.append((item["outcome"], original, original_digest, seq))
+                    original = original_digest
+                    item["outcome"] = "denied"
+                    encoded = json.dumps([org,seq,issuer,item], sort_keys=True, separators=(",",":")).encode()
+                    modified = hashlib.sha256(forced + encoded).digest()
+                    db.execute("UPDATE audit_record SET payload=%s::jsonb,prior_digest=%s,digest=%s WHERE organization=%s AND sequence=%s",
+                               (json.dumps(item),forced,modified,org,seq))
+                    forced = modified
+                assert subprocess.run([executable, "verify", org, str(anchor)], env=env, capture_output=True).returncode != 0
+                assert subprocess.run([*verify_signed, str(public_key)], env=env, capture_output=True).returncode != 0
+                forged_successor = subprocess.run(advance, env=custody_env, capture_output=True)
+                assert forged_successor.returncode != 0 and not forged_successor.stdout
+                for outcome, prior, entry, seq in old:
+                    db.execute("UPDATE audit_record SET payload=jsonb_set(payload,'{outcome}',to_jsonb(%s::text)),prior_digest=%s,digest=%s WHERE organization=%s AND sequence=%s",
+                               (outcome,prior,entry,org,seq))
+            stop()
+            proc, warm = spawn()
+            assert query(limit=1)[1]["items"][0]["id"] == event["id"]
+            subprocess.run([executable, "verify", org, str(anchor)], env=env, check=True, capture_output=True)
+            print("PASS private HTTPS, scoped proofs, malformed request, replay/conflict, concurrency, pagination, least privilege, external and signed checkpoint verification, rewrite detection and restart")
+            if os.environ.get("FP_TEST_CUSTODY") == "1":
+                events = [make_event(org) for _ in range(4)]
+                first_sequence = write(events[0])[1]["sequence"]
+                for item in events[1:]:
+                    assert write(item)[0] == 201
+                with psycopg.connect(migrator, autocommit=True) as db:
+                    db.execute("UPDATE audit_record SET received_at=now()-interval '91 days' "
+                               "WHERE organization=%s AND sequence<=%s", (org, first_sequence))
+                    db.execute("GRANT EXECUTE ON FUNCTION audit_expiry_candidate(varchar), "
+                               "audit_retention_days(varchar) TO fp_audit_custodian")
+                    for role, function in (("fp_audit_expirer", "audit_apply_expiration(varchar,bigint,bigint,bytea,bigint,bytea,integer,uuid,bytea)"),
+                                           ("fp_audit_purger", "audit_apply_manual_purge(varchar,bigint,bigint,bytea,bigint,bytea,integer,uuid,bytea)"),
+                                           ("fp_audit_archiver", "audit_log_archive(varchar,uuid,bytea)")):
+                        db.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
+                        db.execute(f"GRANT SELECT ON audit_record TO {role}")
+                        db.execute(f"GRANT EXECUTE ON FUNCTION {function} TO {role}")
+                def operator_env(role):
+                    config = folder / role
+                    config.write_text(runtime_url(f"fp_audit_{role}", Path("/fixture/second-runtime").read_text().strip()))
+                    return dict(env, FP_DATABASE_URL_FILE=str(config))
+                archive_env = operator_env("archiver")
+                expirer = operator_env("expirer")
+                purger = operator_env("purger")
+                def cli(arguments, environment, success=True):
+                    result = subprocess.run([executable, *map(str, arguments)], env=environment,
+                                            text=True, capture_output=True)
+                    assert (result.returncode == 0) == success, result.stderr
+                    return result.stdout.strip()
+                checkpoint = folder / "retention-checkpoint"
+                checkpoint.write_text(cli(["sign-checkpoint", org, private_key], custody_env))
+                archive = folder / "archive.jsonl"
+                archive_command = ["archive", org, checkpoint, public_key, "-", uuid4(), archive]
+                cli(archive_command, env, False)
+                assert not archive.exists()
+                cli(archive_command, archive_env)
+                cli(archive_command, archive_env)
+                assert len(archive.read_text().splitlines()) == first_sequence + 3
+                expiry = folder / "expiry.jws"
+                expiry_id = cli(["sign-retention", org, "expire", checkpoint, public_key, private_key, expiry, "-"],
+                                custody_env)
+                apply = ["apply-retention", expiry, public_key, destination, "-", "-"]
+                cli(apply, env, False)
+                hold = uuid4()
+                with psycopg.connect(migrator, autocommit=True) as db:
+                    db.execute("SELECT audit_establish_hold(%s,%s)", (org, hold))
+                    cli(apply, expirer, False)
+                    assert (destination / f"{expiry_id}.jws").read_bytes() == expiry.read_bytes()
+                    db.execute("SELECT audit_release_hold(%s,%s)", (org, hold))
+                    assert db.execute("SELECT min(sequence) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0] == 1
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    list(pool.map(lambda _: cli(apply, expirer), range(2)))
+                with psycopg.connect(runtime, autocommit=True) as db:
+                    for statement in ("DELETE FROM audit_retired_event", "UPDATE audit_prune_boundary SET sequence=1",
+                                      "UPDATE audit_retention_journal SET action='altered'"):
+                        try:
+                            db.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            continue
+                        raise AssertionError(f"runtime can change retention metadata: {statement}")
+                assert write(events[0])[0] == 200
+                manual = folder / "manual.jws"
+                manual_id = cli(["sign-retention", org, first_sequence + 1, checkpoint, public_key, private_key,
+                                 manual, expiry], custody_env)
+                manual_command = ["apply-retention", manual, public_key, destination, expiry]
+                cli([*manual_command, "-"], purger, False)
+                cli([*manual_command, manual_id], expirer, False)
+                cli([*manual_command, manual_id], purger)
+                verify_retained = ["verify-retained", manual, public_key]
+                assert json.loads(cli(verify_retained, custody_env))["sequence"] == first_sequence + 3
+                cli(["verify-retained", expiry, public_key], custody_env, False)
+                with psycopg.connect(migrator, autocommit=True) as db:
+                    assert db.execute("SELECT min(sequence) FROM audit_record WHERE organization=%s", (org,)).fetchone()[0] == first_sequence + 2
+                    for action in ("archive", "expire", "manual-purge"):
+                        assert db.execute("SELECT count(*) FROM audit_retention_journal WHERE organization=%s AND action=%s",
+                                          (org,action)).fetchone()[0] == 1
+                    db.execute("UPDATE audit_record SET payload=jsonb_set(payload,'{target}','\"rewritten\"') "
+                               "WHERE organization=%s AND sequence=%s", (org, first_sequence + 2))
+                cli(verify_retained, custody_env, False)
+                print("PASS independent archive, durable evidence on interrupted prune, holds, concurrent retry, confirmed purge, retired event replay and authenticated suffix rewrite detection")
+            idle_start = snapshot(proc)
+            time.sleep(2)
+            idle_end = snapshot(proc)
+            batches = []
+            for _ in range(3):
+                starting = snapshot(proc)
+                wall = time.monotonic()
+                def operation(index):
+                    start = time.monotonic()
+                    if index % 5 == 0:
+                        assert query(limit=5)[0] == 200
+                    else:
+                        assert write(make_event(org))[0] == 201
+                    return round((time.monotonic()-start)*1000,3)
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    readings = list(pool.map(operation, range(100)))
+                elapsed = time.monotonic()-wall
+                ended = snapshot(proc)
+                batches.append({"latency_ms":readings,"elapsed_s":elapsed,
+                                "cpu_s":ended["cpu_seconds"]-starting["cpu_seconds"],
+                                "rss_KiB":ended["VmRSS_KiB"],"peak_KiB":ended["VmHWM_KiB"]})
+            with psycopg.connect(migrator) as db:
+                size, count = db.execute("SELECT pg_total_relation_size('audit_record'), count(*) FROM audit_record").fetchone()
+                connection_count = db.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename=%s", (RUNTIME,)).fetchone()[0]
+            Path("/results/measurements.json").write_text(json.dumps({
+                "first_process_ready_ms":first, "restart_ready_ms":warm, "idle_2s_start":idle_start, "idle_2s_end":idle_end,
+                "trials_8_clients_100_requests":batches, "ledger_bytes":size, "ledger_rows":count,
+                "runtime_database_connections":connection_count}, indent=2)+"\n")
+        finally:
+            if proc.poll() is None:
+                stop()
+
+
+if __name__ == "__main__":
+    main()

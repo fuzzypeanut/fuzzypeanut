@@ -1,0 +1,10 @@
+FuzzyPeanut brand assets
+
+Copyright 2026 The FuzzyPeanut Authors.
+
+The FuzzyPeanut name, logo, favicons and related brand assets are not licensed
+under the Apache License, Version 2.0. They are included so that FuzzyPeanut
+builds display the project's identity. Their use is governed by the FuzzyPeanut
+trademark policy (TRADEMARKS.md). That policy permits factual references,
+commercial use, redistribution, forks and independent hosting, and restricts
+only misleading claims of official affiliation, endorsement or ownership.

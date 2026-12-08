@@ -1,0 +1,34 @@
+# Signed Mail qualification on merged baseline d193cc4 (main 4a3ba1e + Mail), Compose and Restricted K3s
+# FP_MAIL_QUAL_K3S=1 bash components/mail/tests/signed/qualify.sh  -> exit 0
+Mail image docker.io/fp-mail-qual-mail@sha256:b06e637f7afc38d8bedc6160f05b837264698d258e763f972d9d56820a42d7b2
+PASS isolated Compose platform bootstrapped from this checkout (d193cc4) with its own project, ports and secrets
+Candidate sha256:64992808a509a9a70c0e6f954f13b5653d5c20ac07534103c9e8b35cc1881978
+PASS Registry verified the publisher signature and staged OCI, frontend and contract bytes as sha256:64992808a509a9a70c0e6f954f13b5653d5c20ac07534103c9e8b35cc1881978
+PASS signed intent carries workloadSecrets and workloadEgress names from the manifest, with no values
+PASS controller refused to start Mail without an operator policy, without approval for this organization, with a missing secret or destination document, and with world-readable inputs
+PASS approved inputs mounted read-only at /run/fp/application, exactly the connected and approved egress networks attached, and the key absent from manifest, intent and controller logs
+PASS Mail passed fresh mTLS readiness and was activated through the signed lifecycle
+PASS seeded the synthetic Inbox over SMTPS
+PASS native enrollment through the administrative Shell with password and authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS signed Mail route denied in an organization where the account has no Mail entitlement
+PASS Mail mounted in the signed Shell; guided setup used the operator egress profile and synchronized the Inbox over TLS IMAP
+PASS sanitized HTML; remote image fetched only after consent, by the Mail service, and refused for an unreachable host
+PASS composed and sent through SMTP submission; the Sent copy reconciled in the Sent folder
+PASS narrow layout at 390 px without horizontal scrolling
+PASS message delivered to the recipient mailbox over TLS IMAP
+PASS account, cached mail and the Sent copy persisted across workload replacement and Shell reload
+PASS Compose leg complete
+PASS K3s agent RBAC cannot read or create Secrets or change NetworkPolicies
+PASS K3s controller refused an unapproved organization and kubelet held the Pod while the application Secret was missing
+PASS K3s Pod received the application Secret read-only at /run/fp/application (mode 0440) and the approved egress profile label
+PASS K3s Mail passed workload-bound mTLS readiness and was activated
+PASS actual Shell installed with Helm on Restricted K3s at a digest-pinned image with the Registry-verified Mail module
+PASS Mail mounted in the signed Shell; guided setup used the operator egress profile and synchronized the Inbox over TLS IMAP
+PASS sanitized HTML; remote image fetched only after consent, by the Mail service, and refused for an unreachable host
+PASS composed and sent through SMTP submission; the Sent copy reconciled in the Sent folder
+PASS narrow layout at 390 px without horizontal scrolling
+PASS K3s Mail delivered the message to the recipient mailbox over TLS
+PASS account, cached mail and the Sent copy persisted across workload replacement and Shell reload
+PASS K3s leg complete
+PASS signed Mail qualification

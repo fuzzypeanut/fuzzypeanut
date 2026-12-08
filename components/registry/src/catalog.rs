@@ -1,0 +1,544 @@
+use crate::{artifact, dependency, manifest::items, signature, version};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgPool, Postgres, Transaction, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}};
+use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::Path, str::FromStr, time::Duration};
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+fn unavailable(_: sqlx::Error) -> &'static str { "CATALOG_UNAVAILABLE" }
+
+pub(crate) async fn connect() -> Result<PgPool> {
+    let path = env::var("FP_DATABASE_URL_FILE").map_err(|_| "CATALOG_UNAVAILABLE")?;
+    let url = fs::read_to_string(path).map_err(|_| "CATALOG_UNAVAILABLE")?;
+    let options = PgConnectOptions::from_str(url.trim()).map_err(unavailable)?
+        .ssl_mode(PgSslMode::VerifyFull)
+        .options([("statement_timeout", "2500"), ("lock_timeout", "1500")]);
+    PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(2))
+        .connect_with(options).await.map_err(unavailable)
+}
+
+pub(crate) async fn authority(tx: &mut Transaction<'_, Postgres>) -> Result<(i64, Value)> {
+    sqlx::query_as("SELECT generation,trust FROM registry_authority WHERE singleton FOR UPDATE")
+        .fetch_one(&mut **tx).await.map_err(unavailable)
+}
+
+pub(crate) fn id(value: &str) -> Result<&str> {
+    if !value.is_empty() && value.len() <= 128
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+    {
+        Ok(value)
+    } else {
+        Err("INVALID_REQUEST")
+    }
+}
+
+pub(crate) async fn journal(tx: &mut Transaction<'_, Postgres>, action: &str, subject: &str) -> Result<()> {
+    sqlx::query("INSERT INTO registry_journal (action,subject) VALUES ($1,$2)")
+        .bind(action).bind(subject).execute(&mut **tx).await.map_err(unavailable)?;
+    Ok(())
+}
+
+async fn change_trust(db: &PgPool, expected: i64, replacement: Value) -> Result<Value> {
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (generation, old) = authority(&mut tx).await?;
+    if generation != expected {
+        return Err("STALE_GENERATION");
+    }
+    signature::validate_trust(&replacement)?;
+    let keys = old.as_object().ok_or("INVALID_TRUST_STORE")?;
+    for (id, old_key) in keys {
+        let new_key = &replacement[id];
+        if new_key.is_null() || old_key["public_key"] != new_key["public_key"]
+            || old_key["publisher"] != new_key["publisher"] || old_key["namespace"] != new_key["namespace"]
+            || (old_key["status"] == "revoked" && old_key != new_key)
+        {
+            return Err("INVALID_TRUST_TRANSITION");
+        }
+    }
+    let next: i64 = sqlx::query_scalar("UPDATE registry_authority SET generation=generation+1,trust=$1 RETURNING generation")
+        .bind(replacement).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    journal(&mut tx, "trust", &next.to_string()).await?;
+    tx.commit().await.map_err(unavailable)?;
+    Ok(json!({"trustGeneration":next}))
+}
+
+pub(crate) fn verify_stage(manifest: &Value, trust: Value, blobs: &str, arch: &str) -> Result<(String,String,Value)> {
+    let digest = signature::verify(manifest.clone(), trust)?;
+    version::check_sdks(manifest)?;
+    let workloads = tokio::task::block_in_place(|| artifact::verify(manifest, Path::new(blobs), arch))?;
+    let mut release = semver::Version::parse(manifest["version"].as_str().ok_or("INVALID_MANIFEST")?)
+        .map_err(|_| "INVALID_VERSION")?;
+    release.build = semver::BuildMetadata::EMPTY;
+    Ok((digest,release.to_string(),json!(workloads)))
+}
+
+async fn stage(db: &PgPool, manifest: Value, blobs: &str, arch: &str) -> Result<Value> {
+    let (generation, trust): (i64, Value) = sqlx::query_as("SELECT generation,trust FROM registry_authority WHERE singleton")
+        .fetch_one(db).await.map_err(unavailable)?;
+    let (digest,version,workloads) = verify_stage(&manifest,trust,blobs,arch)?;
+    let plugin = manifest["id"].as_str().ok_or("INVALID_MANIFEST")?;
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let outcome: String = sqlx::query_scalar("SELECT registry_stage_verified_package($1,$2,$3,$4,$5,$6,$7)")
+        .bind(generation).bind(&digest).bind(arch).bind(plugin).bind(version).bind(&manifest).bind(workloads)
+        .fetch_one(&mut *tx).await.map_err(unavailable)?;
+    match outcome.as_str() {
+        "STAGED" => journal(&mut tx, "stage", &digest).await?,
+        "CURRENT" => (),
+        "STALE_GENERATION" => return Err("STALE_GENERATION"),
+        "VERSION_CONFLICT" => return Err("VERSION_CONFLICT"),
+        _ => return Err("CATALOG_UNAVAILABLE"),
+    }
+    tx.commit().await.map_err(unavailable)?;
+    Ok(json!({"candidate":digest,"trustGeneration":generation}))
+}
+
+pub(crate) async fn lock_org(tx: &mut Transaction<'_, Postgres>, org: &str) -> Result<i64> {
+    id(org)?;
+    sqlx::query("INSERT INTO registry_organization VALUES ($1,0) ON CONFLICT DO NOTHING")
+        .bind(org).execute(&mut **tx).await.map_err(unavailable)?;
+    sqlx::query_scalar("SELECT generation FROM registry_organization WHERE organization=$1 FOR UPDATE")
+        .bind(org).fetch_one(&mut **tx).await.map_err(unavailable)
+}
+
+async fn candidate(tx: &mut Transaction<'_, Postgres>, digest: &str, arch: &str) -> Result<(String, Value, Value)> {
+    sqlx::query_as("SELECT plugin,manifest,workloads FROM registry_candidate WHERE digest=$1 AND architecture=$2")
+        .bind(digest).bind(arch).fetch_optional(&mut **tx).await.map_err(unavailable)?.ok_or("CANDIDATE_UNKNOWN")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Approval {
+    pub(crate) grants: BTreeSet<String>,
+    pub(crate) frontend: bool,
+}
+
+pub(crate) fn check_grants(manifest: &Value, approval: &Approval) -> Result<()> {
+    let requests: BTreeMap<_, _> = items(&manifest["permissions"]["requests"])
+        .filter_map(|request| Some((request["id"].as_str()?, request["optional"].as_bool()?))).collect();
+    if approval.grants.iter().any(|grant| !requests.contains_key(grant.as_str()))
+        || requests.iter().any(|(permission, optional)| !optional && !approval.grants.contains(*permission))
+    {
+        return Err("GRANT_REQUIRED");
+    }
+    if !manifest["frontend"].is_null() && !approval.frontend {
+        return Err("FRONTEND_UNAPPROVED");
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReleaseApproval {
+    Install,
+    Upgrade,
+    Rollback,
+}
+
+async fn check_release_change(tx: &mut Transaction<'_, Postgres>, org: &str, plugin: &str,
+    digest: &str, arch: &str, manifest: &Value, operation: ReleaseApproval) -> Result<()>
+{
+    let active: Option<(String, String, Value)> = sqlx::query_as(
+        "SELECT a.candidate,a.architecture,c.manifest FROM registry_active a JOIN registry_candidate c
+            ON c.digest=a.candidate AND c.architecture=a.architecture WHERE a.organization=$1 AND a.plugin=$2")
+        .bind(org).bind(plugin).fetch_optional(&mut **tx).await.map_err(unavailable)?;
+    let known = if matches!(operation, ReleaseApproval::Rollback) {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_activation_history
+            WHERE organization=$1 AND plugin=$2 AND candidate=$3 AND architecture=$4)")
+            .bind(org).bind(plugin).bind(digest).bind(arch)
+            .fetch_one(&mut **tx).await.map_err(unavailable)?
+    } else { false };
+    verify_release_change(active, digest, arch, manifest, operation, known)
+}
+
+pub(crate) fn verify_release_change(active: Option<(String,String,Value)>, digest: &str, arch: &str,
+    manifest: &Value, operation: ReleaseApproval, known: bool) -> Result<()>
+{
+    let Some((prior_digest, prior_arch, prior)) = active else {
+        return if matches!(operation, ReleaseApproval::Install) { Ok(()) } else { Err("NO_ACTIVE_RELEASE") };
+    };
+    if matches!(operation, ReleaseApproval::Install) {
+        return if prior_digest == digest && prior_arch == arch { Ok(()) } else { Err("EXPLICIT_RELEASE_CHANGE_REQUIRED") };
+    }
+    if prior_arch != arch || [manifest, &prior].into_iter().any(|candidate| {
+        items(&candidate["services"]).any(|service| service["storage"]["database"] != false
+            || !service["storage"]["objectQuotaBytes"].is_null() || !service["migration"].is_null())
+    }) {
+        return Err("STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY");
+    }
+    if matches!(operation, ReleaseApproval::Upgrade) {
+        let previous = semver::Version::parse(prior["version"].as_str().ok_or("INVALID_VERSION")?)
+            .map_err(|_| "INVALID_VERSION")?;
+        let next = semver::Version::parse(manifest["version"].as_str().ok_or("INVALID_VERSION")?)
+            .map_err(|_| "INVALID_VERSION")?;
+        let range = manifest["upgrade"]["from"].as_str().ok_or("INVALID_VERSION_RANGE")?;
+        if manifest["upgrade"]["strategy"] != "compatible" || !next.cmp_precedence(&previous).is_gt()
+            || !version::matches(range, &previous)?
+        {
+            return Err("INCOMPATIBLE_UPGRADE");
+        }
+    } else if !known {
+        return Err("UNKNOWN_ROLLBACK_RELEASE");
+    }
+    Ok(())
+}
+
+async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64, approval: Approval, operation: ReleaseApproval) -> Result<Value> {
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (trust_generation, trust) = authority(&mut tx).await?;
+    if lock_org(&mut tx, org).await? != expected {
+        return Err("STALE_GENERATION");
+    }
+    let (plugin, manifest, _) = candidate(&mut tx, digest, arch).await?;
+    if signature::verify(manifest.clone(), trust)? != digest {
+        return Err("ARTIFACT_MISMATCH");
+    }
+    version::check_sdks(&manifest)?;
+    check_grants(&manifest, &approval)?;
+    let uninstalling: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_uninstall
+        WHERE organization=$1 AND plugin=$2 AND completed_at IS NULL)")
+        .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    if uninstalling { return Err("UNINSTALL_PENDING"); }
+    let purging: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_purge
+        WHERE organization=$1 AND plugin=$2 AND confirmed_at IS NOT NULL AND completed_at IS NULL)")
+        .bind(org).bind(&plugin).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    if purging { return Err("PURGE_PENDING"); }
+    check_release_change(&mut tx, org, &plugin, digest, arch, &manifest, operation).await?;
+    if !matches!(operation, ReleaseApproval::Install) {
+        sqlx::query("INSERT INTO registry_release_transition VALUES ($1,$2) ON CONFLICT DO NOTHING")
+            .bind(org).bind(&plugin).execute(&mut *tx).await.map_err(unavailable)?;
+    }
+
+    sqlx::query("INSERT INTO registry_approval VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (organization,plugin) DO UPDATE SET candidate=excluded.candidate,architecture=excluded.architecture,
+        trust_generation=excluded.trust_generation,grants=excluded.grants,frontend=excluded.frontend")
+        .bind(org).bind(&plugin).bind(digest).bind(arch).bind(trust_generation)
+        .bind(json!(approval.grants)).bind(approval.frontend).execute(&mut *tx).await.map_err(unavailable)?;
+    let generation: i64 = sqlx::query_scalar("UPDATE registry_organization SET generation=generation+1 WHERE organization=$1 RETURNING generation")
+        .bind(org).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    let action = match operation {
+        ReleaseApproval::Install => "approve",
+        ReleaseApproval::Upgrade => "approve-upgrade",
+        ReleaseApproval::Rollback => "approve-rollback",
+    };
+    journal(&mut tx, action, &format!("{org}/{plugin}/{digest}")).await?;
+    tx.commit().await.map_err(unavailable)?;
+    Ok(json!({"generation":generation,"trustGeneration":trust_generation}))
+}
+
+fn resolve_capabilities(manifest: &Value, active: &[(String, Value)]) -> Result<BTreeMap<String, Value>> {
+    let mut bindings = BTreeMap::new();
+    for consumed in items(&manifest["capabilities"]["consumed"]) {
+        let id = consumed["id"].as_str().ok_or("INVALID_MANIFEST")?;
+        let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
+        for (digest, provider) in active {
+            for offered in items(&provider["capabilities"]["provided"]) {
+                if offered["id"] != id { continue; }
+                let version = semver::Version::parse(offered["version"].as_str().ok_or("INVALID_MANIFEST")?)
+                    .map_err(|_| "INVALID_VERSION")?;
+                if version::matches(range,&version)?
+                    && bindings.insert(id.to_owned(), json!({
+                        "plugin":provider["id"],"candidate":digest,"version":version.to_string()
+                    })).is_some()
+                {
+                    return Err("CAPABILITY_AMBIGUOUS");
+                }
+            }
+        }
+        if consumed["optional"] != true && !bindings.contains_key(id) {
+            return Err("DEPENDENCY_MISSING");
+        }
+    }
+    Ok(bindings)
+}
+
+async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64, request: &str) -> Result<Value> {
+    id(request)?;
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (trust_generation, trust) = authority(&mut tx).await?;
+    let generation = lock_org(&mut tx, org).await?;
+    if let Some((old, target, previous, revision, snapshot)) =
+        sqlx::query_as::<_, (String,String,i64,i64,Value)>("SELECT candidate,architecture,organization_generation,trust_generation,snapshot
+            FROM registry_intent WHERE organization=$1 AND request_id=$2")
+            .bind(org).bind(request).fetch_optional(&mut *tx).await.map_err(unavailable)?
+    {
+        if old != digest || target != arch || previous != expected {
+            return Err("IDEMPOTENCY_CONFLICT");
+        }
+        if generation != previous || trust_generation != revision {
+            return Err("STALE_GENERATION");
+        }
+        let (_, manifest, _) = candidate(&mut tx, digest, arch).await?;
+        version::check_sdks(&manifest)?;
+        return Ok(snapshot);
+    }
+    if generation != expected {
+        return Err("STALE_GENERATION");
+    }
+    let (plugin, manifest, workloads) = candidate(&mut tx, digest, arch).await?;
+    if signature::verify(manifest.clone(), trust.clone())? != digest {
+        return Err("ARTIFACT_MISMATCH");
+    }
+    let approval: (Value,bool,i64) = sqlx::query_as("SELECT grants,frontend,trust_generation FROM registry_approval
+        WHERE organization=$1 AND plugin=$2 AND candidate=$3 AND architecture=$4")
+        .bind(org).bind(&plugin).bind(digest).bind(arch).fetch_optional(&mut *tx).await.map_err(unavailable)?
+        .ok_or("GRANT_REQUIRED")?;
+    if approval.2 != trust_generation {
+        return Err("STALE_GENERATION");
+    }
+    let grants = serde_json::from_value(approval.0).map_err(|_| "CATALOG_UNAVAILABLE")?;
+    let approval = Approval { grants, frontend: approval.1 };
+    check_grants(&manifest, &approval)?;
+    let active = sqlx::query_as::<_,(String, Value)>("SELECT c.digest,c.manifest FROM registry_eligible_activation a JOIN registry_candidate c
+        ON c.digest=a.candidate AND c.architecture=a.architecture WHERE a.organization=$1 AND a.plugin<>$2 AND a.architecture=$3")
+        .bind(org).bind(&plugin).bind(arch).fetch_all(&mut *tx).await.map_err(unavailable)?;
+    let snapshot = install_plan(org, request, &plugin, digest, arch, generation, trust_generation,
+        manifest, workloads, approval, trust, active)?;
+    let occupied: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_intent
+        WHERE organization=$1 AND plugin=$2 AND organization_generation=$3 AND trust_generation=$4)")
+        .bind(org).bind(&plugin).bind(generation).bind(trust_generation)
+        .fetch_one(&mut *tx).await.map_err(unavailable)?;
+    if occupied { return Err("OPERATION_CONFLICT"); }
+    sqlx::query("INSERT INTO registry_intent VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(org).bind(request).bind(plugin).bind(digest).bind(arch).bind(generation).bind(trust_generation)
+        .bind(&snapshot).execute(&mut *tx).await.map_err(unavailable)?;
+    journal(&mut tx, "intent", request).await?;
+    tx.commit().await.map_err(unavailable)?;
+    Ok(snapshot)
+}
+
+pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str, arch: &str,
+    generation: i64, trust_generation: i64, manifest: Value, workloads: Value, approval: Approval,
+    trust: Value, active: Vec<(String, Value)>) -> Result<Value>
+{
+    version::check_sdks(&manifest)?;
+    for (_, package) in &active {
+        signature::verify(package.clone(), trust.clone())?;
+    }
+    let bindings = resolve_capabilities(&manifest, &active)?;
+    let mut graph: Vec<_> = active.into_iter().map(|(_, manifest)| manifest).collect();
+    let execution_plans: BTreeMap<_, _> = items(&manifest["services"])
+        .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), service["resources"].clone()))
+        .collect();
+    let workload_ports: BTreeMap<_, _> = items(&manifest["services"])
+        .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), service["port"].clone()))
+        .collect();
+    // Operator-provisioned inputs are named, never valued, by the signed service declaration.
+    let declared = |field: &str| -> BTreeMap<String, Value> {
+        items(&manifest["services"])
+            .filter(|service| service[field].as_array().is_some_and(|names| !names.is_empty()))
+            .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), service[field].clone()))
+            .collect()
+    };
+    let (workload_secrets, workload_egress) = (declared("secretRefs"), declared("egressProfiles"));
+    let route_plan = crate::manifest::approved_routes(&manifest, &approval.grants);
+    graph.push(manifest);
+    dependency::resolve(&graph)?;
+    Ok(json!({"organization":org,"requestId":request,"plugin":plugin,"candidate":digest,
+        "architecture":arch,"generation":generation,"trustGeneration":trust_generation,
+        "workloads":workloads,"executionPlans":execution_plans,"workloadPorts":workload_ports,
+        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"}))
+}
+
+async fn revoke_approval(db: &PgPool, org: &str, plugin: &str, expected: i64) -> Result<Value> {
+    id(plugin)?;
+    id(org)?;
+    let (outcome,generation) = sqlx::query_as::<_,(String,Option<i64>)>(
+        "SELECT outcome,result_generation FROM registry_withdraw_plugin($1,$2,$3,session_user::text,NULL)")
+        .bind(org).bind(plugin).bind(expected).fetch_one(db).await.map_err(unavailable)?;
+    match (outcome.as_str(),generation) {
+        ("SAVED",Some(generation)) => Ok(json!({"generation":generation})),
+        ("STALE_GENERATION",_) => Err("STALE_GENERATION"),
+        ("OPERATION_UNKNOWN",_) => Err("OPERATION_UNKNOWN"),
+        _ => Err("CATALOG_UNAVAILABLE"),
+    }
+}
+
+async fn uninstall(db: &PgPool, org: &str, plugin: &str, request: &str, target: &str,
+    expected: i64) -> Result<Value>
+{
+    id(org)?;
+    id(plugin)?;
+    id(request)?;
+    if !matches!(target, "compose" | "kubernetes") {
+        return Err("INVALID_TARGET");
+    }
+    let outcome: String = sqlx::query_scalar(
+        "SELECT registry_uninstall_retained($1,$2,$3,$4,$5,session_user::text,NULL,NULL)")
+        .bind(org).bind(plugin).bind(request).bind(target).bind(expected)
+        .fetch_one(db).await.map_err(unavailable)?;
+    match outcome.as_str() {
+        "cleanupPending" | "uninstalled" => Ok(json!({"state":outcome,"data":"retained"})),
+        "STALE_GENERATION" => Err("STALE_GENERATION"),
+        "IDEMPOTENCY_CONFLICT" => Err("IDEMPOTENCY_CONFLICT"),
+        "OPERATION_CONFLICT" => Err("OPERATION_CONFLICT"),
+        "OPERATION_UNKNOWN" => Err("OPERATION_UNKNOWN"),
+        "DISABLE_REQUIRED" => Err("DISABLE_REQUIRED"),
+        _ => Err("CATALOG_UNAVAILABLE"),
+    }
+}
+
+async fn inspect(db: &PgPool, org: &str, request: &str) -> Result<Value> {
+    id(org)?;
+    id(request)?;
+    let (org_generation, current_org, trust_generation, current_trust, snapshot) =
+        sqlx::query_as::<_,(i64,i64,i64,i64,Value)>("SELECT i.organization_generation,o.generation,
+            i.trust_generation,a.generation,i.snapshot FROM registry_intent i
+            JOIN registry_organization o ON i.organization=o.organization
+            CROSS JOIN registry_authority a WHERE i.organization=$1 AND i.request_id=$2 AND NOT pg_is_in_recovery()")
+        .bind(org).bind(request).fetch_optional(db).await.map_err(unavailable)?.ok_or("OPERATION_UNKNOWN")?;
+    if org_generation != current_org || trust_generation != current_trust {
+        return Err("STALE_GENERATION");
+    }
+    Ok(snapshot)
+}
+
+async fn execution_fence(db: &PgPool, org: &str, request: &str, blobs: &str) -> Result<Value> {
+    let initial = inspect(db, org, request).await?;
+    let digest = initial["candidate"].as_str().ok_or("CATALOG_UNAVAILABLE")?;
+    let arch = initial["architecture"].as_str().ok_or("CATALOG_UNAVAILABLE")?;
+    let (manifest, trust): (Value, Value) = sqlx::query_as(
+        "SELECT c.manifest,a.trust FROM registry_candidate c CROSS JOIN registry_authority a
+         WHERE c.digest=$1 AND c.architecture=$2 AND NOT pg_is_in_recovery()")
+        .bind(digest).bind(arch).fetch_one(db).await.map_err(unavailable)?;
+    if signature::verify(manifest.clone(), trust)? != digest {
+        return Err("ARTIFACT_MISMATCH");
+    }
+    version::check_sdks(&manifest)?;
+    let workloads = tokio::task::block_in_place(|| artifact::verify(&manifest, Path::new(blobs), arch))?;
+    if json!(workloads) != initial["workloads"] {
+        return Err("ARTIFACT_MISMATCH");
+    }
+
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (trust_generation, _) = authority(&mut tx).await?;
+    let generation = lock_org(&mut tx, org).await?;
+    if initial["generation"].as_i64() != Some(generation)
+        || initial["trustGeneration"].as_i64() != Some(trust_generation)
+    {
+        return Err("STALE_GENERATION");
+    }
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT nonce::text FROM registry_execution_fence WHERE organization=$1 AND request_id=$2")
+        .bind(org).bind(request).fetch_optional(&mut *tx).await.map_err(unavailable)?;
+    if let Some(nonce) = existing {
+        return Ok(json!({"state":"prepared","fence":nonce,"intent":initial}));
+    }
+    let nonce: String = sqlx::query_scalar(
+        "INSERT INTO registry_execution_fence (organization,request_id,nonce)
+         VALUES ($1,$2,gen_random_uuid()) RETURNING nonce::text")
+        .bind(org).bind(request).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    journal(&mut tx, "prepare-execution", request).await?;
+    tx.commit().await.map_err(unavailable)?;
+    Ok(json!({"state":"prepared","fence":nonce,"intent":initial}))
+}
+
+async fn inspect_fence(db: &PgPool, org: &str, request: &str, fence: &str) -> Result<Value> {
+    id(org)?;
+    id(request)?;
+    id(fence)?;
+    let snapshot: Value = sqlx::query_scalar(
+        "SELECT i.snapshot FROM registry_execution_fence f
+         JOIN registry_intent i USING (organization,request_id)
+         JOIN registry_organization o USING (organization)
+         CROSS JOIN registry_authority a
+         WHERE f.organization=$1 AND f.request_id=$2 AND f.nonce::text=$3
+           AND i.organization_generation=o.generation AND i.trust_generation=a.generation
+           AND NOT pg_is_in_recovery()")
+        .bind(org).bind(request).bind(fence).fetch_optional(db).await.map_err(unavailable)?
+        .ok_or("EXECUTION_FENCE_INVALID")?;
+    Ok(snapshot)
+}
+
+async fn pending_native_install(db: &PgPool, org: &str) -> Result<Value> {
+    id(org)?;
+    let pending = sqlx::query_as::<_,(String,String)>("
+        SELECT i.request_id,f.nonce::text FROM registry_install_receipt r
+        JOIN registry_intent i ON i.organization=r.organization AND i.request_id=r.request_id::text
+        JOIN registry_execution_fence f ON f.organization=i.organization AND f.request_id=i.request_id
+        JOIN registry_organization o ON o.organization=i.organization
+        CROSS JOIN registry_authority a
+        WHERE i.organization=$1 AND i.organization_generation=o.generation AND i.trust_generation=a.generation
+          AND NOT pg_is_in_recovery() AND NOT EXISTS (
+            SELECT FROM registry_execution_observation observation WHERE observation.organization=i.organization
+                AND observation.request_id=i.request_id AND observation.state IN ('quarantined','cleaned'))
+          AND NOT EXISTS (
+            SELECT FROM registry_runtime_activation runtime JOIN registry_eligible_activation e USING (organization,plugin)
+            WHERE runtime.organization=i.organization AND runtime.request_id=i.request_id)
+        ORDER BY i.request_id").bind(org).fetch_all(db).await.map_err(unavailable)?;
+    Ok(json!({"organization":org,"installations":pending.into_iter()
+        .map(|(request,fence)| json!({"requestId":request,"fence":fence})).collect::<Vec<_>>()}))
+}
+
+async fn observe_execution(db: &PgPool, org: &str, request: &str, fence: &str, target: &str, state: &str) -> Result<Value> {
+    id(org)?;
+    id(request)?;
+    id(fence)?;
+    if !matches!(target, "compose" | "kubernetes") || !matches!(state, "running" | "quarantined" | "cleaned") {
+        return Err("INVALID_REQUEST");
+    }
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (trust, _) = authority(&mut tx).await?;
+    let generation = lock_org(&mut tx, org).await?;
+    let (expected_org, expected_trust): (i64, i64) = sqlx::query_as(
+        "SELECT i.organization_generation,i.trust_generation FROM registry_execution_fence f
+         JOIN registry_intent i USING (organization,request_id)
+         WHERE f.organization=$1 AND f.request_id=$2 AND f.nonce::text=$3")
+        .bind(org).bind(request).bind(fence).fetch_optional(&mut *tx).await.map_err(unavailable)?
+        .ok_or("EXECUTION_FENCE_INVALID")?;
+    if state == "running" && (generation != expected_org || trust != expected_trust) {
+        return Err("EXECUTION_FENCE_INVALID");
+    }
+    let previous: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM registry_execution_observation WHERE organization=$1 AND request_id=$2 AND target=$3")
+        .bind(org).bind(request).bind(target).fetch_optional(&mut *tx).await.map_err(unavailable)?;
+    if previous.as_deref() != Some(state) {
+        if matches!((previous.as_deref(), state), (Some("cleaned"), _) | (Some("quarantined"), "running")) {
+            return Err("INVALID_EXECUTION_TRANSITION");
+        }
+        sqlx::query("INSERT INTO registry_execution_observation (organization,request_id,target,state)
+            VALUES ($1,$2,$3,$4) ON CONFLICT (organization,request_id,target)
+            DO UPDATE SET state=excluded.state, recorded_at=clock_timestamp()")
+            .bind(org).bind(request).bind(target).bind(state).execute(&mut *tx).await.map_err(unavailable)?;
+        journal(&mut tx, "observe-execution", &format!("{org}/{request}/{target}/{state}")).await?;
+    }
+    tx.commit().await.map_err(unavailable)?;
+    Ok(json!({"target":target,"state":state}))
+}
+
+pub async fn run(args: &[&str]) -> Result<Value> {
+    let db = connect().await?;
+    let generation = |value: &str| value.parse::<i64>().ok().filter(|value| *value >= 0).ok_or("INVALID_REQUEST");
+    match args {
+        ["controller-key", rest @ ..] => crate::handoff::manage(&db, rest).await,
+        ["migrate"] => {
+            sqlx::migrate!().run(&db).await.map_err(|_| "CATALOG_MIGRATION_FAILED")?;
+            Ok(json!({}))
+        }
+        ["trust", expected, path] => change_trust(&db, generation(expected)?, crate::read_json(path)?).await,
+        ["stage", manifest, blobs, arch] => {
+            let manifest = crate::validate(&crate::validator()?, manifest)?;
+            stage(&db, manifest, blobs, arch).await
+        }
+        [action @ ("approve" | "approve-upgrade" | "approve-rollback"), org, digest, arch, expected, path] => {
+            let approval = serde_json::from_value(crate::read_json(path)?).map_err(|_| "INVALID_REQUEST")?;
+            let operation = match *action {
+                "approve-upgrade" => ReleaseApproval::Upgrade,
+                "approve-rollback" => ReleaseApproval::Rollback,
+                _ => ReleaseApproval::Install,
+            };
+            approve(&db, org, digest, arch, generation(expected)?, approval, operation).await
+        }
+        ["intent", org, digest, arch, expected, request] => intent(&db, org, digest, arch, generation(expected)?, request).await,
+        ["revoke-approval", org, plugin, expected] => revoke_approval(&db, org, plugin, generation(expected)?).await,
+        ["uninstall-retain", org, plugin, request, target, expected] =>
+            uninstall(&db, org, plugin, request, target, generation(expected)?).await,
+        ["purge", rest @ ..] => crate::purge::run(&db, rest).await,
+        ["inspect-intent", org, request] => inspect(&db, org, request).await,
+        ["prepare-execution", org, request, blobs] => execution_fence(&db, org, request, blobs).await,
+        ["pending-native-installs", org] => pending_native_install(&db, org).await,
+        ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
+        ["observe-execution", org, request, fence, target, state] =>
+            observe_execution(&db, org, request, fence, target, state).await,
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution"),
+    }
+}

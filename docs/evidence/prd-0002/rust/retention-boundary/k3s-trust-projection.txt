@@ -1,0 +1,6 @@
+Secret withdrawal acknowledged at Unix second 1796335833
+1796335832 ((400, 400), (400, 400))
+1796335847 ((401, 400), (400, 400))
+1796335862 ((401, 400), (401, 400))
+First and second replica withdrew in approximately 14 s and 29 s after acknowledgement.
+Each pair contains old-key status followed by new-key status. 400 indicates proof accepted and the intentionally invalid body rejected. 401 indicates proof rejected.

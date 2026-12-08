@@ -1,0 +1,1 @@
+PASS canonical actor mapping, atomic replay, provider and session revocation, scoped proof rejection, tenant provider restrictions, signed delegation, safe errors, and least privilege

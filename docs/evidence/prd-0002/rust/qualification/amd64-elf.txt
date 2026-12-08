@@ -1,0 +1,10 @@
+/app/fp-audit 7775200 bytes
+  Machine:                           Advanced Micro Devices X86-64
+/app/fp-auth 11034752 bytes
+  Machine:                           Advanced Micro Devices X86-64
+/app/fp-authorization 7582688 bytes
+  Machine:                           Advanced Micro Devices X86-64
+/app/fp-identity 7779296 bytes
+  Machine:                           Advanced Micro Devices X86-64
+/app/fp-oidc-wrapper 9513216 bytes
+  Machine:                           Advanced Micro Devices X86-64

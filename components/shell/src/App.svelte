@@ -1,0 +1,936 @@
+<script lang="ts">
+  const applicationIcons = {
+    'org.example.contacts': 'contacts',
+    'org.example.calendar': 'calendar',
+    'org.example.documents': 'documents',
+    'org.example.mail': 'mail',
+    'org.example.presentations': 'presentations',
+    'org.example.files': 'files',
+    'org.example.spreadsheets': 'spreadsheets',
+  } as const
+  function applicationIcon(pluginId: string) {
+    return Object.hasOwn(applicationIcons, pluginId) ? applicationIcons[pluginId as keyof typeof applicationIcons] : 'applications'
+  }
+  import { onMount, untrack } from 'svelte'
+  import ApplicationNavigation from './ApplicationNavigation.svelte'
+  import Navigation from '../../design-system/src/Navigation.svelte'
+  import NavItem from '../../design-system/src/NavItem.svelte'
+  import AppearanceSettings from './Appearance.svelte'
+  import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme, type ThemePolicy } from '../../design-system/src/theme'
+  import StylingReference from './StylingReference.svelte'
+  import PageHeader from '../../design-system/src/PageHeader.svelte'
+  import Groups from './Groups.svelte'
+  import Accounts from './Accounts.svelte'
+  import ApplicationAccess from './ApplicationAccess.svelte'
+  import AuthenticationPolicy from './AuthenticationPolicy.svelte'
+  import Plugins from './Plugins.svelte'
+  import PluginConfiguration from './PluginConfiguration.svelte'
+  import Enrollment from './Enrollment.svelte'
+  import RecoveryCodes from './RecoveryCodes.svelte'
+  import OrganizationProfile from './OrganizationProfile.svelte'
+  import GroupPermissions from './GroupPermissions.svelte'
+  import OrganizationMembers from './OrganizationMembers.svelte'
+  import Button from '../../design-system/src/Button.svelte'
+  import Dialog from '../../design-system/src/Dialog.svelte'
+  import Tabs from '../../design-system/src/Tabs.svelte'
+  import SplitPane from '../../design-system/src/SplitPane.svelte'
+  import Toolbar from '../../design-system/src/Toolbar.svelte'
+  import Status from '../../design-system/src/Status.svelte'
+  import Table from '../../design-system/src/Table.svelte'
+  import Menu from '../../design-system/src/Menu.svelte'
+  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditPage, type ApplicationModule, type ApplicationSummary, type MountHandle, type Session } from '../../sdk-typescript/src/index'
+  import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
+  import {organizationLabel, readableLabel} from './labels'
+  import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
+  type Theme = 'system' | 'light' | 'dark'
+  type View = 'workspace' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'accounts' | 'account' | 'components' | 'audit'
+  let session = $state<Session>()
+  let enrolling = $state(false)
+  let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
+  let view = $state<View>('workspace')
+  let theme = $state<Theme>('system')
+  let density = $state('standard')
+  let selectedTheme = $state('default')
+  let customTheme = $state<PaletteTheme | null>(null)
+  let typography = $state<Font>('system')
+  let systemDark = $state(false)
+  let organizationAppearance = $state<ThemePolicy>({branding:null,allowOverrides:false})
+  let appearanceRevision = $state<number | null>(null)
+  let appearanceStatus = $state('')
+  let appearanceWrites = Promise.resolve()
+
+  function persistAppearance() {
+    const actor = session?.actorId
+    if (!actor || appearanceRevision === null) return
+    const preferences = {appearance:theme, density, selected:selectedTheme, custom:customTheme, font:typography}
+    appearanceWrites = appearanceWrites.then(async () => {
+      if (session?.actorId !== actor || appearanceRevision === null) return
+      try {
+        const result = await request<{revision:number}>('/api/v1/session/appearance', {method:'PUT',
+          body:JSON.stringify({revision:appearanceRevision, preferences})})
+        if (session?.actorId === actor) {
+          appearanceRevision = result.revision
+          appearanceStatus = ''
+        }
+      } catch (failure) {
+        if (session?.actorId !== actor) return
+        if (failure instanceof ApiError && failure.status === 409) {
+          appearanceRevision = null
+          appearanceStatus = 'Appearance changed on another device. Reload to use the saved preferences.'
+        } else {
+          appearanceStatus = 'Appearance could not be saved to your account.'
+        }
+      }
+    })
+  }
+
+  function saveAppearance(selected: string, custom: PaletteTheme | null, font: Font) {
+    selectedTheme = selected
+    customTheme = custom
+    typography = font
+    if (!session) return
+    persistAppearance()
+    try { localStorage.setItem('fp.appearance.' + session.actorId, JSON.stringify({selected, custom, font})) }
+    catch { /* Workspace appearance remains usable without browser storage. */ }
+  }
+
+  $effect(() => {
+    const actor = session?.actorId
+    selectedTheme = 'default'
+    customTheme = null
+    typography = 'system'
+    appearanceRevision = null
+    appearanceStatus = ''
+    if (!actor) return
+    const controller = new AbortController()
+    if (!methods?.administration) void request<{revision:number; preferences:unknown}>('/api/v1/session/appearance', {signal:controller.signal}).then(result => {
+      if (controller.signal.aborted || session?.actorId !== actor) return
+      const prefs = result.preferences as {selected?:unknown; custom?:unknown; font?:Font; appearance?:string; density?:string} | null
+      if (prefs) {
+        const custom = prefs.custom ? parseTheme(prefs.custom) : null
+        selectTheme(themeFrom(prefs.appearance ?? null), false)
+        selectDensity(prefs.density ?? 'standard', false)
+        selectedTheme = prefs.selected === 'ocean' || (prefs.selected === 'custom' && custom) ? prefs.selected : 'default'
+        customTheme = custom
+        typography = prefs.font && fonts.includes(prefs.font) ? prefs.font : 'system'
+      }
+      appearanceRevision = result.revision
+    }).catch(() => {
+      if (!controller.signal.aborted) appearanceStatus = 'Account appearance is unavailable. Changes apply on this device.'
+    })
+    try {
+      const value = JSON.parse(localStorage.getItem('fp.appearance.' + actor) ?? 'null')
+      if (!value) return () => controller.abort()
+      const custom = value.custom ? parseTheme(value.custom) : null
+      selectedTheme = value.selected === 'ocean' || (value.selected === 'custom' && custom) ? value.selected : 'default'
+      customTheme = custom
+      if (fonts.includes(value.font)) typography = value.font
+    } catch { /* Invalid cached values resolve to platform defaults. */ }
+    return () => controller.abort()
+  })
+
+  $effect(() => {
+    const mode = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
+    const options = resolveTheme(mode, selectedTheme === 'ocean' ? ocean : null,
+      organizationAppearance, selectedTheme === 'custom' ? customTheme : null, typography)
+    const style = document.documentElement.style
+    if (!organizationAppearance.branding && selectedTheme === 'default' && typography === 'system') {
+      style.removeProperty('--accent')
+      style.removeProperty('--on-accent')
+      style.removeProperty('--fp-font-ui')
+    } else {
+      style.setProperty('--accent', options.accent)
+      style.setProperty('--on-accent', options.onAccent)
+      style.setProperty('--fp-font-ui', options.font)
+    }
+  })
+
+  let collapsed = $state(false)
+  let mobileOpen = $state(false)
+  let mobileDisclosure = $state<HTMLButtonElement>()
+  let busy = $state(false)
+  let error = $state('')
+  let confirmFederatedLink = $state(false)
+  let unlinkProvider = $state(false)
+  let login = $state('')
+  let password = $state('')
+  let code = $state('')
+  let recovery = $state(false)
+  let methods = $state<AuthenticationMethods>()
+  let enrollment = $state(false)
+  let notice = $state('')
+  let organizations = $state<string[]>([])
+  let organizationLabels = $state<Record<string, string>>({})
+  let organization = $state('')
+  $effect(() => {
+    const org = organization
+    const actor = session?.actorId
+    organizationAppearance = {branding:null,allowOverrides:false}
+    if (!org || !actor || methods?.administration) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      try {
+        const value = await request<ThemePolicy>('/api/v1/session/organization-appearance', {
+          headers:{'X-FP-Organization':org}, signal:refreshSignal(controller.signal)
+        })
+        if (controller.signal.aborted) return
+        organizationAppearance = {branding:value.branding ? parseTheme(value.branding) : null,
+          allowOverrides:value.allowOverrides === true}
+      } catch {
+        if (controller.signal.aborted) return
+        organizationAppearance = {branding:null,allowOverrides:false}
+      }
+      timer = setTimeout(refresh, refreshInterval)
+    }
+    void refresh()
+    return () => {controller.abort(); clearTimeout(timer)}
+  })
+
+  let catalog = $state<ApplicationSummary[]>([])
+  let membershipStatus = $state<'loading' | 'ready' | 'unavailable'>('loading')
+  let catalogStatus = $state<'loading' | 'ready' | 'unavailable'>('loading')
+  let example = $state(false)
+  let audit = $state<AuditPage>()
+  let auditAllowed = $state(false)
+  let auditCursor = $state(0)
+  let auditError = $state(false)
+  const loaded = new Map<string, string>()
+  let destination = $state<WorkspaceDestination>()
+  let catalogOrganization = $state('')
+  const launchable = $derived(catalog.filter(app => app.entryDigest))
+  const navigationPreferenceKey = $derived(JSON.stringify([session?.actorId, organization]))
+  const selectedModule = $derived(destination?.organization === organization && catalogOrganization === organization
+    ? launchable.find(app => app.pluginId === destination?.plugin) : undefined)
+  const moduleId = $derived(selectedModule?.pluginId)
+  let accountName = $state<string>()
+  $effect(() => {
+    const actor = session?.actorId
+    if (view !== 'account' || !actor) return
+    accountName = session?.displayName
+    const controller = new AbortController()
+    void localSession.current(refreshSignal(controller.signal)).then(current => {
+      if (!controller.signal.aborted && current.actorId === actor) accountName = current.displayName
+    }).catch(() => { /* The account identity remains available from the current session. */ })
+    return () => { controller.abort(); accountName = undefined }
+  })
+
+  const moduleDigest = $derived(selectedModule?.entryDigest)
+  let moduleAnchor = $state<HTMLElement>()
+  let moduleError = $state(false)
+  type BindingListener = (bindings: Readonly<Record<string, string>>) => void
+  const bindingListeners = new Set<BindingListener>()
+
+  $effect(() => {
+    const bindings = Object.freeze({...selectedModule?.optionalCapabilities})
+    for (const receive of bindingListeners) untrack(() => receive(bindings))
+  })
+
+
+  const refreshInterval = 2000
+  function refreshSignal(parent: AbortSignal) {
+    return AbortSignal.any([parent, AbortSignal.timeout(1800)])
+  }
+
+  function themeFrom(value: string | null): Theme {
+    return value === 'light' || value === 'dark' ? value : 'system'
+  }
+  function selectTheme(value: Theme, persist = true) {
+    theme = value
+    document.documentElement.dataset.theme = value
+    try { localStorage.setItem('fp.theme', value) } catch { /* preference is optional */ }
+    if (persist) persistAppearance()
+  }
+  function selectDensity(value: string, persist = true) {
+    density = value === 'compact' || value === 'comfortable' ? value : 'standard'
+    document.documentElement.dataset.density = density
+    try { localStorage.setItem('fp.density', density) } catch { /* optional preference */ }
+    if (persist) persistAppearance()
+  }
+  function toggleNavigation() {
+    collapsed = !collapsed
+    try { localStorage.setItem('fp.nav-collapsed', String(collapsed)) } catch { /* optional preference */ }
+  }
+  function closeMobileNavigation() {
+    if (!mobileOpen) return
+    mobileOpen = false
+    if (mobileDisclosure?.getClientRects().length) mobileDisclosure.focus()
+  }
+  function handleMobileNavigationKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !mobileOpen ||
+        !mobileDisclosure?.getClientRects().length ||
+        !(event.target instanceof Element) || !event.target.closest('.fp-sidebar')) return
+    event.preventDefault()
+    closeMobileNavigation()
+  }
+  function syncDestination() {
+    destination = readDestination(window.location)
+    if (methods?.administration) return
+    view = 'workspace'
+    if (destination && organizations.includes(destination.organization)) changeOrganization(destination.organization)
+  }
+  function navigate(next?: WorkspaceDestination) {
+    const address = next ? workspaceAddress(next) : '/'
+    if (address !== window.location.pathname + window.location.search) window.history.pushState(null, '', address)
+    syncDestination()
+    closeMobileNavigation()
+  }
+  function followApplication(event: MouseEvent, next: WorkspaceDestination) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate(next)
+  }
+  function showAccount() {
+    if (destination) navigate()
+    view = 'account'
+    closeMobileNavigation()
+  }
+  function selectOrganization(next: string) {
+    if (destination) navigate()
+    changeOrganization(next)
+    closeMobileNavigation()
+  }
+  function changeOrganization(next: string) {
+    if (next === organization) return
+    organization = next
+    audit = undefined
+    auditCursor = 0
+    try { sessionStorage.setItem('fp.organization', next) } catch { /* preference is optional */ }
+    if (loaded.size) window.location.reload()
+  }
+  async function load(signal?: AbortSignal) {
+    phase = 'loading'
+    try {
+      methods = await localSession.methods(signal)
+      session = await localSession.current(signal)
+      if (methods.administration) view = 'groups'
+      phase = 'ready'
+    } catch (reason) {
+      if (signal?.aborted) return
+      phase = reason instanceof ApiError && reason.status === 401 ? 'ready' : 'unavailable'
+    }
+  }
+  $effect(() => {
+    const system = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => {systemDark = system.matches}
+    sync()
+    system.addEventListener('change', sync)
+    return () => system.removeEventListener('change', sync)
+  })
+
+  onMount(() => {
+    const controller = new AbortController()
+    try { selectTheme(themeFrom(localStorage.getItem('fp.theme'))) } catch { selectTheme('system') }
+    try {
+      const saved = sessionStorage.getItem('fp.federation-return')
+      sessionStorage.removeItem('fp.federation-return')
+      if (saved && window.location.pathname === '/') {
+        const target = new URL(saved, window.location.origin)
+        if (target.origin === window.location.origin && readDestination(target) &&
+            !new URLSearchParams(window.location.search).has('auth')) window.history.replaceState(null, '', saved)
+      }
+      const preference = localStorage.getItem('fp.density')
+      if (preference) selectDensity(preference)
+      collapsed = localStorage.getItem('fp.nav-collapsed') === 'true'
+    } catch { /* optional preferences */ }
+    syncDestination()
+    window.addEventListener('popstate', syncDestination)
+    const authResult = new URLSearchParams(window.location.search).get('auth')
+    if (authResult === 'failed' || authResult === 'linked' || authResult === 'link-failed'
+      || authResult === 'unlinked' || authResult === 'unlink-failed' || authResult === 'provider-tested') {
+      if (authResult === 'provider-tested') notice = 'Provider sign-in test passed. Provider activation is unchanged.'
+      else if (authResult === 'linked') notice = 'Identity provider linked.'
+      else if (authResult === 'unlinked') notice = 'Identity provider unlinked.'
+      else if (authResult === 'unlink-failed') error = 'The identity provider could not be unlinked. Sign in with another method and try again.'
+      else error = authResult === 'link-failed' ? 'The identity provider could not be linked.' : 'Federated sign-in could not be completed.'
+      window.history.replaceState(null, '', '/')
+    }
+    void load(controller.signal)
+    return () => { controller.abort(); window.removeEventListener('popstate', syncDestination) }
+  })
+  $effect(() => {
+    if (!session) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refreshMembership() {
+      try {
+        const {organizations: allowed, organizationLabels: labels} = await discovery.organizations(refreshSignal(controller.signal))
+        if (controller.signal.aborted) return
+        organizations = allowed
+        organizationLabels = labels ?? {}
+        if (!methods?.administration && destination && allowed.includes(destination.organization)) {
+          changeOrganization(destination.organization)
+        } else if (!allowed.includes(organization)) {
+          let preferred = ''
+          try { preferred = sessionStorage.getItem('fp.organization') ?? '' } catch { /* optional */ }
+          changeOrganization(allowed.includes(preferred) ? preferred : allowed[0] ?? '')
+        }
+        membershipStatus = 'ready'
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        organizations = []
+        organizationLabels = {}
+        changeOrganization('')
+        if (failure instanceof ApiError && failure.status === 401) session = undefined
+        membershipStatus = 'unavailable'
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refreshMembership, refreshInterval)
+    }
+    membershipStatus = 'loading'
+    void refreshMembership()
+    return () => { controller.abort(); clearTimeout(timer) }
+  })
+
+  $effect(() => {
+    const selected = organization
+    catalog = []
+    catalogOrganization = ''
+    catalogStatus = 'loading'
+    if (!session || !selected || methods?.administration) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refreshApplications() {
+      try {
+        const {applications} = await discovery.applications(selected, refreshSignal(controller.signal))
+        if (controller.signal.aborted) return
+        if ([...loaded].some(([plugin, digest]) => !applications.some(app =>
+          app.pluginId === plugin && app.entryDigest === digest))) {
+          catalog = []
+          window.location.reload()
+          return
+        }
+        catalog = applications
+        catalogOrganization = selected
+        catalogStatus = 'ready'
+      } catch (failure) {
+        if (controller.signal.aborted) return
+        catalog = []
+        if (loaded.size) { window.location.reload(); return }
+        if (failure instanceof ApiError && failure.status === 401) session = undefined
+        catalogStatus = 'unavailable'
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refreshApplications, refreshInterval)
+    }
+    void refreshApplications()
+    return () => { controller.abort(); clearTimeout(timer) }
+  })
+
+  $effect(() => {
+    const org = organization
+    const after = auditCursor
+    const active = view === 'audit'
+    auditAllowed = false
+    audit = undefined
+    auditError = false
+    if (!org || !session || !methods?.administration) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function refreshAudit() {
+      try {
+        const signal = refreshSignal(controller.signal)
+        const page = active ? await readAudit(org, after, signal) : undefined
+        if (!active) await auditAccess(org, signal)
+        if (controller.signal.aborted) return
+        auditAllowed = true
+        audit = page
+        auditError = false
+      } catch {
+        if (controller.signal.aborted) return
+        auditAllowed = false
+        audit = undefined
+        auditError = active
+      }
+      timer = setTimeout(refreshAudit, refreshInterval)
+    }
+    void refreshAudit()
+    return () => { controller.abort(); clearTimeout(timer) }
+  })
+
+  $effect(() => {
+    const plugin = moduleId
+    const digest = moduleDigest
+    const location = destination?.path
+    const anchor = moduleAnchor
+    const org = organization
+    const actor = session?.actorId
+    if (!plugin || !anchor || !actor || !location || view !== 'workspace' || !org ||
+        !digest || !/^sha256:[a-f0-9]{64}$/.test(digest) ||
+        !/^[a-z0-9][a-z0-9.-]+$/.test(plugin)) return
+    moduleError = false
+    const controller = new AbortController()
+    const host = document.createElement('div')
+    host.className = 'fp-app-host'
+    anchor.append(host)
+    let mounted: MountHandle | undefined
+    const route = `/api/v1/plugins/${plugin}`
+    const uri = `/api/v1/ui/${encodeURIComponent(org)}/${plugin}/${digest.slice(7)}`
+    async function loadModule() {
+      try {
+        loaded.set(plugin!, digest!)
+        const module = await import(/* @vite-ignore */ uri) as ApplicationModule
+        if (controller.signal.aborted) return
+        if (typeof module.mount !== 'function') throw new TypeError('Missing mount export')
+        const handle = await module.mount(host, {
+          route, location,
+          subscribeOptionalCapabilities: listener => {
+            if (controller.signal.aborted) return () => {}
+            let previous: string | undefined
+            const receive: BindingListener = bindings => {
+              const value = JSON.stringify(bindings)
+              if (value === previous || controller.signal.aborted || moduleId !== plugin ||
+                  moduleDigest !== digest || organization !== org || session?.actorId !== actor ||
+                  destination?.path !== location || view !== 'workspace') return
+              previous = value
+              try { listener(bindings) } catch { /* one module observer cannot break the Shell */ }
+            }
+            const unsubscribe = () => {
+              bindingListeners.delete(receive)
+              controller.signal.removeEventListener('abort', unsubscribe)
+            }
+            bindingListeners.add(receive)
+            controller.signal.addEventListener('abort', unsubscribe, {once:true})
+            receive(Object.freeze({...untrack(() => selectedModule?.optionalCapabilities)}))
+            return unsubscribe
+          },
+          navigate: path => {
+            if (controller.signal.aborted || !validApplicationPath(path)) return false
+            navigate({organization: org, plugin: plugin!, path})
+            return true
+          },
+          organization: org, signal: controller.signal, user: Object.freeze({actorId: actor!}),
+          request: <T,>(path: string, options: RequestInit = {}) => {
+            if (controller.signal.aborted) return Promise.reject(new DOMException('Application closed', 'AbortError'))
+            if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') ||
+                path.split('?')[0].split('/').some(part => part === '..' || part === '.')) {
+              return Promise.reject(new TypeError('Invalid application path'))
+            }
+            const headers = new Headers(options.headers)
+            headers.set('X-FP-Organization', org)
+            return request<T>(route + path, {...options, headers,
+              signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal})
+          }
+        })
+        if (typeof handle?.unmount !== 'function') throw new TypeError('Missing unmount callback')
+        if (controller.signal.aborted) await handle.unmount()
+        else mounted = handle
+      } catch {
+        if (!controller.signal.aborted) moduleError = true
+        controller.abort()
+        host.remove()
+      }
+    }
+    void loadModule()
+    return () => {
+      controller.abort()
+      host.remove()
+      if (mounted) void Promise.resolve().then(() => mounted?.unmount()).catch(() => {})
+    }
+  })
+
+  async function signIn(event: SubmitEvent) {
+    event.preventDefault()
+    if (busy) return
+    busy = true
+    error = ''
+    try {
+      const authenticate = recovery ? localSession.recover : localSession.login
+      session = await authenticate({login, password, code})
+      recovery = false
+      view = methods?.administration ? 'groups' : 'workspace'
+    } catch (reason) {
+      error = reason instanceof ApiError && reason.status === 429
+        ? 'Too many attempts. Wait before trying again.'
+        : reason instanceof ApiError && reason.status < 500
+          ? recovery ? 'Check your sign-in name, password and recovery code.' : 'Check your sign-in name, password and verification code.'
+          : 'Sign-in is temporarily unavailable.'
+    } finally {
+      code = ''
+      password = ''
+      busy = false
+    }
+  }
+  async function useFederation() {
+    busy = true
+    error = ''
+    try {
+      const {authorizationUrl} = await localSession.beginFederation()
+      if (destination) {
+        try { sessionStorage.setItem('fp.federation-return', workspaceAddress(destination)) } catch { /* optional */ }
+      }
+      window.location.assign(authorizationUrl)
+    } catch {
+      error = 'Federated sign-in is temporarily unavailable.'
+      busy = false
+    }
+  }
+  async function linkFederatedAccount() {
+    if (busy) return
+    busy = true
+    error = ''
+    try {
+      const begin = unlinkProvider ? localSession.beginFederatedAccountUnlink : localSession.beginFederatedAccountLink
+      const {authorizationUrl} = await begin()
+      window.location.assign(authorizationUrl)
+    } catch {
+      confirmFederatedLink = false
+      error = unlinkProvider ? 'Account unlinking is temporarily unavailable.' : 'Account linking is temporarily unavailable.'
+      busy = false
+    }
+  }
+  async function usePasskey(event?: SubmitEvent) {
+    event?.preventDefault()
+    if (busy) return
+    busy = true
+    error = ''
+    notice = ''
+    try {
+      if (event) {
+        await enrollPasskey({login, password, code})
+        enrollment = false
+        notice = 'Passkey enrolled.'
+      } else {
+        session = await signInWithPasskey()
+        view = methods?.administration ? 'groups' : 'workspace'
+      }
+    } catch {
+      error = event ? 'Passkey enrollment could not be completed.' : 'Passkey sign-in could not be completed.'
+    } finally {
+      password = ''
+      code = ''
+      busy = false
+    }
+  }
+  async function signOut() {
+    if (busy) return
+    busy = true
+    error = ''
+    notice = ''
+    enrollment = false
+    try {
+      await localSession.logout()
+      if (loaded.size) { window.location.reload(); return }
+      session = undefined
+      organizations = []
+      organizationLabels = {}
+      organization = ''
+      view = methods?.administration ? 'groups' : 'workspace'
+    } catch { error = 'Sign-out could not be confirmed. Try again.' }
+    finally { busy = false }
+  }
+</script>
+
+<svelte:window onkeydown={handleMobileNavigationKey} />
+
+<a class="fp-skip" href="#content" onclick={event => {
+  event.preventDefault()
+  document.getElementById('content')?.focus()
+}}>Skip to content</a>
+<header class="fp-topbar">
+  <div class="fp-brand"><span class="fp-brand-mark" aria-hidden="true"></span> FuzzyPeanut
+    {#if methods?.administration}<span class="fp-topbar-context">Administration</span>{/if}
+  </div>
+  <div class="fp-actions" role="group" aria-label="Workspace appearance">
+  {#if session && !methods?.administration && organizationAppearance.allowOverrides}
+    <label class="fp-inline-field">Palette
+      <select value={selectedTheme} onchange={event => {
+        const selected = event.currentTarget.value
+        saveAppearance(selected, selected === 'custom' ? customTheme : null, typography)
+      }}>
+        <option value="default">FuzzyPeanut</option>
+        <option value="ocean">Ocean</option>
+        {#if customTheme}<option value="custom">{customTheme.name}</option>{/if}
+      </select>
+    </label>
+  {/if}
+  <label class="fp-inline-field">Theme
+    <select value={theme} onchange={(event) => selectTheme(themeFrom(event.currentTarget.value))}>
+      <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+    </select>
+  </label>
+  </div>
+</header>
+<div class:fp-workspace={session} class:fp-nav-collapsed={collapsed && !methods?.administration}>
+  {#if session}
+    {#snippet mobileSummary()}
+      <button type="button" class="fp-nav-toggle fp-nav-disclosure" bind:this={mobileDisclosure}
+        aria-controls="workspace-navigation" aria-expanded={mobileOpen}
+        aria-label={mobileOpen ? 'Hide workspace navigation' : 'Show workspace navigation'}
+        onclick={() => mobileOpen = !mobileOpen}><span aria-hidden="true">☰</span></button>
+      <div class="fp-nav-mobile-context">
+        <strong>{view === 'account' || view === 'components' ? 'Account' : view === 'audit' ? 'Audit' : selectedModule?.label ?? 'Applications'}</strong>
+        {#if organization}
+          <span>{Object.hasOwn(organizationLabels, organization) ? organizationLabels[organization] : organizationLabel(organization)}</span>
+        {/if}
+      </div>
+      <NavItem label="Account" icon="account" active={view === 'account' || view === 'components'} onclick={showAccount} />
+    {/snippet}
+    <Navigation collapsed={collapsed && !methods?.administration}
+      mobileSummary={methods?.administration ? undefined : mobileSummary} {mobileOpen}>
+      {#snippet children()}
+        {#if !methods?.administration}
+          <button type="button" class="fp-nav-toggle" aria-controls="workspace-navigation"
+            aria-expanded={!collapsed} aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+            onclick={toggleNavigation}>{collapsed ? '›' : '‹'}</button>
+        {/if}
+        {#if organizations.length}
+          <label class="fp-nav-context">Organization
+            <select value={organization} onchange={(event) => selectOrganization(event.currentTarget.value)}>
+              {#each organizations as member (member)}
+                <option value={member} title={member}>{Object.hasOwn(organizationLabels, member) ? organizationLabels[member] : organizationLabel(member)}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if methods?.administration}
+          {#if methods.accountAdministration}
+            <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
+          {/if}
+          <NavItem label="Organization profile" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
+          <NavItem label="Membership" icon="groups" active={view === 'members'} onclick={() => view = 'members'} />
+          <NavItem label="Groups" icon="groups" active={view === 'groups'} onclick={() => view = 'groups'} />
+          <NavItem label="Group permissions" icon="groups" active={view === 'permissions'} onclick={() => view = 'permissions'} />
+          <NavItem label="Application access" icon="groups" active={view === 'access'} onclick={() => view = 'access'} />
+          {#if methods.authenticationPolicyAdministration}
+            <NavItem label="Organization sign-in" icon="account" active={view === 'authentication'} onclick={() => view = 'authentication'} />
+          {/if}
+          {#if methods.pluginAdministration}
+            <NavItem label="Manage plugins" icon="applications" active={view === 'plugins'} onclick={() => view = 'plugins'} />
+          {/if}
+        {:else}
+          {#snippet applicationLink(application: ApplicationSummary)}
+            {@const next = {organization, plugin: application.pluginId, path:'/'}}
+            <NavItem label={application.label} icon={applicationIcon(application.pluginId)} href={workspaceAddress(next)}
+              active={view === 'workspace' && selectedModule?.pluginId === application.pluginId}
+              onfollow={event => followApplication(event, next)} />
+          {/snippet}
+          {#key navigationPreferenceKey}
+            <ApplicationNavigation applications={launchable}
+              preferenceKey={navigationPreferenceKey}
+              active={view === 'workspace' ? selectedModule?.pluginId : undefined} {applicationLink} />
+          {/key}
+          <NavItem label="Applications" icon="applications" active={view === 'workspace' && !destination}
+            onclick={() => navigate()} />
+        {/if}
+        {#if auditAllowed}
+          <NavItem label="Audit" icon="audit" active={view === 'audit'} onclick={() => { auditCursor = 0; view = 'audit'; closeMobileNavigation() }} />
+        {/if}
+        <NavItem label="Account" icon="account" active={view === 'account' || view === 'components'} onclick={showAccount} />
+      {/snippet}
+      {#snippet footer()}<NavItem label="Sign out" icon="exit" disabled={busy} onclick={signOut} />{/snippet}
+    </Navigation>
+  {/if}
+  <main id="content" tabindex="-1" class="fp-main" class:fp-application-main={!!selectedModule && view === 'workspace'}>
+    {#if error}<Status kind="error">{error}</Status>{/if}
+    {#if notice}<Status kind="success">{notice}</Status>{/if}
+    {#if phase === 'loading'}
+      <Status kind="loading">Checking your session…</Status>
+    {:else if phase === 'unavailable'}
+      <PageHeader title="Session unavailable" />
+      <Status kind="error">The identity service could not confirm your session.</Status>
+      <Button onclick={() => load()}>Retry</Button>
+    {:else if !session && enrolling && methods?.localEnrollment}
+      <div class="fp-auth-brand"><span class="fp-brand-mark" aria-hidden="true"></span></div>
+      <Enrollment onexit={() => enrolling = false} />
+    {:else if !session}
+      <section class="fp-signin">
+        <div class="fp-auth-brand"><span class="fp-brand-mark" aria-hidden="true"></span></div>
+      <PageHeader title="Sign in" />
+      <div class="fp-panel">
+      {#if methods?.local}
+      <form class="fp-form" onsubmit={signIn}>
+        <label>Sign-in name<input bind:value={login} name="username" autocomplete="username" required maxlength="128"></label>
+        <label>Password<input bind:value={password} name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
+        {#if recovery}
+          <label>Recovery code<input bind:value={code} name="code" type="password" autocomplete="off" maxlength="43" pattern={'[A-Za-z0-9_\u005C-]{43}'} required></label>
+        {:else}
+          <label>Verification code<input bind:value={code} name="code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="6" pattern={'[0-9]{6}'} required></label>
+        {/if}
+        <Button primary type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
+        <Button disabled={busy} onclick={() => { recovery = !recovery; code = ''; error = '' }}>
+          {recovery ? 'Use a verification code' : 'Use a recovery code'}
+        </Button>
+        {#if supportsPasskeys()}<Button disabled={busy} onclick={() => usePasskey()}>Sign in with a passkey</Button>{/if}
+      </form>
+      {#if methods.localEnrollment}<Button onclick={() => { enrolling = true; error = '' }}>Use an enrollment invitation</Button>{/if}
+      {/if}
+      {#if methods?.federated}
+        <Button disabled={busy} onclick={useFederation}>Sign in with your identity provider</Button>
+      {/if}
+      {#if methods && !methods.local && !methods.federated}
+        <Status kind="empty">This installation has no configured sign-in method.</Status>
+      {/if}
+      </div>
+      </section>
+    {:else if view === 'account'}
+      <PageHeader title="Account" description="Manage your current session and sign-in options." />
+      <section class="fp-panel">
+      <h2>Session</h2>
+      {#if accountName}<dl class="fp-facts"><dt>Display name</dt><dd>{accountName}</dd></dl>{/if}
+      <dl class="fp-facts"><dt>Session expires</dt><dd><time datetime={session.expiresAt}>{new Date(session.expiresAt).toLocaleString()}</time></dd></dl>
+      <details class="fp-details">
+        <summary>Account details</summary>
+        <dl class="fp-facts"><dt>Platform account ID</dt><dd>{session.actorId}</dd></dl>
+      </details>
+      </section>
+      {#if !methods?.administration}
+        <section class="fp-panel" aria-label="Appearance">
+          <h2>Appearance</h2>
+          {#if appearanceStatus}<Status>{appearanceStatus}</Status>{/if}
+          <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography} allowed={organizationAppearance.allowOverrides} save={saveAppearance} />
+          <label class="fp-inline-field">Density
+            <select value={density} onchange={event => selectDensity(event.currentTarget.value)}>
+              <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
+            </select>
+          </label>
+        </section>
+      {/if}
+      <section class="fp-panel" aria-label="Sign-in options">
+      <h2>Sign-in options</h2>
+      {#if supportsPasskeys()}
+        {#if enrollment}
+          <h2>Enroll a passkey</h2>
+          <form class="fp-form" onsubmit={usePasskey}>
+            <label>Sign-in name<input bind:value={login} autocomplete="username" maxlength="128" required></label>
+            <label>Password<input bind:value={password} type="password" autocomplete="current-password" maxlength="512" required></label>
+            <label>Verification code<input bind:value={code} inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern={'[0-9]{6}'} required></label>
+            <Button type="submit" primary disabled={busy}>Verify and enroll</Button>
+            <Button disabled={busy} onclick={() => { enrollment = false; password = ''; code = '' }}>Cancel</Button>
+          </form>
+        {:else}
+          <Button disabled={busy} onclick={() => { enrollment = true; error = ''; notice = '' }}>Enroll a passkey</Button>
+        {/if}
+      {/if}
+      </section>
+      {#if methods?.local}<RecoveryCodes />{/if}
+      {#if methods?.federatedAccountLinking || methods?.federatedAccountUnlinking}
+        <section class="fp-panel">
+          {#if methods?.federatedAccountLinking}<Button onclick={() => { unlinkProvider = false; confirmFederatedLink = true }}>Link an identity provider</Button>{/if}
+          {#if methods?.federatedAccountUnlinking}<Button onclick={() => { unlinkProvider = true; confirmFederatedLink = true }}>Unlink an identity provider</Button>{/if}
+        </section>
+        <Dialog bind:open={confirmFederatedLink} title={unlinkProvider ? 'Unlink an identity provider' : 'Link an identity provider'}>
+          {#if unlinkProvider}
+            <p>Verify the identity you want to remove. Sessions using that identity will end. Start this action from a different sign-in method.</p>
+          {:else}
+            <p>Sign in with your identity provider to add it as a sign-in method for this account.</p>
+          {/if}
+          <Button primary onclick={linkFederatedAccount} disabled={busy}>Continue to identity provider</Button>
+        </Dialog>
+      {/if}
+      <details class="fp-panel fp-details">
+        <summary>Developer tools</summary>
+        <Button onclick={() => view = 'components'}>Component catalog</Button>
+      </details>
+    {:else if view === 'organization'}
+      {#key organization}<OrganizationProfile {organization} />{/key}
+    {:else if view === 'members'}
+      {#key organization}<OrganizationMembers {organization} />{/key}
+    {:else if view === 'groups'}
+      {#key organization}<Groups {organization} />{/key}
+    {:else if view === 'permissions'}
+      {#key organization}<GroupPermissions {organization} />{/key}
+    {:else if view === 'access'}
+      {#key organization}<ApplicationAccess {organization} />{/key}
+    {:else if view === 'authentication' && methods?.authenticationPolicyAdministration}
+      {#key organization}<AuthenticationPolicy {organization} discoveryAvailable={methods.federated}
+        providerAdministration={methods.providerAdministration} />{/key}
+    {:else if view === 'plugins' && methods?.pluginAdministration}
+      {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
+        uninstallAvailable={methods.pluginUninstall} />{/key}
+    {:else if view === 'accounts' && methods?.accountAdministration}
+      <Accounts enrollmentAvailable={methods.localEnrollment} roleAdministrationAvailable={methods.accountRoleAdministration} />
+    {:else if view === 'audit'}
+      <PageHeader title="Security audit" description="Review security activity for the selected organization." />
+      {#if auditError}
+        <Status kind="error">Access to the audit ledger could not be verified.</Status>
+      {:else if !audit}
+        <Status kind="loading">Loading audit records…</Status>
+      {:else if !audit.items.length}
+        <Status kind="empty">No audit records on this page.</Status>
+      {:else}
+        <Table caption="Organization security events" columns={['Time','Actor','Action','Target','Outcome']} rows={audit.items}>
+          {#snippet row(item)}
+            <td class="fp-numeric"><time datetime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString()}</time></td>
+            <td><details class="fp-details"><summary>{item.actorId === session?.actorId ? 'You' : 'Actor details'}</summary>{item.actorId}</details></td>
+            <td title={item.action}>{readableLabel(item.action.replaceAll('.', ' '))}</td><td>{item.target === organization ? organizationLabel(item.target) : item.target}</td><td>{readableLabel(item.outcome)}</td>
+          {/snippet}
+        </Table>
+        <Toolbar label="Audit pagination">
+          <Button disabled={!auditCursor} onclick={() => auditCursor = 0}>First page</Button>
+          <Button disabled={audit.nextSequence === null} onclick={() => auditCursor = audit?.nextSequence ?? auditCursor}>Next page</Button>
+        </Toolbar>
+      {/if}
+    {:else if view === 'components'}
+      <PageHeader title="Component catalog" description="Preview the shared controls in the current theme and density.">
+        {#snippet actions()}<Button onclick={() => view = 'account'}>Back to Account</Button>{/snippet}
+      </PageHeader>
+      <StylingReference />
+      <Toolbar label="Catalog settings">
+        <label>Density <select value={density} onchange={event => selectDensity(event.currentTarget.value)}>
+          <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
+        </select></label>
+        <Button primary onclick={() => example = true}>Open example dialog</Button>
+        <Button disabled>Disabled example</Button>
+      </Toolbar>
+      <Table caption="Theme token previews" columns={['Token', 'Example']} rows={[
+        {label:'Muted text', example:'Secondary information', error:false},
+        {label:'Error', example:'An action failed', error:true}
+      ]}>
+        {#snippet row(item)}
+          <th scope="row">{item.label}</th><td class:fp-danger={item.error} class:fp-subtle={!item.error}>{item.example}</td>
+        {/snippet}
+      </Table>
+      <Tabs label="Component examples" labels={['Split pane','Menu and status']}>
+        {#snippet panel(tab)}
+          {#if tab === 0}
+            <SplitPane>
+              {#snippet left()}<strong>Navigation pane</strong>{/snippet}
+              {#snippet right()}<p>No item is selected.</p>{/snippet}
+            </SplitPane>
+          {:else}
+            <Menu label="Example actions"><Button onclick={() => example = true}>Show example dialog</Button></Menu>
+            <Status>Example status message</Status>
+          {/if}
+        {/snippet}
+      </Tabs>
+      <Dialog bind:open={example} title="Example dialog"><p>Press Escape or use Close to return to the catalog.</p></Dialog>
+    {:else}
+      {#if selectedModule}
+        <section class="fp-app-workspace" aria-label={selectedModule.label}>
+          {#if moduleError}
+            <PageHeader title={selectedModule.label} />
+            <Status kind="error">The application could not be loaded.</Status>
+          {/if}
+          <div class="fp-app-root" bind:this={moduleAnchor}></div>
+        </section>
+      {:else}
+      <PageHeader title="Applications" description={organization ? organizationLabel(organization) : undefined} />
+      {#if membershipStatus === 'loading'}
+        <Status kind="loading">Loading organizations…</Status>
+      {:else if membershipStatus === 'unavailable'}
+        <Status kind="error">Organization membership could not be verified.</Status>
+      {:else if destination && !organizations.includes(destination.organization)}
+        <Status kind="error">This application is unavailable.</Status>
+      {:else if !organization}
+        <Status kind="empty">Your account does not have an eligible organization.</Status>
+      {:else if catalogStatus === 'loading'}
+        <Status kind="loading">Loading applications…</Status>
+      {:else if catalogStatus === 'unavailable'}
+        <Status kind="error">The authorized application catalog is unavailable.</Status>
+      {:else if destination}
+        <Status kind="error">This application is unavailable.</Status>
+      {:else if !catalog.length}
+        <Status kind="empty">No applications are available in this organization.</Status>
+      {:else}
+        <Table caption="Available applications" columns={['Application','Access']} rows={catalog}>
+          {#snippet row(app)}
+            <th scope="row">{app.label}</th><td>
+              {app.entryDigest ? 'Available in navigation' : 'No approved frontend is available'}
+              {#key organization}<PluginConfiguration {organization} application={app} />{/key}
+            </td>
+          {/snippet}
+        </Table>
+      {/if}
+      {/if}
+    {/if}
+  </main>
+</div>

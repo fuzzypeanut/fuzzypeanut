@@ -1,0 +1,72 @@
+ Network fp-auto-21rqqjyh_postgres  Creating
+ Network fp-auto-21rqqjyh_postgres  Created
+ Volume fp-auto-21rqqjyh_postgres-data  Creating
+ Volume fp-auto-21rqqjyh_postgres-data  Created
+ Container fp-auto-21rqqjyh-postgres-1  Creating
+ Container fp-auto-21rqqjyh-postgres-1  Created
+ Container fp-auto-21rqqjyh-postgres-1  Starting
+ Container fp-auto-21rqqjyh-postgres-1  Started
+ Container fp-auto-21rqqjyh-postgres-1  Waiting
+ Container fp-auto-21rqqjyh-postgres-1  Healthy
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+MEASURE Compose reconcile including controller startup: 645 ms
+docker.io/fuzzypeanut/prd0003-app-readiness@sha256:467850336ca4718ab1196c5507eaa934c20a497b0384d7b3bce8067356acd0f6 79c6e91b5ae68766893d2f355be2dadcf57e80df297a9d10fa6d06cffbd1042b [{"Type":"bind","Source":"/tmp/fp-auto-compose.21RqqjYh/workload-credentials/fp.workload.d22ab7de8aa09e8434055a3cfcdd8b06ee0a2a0a529fabc77922bca5465f186a/gateway-ca.crt","Destination":"/run/fp/workload/gateway-ca.crt","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.21RqqjYh/workload-credentials/fp.workload.d22ab7de8aa09e8434055a3cfcdd8b06ee0a2a0a529fabc77922bca5465f186a/readiness.pk8","Destination":"/run/fp/workload/readiness.pk8","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.21RqqjYh/workload-credentials/fp.workload.d22ab7de8aa09e8434055a3cfcdd8b06ee0a2a0a529fabc77922bca5465f186a/tls.crt","Destination":"/run/fp/workload/tls.crt","Mode":"","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"/tmp/fp-auto-compose.21RqqjYh/workload-credentials/fp.workload.d22ab7de8aa09e8434055a3cfcdd8b06ee0a2a0a529fabc77922bca5465f186a/tls.key","Destination":"/run/fp/workload/tls.key","Mode":"","RW":false,"Propagation":"rprivate"}] {}
+true
+PASS fixed credential mounts and one internal bridge without host ports
+Compose workload memory 14.69MiB / 128MiB CPU 0.01%
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+PASS live execution on exact digest, concurrent replay and restart convergence
+Registry memory 1.438MiB / 92.13GiB CPU 0.29%
+Watching controller memory 680KiB / 92.13GiB CPU 0.45%
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+PASS restarted controller rediscovered the same running workload after SIGKILL
+HANDOFF_UNAVAILABLE
+{"execution":"2a0348b909157345b91772c8cb840df4","state":"running"}
+PASS unavailable authority failed closed and recovered after an authoritative check
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS authenticated submissions and running observations survived controller restart without duplicate journal or activation
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS running workload did not publish a route without activation
+{"state":"activated","target":"compose"}
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS fresh mTLS challenge verified deployed application identity before registry activation
+PASS authenticated route lookup bound the activated application to the deployed image and workload identity
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS authenticated ingress reached deployed application and terminated active stream 982.8 ms after commit, 993.5 ms after invocation
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/ui/org-live3/org.example.calendar/710f0713eb54dc48f0690976ad8faec506df4c25129579252759513350f99116
+Browser GET 200 /api/v1/plugins/org.example.calendar
+PASS signed browser module reached the controller-deployed and activated workload
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+Browser GET 200 /api/v1/auth/methods
+Browser GET 200 /api/v1/session
+Browser GET 200 /api/v1/session/organizations
+Browser GET 200 /api/v1/registry/contributions
+PASS active browser module withdrawn and stale workspace address denied after policy change
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+MEASURE pending fence denied in 25.75 ms from operator invocation and 11.48 ms after acknowledgement
+PASS approval withdrawal removed the published route for the deployed application
+PASS revoked while workloads were running; stale execution denied and no active entry
+HANDOFF_DENIED
+PASS stale authority triggered exact owned workload cleanup
+WARNING: The directory '/.cache/pip' or its parent directory is not owned or is not writable by the current user. The cache has been disabled. Check the permissions and owner of that directory. If executing pip with sudo, you should use sudo's -H flag.
+PASS exact durable cleanup recorded once per target after workload exit

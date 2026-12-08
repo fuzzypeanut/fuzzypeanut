@@ -1,0 +1,21 @@
+Processing ./.
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: fuzzypeanut-sdk
+  Building wheel for fuzzypeanut-sdk (pyproject.toml): started
+  Building wheel for fuzzypeanut-sdk (pyproject.toml): finished with status 'done'
+  Created wheel for fuzzypeanut-sdk: filename=fuzzypeanut_sdk-0.1.0-py3-none-any.whl size=3077 sha256=efdbff327a932b7070db482a782691ee33fd11eeaef91f06ec1e72a90f9b5aa0
+  Stored in directory: /tmp/pip-ephem-wheel-cache-6fhi12yv/wheels/42/65/7b/7aee50a56130ff9814603290545b4712755bfaf00ab5e1e215
+Successfully built fuzzypeanut-sdk
+
+[notice] A new release of pip is available: 26.2.2 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+Processing /wheels/fuzzypeanut_sdk-0.1.0-py3-none-any.whl
+Installing collected packages: fuzzypeanut-sdk
+Successfully installed fuzzypeanut-sdk-0.1.0
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+ResourceReference

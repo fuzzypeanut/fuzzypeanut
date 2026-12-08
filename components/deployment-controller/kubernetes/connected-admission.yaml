@@ -1,0 +1,161 @@
+# Install alongside Restricted Pod Security Admission. Give the connected agent
+# access only to its workload namespace. Gateway pod labels are administered in
+# the platform namespace, which plugins cannot write.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fp-connected-workloads
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies]
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [services]
+  variables:
+    - name: operatorEgress
+      expression: >-
+        request.resource.resource == 'networkpolicies' &&
+        object.metadata.name.matches('^fp-egress-[a-f0-9]{32}$') &&
+        authorizer.group('networking.k8s.io').resource('networkpolicies')
+          .namespace(request.namespace).name(object.metadata.name).check('update').allowed()
+    # One operator policy per approved egress profile, selecting the controller-applied profile label.
+    - name: profileEgress
+      expression: >-
+        request.resource.resource == 'networkpolicies' &&
+        object.metadata.name.matches('^fp-egress-profile-[a-z][a-z0-9-]{0,62}$') &&
+        authorizer.group('networking.k8s.io').resource('networkpolicies')
+          .namespace(request.namespace).name(object.metadata.name).check('update').allowed()
+  validations:
+    - expression: >-
+        variables.operatorEgress || variables.profileEgress || (has(object.metadata.labels) &&
+        'fuzzypeanut.io/execution' in object.metadata.labels &&
+        object.metadata.labels['fuzzypeanut.io/execution'].matches('^[a-f0-9]{32}$') &&
+        object.metadata.name.matches('^fp-[a-f0-9]{32}$'))
+      message: Connected objects require an execution label and controller workload name.
+    - expression: >-
+        request.resource.resource != 'deployments' ||
+        (object.spec.replicas == 1 &&
+         size(object.spec.selector.matchLabels) == 1 &&
+         object.spec.selector.matchLabels['fuzzypeanut.io/workload'] == object.metadata.name &&
+         (!has(object.spec.selector.matchExpressions) || size(object.spec.selector.matchExpressions) == 0) &&
+         object.spec.template.metadata.labels['fuzzypeanut.io/workload'] == object.metadata.name &&
+         object.spec.template.metadata.labels.all(k, k == 'fuzzypeanut.io/workload' ||
+           (k.startsWith('egress.fuzzypeanut.io/') && object.spec.template.metadata.labels[k] == 'approved')) &&
+         has(object.spec.template.spec.automountServiceAccountToken) &&
+         !object.spec.template.spec.automountServiceAccountToken &&
+         (!has(object.spec.template.spec.serviceAccountName) ||
+          object.spec.template.spec.serviceAccountName == 'default') &&
+         (!has(object.spec.template.spec.initContainers) || size(object.spec.template.spec.initContainers) == 0) &&
+         size(object.spec.template.spec.volumes) in [1, 2] &&
+         object.spec.template.spec.volumes.exists(v, v.name == 'workload-credentials') &&
+         object.spec.template.spec.volumes.all(v, (v.name == 'application-inputs' && has(v.secret) &&
+           v.secret.secretName.matches('^fp-application-[a-f0-9]{48}$') &&
+           (!has(v.secret.optional) || !v.secret.optional) && size(v.secret.items) > 0 &&
+           v.secret.items.all(i,
+             (i.key.matches('^secret[.][a-z][a-z0-9-]{0,62}$') && i.path == 'secrets/' + i.key.substring(7)) ||
+             (i.key.matches('^egress[.][a-z][a-z0-9-]{0,62}[.]json$') && i.path == 'egress/' + i.key.substring(7)))) ||
+           (v.name == 'workload-credentials' && has(v.secret) &&
+           v.secret.secretName.matches('^fp-workload-[a-f0-9]{48}$') &&
+           (!has(v.secret.optional) || !v.secret.optional) &&
+           size(v.secret.items) in [4, 5] &&
+           ['tls.crt', 'tls.key', 'gateway-ca.crt', 'readiness.pk8'].all(k,
+             v.secret.items.exists(i, i.key == k && i.path == k)) &&
+           (size(v.secret.items) == 4 ||
+             v.secret.items.exists(i, i.key == 'application.json' && i.path == 'application.json')))) &&
+         size(object.spec.template.spec.containers) == 1 &&
+         object.spec.template.spec.containers.all(c,
+           c.image.matches('^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$') &&
+           has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
+           size(c.ports) == 1 && c.ports.all(p, p.containerPort >= 1024 && !has(p.hostPort)) &&
+           (!has(c.env) || size(c.env) == 0) &&
+           (!has(c.envFrom) || size(c.envFrom) == 0) &&
+           (!has(c.command) || size(c.command) == 0) &&
+           (!has(c.args) || size(c.args) == 0) && !has(c.lifecycle) &&
+           has(c.securityContext) &&
+           has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+           size(c.volumeMounts) == size(object.spec.template.spec.volumes) &&
+           c.volumeMounts.all(m, has(m.readOnly) && m.readOnly && !has(m.subPath) && !has(m.subPathExpr) &&
+             ((m.name == 'workload-credentials' && m.mountPath == '/run/fp/workload') ||
+              (m.name == 'application-inputs' && m.mountPath == '/run/fp/application')))))
+      message: A connected workload may mount only its scoped read-only credential and application input secrets.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' || variables.operatorEgress || variables.profileEgress ||
+        (size(object.spec.policyTypes) == 2 &&
+         object.spec.policyTypes.exists(t, t == 'Ingress') &&
+         object.spec.policyTypes.exists(t, t == 'Egress') &&
+         size(object.spec.podSelector.matchLabels) == 1 &&
+         object.spec.podSelector.matchLabels['fuzzypeanut.io/workload'] == object.metadata.name &&
+         (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0) &&
+         (!has(object.spec.egress) || size(object.spec.egress) == 0) &&
+         size(object.spec.ingress) == 1 && object.spec.ingress.all(r,
+           size(r.from) == 1 && r.from.all(p,
+             has(p.namespaceSelector) && has(p.podSelector) && !has(p.ipBlock) &&
+             size(p.namespaceSelector.matchLabels) == 1 &&
+             p.namespaceSelector.matchLabels['kubernetes.io/metadata.name'] == 'fuzzypeanut-system' &&
+             (!has(p.namespaceSelector.matchExpressions) || size(p.namespaceSelector.matchExpressions) == 0) &&
+             (!has(p.podSelector.matchLabels) || size(p.podSelector.matchLabels) == 0) &&
+             size(p.podSelector.matchExpressions) == 1 &&
+             p.podSelector.matchExpressions.all(m,
+               m.key == 'fuzzypeanut.io/component' && m.operator == 'In' &&
+               size(m.values) == 2 && 'gateway' in m.values && 'activator' in m.values)) &&
+           size(r.ports) == 1 && r.ports.all(p,
+             p.protocol == 'TCP' && type(p.port) == int && int(p.port) >= 1024 && !has(p.endPort))))
+      message: Allow only gateway and activator ingress to the workload port and keep egress denied.
+    - expression: >-
+        !variables.operatorEgress ||
+        (object.spec.policyTypes == ['Egress'] &&
+         (!has(object.spec.ingress) || size(object.spec.ingress) == 0) &&
+         size(object.spec.podSelector.matchLabels) == 1 &&
+         object.spec.podSelector.matchLabels['fuzzypeanut.io/workload'] ==
+           object.metadata.name.replace('fp-egress-', 'fp-') &&
+         (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0) &&
+         size(object.spec.egress) > 0 && object.spec.egress.all(r,
+           size(r.to) > 0 && size(r.ports) > 0 &&
+           r.ports.all(p, has(p.port) && type(p.port) == int && !has(p.endPort)) &&
+           r.to.all(p, (has(p.ipBlock) &&
+             (p.ipBlock.cidr.endsWith('/32') || p.ipBlock.cidr.endsWith('/128'))) ||
+             (has(p.namespaceSelector) && has(p.podSelector) &&
+              size(p.namespaceSelector.matchLabels) > 0 && size(p.podSelector.matchLabels) > 0))))
+      message: Operator egress requires exact workload and destination selectors and explicit ports.
+    - expression: >-
+        !variables.profileEgress ||
+        (object.spec.policyTypes == ['Egress'] &&
+         (!has(object.spec.ingress) || size(object.spec.ingress) == 0) &&
+         size(object.spec.podSelector.matchLabels) == 1 &&
+         object.spec.podSelector.matchLabels['egress.fuzzypeanut.io/' + object.metadata.name.substring(18)] == 'approved' &&
+         (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0) &&
+         size(object.spec.egress) > 0 && object.spec.egress.all(r,
+           size(r.to) > 0 && size(r.ports) > 0 &&
+           r.ports.all(p, has(p.port) && type(p.port) == int && !has(p.endPort)) &&
+           r.to.all(p, has(p.ipBlock) && !has(p.namespaceSelector) && !has(p.podSelector))))
+      message: An egress profile policy selects only its profile label and admits explicit ports and address blocks.
+    - expression: >-
+        request.resource.resource != 'services' ||
+        (object.spec.type == 'ClusterIP' && (!has(object.spec.clusterIP) || object.spec.clusterIP != 'None') &&
+         (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0) &&
+         size(object.spec.selector) == 1 &&
+         object.spec.selector['fuzzypeanut.io/workload'] == object.metadata.name &&
+         size(object.spec.ports) == 1 && object.spec.ports.all(p, !has(p.nodePort)))
+      message: Connected workloads may have only an internal ClusterIP Service.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fp-connected-workloads
+spec:
+  policyName: fp-connected-workloads
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        fuzzypeanut.io/connected-workloads: "true"

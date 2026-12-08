@@ -1,0 +1,30 @@
+PASS real OCI bytes and signed fixture bound to a durable execution fence
+ Container fp-live3-workload-test-1  Creating
+ Container fp-live3-workload-test-1  Created
+ Container fp-live3-workload-test-1  Starting
+ Container fp-live3-workload-test-1  Started
+ Container fp-live3-workload-test-1  Waiting
+ Container fp-live3-workload-test-1  Healthy
+docker.io/otel/opentelemetry-collector@sha256:5d0f9414e90e70cc7824534528e07324d0177a5daf5e88ae894b65d9e329778d running none [] {}
+Compose workload memory 21.71MiB / 64MiB CPU 0.14%
+PASS new registry process verified the same approved image and durable fence
+networkpolicy.networking.k8s.io/workload-test created
+deployment.apps/workload-test created
+Waiting for deployment "workload-test" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "workload-test" rollout to finish: 0 of 1 updated replicas are available...
+deployment "workload-test" successfully rolled out
+PASS K3s Ready on exact OCI child docker.io/otel/opentelemetry-collector@sha256:5d0f9414e90e70cc7824534528e07324d0177a5daf5e88ae894b65d9e329778d
+PASS durable per-target running observations
+ Container fp-live3-workload-test-1  Restarting
+ Container fp-live3-workload-test-1  Started
+PASS new registry process verified the same approved image and durable fence
+MEASURE pending fence denied in 20.89 ms from operator invocation and 7.71 ms after acknowledgement
+PASS revoked while workloads were running; stale execution denied and no active entry
+ Container fp-live3-workload-test-1  Stopping
+ Container fp-live3-workload-test-1  Stopped
+ Container fp-live3-workload-test-1  Removing
+ Container fp-live3-workload-test-1  Removed
+networkpolicy.networking.k8s.io "workload-test" deleted from fp-live3 namespace
+deployment.apps "workload-test" deleted from fp-live3 namespace
+PASS durable per-target cleaned observations
+PASS operator cleanup on both targets; no published workload service

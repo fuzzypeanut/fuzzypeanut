@@ -1,0 +1,7 @@
+OP_BEGIN_NS 1796336583605823297
+OP_ACK_NS 1796336583848757292
+DB_WRITE_NS 1796336583748062000
+1796336583015039830 ((400, 400), (400, 400)) sample_ms=104.11
+1796336584003086456 ((401, 400), (401, 400)) sample_ms=93.80
+Complete two-replica denial by 397.3 ms from invocation. Commit-to-observation bracket 154.3 to 255.0 ms.
+Two identity containers sampled 996 KiB and 988 KiB with 0.00% CPU each.

@@ -1,0 +1,1 @@
+PASS browser palette import, rejected external font, live application, exact JSON export, safe reset and no outbound requests

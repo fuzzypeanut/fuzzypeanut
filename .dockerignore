@@ -1,0 +1,13 @@
+.git
+**/.secrets
+**/.fixtures
+**/.env
+**/.env.*
+**/node_modules
+**/target
+**/dist
+*.key
+*.p12
+.aws
+.agents
+.codex

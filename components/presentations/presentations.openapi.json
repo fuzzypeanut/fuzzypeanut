@@ -1,0 +1,381 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Native Presentations",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/plugins/org.example.presentations/decks/{id}/recipients": {
+      "post": {
+        "operationId": "searchShareRecipients",
+        "description": "Find eligible recipients for the specified resource. Requires the current presentation owner.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Bounded page of eligible recipients",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../../contracts/recipient-discovery/v1.openapi.json#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.presentations/decks": {
+      "get": {
+        "summary": "Browse authorized presentations or read a deck, pinned part, revision history, grants, comments or synchronization state",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "part",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "recent",
+                "name"
+              ]
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "personal",
+                "recent",
+                "shared",
+                "starred"
+              ]
+            }
+          },
+          {
+            "name": "grants",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "comments",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sync",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "draftKey",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result"
+          },
+          "404": {
+            "description": "Presentation or part unavailable"
+          }
+        }
+      },
+      "post": {
+        "summary": "Change a presentation or announce authorized collaborator presence",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sync",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "operation",
+                      "requestId"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "operation": {
+                        "enum": [
+                          "create",
+                          "save",
+                          "rename",
+                          "duplicate",
+                          "delete",
+                          "share",
+                          "comment",
+                          "star",
+                          "restore"
+                        ]
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "title": {
+                        "type": "string",
+                        "maxLength": 160
+                      },
+                      "slideCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "source": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "parts": {
+                        "type": "array",
+                        "maxItems": 128,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "key"
+                          ],
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "body": {},
+                            "objects": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "id",
+                                  "value"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "object"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "grant": {
+                        "type": "object",
+                        "required": [
+                          "role"
+                        ],
+                        "properties": {
+                          "recipient": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "groupId": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "enum": [
+                              "viewer",
+                              "commenter",
+                              "editor",
+                              "revoked"
+                            ]
+                          }
+                        }
+                      },
+                      "comment": {
+                        "type": "object",
+                        "required": [
+                          "id"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "slideId": {
+                            "type": "string"
+                          },
+                          "objectId": {
+                            "type": "string"
+                          },
+                          "parent": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "resolved": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "starred": {
+                        "type": "boolean"
+                      },
+                      "restore": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "slideId",
+                      "objectIds"
+                    ],
+                    "properties": {
+                      "slideId": {
+                        "type": "string"
+                      },
+                      "objectIds": {
+                        "type": "array",
+                        "maxItems": 64,
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed revision or identical replay"
+          },
+          "409": {
+            "description": "Request identifier conflict"
+          },
+          "412": {
+            "description": "Revision conflict"
+          },
+          "428": {
+            "description": "Revision required"
+          },
+          "403": {
+            "description": "Role does not permit the requested change"
+          },
+          "404": {
+            "description": "Presentation or referenced resource unavailable"
+          }
+        }
+      }
+    }
+  }
+}

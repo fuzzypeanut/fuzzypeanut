@@ -1,0 +1,30 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        tls:
+          cert_file: /run/fp/tls.crt
+          key_file: /run/fp/tls.key
+          client_ca_file: /run/fp/ca.crt
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 160
+  batch:
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:9464
+    tls:
+      cert_file: /run/fp/tls.crt
+      key_file: /run/fp/tls.key
+      client_ca_file: /run/fp/ca.crt
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

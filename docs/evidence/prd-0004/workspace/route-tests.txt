@@ -1,0 +1,10 @@
+✔ workspace addresses preserve the application namespace and query (1.150528ms)
+✔ application routes reject escaped separators, traversal and other origins (0.158457ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 78.779618

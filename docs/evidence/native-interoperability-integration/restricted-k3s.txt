@@ -1,0 +1,10 @@
+PASS K3s agent RBAC cannot read or create Secrets or change NetworkPolicies
+PASS K3s documents passed workload-bound mTLS readiness and was activated
+PASS K3s spreadsheets passed workload-bound mTLS readiness and was activated
+PASS K3s presentations passed workload-bound mTLS readiness and was activated
+PASS K3s files passed workload-bound mTLS readiness and was activated
+PASS K3s mail passed workload-bound mTLS readiness and was activated
+PASS Registry bound all seven interoperability edges to signed K3s candidates
+PASS actual Shell installed with Helm on Restricted K3s at a digest-pinned image with the five Registry-verified app modules
+PASS all five signed applications are active and the Helm Shell is ready in the single disposable K3s organization
+PASS authenticated Helm Shell reaches all three Office providers, Files and Mail with seven live bindings

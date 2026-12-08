@@ -1,0 +1,162 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "org.example.calendar",
+  "name": "Calendar fixture",
+  "description": "Synthetic contract test data",
+  "publisher": "org.example",
+  "version": "1.2.3-rc.1+test.01",
+  "license": "MIT",
+  "category": "connector",
+  "platform": ">=1.0.0 <2.0.0",
+  "sdks": {
+    "python": ">=0.1.0 <0.2.0"
+  },
+  "dependencies": [],
+  "capabilities": {
+    "provided": [
+      {
+        "id": "org.example.calendar.events",
+        "version": "1.0.0",
+        "contract": {
+          "path": "/calendar.openapi.json",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "route": "calendar"
+      }
+    ],
+    "consumed": [
+      {
+        "id": "org.example.contacts.lookup",
+        "range": ">=1.0.0 <2.0.0",
+        "contract": {
+          "path": "/contacts.openapi.json",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "optional": true
+      }
+    ]
+  },
+  "permissions": {
+    "definitions": [
+      {
+        "id": "org.example.calendar.read",
+        "description": "Read calendars"
+      }
+    ],
+    "requests": [
+      {
+        "id": "org.example.calendar.read",
+        "optional": false
+      }
+    ]
+  },
+  "services": [
+    {
+      "id": "api",
+      "image": {
+        "repository": "registry.example/calendar/api",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "port": 8080,
+      "health": {
+        "liveness": {
+          "path": "/health",
+          "timeoutSeconds": 2,
+          "periodSeconds": 10
+        },
+        "readiness": {
+          "path": "/health",
+          "timeoutSeconds": 2,
+          "periodSeconds": 10
+        }
+      },
+      "resources": {
+        "cpuMillis": 250,
+        "memoryMiB": 128
+      },
+      "storage": {
+        "database": true
+      },
+      "migration": {
+        "targetRevision": "initial",
+        "mode": "expand"
+      }
+    },
+    {
+      "id": "worker",
+      "image": {
+        "repository": "registry.example/calendar/api",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "port": 8080,
+      "health": {
+        "liveness": {
+          "path": "/health",
+          "timeoutSeconds": 2,
+          "periodSeconds": 10
+        },
+        "readiness": {
+          "path": "/health",
+          "timeoutSeconds": 2,
+          "periodSeconds": 10
+        }
+      },
+      "resources": {
+        "cpuMillis": 250,
+        "memoryMiB": 128
+      },
+      "storage": {
+        "database": true
+      },
+      "migration": {
+        "targetRevision": "initial",
+        "mode": "expand"
+      }
+    }
+  ],
+  "registrations": {
+    "routes": [
+      {
+        "id": "calendar",
+        "prefix": "/api/v1/plugins/org.example.calendar",
+        "service": "api",
+        "methods": [
+          "GET"
+        ],
+        "contract": {
+          "path": "/calendar.openapi.json",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "permission": "org.example.calendar.read"
+      }
+    ],
+    "resourceTypes": [
+      {
+        "id": "org.example.calendar.event",
+        "capability": "org.example.calendar.events"
+      }
+    ]
+  },
+  "events": {
+    "published": [
+      {
+        "id": "org.example.calendar.created",
+        "version": "1.0.0",
+        "contract": {
+          "path": "/created.schema.json",
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "service": "api"
+      }
+    ],
+    "subscribed": []
+  },
+  "upgrade": {
+    "from": ">=1.0.0 <2.0.0",
+    "strategy": "compatible"
+  },
+  "integrity": {
+    "keyId": "org.example.fixture-key",
+    "signature": "Zml4dHVyZQ"
+  }
+}

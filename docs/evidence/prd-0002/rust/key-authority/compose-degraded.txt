@@ -1,0 +1,14 @@
+Compose healthy after withdrawal
+PASS 32 concurrent responses (401, 400), paired median 20.44 ms, maximum 49.34 ms
+Only replica one disconnected from its PostgreSQL network; probe network remained attached
+PASS 32 concurrent responses (503, 503), paired median 2517.72 ms, maximum 2527.99 ms
+PASS 32 concurrent responses (401, 400), paired median 22.89 ms, maximum 90.16 ms
+Replica restart and recovery with old key still mounted
+f9dc4fc95e54
+PASS 32 concurrent responses (401, 400), paired median 15.47 ms, maximum 88.72 ms
+PostgreSQL stopped; both replicas remain reachable
+fuzzypeanut-prd0002-authority-postgres-1
+PASS 32 concurrent responses (503, 503), paired median 2521.83 ms, maximum 2559.57 ms
+fuzzypeanut-prd0002-authority-postgres-1
+Database recovered without restoring revoked key
+PASS 32 concurrent responses (401, 400), paired median 9.96 ms, maximum 30.61 ms

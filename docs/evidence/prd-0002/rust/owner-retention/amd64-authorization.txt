@@ -1,0 +1,2 @@
+PASS default deny, tenant and delegation binding, stale revision rejection, 32 post-commit denials in 0.094s, isolated runtime role
+PASS authorization restart preserves committed policy denial and rejects expired credentials

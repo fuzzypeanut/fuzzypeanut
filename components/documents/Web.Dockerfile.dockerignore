@@ -1,0 +1,13 @@
+**
+!components/
+!components/documents/
+!components/documents/package.json
+!components/documents/package-lock.json
+!components/documents/src/
+!components/documents/src/**
+!components/documents/vite.native.config.ts
+!components/documents/svelte.config.js
+!components/documents/tsconfig.json
+!components/design-system/
+!components/design-system/src/
+!components/design-system/src/**

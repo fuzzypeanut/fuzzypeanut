@@ -1,0 +1,39 @@
+PASS three canonical manifest shapes
+PASS duplicate nested members, out-of-range integers, BOM and byte limit
+PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts
+PASS provider declaration with disjoint features and AI tool route/permission references
+PASS dependency-before-consumer ordering, missing required package, cycle and optional cycle suppression
+PASS full SemVer comparators, build metadata and prerelease policy
+PASS signed stateless release upgrade and history-bound rollback require fresh approval and predecessor cleanup
+PASS concurrent retained uninstall waits for cleanup, rejects conflicting replay and permits fresh reinstallation
+PASS signed logical routing plan inherits HEAD and excludes the ungranted optional route
+PASS Rust controller client verified the pinned TLS authority and exact current handoff
+PASS logical route lookup required active approval, matching signed method and canonical namespace
+MEASURE unavailable route authority failed closed in 1.253s
+PASS forged session was denied before the gateway contacted the workload
+MEASURE gateway process startup through first TLS response 161.7 ms
+MEASURE gateway idle RSS 5480 KiB, CPU 0.00% of one core over one second, zero DB connections
+PASS session withdrawal ended active gateway response across 1 replica(s) in 848.9 ms after acknowledgement and 892.9 ms from invocation
+MEASURE session withdrawal latest denial 889.7 ms after authoritative commit
+PASS entitlement withdrawal ended active gateway response across 1 replica(s) in 941.6 ms after acknowledgement and 953.9 ms from invocation
+MEASURE entitlement withdrawal latest denial 942.8 ms after authoritative commit
+PASS pending upstream response denied 987.7 ms after acknowledgement and 998.0 ms from operator invocation
+PASS unavailable authorization ended active gateway response across 1 replica(s) in 2414.9 ms after acknowledgement and 2415.6 ms from invocation
+PASS unavailable registry ended active gateway response across 1 replica(s) in 2209.9 ms after acknowledgement and 2210.6 ms from invocation
+PASS workload withdrawal ended active gateway response across 1 replica(s) in 949.0 ms after acknowledgement and 958.1 ms from invocation
+MEASURE workload withdrawal latest denial 950.7 ms after authoritative commit
+PASS running state and separate activator gated catalog activation; key withdrawal removed eligibility
+MEASURE logical route lookup denied 45.70 ms from request and 34.03 ms after acknowledgement
+PASS controller rechecked signer authority after Identity verified the proof
+PASS controller forwarded exact Registry-bound proof to Identity, denied another target, replay and withdrawn key
+PASS cleanup reports require a stale or quarantined fence and replay idempotently
+PASS running observation scope, idempotency and terminal-state rejection
+PASS workload identifiers bind the exact target, fence, service, candidate and image
+PASS scoped concurrent reports persisted one submission, denied terminal replay and left activation empty
+PASS unavailable controller authority failed closed in 1.255s
+PASS authenticated TLS handoff, scope negatives and permanent controller key withdrawal in 0.017s
+PASS staged-byte revalidation, concurrent fence replay, cross-organization rejection and invalidation without activation
+PASS TLS catalog migration, exact OCI child binding, organization isolation, grants, version reservation, repeat byte verification, concurrent admission, idempotency and authoritative revocation
+PASS staged OCI selection, architecture denial, layer corruption, linked blob and embedded volume rejection
+PASS independent Ed25519 signature, SHA-256 candidate identity, mutation, revoked key and namespace binding
+MEASURE 20 local validation invocations median 5.80 ms, maximum 7.28 ms; maximum child RSS 66868 KiB
