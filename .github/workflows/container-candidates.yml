@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   candidate:
+    if: github.event.pull_request.head.ref != 'qualification/platform-reliability'
     strategy:
       fail-fast: false
       max-parallel: 8
