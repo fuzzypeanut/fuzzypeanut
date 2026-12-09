@@ -4,6 +4,8 @@
 >
 > Keep everything on loopback, keep all data synthetic, and do not connect real email accounts.
 
+A fresh checkout can bootstrap the platform. The public preview does not include the conformance image or a reproducible seven-application deployment. See [application limitations](#8-install-and-activate-applications) before building.
+
 A guided installation for households, a supported Helm release for operators and an offline appliance image are [roadmap](ROADMAP.md) items. Their commands do not exist yet.
 
 ## Contents
@@ -31,7 +33,7 @@ A guided installation for households, a supported Helm release for operators and
 
 | Environment | Status |
 | --- | --- |
-| Linux AMD64, Docker Engine and Compose v2, loopback only | Verified for the private development workspace and for every application's isolated qualification |
+| Linux AMD64, Docker Engine and Compose plugin, loopback only | Verified for the private development workspace and for every application's isolated qualification |
 | K3s with Restricted Pod Security and Helm, in disposable containers | Verified for infrastructure, Shell, application lifecycle and per-application qualification. No public whole-workspace chart. |
 | ARM64 | Some components were built and tested under emulation only. Not qualified. |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
@@ -39,10 +41,10 @@ A guided installation for households, a supported Helm release for operators and
 
 ## 2. Prerequisites
 
-- A Linux AMD64 machine with Docker Engine and the Docker Compose v2 plugin. The account that runs the scripts must be able to use Docker.
+- A Linux AMD64 machine with [Docker Engine and the Docker Compose plugin](https://docs.docker.com/engine/install/). The fresh Ubuntu 24.04 evaluation used Engine 29.10.1 and Compose 5.8.1. Development app scripts require a local image store that retains repository digests, such as Docker’s containerd image store. Docker daemon access is root-equivalent.
 - `bash`, `git`, `curl`, `jq`, `sha256sum`, `gzip` and `stat` on the host. Everything else, including compilers, Python, Node and PostgreSQL tools, runs in containers.
 - Network access to pull the pinned base images and build dependencies the first time.
-- Enough disk for the Rust and Node build images and the persistent volumes. Requirements have not been measured, so allow tens of gigabytes for builds.
+- Enough disk for the Rust and Node build images and the persistent volumes. The [fresh-host evaluation](https://github.com/fuzzypeanut/fuzzypeanut/issues/12) measured platform bootstrap at 24 minutes 46 seconds, 1.7 GB peak system memory and about 10.5 GB of build cache on an 8 GB, four-vCPU host. This was a source build of the platform only. It gives no full-suite or 4 GiB runtime measurement.
 
 > **Security note.** The development deployment controller is given access to the Docker socket so that it can start and stop signed application containers. No web service or activation worker receives the socket. Run this only on a machine you control.
 
@@ -79,7 +81,7 @@ bash components/deploy/owner-dev.sh bootstrap
 4. Admits the workload keys, enables the native credential provider, creates the first account, and writes a one-time `credentials/enrollment-invitation`.
 5. Starts both Shells, the authorities and the deployment controller under Compose project `fuzzypeanut-owner-dev`.
 
-It refuses to run a second time on the same private directory.
+It refuses to run a second time on the same private directory. On a fresh cloud image, wait for cloud-init to finish if the package manager is locked. For a remote source build, use a persistent terminal session so a connection drop does not interrupt it.
 
 ## 5. Trust the development certificate
 
@@ -117,6 +119,15 @@ Both Shells share one replay-protected authenticator. When signing in to the sec
 | Application Shell | https://fp-app.localhost:18443 | The workspace: Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations and Files |
 | Administrative Shell | https://fp-admin.localhost:18444 | Accounts, organizations, members, groups, application access, package admission and plugin administration. It never runs application code. |
 
+For a remote development machine, keep the loopback bindings and forward both ports from your workstation:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18443:127.0.0.1:18443 \
+    -L 127.0.0.1:18444:127.0.0.1:18444 user@server
+```
+
+Copy only `development-ca.crt` to the workstation and trust it there as in [step 5](#5-trust-the-development-certificate). Open the same Shell URLs from that workstation. The enrollment clock starts during bootstrap. Have the browser ready when bootstrap completes.
+
 Both listeners bind to `127.0.0.1` only. PostgreSQL, the authorities, the Registry and application workloads publish no host ports.
 
 ## 8. Install and activate applications
@@ -131,12 +142,14 @@ Applications are signed packages. Installing one means:
 
 The Administrative Shell exposes package admission and plugin installation screens. The development deployment drives the same steps through operator commands.
 
-**What is scripted today**
+**Existing development operator procedures**
+
+These commands require artifacts and state from the private qualification setup. The [missing conformance fixture](https://github.com/fuzzypeanut/fuzzypeanut/issues/9) and [missing public application install procedure](https://github.com/fuzzypeanut/fuzzypeanut/issues/10) block fresh public application installation.
 
 | Command | What it does | Preconditions |
 | --- | --- | --- |
 | `owner-dev.sh conformance` | Installs the signed platform conformance fixture used by the lifecycle tests | Bootstrapped. Requires the locally built `fuzzypeanut/prd0003-app-readiness:ingress` test image. |
-| `owner-dev.sh contacts` | Builds, signs, installs and activates Contacts in the `owner-contacts` organization | `bootstrap` and `conformance` completed |
+| `owner-dev.sh contacts` | Signs, installs and activates Contacts in the `owner-contacts` organization | Bootstrap, conformance and both [local Contacts builds](components/contacts-starter/README.md) |
 | `owner-dev.sh mail` | Builds, signs, installs and activates Mail with the synthetic test mail service | `bootstrap` and `conformance` completed |
 | `owner-dev.sh files [VERSION]` | Signs and installs Files with private development object storage, then reactivates the whole unified workspace at one Registry generation | All six other unified applications already installed |
 | `owner-dev.sh files-resume STAMP` | Completes an interrupted Files rollout from its recorded state | An interrupted `files` run |
@@ -229,7 +242,7 @@ Keep backups and the private directory off shared folders and out of Git, becaus
 | Browser certificate warning | Confirm `development-ca.crt` is imported as a website authority in the browser profile you are using, and that the server certificate has not expired. |
 | `fp-app.localhost` does not resolve | Add the hosts-file entry from [section 5](#5-trust-the-development-certificate). |
 | Authenticator code rejected | Wait for the next code. Each code is accepted once across both Shells. Check that the machine clock is accurate. |
-| Enrollment invitation rejected | Invitations expire after one hour. An administrator can issue a new one under **Accounts**. |
+| Enrollment invitation rejected | Invitations expire after one hour. An enrolled administrator can issue a new one under **Accounts**. Recovery if the first invitation expires before any administrator enrolls is [tracked separately](https://github.com/fuzzypeanut/fuzzypeanut/issues/13). |
 | An application is missing from navigation | Run `owner-dev.sh status` and `logs registry controller`. Withdrawn approvals, failed workloads or a changed Registry generation remove the route. |
 | `bootstrap` says already bootstrapped | It runs once per private directory. Use `start`. |
 | A command reports missing PostgreSQL configuration | Restore the private directory's `postgres-config/` files from your backup. |

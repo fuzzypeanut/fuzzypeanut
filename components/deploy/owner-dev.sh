@@ -112,6 +112,18 @@ unified_workloads() {
         native_application "$operation" owner-contacts "unified-$application-workload" "unified-$application"
     done
 }
+require_install_file() {
+    if [[ ! -f "$FP_SECRETS_DIR/$1" ]]; then
+        printf '%s\n' "$2" >&2
+        exit 1
+    fi
+}
+require_fresh_application() {
+    if [[ -f "$FP_SECRETS_DIR/$1-complete" ]]; then
+        printf '%s is already installed. Use the documented retained-data lifecycle for replacement.\n' "$1" >&2
+        exit 1
+    fi
+}
 services=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator)
 case "${1:-}" in
   bootstrap)
@@ -188,8 +200,16 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     dc up -d --wait --no-deps controller
     ;;
   conformance)
-    [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && ! -f "$FP_SECRETS_DIR/calendar-complete" ]]
+    require_install_file bootstrap-complete 'The conformance fixture requires a bootstrapped development platform.'
+    if [[ -f "$FP_SECRETS_DIR/calendar-complete" ]]; then
+        echo 'The conformance fixture is already installed.' >&2
+        exit 1
+    fi
     fixture=fuzzypeanut/prd0003-app-readiness:ingress
+    if ! docker image inspect "$fixture" >/dev/null 2>&1; then
+        echo 'The development conformance image is missing. The public source preview does not provide that fixture. See INSTALL.md section 8.' >&2
+        exit 1
+    fi
     image=$(docker image inspect "$fixture" --format 'docker.io/{{index .RepoDigests 0}}')
     configure_calendar() {
         docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD:/source:ro" \
@@ -234,10 +254,21 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     exit 1
     ;;
   contacts)
+    require_fresh_application contacts
+    require_install_file bootstrap-complete 'Contacts requires a bootstrapped development platform.'
+    require_install_file calendar-complete 'Contacts requires the development conformance fixture. See INSTALL.md section 8.'
+    require_install_file app/client.pem 'Contacts requires the development Gateway workload client identity.'
+    if ! docker image inspect fuzzypeanut-contacts:starter fuzzypeanut-contacts-web:starter >/dev/null 2>&1; then
+        echo 'Build both Contacts images described in components/contacts-starter/README.md before installing.' >&2
+        exit 1
+    fi
     source components/deploy/owner-dev-contacts.sh
     install_contacts
     ;;
   mail)
+    require_fresh_application mail
+    require_install_file bootstrap-complete 'Mail requires a bootstrapped development platform.'
+    require_install_file app/client.pem 'Mail requires a Gateway workload client identity. The public preview does not provide the development conformance fixture that creates it.'
     source components/deploy/owner-dev-mail.sh
     docker image inspect "$mail_image" >/dev/null 2>&1 || docker build -f components/mail/Dockerfile -t "$mail_image" .
     docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f components/mail/Web.Dockerfile -t "$mail_web_image" .
@@ -252,7 +283,13 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     mail_seed
     ;;
   files)
+    require_fresh_application files
+    require_install_file bootstrap-complete 'Files requires a bootstrapped development platform.'
     source components/deploy/owner-dev-files.sh
+    for entry in "${unified_apps[@]}"; do
+        read -r plugin marker <<<"$entry"
+        require_install_file "$marker" "Files requires an existing signed $plugin workload in the unified development workspace. See INSTALL.md section 8."
+    done
     if ! docker image inspect "$files_image" "$files_web_image" >/dev/null 2>&1; then
         docker build -f components/files/Dockerfile -t "$files_image" .
         docker build -f components/files/Web.Dockerfile -t "$files_web_image" .
