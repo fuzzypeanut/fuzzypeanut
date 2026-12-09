@@ -51,7 +51,7 @@ jobs:
           COMPONENT: ${{ matrix.app }}
         run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
   signed-compose:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'qualification/platform-reliability')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -74,7 +74,12 @@ jobs:
           # Reclaim only the unused Android SDK on this disposable runner.
           sudo rm -rf /usr/local/lib/android
           df -h "$RUNNER_TEMP"
-      - run: bash tools/distribution/qualify-ci.sh signed-compose
+      - name: Run signed Compose with locally loaded single-platform fixture images
+        env:
+          # Loadable single-platform manifests keep the signed Registry selection
+          # and the local Engine RepoDigest identical. Release provenance is a separate job.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
+        run: bash tools/distribution/qualify-ci.sh signed-compose
   restricted-k3s-probe:
     if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'qualification/platform-reliability')
     runs-on: ubuntu-24.04
@@ -125,9 +130,13 @@ jobs:
           docker version
           docker info --format '{{json .DriverStatus}}'
           awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' components/mail/Dockerfile >"$RUNNER_TEMP/mail.Dockerfile"
-          docker build -f "$RUNNER_TEMP/mail.Dockerfile" -t fp-mx-qual-mail:probe .
+          BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build -f "$RUNNER_TEMP/mail.Dockerfile" -t fp-mx-qual-mail:probe .
           docker tag fp-mx-qual-mail:probe localhost/fp-qualification/mail:probe
           digest=$(docker image inspect fp-mx-qual-mail:probe --format '{{index .RepoDigests 0}}')
+          blob=${digest##*:}
+          docker image save fp-mx-qual-mail:probe -o "$RUNNER_TEMP/mail.tar"
+          tar -xOf "$RUNNER_TEMP/mail.tar" "blobs/sha256/$blob" |
+            jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" or .mediaType == "application/vnd.docker.distribution.manifest.v2+json"'
           scoped=$(docker image inspect localhost/fp-qualification/mail:probe --format '{{json .RepoDigests}}' |
             jq -er 'map(select(startswith("localhost/fp-qualification/mail@"))) | .[0]')
           for ref in "$digest" "docker.io/$digest" "docker.io/library/$digest" "$scoped"; do
@@ -135,5 +144,4 @@ jobs:
             status=$(curl -sS --unix-socket /var/run/docker.sock -o "$RUNNER_TEMP/inspect.json" -w '%{http_code}' "http://docker/images/$ref/json")
             printf 'HTTP %s\n' "$status"
             jq -c '{Id,RepoDigests,Volumes:.Config.Volumes,message}' "$RUNNER_TEMP/inspect.json"
-          done
           done
