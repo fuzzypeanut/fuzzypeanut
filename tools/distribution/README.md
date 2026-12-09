@@ -27,3 +27,9 @@ package blobs, and ties each signed manifest to the corresponding candidate OCI
 digest. The package directory contains `<app>.json` signed manifests and a
 `blobs/` content store in the existing Registry format. Review and supply the
 infrastructure pins separately.
+
+For a locally authorized candidate, `sign-suite-candidate.sh` signs the exact
+manifest bytes with a local test key in a network-disabled container. Redirect
+stdout to the detached signature file. The installer verifies this format using
+a separately supplied public key. Official release key custody, package
+publication and acceptance of any production signing identity remain separate.
