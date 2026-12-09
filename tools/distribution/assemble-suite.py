@@ -26,6 +26,7 @@ def main():
     inventory = {line.split()[0] for line in Path(__file__).with_name("images.tsv").read_text().splitlines()
                  if line.strip() and not line.lstrip().startswith("#")}
     result = {"schemaVersion": 1, "version": metadata["version"], "platforms": {}}
+    revisions = set()
     for arch in ARCHITECTURES:
         source = metadata["platforms"][arch]
         if set(source) != {"infrastructure", "packages"} or set(source["infrastructure"]) != set(INFRASTRUCTURE):
@@ -41,9 +42,16 @@ def main():
                 parser.error(f"Invalid Registry package metadata for {app} on {arch}")
         images = dict(source["infrastructure"])
         for name in sorted(inventory):
-            digest = describe(args.artifacts / arch / f"{name}.oci.tar", arch)
+            folder = args.artifacts / arch
+            revision = (folder / f"{name}.revision").read_text().strip()
+            if not re.fullmatch(r"[a-f0-9]{40}", revision):
+                parser.error(f"Invalid source revision for {name} on {arch}")
+            revisions.add(revision)
+            digest = describe(folder / f"{name}.oci.tar", arch)
             images[name] = f"ghcr.io/fuzzypeanut/{name}@{digest}"
         result["platforms"][arch] = {"images": images, "packages": source["packages"]}
+    if len(revisions) != 1:
+        parser.error("Images were built from different revisions")
     for app in APPLICATIONS:
         if len({result["platforms"][arch]["packages"][app]["version"] for arch in ARCHITECTURES}) != 1:
             parser.error(f"Application versions differ by architecture for {app}")
