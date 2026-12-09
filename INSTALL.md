@@ -51,7 +51,7 @@ bash tools/installer/suite.sh install
   Switching image stores hides images built under the previous store; it does not delete them. The installer refuses to run without this store.
 - `bash`, `git`, `curl`, `jq` and `sha256sum` on the host. Compilers, Python, Node and PostgreSQL tools run in pinned containers.
 - Network access the first time, to pull pinned base images and build dependencies.
-- **Resources.** Building all 22 images on a GitHub-hosted runner (4 vCPU, 16 GiB) with `FP_CARGO_JOBS=4` took about 22 minutes; everything after the build took a few minutes. Each qualification run records install time, peak memory and Docker disk use in its `qualification.txt` artifact. Running the complete suite in 4 GiB of memory has not been qualified yet ([#2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2)).
+- **Resources.** Measured on a clean GitHub-hosted runner (4 vCPU, 16 GiB, `FP_CARGO_JOBS=4`): `install` took 27 minutes, almost all of it building. Peak memory use was 2.5 GiB during the build and 1.8 GiB with the complete suite running. The build left 25 GB of images, including build-stage images, and 23 GB of build cache, so allow at least 60 GB of free disk. After installation, `docker builder prune` reclaims it; note that it clears the build cache of every project on the host. Each qualification run records these figures in its `qualification.txt` artifact. Running in 4 GiB of memory has not been qualified yet ([#2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2)).
 
 `FP_CARGO_JOBS` sets parallel Rust compiler jobs (default 2). Each job can use more than 1 GiB of memory at peak. Raise it on machines with more memory to build faster; lower it to 1 on a 4 GiB machine.
 
