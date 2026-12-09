@@ -45,3 +45,7 @@ One documented, reproducible command installs the complete default product on a 
 - The existing Registry, controller, signing and generation contracts. The installer orchestrates them and does not bypass them.
 - A release signing identity and published trust roots, for installing published packages.
 - A Valkey default, if the cache is enabled at installation.
+
+## Implementation traceability
+
+The owner approved implementation on 2026-12-09. The first change adds a read-only plan command for I-1, I-4 and I-5. It verifies an Ed25519 signature with a separately established release key, checks both architectures and the full image and package inventory, then lists the provider-first order. It does not provision or activate. The distribution PRD track the independent qualification and publication requirements. I-2, I-3 and I-6 through I-10 remain open, as does actual package staging and activation for I-4 and I-5.

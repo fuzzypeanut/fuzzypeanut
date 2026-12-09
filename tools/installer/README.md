@@ -1,0 +1,9 @@
+# Inspect a complete-suite candidate
+
+The installer planning command uses Docker and opens and verifies the exact manifest bytes before interpreting them. Supply a release public key obtained through a separate trusted channel. This preview defines no official trust root and ships no public binary release.
+
+```sh
+bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
+```
+
+The manifest contains a suite version and two platform maps. Each platform lists digest-pinned runtime images and the independently versioned signed Registry package digests. The output lists both the runtime references and the provider-first application activation order. Planning makes no changes to an installation. The [complete-suite PRD](../../prds/installation-complete-suite.md) tracks the remaining deployment and qualification gates.
