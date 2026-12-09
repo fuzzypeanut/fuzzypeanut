@@ -1,0 +1,54 @@
+name: Container candidates
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/container-candidates.yml'
+      - 'tools/distribution/**'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build local OCI artifacts
+        env:
+          ARCH: ${{ matrix.architecture }}
+        run: |
+          docker buildx create --name candidate --driver docker-container --use
+          while read -r image _; do
+            [[ -n "$image" && "$image" != \#* ]] || continue
+            bash tools/distribution/build-image.sh "$image" "$ARCH" "$RUNNER_TEMP/oci"
+          done < tools/distribution/images.tsv
+      - name: Scan candidate images
+        env:
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE }}
+        if: vars.FP_TRIVY_IMAGE != ''
+        run: |
+          failure=0
+          for archive in "$RUNNER_TEMP"/oci/*.oci.tar; do
+            bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json" || failure=1
+          done
+          exit "$failure"
+      - name: Record unavailable vulnerability qualification
+        if: vars.FP_TRIVY_IMAGE == ''
+        run: echo '::warning::FP_TRIVY_IMAGE is unset. These candidate artifacts are unqualified.'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: oci-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/oci/
+          if-no-files-found: error
+          retention-days: 3

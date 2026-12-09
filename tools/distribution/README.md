@@ -1,0 +1,12 @@
+# Container candidate builds
+
+The candidate workflow builds AMD64 and ARM64 OCI archives using native GitHub runners. It uses the existing component Dockerfiles, pins the target platform, limits Cargo to four jobs, and requests BuildKit provenance and SPDX SBOMs. The verifier checks artifact digests, platform and the SBOM and provenance subjects. Naming follows the intended GHCR repository layout. The workflow uploads CI artifacts and has GitHub contents read access only.
+
+For a local candidate, use a Docker Buildx builder with the docker-container driver. For Shell, first build Gateway into the same output directory. For example:
+
+```bash
+bash tools/distribution/build-image.sh gateway amd64 /tmp/fp-oci
+bash tools/distribution/build-image.sh shell amd64 /tmp/fp-oci
+```
+
+A repository variable named `FP_TRIVY_IMAGE` can select an approved digest-pinned scanner. The scan produces a JSON report per candidate and fails on high or critical vulnerabilities. BuildKit SBOM coverage of static Rust binaries and frontend dependencies still needs independent verification. Current output is a development candidate without complete per-artifact redistribution notices, suite assembly, release signing, or binary approval. These gates must hold before a separately reviewed publication workflow is enabled. See the [distribution PRD](../../prds/official-container-distribution.md).
