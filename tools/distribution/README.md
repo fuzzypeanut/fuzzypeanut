@@ -33,3 +33,18 @@ manifest bytes with a local test key in a network-disabled container. Redirect
 stdout to the detached signature file. The installer verifies this format using
 a separately supplied public key. Official release key custody, package
 publication and acceptance of any production signing identity remain separate.
+
+Hosted CI builds independent images in parallel on standard
+`ubuntu-24.04` and `ubuntu-24.04-arm` runners. Shell and Gateway share a job and
+a local BuildKit builder. Cargo download caches and Docker layers are scoped to
+the runner. The frontend jobs cache lockfile-keyed npm dependencies across
+runs. Cancellation supersedes earlier jobs for the same pull request branch.
+
+Native qualification runs frontend, service and manifest checks on standard
+runners. After the workflow is available on main, dispatch it to run the real
+signed Mail, Files and Office Compose scenario and an independent hosted K3s
+readiness and Restricted admission probe. The probe does not qualify signed
+application interoperability on K3s. The Compose leg reserves runner disk by
+removing the unused Android SDK and uses the containerd image store only on its
+disposable hosted VM. No OCI archives are uploaded, and qualification evidence
+in the job logs does not include the private fixture state.
