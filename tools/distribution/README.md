@@ -10,3 +10,12 @@ bash tools/distribution/build-image.sh shell amd64 /tmp/fp-oci
 ```
 
 A repository variable named `FP_TRIVY_IMAGE` can select an approved digest-pinned scanner. The scan produces a JSON report per candidate and fails on high or critical vulnerabilities. BuildKit SBOM coverage of static Rust binaries and frontend dependencies still needs independent verification. Current output is a development candidate without complete per-artifact redistribution notices, suite assembly, release signing, or binary approval. These gates must hold before a separately reviewed publication workflow is enabled. See the [distribution PRD](../../prds/official-container-distribution.md).
+
+Use `python3 tools/distribution/assemble-suite.py inputs.json ARTIFACTS` to
+assemble an unsigned candidate from the verified archives. `ARTIFACTS` holds
+`amd64/` and `arm64/`. The inputs supply a suite `version` and `platforms`
+with per-architecture `infrastructure` digest references and `packages`
+containing the seven Registry candidate records (`version` and `digest`).
+The assembler verifies the OCI bytes again and keeps app versions independent
+of the suite version. Package metadata must come from actual Registry admission.
+This step does not create or publish a multi-platform GHCR index.

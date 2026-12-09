@@ -14,7 +14,7 @@ args=()
 if [[ "$image" == shell ]]; then
     mkdir "$work/gateway"
     tar -xf "$output/gateway.oci.tar" -C "$work/gateway"
-    gateway=$(python3 tools/distribution/describe-image.py "$output/gateway.oci.tar" "$arch")
+    gateway=$(python3 tools/distribution/describe_image.py "$output/gateway.oci.tar" "$arch")
     args+=(--build-context "fp-gateway=oci-layout://$work/gateway@$gateway" --build-arg FP_GATEWAY_IMAGE=fp-gateway)
 fi
 export SOURCE_DATE_EPOCH
@@ -23,4 +23,4 @@ docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
     --tag "ghcr.io/fuzzypeanut/$image:git-$(git rev-parse HEAD)" \
     --output "type=oci,dest=$output/$image.oci.tar,rewrite-timestamp=true" \
     "${args[@]}" --file "$work/Dockerfile" "$context"
-python3 tools/distribution/describe-image.py "$output/$image.oci.tar" "$arch" >"$output/$image.digest"
+python3 tools/distribution/describe_image.py "$output/$image.oci.tar" "$arch" >"$output/$image.digest"
