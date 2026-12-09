@@ -66,6 +66,12 @@ class SuitePlan(unittest.TestCase):
             second = subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(json.loads(second.stdout)["state"], "already-prepared")
             self.assertEqual(saved.stat().st_mtime_ns, before)
+            openssl("genpkey", "-algorithm", "ED448", "-out", root / "wrong-key")
+            openssl("pkey", "-in", root / "wrong-key", "-pubout", "-out", root / "wrong-public")
+            bad_key = command.copy()
+            bad_key[4] = root / "wrong-public"
+            rejected = subprocess.run(bad_key, capture_output=True)
+            self.assertIn(b"Expected an Ed25519 release key", rejected.stderr)
             manifest.write_bytes(manifest.read_bytes() + b" ")
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
 

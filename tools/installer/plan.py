@@ -145,11 +145,18 @@ def main():
         check(len(content) <= 64 * 1024, "Suite manifest is too large")
         check(args.signature.stat().st_size == 64, "Invalid Ed25519 signature length")
         # Pass a single captured copy to both verification and parsing.
-        with tempfile.NamedTemporaryFile() as manifest:
+        public_key = subprocess.run(["openssl", "pkey", "-pubin", "-in", str(args.trust_key),
+                                     "-outform", "DER"], check=True, capture_output=True).stdout
+        # RFC 8410 SubjectPublicKeyInfo with absent parameters and a 32-byte Ed25519 key.
+        prefix = bytes.fromhex("302a300506032b6570032100")
+        check(len(public_key) == 44 and public_key.startswith(prefix), "Expected an Ed25519 release key")
+        with tempfile.NamedTemporaryFile() as manifest, tempfile.NamedTemporaryFile() as trusted:
             manifest.write(content)
             manifest.flush()
+            trusted.write(public_key)
+            trusted.flush()
             subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin",
-                            "-pubin", "-inkey", str(args.trust_key),
+                            "-pubin", "-keyform", "DER", "-inkey", trusted.name,
                             "-sigfile", str(args.signature), "-in", manifest.name],
                            check=True, stdout=subprocess.DEVNULL)
         result = resolve(json.loads(content, object_pairs_hook=unique), args.architecture)
