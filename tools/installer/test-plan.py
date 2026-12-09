@@ -58,6 +58,14 @@ class SuitePlan(unittest.TestCase):
             storage = subprocess.run(command + ["--format", "storage-images"], check=True, capture_output=True)
             self.assertEqual(json.loads(storage.stdout)["services"],
                              {"storage": {"image": self.suite["platforms"]["amd64"]["images"]["object-storage"]}})
+            command += ["--prepare", root]
+            first = subprocess.run(command, check=True, capture_output=True)
+            self.assertEqual(json.loads(first.stdout)["state"], "prepared")
+            saved = root / "verified-plan/plan.json"
+            before = saved.stat().st_mtime_ns
+            second = subprocess.run(command, check=True, capture_output=True)
+            self.assertEqual(json.loads(second.stdout)["state"], "already-prepared")
+            self.assertEqual(saved.stat().st_mtime_ns, before)
             manifest.write_bytes(manifest.read_bytes() + b" ")
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
 

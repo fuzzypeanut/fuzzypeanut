@@ -19,3 +19,10 @@ to the existing templates. Initialization and deployment remain separate gates.
 `diagnostics PROJECT` adds Docker resources and project volume names.
 Diagnostics report host capacity. A measured full-suite workload on an
 isolated 4 GiB deployment is still required to assess viability.
+
+Use `mkdir -m 700 PATH` followed by
+`bash tools/installer/fp.sh prepare suite.json suite.sig release.pem amd64 PATH`
+to persist the verified plan and both Compose image overrides in that directory.
+An identical rerun leaves the verified plan unchanged. A different release is
+refused until an update procedure can preserve the installation's data. This
+stage writes no credentials and starts no workload.

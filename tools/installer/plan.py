@@ -1,8 +1,12 @@
 """Validate a verified complete-suite manifest and emit the installation plan."""
 import argparse
+import fcntl
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -83,6 +87,48 @@ def resolve(manifest, architecture):
                            for app, providers in DEPENDENCIES.items()]}
 
 
+
+def compose_override(plan, services):
+    return {"services": {service: {"image": plan["images"][image]}
+                         for service, image in services.items()}}
+
+
+def prepare(plan, digest, directory):
+    """Commit one verified plan and its outputs without replacing existing installation state."""
+    entries = {
+        "plan.json": {"manifestDigest": digest, **plan},
+        "compose-images.json": compose_override(plan, COMPOSE_IMAGES),
+        "storage-images.json": compose_override(plan, {"storage": "object-storage"}),
+    }
+    os.umask(0o077)
+    destination = directory / "verified-plan"
+    with (directory / ".prepare.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if destination.exists():
+            for name, entry in entries.items():
+                check(json.loads((destination / name).read_text()) == entry,
+                      "Existing prepared release differs. Use a fresh directory or the verified update procedure.")
+            return {"state": "already-prepared", "manifestDigest": digest}
+        temporary = Path(tempfile.mkdtemp(prefix=".verify-", dir=directory))
+        try:
+            for name, entry in entries.items():
+                with (temporary / name).open("x") as output:
+                    json.dump(entry, output, sort_keys=True, indent=2)
+                    output.write("\n")
+                    output.flush()
+                    os.fsync(output.fileno())
+            temporary.rename(destination)
+            flag = os.O_RDONLY | os.O_DIRECTORY
+            descriptor = os.open(directory, flag)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+        return {"state": "prepared", "manifestDigest": digest}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -90,7 +136,10 @@ def main():
     parser.add_argument("trust_key", type=Path, help="Independently verified release public key in PEM format")
     parser.add_argument("architecture", choices=["amd64", "arm64"])
     parser.add_argument("--format", choices=["plan", "compose-images", "storage-images"], default="plan")
+    parser.add_argument("--prepare", type=Path, help="Commit a verified plan in this installation directory")
     args = parser.parse_args()
+    if args.prepare is not None and args.format != "plan":
+        parser.error("--prepare and --format cannot be combined")
     try:
         content = args.manifest.read_bytes()
         check(len(content) <= 64 * 1024, "Suite manifest is too large")
@@ -104,10 +153,12 @@ def main():
                             "-sigfile", str(args.signature), "-in", manifest.name],
                            check=True, stdout=subprocess.DEVNULL)
         result = resolve(json.loads(content, object_pairs_hook=unique), args.architecture)
-        if args.format != "plan":
+        if args.prepare is not None:
+            digest = "sha256:" + hashlib.sha256(content).hexdigest()
+            result = prepare(result, digest, args.prepare)
+        elif args.format != "plan":
             services = COMPOSE_IMAGES if args.format == "compose-images" else {"storage": "object-storage"}
-            result = {"services": {service: {"image": result["images"][image]}
-                                   for service, image in services.items()}}
+            result = compose_override(result, services)
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, AttributeError) as error:
         parser.exit(1, f"Suite plan rejected: {error}\n")
     print(json.dumps(result, indent=2))
