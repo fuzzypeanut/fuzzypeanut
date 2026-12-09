@@ -1,0 +1,23 @@
+PASS a committed operation was distinguished from pre-dispatch authority failure; same-key and concurrent accepted responses
+PASS entitlement withdrawal withheld a committed mutation response and denied undispatched mutations
+PASS unavailable authorization ended active gateway response across 1 replica(s) in 2455.2 ms after acknowledgement and 2456.0 ms from invocation
+PASS unavailable registry ended active gateway response across 1 replica(s) in 2215.7 ms after acknowledgement and 2216.5 ms from invocation
+PASS an upload completion receipt resolves the same file without a second revision
+PASS four concurrent 32 MiB transfers completed with identical content
+PASS Files verification
+PASS repeated send requests created one submission that was relayed and reconciled in Sent
+PASS ambiguous SMTP acceptance reported as unknown, never retried automatically, resent only after explicit confirmation
+PASS ambiguous scheduling delivery is reported as unknown; replay and automatic retry never resend; resubmission needs duplicate-risk confirmation
+PASS operation identity, request digest, terminal states and reply cursors survive a Mail restart
+PASS exact signed Mail and Files assets with active Files binding in the updated Gateway and Shell
+PASS signed Mail reconciled the Outbox after a dropped browser response, with the same submission ID on a repeated request
+PASS the real synthetic IMAP recipient received exactly one copy
+PASS exact signed Mail and Files assets with active Files binding in the updated Gateway and Shell
+PASS real signed Files upload committed, browser response was dropped, retry recovered the same node, and the folder held one copy
+PASS signed Mail manifest validates against the platform manifest schema
+PASS Mail optionally consumes Files and the three Office providers with byte-identical copies of the authoritative contracts
+PASS signed Files manifest validates against the platform manifest schema
+PASS Files provides org.example.files.resources and optionally consumes the three Office identifiers with the byte-identical common contract
+ℹ tests 6
+ℹ pass 6
+ℹ fail 0

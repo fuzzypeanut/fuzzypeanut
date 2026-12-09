@@ -31,14 +31,30 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/json')
   if (options.body) headers.set('Content-Type', 'application/json')
-  const response = await fetch(path, {...options, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
+  const method = options.method?.toUpperCase() ?? 'GET'
+  const mutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+  let response: Response
+  try {
+    response = await fetch(path, {...options, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
+  } catch (error) {
+    if (mutation && !options.signal?.aborted) throw new ApiError(0, 'OPERATION_OUTCOME_UNKNOWN')
+    throw error
+  }
   if (!response.ok) {
-    const error: unknown = await response.json().catch(() => null)
+    let error: unknown
+    try { error = await response.json() }
+    catch { error = null }
     const fields = error && typeof error === 'object' ? error as Record<string, unknown> : {}
-    throw new ApiError(response.status, typeof fields.code === 'string' ? fields.code : undefined,
+    const code = typeof fields.code === 'string' ? fields.code : undefined
+    throw new ApiError(response.status, code ?? (mutation && response.status >= 500 ? 'OPERATION_OUTCOME_UNKNOWN' : undefined),
                        typeof fields.requestId === 'string' ? fields.requestId : undefined)
   }
-  return response.json() as Promise<T>
+  try {
+    return await response.json() as T
+  } catch (error) {
+    if (mutation && !options.signal?.aborted) throw new ApiError(response.status, 'OPERATION_OUTCOME_UNKNOWN')
+    throw error
+  }
 }
 
 export interface AuthenticationMethods {
@@ -70,6 +86,16 @@ export const localSession = {
   rotateRecoveryCodes: (credentials: LocalCredentials, signal?: AbortSignal) =>
     request<{codes: string[]}>('/api/v1/auth/local/recovery-codes/rotate',
       {method: 'POST', body: JSON.stringify(credentials), signal}),
+  /** Starts a replacement ceremony. `code` is a current authenticator code or an unused recovery code. */
+  replaceAuthenticator: (credentials: LocalCredentials, signal?: AbortSignal) =>
+    request<{ceremonyId: string; seed: string; expiresAt: string}>('/api/v1/auth/local/authenticator/replace',
+      {method:'POST',body:JSON.stringify(credentials),signal}),
+  confirmAuthenticatorReplacement: (command: {ceremonyId: string; code: string}, signal?: AbortSignal) =>
+    request<{codes: string[]}>('/api/v1/auth/local/authenticator/replace/confirm',
+      {method:'POST',body:JSON.stringify(command),signal}),
+  cancelAuthenticatorReplacement: (ceremonyId: string, signal?: AbortSignal) =>
+    request<{status: 'cancelled'}>('/api/v1/auth/local/authenticator/replace/cancel',
+      {method:'POST',body:JSON.stringify({ceremonyId}),signal}),
   changePassword: (credentials: LocalCredentials & {newPassword:string}, signal?: AbortSignal) =>
     request<{status:'changed'}>('/api/v1/auth/local/password/change',
       {method:'POST',body:JSON.stringify(credentials),signal}),

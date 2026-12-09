@@ -1,0 +1,32 @@
+PASS revoking Bob’s individual grant while his copy was being prepared refused the next chunk; Mail kept nothing
+PASS withdrawing Bob’s office-team membership after the first chunk of a group-shared workbook refused the second chunk; Mail kept nothing
+PASS requests naming another organization were denied without metadata, and link content is NOT_FOUND in the link’s own organization
+PASS the recipient's mailbox received every Office copy and the Files file with the SHA-256 each provider and Files published
+PASS signed Mail, Files and Office interoperability qualification
+PASS K3s agent RBAC cannot read or create Secrets or change NetworkPolicies
+PASS K3s mail passed workload-bound mTLS readiness and was activated
+PASS K3s files passed workload-bound mTLS readiness and was activated
+PASS K3s documents passed workload-bound mTLS readiness and was activated
+PASS K3s spreadsheets passed workload-bound mTLS readiness and was activated
+PASS K3s presentations passed workload-bound mTLS readiness and was activated
+PASS all seven optional bindings reconciled after signed K3s Mail-before-Files and Files-before-Office activation
+PASS actual Shell installed with Helm on Restricted K3s at a digest-pinned image with the five Registry-verified app modules
+PASS all five signed applications are active and the Helm Shell is ready in the single disposable K3s organization
+PASS authenticated Helm Shell reaches all three Office providers, Files and Mail with seven live bindings
+PASS Restricted K3s Documents mutation delivered one actor-attributed record to platform Audit
+PASS both signed Mail sends attributed exactly once to the authorized synthetic actor in the application Audit journal
+PASS signed Files completed uploads emitted actor-attributed application Audit records
+PASS signed Office Documents changes reached the platform Audit ledger with the authorized actor
+PASS Documents, Spreadsheets and Presentations each produced actor-attributed platform Audit records
+PASS folders with breadcrumbs; names reject separators, traversal segments, controls and case-insensitive duplicates
+PASS an upload was interrupted after its first chunk and an unreferenced object was planted
+PASS Files migration 0004 expanded the existing 0003 schema and replayed idempotently
+PASS an upload completion receipt resolves the same file without a second revision
+PASS after a Files restart the interrupted upload resumed from the stored offset with identical content; the unreferenced object was reconciled away
+PASS previous Files binary read the receipt-backed file from the expanded schema
+PASS forward recovery retained the receipt, one node, and the same retry result
+PASS previous Registry served signed routes and preserved Files IDs on schema 0025, with legacy optional discovery restored only after forward recovery
+PASS Registry migration 0025 replay, preserved state and previous binary read on expanded schema
+PASS a committed operation was distinguished from pre-dispatch authority failure; same-key and concurrent accepted responses
+PASS entitlement withdrawal withheld a committed mutation response and denied undispatched mutations
+PASS live optional binding after provider activation, concurrent reads, approval withdrawal, tenant isolation and incompatible replacement

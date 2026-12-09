@@ -263,6 +263,39 @@ async fn revoke(State(app): State<Arc<App>>, headers: HeaderMap,
     }
 }
 
+/// Revokes every other platform session of the account behind a current provider-bound session.
+/// The native provider calls it after a credential replacement. The caller's session survives.
+async fn revoke_other_sessions(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<SessionBody>, JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let claims = match app.trust.verify(&app.db, &headers, "identity:revoke").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Some(digest) = digest(supplied) else { return invalid() };
+    let (Some(provider), Some(issuer)) = (&claims.provider_id, &claims.upstream_issuer)
+        else { return unauthorized() };
+    // Data-modifying CTEs always run; the caller CTE limits the update to the bound account.
+    let result = sqlx::query_scalar::<_, bool>("WITH caller AS (
+            SELECT s.user_id FROM current_platform_session c JOIN platform_session s USING (digest)
+            JOIN provider p ON p.id=s.provider_id
+            WHERE c.digest=$1 AND s.subject=$2 AND s.provider_id=$3 AND s.issuer=$4
+              AND p.asserting_workload=$5 AND clock_timestamp() < $6),
+        revoked AS (
+            UPDATE platform_session SET revoked_at=clock_timestamp()
+            WHERE user_id=(SELECT user_id FROM caller) AND digest<>$1 AND revoked_at IS NULL)
+        SELECT EXISTS (SELECT 1 FROM caller)")
+        .bind(digest.as_slice()).bind(&claims.sub).bind(provider).bind(issuer).bind(&claims.iss)
+        .bind(DateTime::from_timestamp(claims.exp, 0)).fetch_one(&app.db).await;
+    match result {
+        Ok(true) if Utc::now().timestamp() < claims.exp =>
+            (StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, "no-store")]).into_response(),
+        Ok(_) => unauthorized(),
+        Err(_) => unavailable(),
+    }
+}
+
 async fn verify_provider_session(State(app): State<Arc<App>>, headers: HeaderMap,
     supplied: Result<Json<SessionBody>, JsonRejection>) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
@@ -456,6 +489,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/appearance", post(appearance::preferences))
                 .route("/internal/v1/identity/sessions/revoke", post(revoke))
                 .route("/internal/v1/identity/sessions/verify-provider", post(verify_provider_session))
+                .route("/internal/v1/identity/sessions/revoke-others", post(revoke_other_sessions))
                 .route("/internal/v1/identity/accounts/administration", post(accounts::administration))
                 .route("/internal/v1/identity/sharing/account-names",
                     post(sharing::account_names).layer(DefaultBodyLimit::max(200 * 1024)))

@@ -56,3 +56,25 @@ test('membership addition binds the tenant, target, revision and retry key', asy
     '00000000-0000-4000-8000-000000000001',7,'fixture-retry')
   assert.equal(result.revision,8)
 })
+
+test('distinguishes undispatched and unconfirmed mutations', async () => {
+  const previous = globalThis.fetch
+  const path = '/api/v1/plugins/org.example.files/upload/complete'
+  const options = {method: 'POST'}
+  const codeIs = code => error => error instanceof ApiError && error.code === code
+  try {
+    globalThis.fetch = async () => Response.json({code:'OPERATION_NOT_DISPATCHED'}, {status:503})
+    await assert.rejects(request(path, options), codeIs('OPERATION_NOT_DISPATCHED'))
+    globalThis.fetch = async () => Response.json({code:'OPERATION_OUTCOME_UNKNOWN'}, {status:403})
+    await assert.rejects(request(path, options), codeIs('OPERATION_OUTCOME_UNKNOWN'))
+    globalThis.fetch = async () => { throw new TypeError('disconnected') }
+    await assert.rejects(request(path, options), codeIs('OPERATION_OUTCOME_UNKNOWN'))
+    await assert.rejects(request(path), TypeError)
+    globalThis.fetch = async () => new Response('{"incomplete":', {status:202})
+    await assert.rejects(request(path, options), codeIs('OPERATION_OUTCOME_UNKNOWN'))
+    globalThis.fetch = async () => Response.json({id:'fixture'}, {status:202})
+    assert.deepEqual(await request(path, options), {id:'fixture'})
+  } finally {
+    globalThis.fetch = previous
+  }
+})

@@ -5,8 +5,13 @@ set -euo pipefail
 [[ "$FP_TRIVY_IMAGE" =~ ^[a-zA-Z0-9./_-]+@sha256:[a-f0-9]{64}$ ]] || exit 2
 archive=$(realpath "$1")
 report=$2
+# Trivy reads an OCI image layout as a directory, so unpack the archive privately first.
+layout=$(mktemp -d)
+trap 'rm -rf "$layout"' EXIT
+tar -xf "$archive" -C "$layout"
+chmod -R a+rX "$layout"
 # Scan the OCI artifact directly. Vulnerability database access belongs to the scanner only.
 docker run --rm --cap-drop ALL --security-opt no-new-privileges \
-    --mount "type=bind,source=$archive,target=/image.tar,readonly" \
-    "$FP_TRIVY_IMAGE" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL \
+    --mount "type=bind,source=$layout,target=/image,readonly" \
+    "$FP_TRIVY_IMAGE" image --no-progress --input /image --scanners vuln --severity HIGH,CRITICAL \
     --exit-code 1 --format json >"$report"

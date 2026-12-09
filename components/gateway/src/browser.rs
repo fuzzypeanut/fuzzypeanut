@@ -97,7 +97,8 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
         outbound = outbound.header(header::COOKIE,format!("__Host-fp_session={handle}"))
             .header(header::IF_MATCH,revision).header("idempotency-key",request_id);
     } else if matches!(parts.uri.path(), "/api/v1/auth/local/devices" | "/api/v1/auth/local/recovery-codes/rotate" | "/api/v1/auth/local/password/change"
-        | "/api/v1/auth/local/passkeys/remove-all" | "/api/v1/auth/local/passkeys/list" | "/api/v1/auth/local/passkeys/remove") {
+        | "/api/v1/auth/local/authenticator/replace" | "/api/v1/auth/local/authenticator/replace/confirm"
+        | "/api/v1/auth/local/authenticator/replace/cancel" | "/api/v1/auth/local/passkeys/remove-all" | "/api/v1/auth/local/passkeys/list" | "/api/v1/auth/local/passkeys/remove") {
         let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
         outbound = outbound.header(header::COOKIE, format!("__Host-fp_session={handle}"));
     } else if parts.uri.path().ends_with("/logout") && let Some(handle) = session(&parts.headers) {

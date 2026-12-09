@@ -40,6 +40,35 @@ pub fn password_hash(password: String) -> Result<String> {
         .map_err(|_| anyhow::anyhow!("password hashing failed"))
 }
 
+/// Seals a TOTP seed as nonce || ciphertext || tag with purpose-bound associated data.
+pub(crate) fn seal(key: &LessSafeKey, aad: &[u8], mut seed: Vec<u8>) -> Result<Vec<u8>> {
+    let nonce = random::<12>()?;
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(aad), &mut seed)
+        .map_err(|_| anyhow::anyhow!("credential encryption failed"))?;
+    Ok([nonce.as_slice(), &seed].concat())
+}
+
+pub(crate) fn open(key: &LessSafeKey, aad: &[u8], envelope: &[u8]) -> Result<Vec<u8>> {
+    ensure!(envelope.len() >= 12, "invalid credential envelope");
+    let (nonce, data) = envelope.split_at(12);
+    let mut data = data.to_vec();
+    let seed = key.open_in_place(Nonce::try_assume_unique_for_key(nonce)
+        .map_err(|_| anyhow::anyhow!("invalid credential nonce"))?, Aad::from(aad), &mut data)
+        .map_err(|_| anyhow::anyhow!("credential decryption failed"))?;
+    Ok(seed.to_vec())
+}
+
+/// Checks a six-digit SHA-1 TOTP code for the current 30-second step only.
+pub(crate) fn totp_matches(seed: Vec<u8>, code: &str, now: i64) -> Result<bool> {
+    let generator = TOTP::new(Algorithm::SHA1, 6, 0, 30, seed)
+        .map_err(|_| anyhow::anyhow!("invalid credential parameters"))?;
+    Ok(generator.check(code, now as u64))
+}
+
+pub(crate) fn new_recovery_codes() -> Result<Vec<String>> {
+    (0..8).map(|_| Ok(URL_SAFE_NO_PAD.encode(random::<32>()?))).collect()
+}
+
 pub(crate) async fn record(tx: &mut Transaction<'_, Postgres>, action: &str, account: Option<Uuid>) -> Result<()> {
     sqlx::query("INSERT INTO credential_event (id,account_id,action) VALUES ($1,$2,$3)")
         .bind(Uuid::new_v4()).bind(account).bind(action).execute(&mut **tx).await?;
@@ -95,19 +124,14 @@ pub async fn verify_factors(db: &PgPool, key: &LessSafeKey, dummy: &str, factors
     } else {
         let (encrypted,): (Vec<u8>,) = sqlx::query_as("SELECT encrypted_totp FROM local_account WHERE id=$1")
             .bind(subject).fetch_one(&mut *tx).await?;
-        ensure!(encrypted.len() >= 12, "invalid credential envelope");
-        let (nonce, data) = encrypted.split_at(12);
-        let mut data = data.to_vec();
-        let seed = key.open_in_place(Nonce::try_assume_unique_for_key(nonce)
-            .map_err(|_| anyhow::anyhow!("invalid credential nonce"))?, Aad::from(subject.as_bytes()), &mut data)
-            .map_err(|_| anyhow::anyhow!("credential decryption failed"))?;
-        let generator = TOTP::new(Algorithm::SHA1, 6, 0, 30, seed.to_vec())
-            .map_err(|_| anyhow::anyhow!("invalid credential parameters"))?;
+        let seed = open(key, subject.as_bytes(), &encrypted)?;
         let now = Utc::now().timestamp();
-        let matches = generator.check(&factors.code, now as u64);
-        matches && sqlx::query("UPDATE local_account SET last_step=$2
-            WHERE id=$1 AND enabled AND password_hash=$3 AND last_step<$2")
-            .bind(subject).bind(now.div_euclid(30)).bind(&password_hash).execute(&mut *tx).await?.rows_affected() == 1
+        // The envelope comparison rejects a code checked against a seed that was
+        // replaced while this verification waited for the account row.
+        totp_matches(seed, &factors.code, now)? && sqlx::query("UPDATE local_account SET last_step=$2
+            WHERE id=$1 AND enabled AND password_hash=$3 AND last_step<$2 AND encrypted_totp=$4")
+            .bind(subject).bind(now.div_euclid(30)).bind(&password_hash).bind(&encrypted)
+            .execute(&mut *tx).await?.rows_affected() == 1
     };
     let action = match (accepted, factors.recovery) {
         (true, true) => "recovery_verified",
@@ -149,10 +173,7 @@ pub async fn change_password(db: &PgPool, subject: Uuid, previous: &str, replace
 }
 
 pub async fn rotate_recovery_codes(db: &PgPool, subject: Uuid) -> Result<Vec<String>> {
-    let mut codes = Vec::with_capacity(8);
-    for _ in 0..8 {
-        codes.push(URL_SAFE_NO_PAD.encode(random::<32>()?));
-    }
+    let codes = new_recovery_codes()?;
     let mut tx = db.begin().await?;
     let enabled: Option<Uuid> = sqlx::query_scalar("SELECT id FROM local_account WHERE id=$1 AND enabled FOR UPDATE")
         .bind(subject).fetch_optional(&mut *tx).await?;
@@ -174,13 +195,10 @@ pub(crate) async fn insert_recovery_codes<'a>(tx: &mut Transaction<'_, Postgres>
 }
 
 pub(crate) async fn insert_account(tx: &mut Transaction<'_, Postgres>, key: &LessSafeKey,
-    subject: Uuid, login: &str, hash: &str, mut seed: Vec<u8>) -> Result<bool> {
-    let nonce = random::<12>()?;
-    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(subject.as_bytes()), &mut seed)
-        .map_err(|_| anyhow::anyhow!("credential encryption failed"))?;
+    subject: Uuid, login: &str, hash: &str, seed: Vec<u8>) -> Result<bool> {
     let row = sqlx::query("INSERT INTO local_account (id,login,password_hash,encrypted_totp) VALUES ($1,$2,$3,$4)
         ON CONFLICT DO NOTHING")
-        .bind(subject).bind(login).bind(hash).bind([nonce.as_slice(), &seed].concat())
+        .bind(subject).bind(login).bind(hash).bind(seal(key, subject.as_bytes(), seed)?)
         .execute(&mut **tx).await?;
     Ok(row.rows_affected() == 1)
 }
@@ -191,6 +209,7 @@ pub async fn operator(db: &PgPool, key: &LessSafeKey, args: &[&str]) -> Result<(
             sqlx::query("DELETE FROM auth_budget WHERE budget_window<$1")
                 .bind(Utc::now().timestamp().div_euclid(60)-1).execute(db).await?;
             sqlx::query("DELETE FROM passkey_challenge WHERE expires_at<clock_timestamp()").execute(db).await?;
+            sqlx::query("DELETE FROM authenticator_replacement WHERE expires_at<clock_timestamp()").execute(db).await?;
         }
         [command @ ("bootstrap" | "add-account"), login, password, seed, recovery] => {
             ensure!(valid_login(login), "invalid login");
