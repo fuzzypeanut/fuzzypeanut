@@ -183,7 +183,7 @@ hyper	1.13.1	MIT	shipped	files
 hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 hyper-util	0.1.21	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 iana-time-zone	0.1.65	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,spreadsheets
-ical	0.11.0	see ./LICENSE	shipped	calendar,contacts-starter
+ical	0.11.0	Apache-2.0	shipped	calendar,contacts-starter
 icu_collections	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 icu_locale_core	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 icu_normalizer	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets

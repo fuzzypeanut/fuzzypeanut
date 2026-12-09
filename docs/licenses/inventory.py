@@ -15,6 +15,12 @@ def write(name, header, rows):
         f.write("\t".join(header) + "\n")
         for r in sorted(rows): f.write("\t".join(r) + "\n")
 
+# Crates that declare only a license file. Each entry records the SPDX identifier of that exact version's file after
+# review; a new version is reported as "see ..." again until it is reviewed.
+REVIEWED_LICENSE_FILES = {
+    ("ical", "0.11.0"): "Apache-2.0",  # ./LICENSE is the unmodified Apache License 2.0 text
+}
+
 # Rust: crates reachable through normal dependencies are compiled into the shipped binaries.
 crates = {}
 for path in sorted(glob.glob(str(cargo_dir / "*.json"))):
@@ -30,7 +36,7 @@ for path in sorted(glob.glob(str(cargo_dir / "*.json"))):
         p = pkgs[nid]
         if p["source"] is not None:
             key = (p["name"], p["version"])
-            entry = crates.setdefault(key, {"license": p.get("license") or "see " + str(p.get("license_file")), "shipped": set(), "build": set()})
+            entry = crates.setdefault(key, {"license": p.get("license") or REVIEWED_LICENSE_FILES.get(key) or "see " + str(p.get("license_file")), "shipped": set(), "build": set()})
             entry[scope].add(comp)
         for d in nodes[nid]["deps"]:
             kinds = {k["kind"] or "normal" for k in d["dep_kinds"]}
