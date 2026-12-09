@@ -7,3 +7,9 @@ bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
 ```
 
 The manifest contains a suite version and two platform maps. Each platform lists digest-pinned runtime images and the independently versioned signed Registry package digests. The output lists both the runtime references and the provider-first application activation order. Planning makes no changes to an installation. The [complete-suite PRD](../../prds/installation-complete-suite.md) tracks the remaining deployment and qualification gates.
+
+The same verified input can render an image-only JSON Compose override. Use
+`--format compose-images` for the platform and `--format storage-images` for
+the separate private object-storage project. These outputs contain no
+credentials and leave network, port, hardening and persistent volume settings
+to the existing templates. Initialization and deployment remain separate gates.

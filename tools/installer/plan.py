@@ -4,12 +4,26 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
 CORE = {"identity", "fp-auth", "authorization", "audit", "registry",
         "deployment-controller", "gateway", "shell"}
 INFRASTRUCTURE = {"postgres", "object-storage"}
+COMPOSE_IMAGES = {
+    "postgres": "postgres",
+    "identity": "identity",
+    "fp-auth": "fp-auth",
+    "admin-auth": "fp-auth",
+    "authorization": "authorization",
+    "audit": "audit",
+    "registry": "registry",
+    "app": "shell",
+    "admin": "shell",
+    "controller": "deployment-controller",
+    "activator": "deployment-controller",
+}
 DEPENDENCIES = {
     "contacts": (),
     "documents": (),
@@ -41,7 +55,7 @@ def unique(pairs):
 
 def resolve(manifest, architecture):
     keys(manifest, "schemaVersion version platforms")
-    check(manifest["schemaVersion"] == 1, "Unsupported suite manifest schema")
+    check(type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1, "Unsupported suite manifest schema")
     check(VERSION.fullmatch(manifest["version"]), "Invalid suite version")
     keys(manifest["platforms"], "amd64 arm64")
     for name, platform in manifest["platforms"].items():
@@ -75,13 +89,13 @@ def main():
     parser.add_argument("signature", type=Path, help="Raw Ed25519 signature over the manifest bytes")
     parser.add_argument("trust_key", type=Path, help="Independently verified release public key in PEM format")
     parser.add_argument("architecture", choices=["amd64", "arm64"])
+    parser.add_argument("--format", choices=["plan", "compose-images", "storage-images"], default="plan")
     args = parser.parse_args()
     try:
         content = args.manifest.read_bytes()
         check(len(content) <= 64 * 1024, "Suite manifest is too large")
         check(args.signature.stat().st_size == 64, "Invalid Ed25519 signature length")
         # Pass a single captured copy to both verification and parsing.
-        import tempfile
         with tempfile.NamedTemporaryFile() as manifest:
             manifest.write(content)
             manifest.flush()
@@ -90,6 +104,10 @@ def main():
                             "-sigfile", str(args.signature), "-in", manifest.name],
                            check=True, stdout=subprocess.DEVNULL)
         result = resolve(json.loads(content, object_pairs_hook=unique), args.architecture)
+        if args.format != "plan":
+            services = COMPOSE_IMAGES if args.format == "compose-images" else {"storage": "object-storage"}
+            result = {"services": {service: {"image": result["images"][image]}
+                                   for service, image in services.items()}}
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError, AttributeError) as error:
         parser.exit(1, f"Suite plan rejected: {error}\n")
     print(json.dumps(result, indent=2))

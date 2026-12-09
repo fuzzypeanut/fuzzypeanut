@@ -49,6 +49,15 @@ class SuitePlan(unittest.TestCase):
                        manifest, signature, public, "amd64"]
             result = subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(len(json.loads(result.stdout)["activation"]), 7)
+            compose = subprocess.run(command + ["--format", "compose-images"], check=True, capture_output=True)
+            services = json.loads(compose.stdout)["services"]
+            self.assertEqual(services["app"], services["admin"])
+            self.assertEqual(services["controller"], services["activator"])
+            self.assertEqual(services["fp-auth"], services["admin-auth"])
+            self.assertNotIn("storage", services)
+            storage = subprocess.run(command + ["--format", "storage-images"], check=True, capture_output=True)
+            self.assertEqual(json.loads(storage.stdout)["services"],
+                             {"storage": {"image": self.suite["platforms"]["amd64"]["images"]["object-storage"]}})
             manifest.write_bytes(manifest.read_bytes() + b" ")
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
 
