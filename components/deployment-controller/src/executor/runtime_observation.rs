@@ -25,7 +25,7 @@ impl Adapter {
                     return Ok(false);
                 }
                 if !status.is_success() || live["Config"]["Labels"][OWNER] != owner
-                    || live["Config"]["Image"] != workload.image
+                    || live["Config"]["Image"] != workload.engine_image()
                     || !docker_connection_matches(&live, workload)
                 {
                     return Err("ADAPTER_WORKLOAD_MISMATCH");
