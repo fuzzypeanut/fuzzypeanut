@@ -1,6 +1,6 @@
 # PRD — Reproducible installation of the complete native suite
 
-Status: **Proposed, high priority.** The owner directive of 2026-12-07 recorded this requirement during the public relaunch. Not started. The publication assignment does not implement it.
+Status **In implementation.** Signed release planning, credential initialization and local package preflight are available. Clean automatic activation remains open under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2).
 
 ## Problem
 
@@ -63,3 +63,6 @@ The Compose preview also commits image overrides and the verified plan to a loca
 
 - The candidate preflight checks all seven manifests and uses the Registry's existing offline verifier with approved publisher trust. It checks native architecture and exact local image availability before changes. The initial credential stage now creates and verifies the Gateway's client-auth certificate independently of the unpublished conformance image. Full default-suite activation and browser qualification remain open under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2).
 - [Private archive modes](https://github.com/fuzzypeanut/fuzzypeanut/issues/16) are part of I-8. [Administrator-facing defaults](https://github.com/fuzzypeanut/fuzzypeanut/issues/17) belong to I-1 and I-6. [Coordinated backup and restoration](https://github.com/fuzzypeanut/fuzzypeanut/issues/15) belong to I-9, including PostgreSQL, the installation-private runtime and Files object storage.
+
+- [Initial administrator credential compromise and recovery](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) requires a documented, qualified operator recovery path under I-6 and I-9. The Identity and fp_auth requirements and implementation are tracked independently in [PR #21](https://github.com/fuzzypeanut/fuzzypeanut/pull/21). This is a production release gate. P0 clean-install qualification can proceed independently.
+- PR #4 head `a886a96` passed the GitHub-hosted installer preflight test, including signature and tamper checks, candidate inventory, ordering and rejection of missing or mismatched package metadata. The definitive offline Registry verification and clean activation of all seven applications still require a complete signed local artifact set.
