@@ -406,9 +406,17 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
             assert list(pool.map(mutate, ["parallel-1","parallel-2","parallel-3"])) == [(202, {"accepted":True})]*3
         print("PASS a committed operation was distinguished from pre-dispatch authority failure; same-key and concurrent accepted responses")
 
-        install(5, False)
+        committed.clear()
+        return_mutation.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            inflight = pool.submit(mutate, "committed-before-withdrawal", True)
+            assert committed.wait(timeout=5)
+            install(5, False)
+            return_mutation.set()
+            assert inflight.result(timeout=7) == (403, {"code":"OPERATION_OUTCOME_UNKNOWN"})
         assert mutate("denied-before-dispatch") == (403, {"code":"OPERATION_DENIED"})
         install(6, True)
+        print("PASS entitlement withdrawal withheld a committed mutation response and denied undispatched mutations")
 
         with connect(Path(credential("migration")).read_text()) as db:
             terminate("unavailable authorization", lambda: db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE"))

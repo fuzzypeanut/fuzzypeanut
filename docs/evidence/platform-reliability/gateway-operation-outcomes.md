@@ -1,0 +1,13 @@
+# Gateway operation outcome qualification
+
+The historical inconsistent responses in Mail and Files remain unconfirmed. The source and a deterministic fixture establish a separate failure path. A mutating upstream operation can commit, then the mandatory response-time authorization check can withhold its response. Gateway now identifies uncertain outcomes conservatively once forwarding begins. The original authorization and tenant boundaries still apply.
+
+The Gateway TLS conformance runner (`components/gateway/tests/run-tls.sh`, `FP_TEST_GATEWAY_IMAGE` set to the candidate) used actual Registry, Identity and Authorization with a synthetic mTLS workload and a PostgreSQL commit fixture. Verified a durable mutation under slow or unavailable Authorization, explicit rejection before forwarding, same-operation retry, concurrent acceptance, and entitlement withdrawal during a committed mutation. The response stayed withheld after withdrawal, and the client received an ambiguous outcome without application data.
+
+Pinned Node checks built Mail, Files and the Shell and ran `node --test components/sdk-typescript/tests/wire.mjs`. The signed Mail and Files manifests validated with the existing contract hashes via each application's `tests/manifest.sh`. The service suites (`components/files/tests/run.sh` and `components/mail/tests/run.sh`) used real PostgreSQL, Authorization, and separately isolated S3 and TLS mail fixtures. Docker networks used explicit disposable subnets. Files exercised completion replay, a restart, current sharing permissions and four concurrent transfers. Mail preserved the same submission, terminal states and durable reply cursors across restart and verified real SMTP ambiguity handling.
+
+In signed Compose, authenticated Chromium opened the exact Files and Mail frontend digests through the new Gateway and Shell. The browser test let the actual Files completion commit, then dropped the response before the application received it. Retrying recovered the same node with one copy in the folder. A second browser test accepted a real Mail submission, replayed the same draft operation, and dropped the response. Mail reconciled against the Outbox, both calls produced the same submission ID, and the synthetic recipient received exactly one message over SMTP, verified through IMAP.
+
+Apply the additive Files migration before running the new backend. The receipt does not reconstruct completed uploads from prior releases. A response can still disappear entirely, and external delivery remains a separate operation with its own possible ambiguous outcome. Live Restricted K3s requalification remains open. Production release remains blocked.
+
+[Recorded results](gateway-operation-results.txt)
