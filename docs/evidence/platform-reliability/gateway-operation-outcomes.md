@@ -8,6 +8,6 @@ Pinned Node checks built Mail, Files and the Shell and ran `node --test componen
 
 In signed Compose, authenticated Chromium opened the exact Files and Mail frontend digests through the new Gateway and Shell. The browser test let the actual Files completion commit, then dropped the response before the application received it. Retrying recovered the same node with one copy in the folder. A second browser test accepted a real Mail submission, replayed the same draft operation, and dropped the response. Mail reconciled against the Outbox, both calls produced the same submission ID, and the synthetic recipient received exactly one message over SMTP, verified through IMAP.
 
-Apply the additive Files migration before running the new backend. The receipt does not reconstruct completed uploads from prior releases. A response can still disappear entirely, and external delivery remains a separate operation with its own possible ambiguous outcome. Live Restricted K3s requalification remains open. Production release remains blocked.
+Apply the additive Files migration before running the new backend. The receipt does not reconstruct completed uploads from prior releases. A response can still disappear entirely, and external delivery remains a separate operation with its own possible ambiguous outcome. The follow-up [combined qualification](gateway-combined-qualification.md) covers Restricted K3s and the expanded-schema rollback. Production release remains blocked.
 
 [Recorded results](gateway-operation-results.txt)
