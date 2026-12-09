@@ -1,5 +1,5 @@
 """Real TLS password, MFA, recovery and canonical session integration for Rust fp_auth."""
-from base64 import b32encode, urlsafe_b64encode
+from base64 import b32decode, b32encode, urlsafe_b64encode
 from contextlib import ExitStack
 import hashlib
 import hmac
@@ -87,6 +87,130 @@ def verify_passkey(request, seed, credentials, actor):
     assert status == 200 and session["actorId"] == actor, (status,session)
     assert request(endpoint+"/finish",proof,cookie=cookie)[0] == 401
     print("PASS WebAuthn resident passkey enrollment and assertion, required ceremony cookie, and replay rejection")
+
+
+def verify_authenticator_replacement(request, local_account, database):
+    """Self-service TOTP replacement: fresh verification, ceremony binding, atomic swap and containment."""
+    import psycopg
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    replace = AUTH + "/authenticator/replace"
+    owner = local_account("replace", 8)
+    other = local_account("bystander", 2)
+
+    def next_minute():
+        # Each phase starts in a fresh rate-limit window and a fresh TOTP step.
+        time.sleep(60 - time.time() % 60 + 0.3)
+
+    def factors(account, code):
+        return {"login":account["login"],"password":account["password"],"code":code}
+
+    def session_valid(account, cookie):
+        status = request(AUTH+"/passkeys/list",{"login":account["login"]},cookie=cookie)[0]
+        assert status in (200,401), status
+        return status == 200
+
+    def events(subject):
+        with psycopg.connect(database, autocommit=True) as db:
+            return [row[0] for row in db.execute(
+                "SELECT action FROM credential_event WHERE account_id=%s ORDER BY occurred_at", (subject,))]
+
+    # Phase 1: fresh verification, CSRF, cross-account, superseded and cancelled ceremonies.
+    next_minute()
+    status, headers, _ = request(AUTH+"/login",factors(owner,totp(owner["seed"])))
+    assert status == 200, status
+    first = headers["Set-Cookie"].split(";",1)[0]
+    status, headers, _ = request(AUTH+"/recover",factors(owner,owner["codes"][0]))
+    assert status == 200, status
+    second = headers["Set-Cookie"].split(";",1)[0]
+    status, headers, _ = request(AUTH+"/login",factors(other,totp(other["seed"])))
+    assert status == 200, status
+    bystander = headers["Set-Cookie"].split(";",1)[0]
+    fresh = factors(owner,owner["codes"][1])
+    assert request(replace,fresh,origin="https://foreign.example",cookie=first)[0] == 403
+    assert request(replace,fresh)[0] == 401
+    assert request(replace,{**fresh,"password":"incorrect"},cookie=first)[0] == 401
+    assert request(replace,factors(owner,totp(other["seed"])),cookie=first)[0] == 401
+    assert request(replace,factors(owner,owner["codes"][3]),cookie=bystander)[0] == 401
+    status, _, superseded = request(replace,fresh,cookie=first)
+    assert status == 200, (status,superseded)
+    assert len(superseded["seed"]) == 32 and set(superseded["seed"]) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+    time.sleep(30 - time.time() % 30 + 0.3)
+    status, _, ceremony = request(replace,factors(owner,totp(owner["seed"])),cookie=first)
+    assert status == 200 and ceremony["seed"] != superseded["seed"], (status,ceremony)
+    pending = b32decode(ceremony["seed"])
+    confirm = {"ceremonyId":ceremony["ceremonyId"],"code":totp(pending)}
+    stale = {"ceremonyId":superseded["ceremonyId"],"code":totp(b32decode(superseded["seed"]))}
+    assert request(replace+"/confirm",stale,cookie=first)[0] == 401
+    assert request(replace+"/confirm",confirm,origin="https://foreign.example",cookie=first)[0] == 403
+    assert request(replace+"/confirm",confirm)[0] == 401
+    assert request(replace+"/confirm",confirm,cookie=bystander)[2]["code"] == "REPLACEMENT_UNAVAILABLE"
+    assert request(replace+"/confirm",confirm,cookie=second)[2]["code"] == "REPLACEMENT_UNAVAILABLE"
+    wrong = {**confirm,"code":totp(owner["seed"])}
+    assert request(replace+"/confirm",wrong,cookie=first)[2]["code"] == "AUTHENTICATOR_VERIFICATION_FAILED"
+    cancel = {"ceremonyId":ceremony["ceremonyId"]}
+    assert request(replace+"/cancel",cancel,origin="https://foreign.example",cookie=first)[0] == 403
+    assert request(replace+"/cancel",cancel,cookie=bystander)[0] == 401
+    assert request(replace+"/cancel",cancel,cookie=first)[0] == 200
+    assert request(replace+"/confirm",confirm,cookie=first)[0] == 401
+    print("PASS authenticator replacement requires fresh password plus TOTP or recovery code, exact origin, "
+          "the bound account session; superseded, cross-account, cross-session and cancelled ceremonies are denied")
+
+    # Phase 2: expiry, then concurrent confirmation of a live ceremony.
+    next_minute()
+    status, _, expired = request(replace,factors(owner,owner["codes"][4]),cookie=first)
+    assert status == 200, status
+    with psycopg.connect(database, autocommit=True) as db:
+        db.execute("UPDATE authenticator_replacement SET expires_at=clock_timestamp()-interval '1 second' WHERE id=%s",
+                   (expired["ceremonyId"],))
+    assert request(replace+"/confirm",{"ceremonyId":expired["ceremonyId"],
+        "code":totp(b32decode(expired["seed"]))},cookie=first)[0] == 401
+    status, headers, _ = request(AUTH+"/login",factors(owner,totp(owner["seed"])))
+    assert status == 200, status
+    third = headers["Set-Cookie"].split(";",1)[0]
+    print("PASS cancelled and expired authenticator replacements leave the current authenticator usable")
+    status, _, ceremony = request(replace,factors(owner,owner["codes"][5]),cookie=first)
+    assert status == 200, status
+    replacement_seed = b32decode(ceremony["seed"])
+    confirm = {"ceremonyId":ceremony["ceremonyId"],"code":totp(replacement_seed)}
+    gate = Barrier(3)
+
+    def race(_):
+        gate.wait()
+        return request(replace+"/confirm",confirm,cookie=first)
+
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(race,range(3)))
+    winners = [payload for status, _, payload in results if status == 200]
+    assert len(winners) == 1, [status for status, _, _ in results]
+    assert all(status in (401,409) for status, _, _ in results if status != 200), [r[0] for r in results]
+    new_codes = winners[0]["codes"]
+    assert len(set(new_codes)) == 8 and all(len(code) == 43 for code in new_codes)
+    assert request(replace+"/confirm",confirm,cookie=first)[0] == 401
+    print("PASS concurrent authenticator confirmations commit exactly once and a replayed confirmation is denied")
+
+    # Phase 3: containment and credential state over native sign-in.
+    next_minute()
+    assert session_valid(owner,first)
+    assert not session_valid(owner,second) and not session_valid(owner,third)
+    assert session_valid(other,bystander)
+    assert request(AUTH+"/login",factors(owner,totp(owner["seed"])))[0] == 401
+    assert request(AUTH+"/recover",factors(owner,owner["codes"][6]))[0] == 401
+    status, _, signed_in = request(AUTH+"/login",factors(owner,totp(replacement_seed)))
+    assert status == 200 and signed_in["actorId"] == owner["actor"], (status,signed_in)
+    assert request(AUTH+"/recover",factors(owner,new_codes[0]))[0] == 200
+    assert request(AUTH+"/recover",factors(owner,new_codes[0]))[0] == 401
+    recorded = events(owner["subject"])
+    for action in ("authenticator_replacement_started","authenticator_replacement_cancelled",
+                   "authenticator_replacement_denied","authenticator_replaced"):
+        assert action in recorded, (action,recorded)
+    assert recorded.count("authenticator_replaced") == 1
+    with psycopg.connect(database, autocommit=True) as db:
+        assert db.execute("SELECT count(*) FROM authenticator_replacement WHERE account_id=%s",
+                          (owner["subject"],)).fetchone()[0] == 0
+    print("PASS authenticator replacement revokes other sessions of the account only, rejects the old seed and "
+          "every prior recovery code, accepts the new seed and single-use codes, and records metadata-only events")
 
 
 def main():
@@ -221,6 +345,19 @@ def main():
         assert request(AUTH+"/logout",{},cookie=cookie)[0] == 200
         if os.environ.get("FP_TEST_PASSKEYS") == "1":
             verify_passkey(request, seed, credentials, actor)
+        if os.environ.get("FP_TEST_REPLACE_AUTHENTICATOR") == "1":
+            def local_account(name, count):
+                account = {"login":f"{name}-{uid}","password":token(),"seed":secrets.token_bytes(20),
+                           "codes":[token() for _ in range(count)]}
+                for key, data in (("password",account["password"]),("seed",b32encode(account["seed"]).decode()),
+                                  ("recovery","\n".join(account["codes"]))):
+                    (folder/f"{name}-{key}").write_text(data)
+                account["subject"] = admin("fp_auth","operator","add-account",account["login"],
+                    *(str(folder/f"{name}-{key}") for key in ("password","seed","recovery")))
+                account["actor"] = admin("identity","operator","fixture","create-user",name)
+                admin("identity","operator","fixture","link",provider,account["subject"],account["actor"])
+                return account
+            verify_authenticator_replacement(request, local_account, (folder/"fp_auth-migration").read_text())
         replacement_login = login + "-recovered"
         replacement_password = token()
         replacement_codes = [token(), token()]

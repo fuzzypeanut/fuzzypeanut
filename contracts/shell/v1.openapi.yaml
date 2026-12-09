@@ -326,6 +326,105 @@ paths:
         '403': {description: Foreign origin}
         '429': {description: Rate limited}
         '503': {description: Authentication or Identity authority unavailable}
+  /api/v1/auth/local/authenticator/replace:
+    post:
+      operationId: beginLocalAuthenticatorReplacement
+      description: Requires an exact browser origin and fresh password verification plus a current TOTP code or an unused single-use recovery code for the native account bound to the current session. Returns a new seed once in a ten-minute, single-use ceremony bound to that session. Starting again supersedes an unfinished ceremony. The active authenticator is unchanged until confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^([0-9]{6}|[A-Za-z0-9_-]{43})$'}
+      responses:
+        '200':
+          description: Pending replacement with no-store caching
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ceremonyId, seed, expiresAt]
+                properties:
+                  ceremonyId: {type: string, format: uuid}
+                  seed: {type: string, pattern: '^[A-Z2-7]{32}$', description: 'Unpadded base32 160-bit TOTP seed (SHA-1, six digits, 30 seconds)'}
+                  expiresAt: {type: string, format: date-time}
+        '400': {description: Invalid credential input}
+        '401': {description: Authentication or current native account binding rejected}
+        '403': {description: Foreign origin}
+        '429': {description: Rate limited}
+        '503': {description: Credential or Identity authority unavailable}
+  /api/v1/auth/local/authenticator/replace/confirm:
+    post:
+      operationId: confirmLocalAuthenticatorReplacement
+      description: Requires an exact browser origin and the session that started the ceremony. A valid code from the new seed consumes the ceremony, revokes the account's other platform sessions, and atomically replaces the seed and every recovery code. Concurrent confirmations commit at most once. A failed or expired attempt leaves the active authenticator unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ceremonyId, code]
+              properties:
+                ceremonyId: {type: string, format: uuid}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Authenticator replaced. Eight new single-use recovery codes returned once with no-store caching
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [codes]
+                properties:
+                  codes:
+                    type: array
+                    minItems: 8
+                    maxItems: 8
+                    uniqueItems: true
+                    items: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+        '400': {description: Invalid input}
+        '401': {description: 'REPLACEMENT_UNAVAILABLE for an unknown, expired, consumed, cancelled or differently bound ceremony; AUTHENTICATOR_VERIFICATION_FAILED for a wrong code; AUTHENTICATION_REQUIRED for a missing or revoked session'}
+        '403': {description: Foreign origin}
+        '409': {description: A concurrent confirmation consumed the ceremony first}
+        '429': {description: Rate limited}
+        '503': {description: Credential or Identity authority unavailable. The ceremony remains usable when the failure precedes the commit}
+  /api/v1/auth/local/authenticator/replace/cancel:
+    post:
+      operationId: cancelLocalAuthenticatorReplacement
+      description: Discards an unfinished replacement started by the current session. The active authenticator is unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ceremonyId]
+              properties:
+                ceremonyId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: cancelled}
+        '400': {description: Invalid input}
+        '401': {description: No matching ceremony for the current session}
+        '403': {description: Foreign origin}
+        '503': {description: Credential authority unavailable}
   /api/v1/auth/local/enrollment/setup:
     post:
       operationId: beginLocalEnrollment

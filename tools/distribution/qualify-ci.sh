@@ -49,11 +49,18 @@ case "${1:-}" in
       mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash components/mail/tests/run.sh ;;
     esac
     ;;
+  platform)
+    [[ "$default_app" == fp-auth ]]
+    build components/fp-auth components/fp-auth/Dockerfile fp-ci-fp-auth:local
+    build components/identity components/identity/Dockerfile fp-ci-identity:local
+    FP_TEST_FP_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
+      bash components/fp-auth/tests/run.sh
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth | signed-compose' >&2; exit 2 ;;
 esac

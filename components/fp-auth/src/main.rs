@@ -1,3 +1,4 @@
+mod authenticator;
 mod credentials;
 mod enrollment;
 mod passkeys;
@@ -114,7 +115,7 @@ async fn establish(app: &App, subject: Uuid) -> Result<Session> {
     Ok(session)
 }
 
-enum PasswordOperation { Login, Recover, RotateRecovery, ChangePassword(String), RemovePasskeys(Option<Uuid>), ManageAdministrator(AdministratorMutation), IssueDevice(DeviceIssue) }
+enum PasswordOperation { Login, Recover, RotateRecovery, ReplaceAuthenticator, ChangePassword(String), RemovePasskeys(Option<Uuid>), ManageAdministrator(AdministratorMutation), IssueDevice(DeviceIssue) }
 
 async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
     supplied: Result<Json<CredentialRequest>,JsonRejection>, operation: PasswordOperation) -> Response {
@@ -122,7 +123,12 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
     let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST") };
-    let recovery = matches!(operation, PasswordOperation::Recover);
+    // Authenticator replacement accepts a recovery code because the current seed may be lost.
+    let recovery = match operation {
+        PasswordOperation::Recover => true,
+        PasswordOperation::ReplaceAuthenticator => credentials::valid_recovery(&body.code),
+        _ => false,
+    };
     let valid_code = if recovery { credentials::valid_recovery(&body.code) }
         else { body.code.len() == 6 && body.code.bytes().all(|b| b.is_ascii_digit()) };
     if !credentials::valid_login(&body.login) || !(1..=512).contains(&body.password.len()) || !valid_code {
@@ -133,7 +139,8 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
         && (!(15..=512).contains(&replacement.len()) || replacement == &body.password) {
         return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST");
     }
-    let handle = if matches!(operation, PasswordOperation::RotateRecovery | PasswordOperation::ChangePassword(_)
+    let handle = if matches!(operation, PasswordOperation::RotateRecovery | PasswordOperation::ReplaceAuthenticator
+        | PasswordOperation::ChangePassword(_)
         | PasswordOperation::RemovePasskeys(_) | PasswordOperation::ManageAdministrator(_) | PasswordOperation::IssueDevice(_)) {
         match (handles.next(), handles.next()) {
             (Some(handle), None) if credentials::valid_recovery(handle) => Some(handle),
@@ -160,6 +167,10 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
                 PasswordOperation::RotateRecovery => match credentials::rotate_recovery_codes(&app.db,subject).await {
                     Ok(codes) => response(StatusCode::OK,json!({"codes":codes})),
                     Err(_) => unavailable(),
+                },
+                PasswordOperation::ReplaceAuthenticator => match handle {
+                    Some(handle) => authenticator::start(&app,subject,handle).await,
+                    None => failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
                 },
                 PasswordOperation::ChangePassword(replacement) =>
                     match credentials::change_password(&app.db,subject,&previous,replacement).await {
@@ -302,6 +313,11 @@ async fn recover(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectInfo<Sock
 async fn rotate_recovery(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectInfo<SocketAddr>,headers: HeaderMap,
     supplied: Result<Json<CredentialRequest>,JsonRejection>) -> Response {
     password_flow(app,peer,headers,supplied,PasswordOperation::RotateRecovery).await
+}
+
+async fn replace_authenticator(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectInfo<SocketAddr>,headers: HeaderMap,
+    supplied: Result<Json<CredentialRequest>,JsonRejection>) -> Response {
+    password_flow(app,peer,headers,supplied,PasswordOperation::ReplaceAuthenticator).await
 }
 
 async fn remove_passkeys(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectInfo<SocketAddr>,headers: HeaderMap,
@@ -488,6 +504,9 @@ async fn main() -> Result<()> {
                 .route("/api/v1/auth/local/login",post(login))
                 .route("/api/v1/auth/local/recover",post(recover))
                 .route("/api/v1/auth/local/recovery-codes/rotate",post(rotate_recovery))
+                .route("/api/v1/auth/local/authenticator/replace",post(replace_authenticator))
+                .route("/api/v1/auth/local/authenticator/replace/confirm",post(authenticator::confirm))
+                .route("/api/v1/auth/local/authenticator/replace/cancel",post(authenticator::cancel))
                 .route("/api/v1/auth/local/passkeys/remove-all",post(remove_passkeys))
                 .route("/api/v1/auth/local/passkeys/list",post(list_passkeys))
                 .route("/api/v1/auth/local/passkeys/remove",post(remove_passkey))
