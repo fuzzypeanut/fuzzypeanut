@@ -38,6 +38,10 @@ grep -q 'installed with all seven applications' "$work/install.out"
 pass 'install completed without manual steps and printed the enrollment invitation'
 bash "$suite" health
 bash "$suite" status | tee -a "$results"
+[[ $(stat -c %a "$FP_HOME") == 700 ]]
+exposed=$(sudo find "$FP_HOME" -perm /o=rwx -not -type l)
+[[ -z "$exposed" ]] || { printf '%s\n' "$exposed"; exit 1; }
+pass 'the installation directory is 0700 and nothing in it is accessible to other users'
 
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
@@ -61,13 +65,18 @@ browser verify
 pass 'after a Docker daemon restart, start recovered every application with its data'
 
 bash "$suite" backup "$work/backup"
+[[ $(stat -c %a "$work/backup") == 700 ]]
+for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
+pass 'the backup directory is 0700 and every backup file is 0600'
 bash "$suite" remove --delete-data
 [[ ! -e "$FP_HOME" ]]
+[[ -z $(docker volume ls -q --filter label=com.docker.compose.project=fuzzypeanut) ]]
 pass 'remove --delete-data deleted the installation and its volumes'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
 bash "$suite" health
 browser signin
+browser apps
 browser verify
 pass 'restore from the backup recovered the account and data on an empty installation'
 echo 'PASS complete-suite installation qualification' | tee -a "$results"

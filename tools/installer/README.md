@@ -1,4 +1,19 @@
-# Inspect a complete-suite candidate
+# Complete-suite installer
+
+`suite.sh` installs and operates the complete native suite from this source checkout on Docker Compose. [INSTALL.md](../../INSTALL.md) is the user guide.
+
+| File | Role |
+| --- | --- |
+| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, reissue-certificates, remove |
+| `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
+| `certificates.py` | Checks and reissues certificates under the existing CA and keys |
+| `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
+| `web.Dockerfile` | Builds the Spreadsheets and Presentations front ends, which embed native modules |
+| `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+
+The remaining files inspect a signed release manifest for the future published-package path described below. No official trust root exists yet, so that path is not usable for installation.
+
+## Inspect a published complete-suite candidate
 
 The installer planning command uses Docker and opens and verifies the exact manifest bytes before interpreting them. Supply a release public key obtained through a separate trusted channel. This preview defines no official trust root and ships no public binary release.
 

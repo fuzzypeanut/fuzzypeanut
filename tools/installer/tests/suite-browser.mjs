@@ -88,10 +88,24 @@ try {
   } else if (phase === 'apps') {
     for (const [name, plugin, path] of apps) {
       await api('GET', plugin, path)
-      const ready = tab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-      await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
-      await ready
-      await tab.locator('#content').waitFor()
+      const messages = []
+      const record = message => messages.push(`${message.type()}: ${message.text()}`)
+      const failed = request => messages.push(`request failed: ${request.url()} ${request.failure()?.errorText}`)
+      tab.on('console', record)
+      tab.on('requestfailed', failed)
+      try {
+        const ready = tab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
+        await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+        await ready
+        await tab.locator('#content').waitFor()
+      } catch (error) {
+        await tab.screenshot({path: `/evidence/app-${plugin}-failure.png`})
+        console.error(`${name} did not mount:\n${messages.join('\n')}`)
+        throw error
+      } finally {
+        tab.off('console', record)
+        tab.off('requestfailed', failed)
+      }
       await tab.screenshot({path: `/evidence/app-${plugin}.png`})
       pass(`${name} mounted in the workspace and its live API answered through the Gateway`)
     }

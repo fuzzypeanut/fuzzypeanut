@@ -98,6 +98,11 @@ certificates() {
         "$python_image" python -B /certificates.py "$@"
 }
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
+# Package blobs are read by the Registry and Shell (group 999) and by no other user.
+secure_packages() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec \
+        'chown -R "$1:999" /packages; chmod 0750 /packages; find /packages -type f -exec chmod 0440 {} +' sh "$(id -u)"
+}
 workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
 
 preflight() {
@@ -165,8 +170,11 @@ initialize() {
     install -d -m 700 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
     for file in postgresql.conf pg_hba.conf provision-db.sh; do
         [[ -f "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file" ]] ||
-            install -m 644 "components/deploy/helm/fuzzypeanut/$file" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
+            install -m 640 "components/deploy/helm/fuzzypeanut/$file" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
     done
+    # PostgreSQL (uid 999) reads its configuration; other users do not.
+    docker run --rm --network none -v "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR:/config" --entrypoint chown "$postgres_image" \
+        -R "$(id -u):999" /config
     mkdir -p "$FP_SECRETS_DIR/application-inputs" "$FP_SECRETS_DIR/packages" "$FP_SECRETS_DIR/workload-credentials"
     configure publisher
     configure storage
@@ -330,7 +338,8 @@ json.dump({\"grants\": [r[\"id\"] for r in m[\"permissions\"][\"requests\"]], \"
         chmod 0640 "operator/$app-manifest.json" "operator/$app-approval.json"' \
         sh "$app" "$dir" "$image" "${release[$app]:-}" "$(id -u)"
     rm -rf "$artifact"
-    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages amd64 | jq -er .candidate)
+    secure_packages
+    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages "$(docker version --format '{{.Server.Arch}}')" | jq -er .candidate)
     mark "candidate/$app" "$candidate $image"
 }
 
@@ -475,7 +484,7 @@ backup() {
         "$postgres_image" -ec 'umask 077; tar czf /backup/storage.tar.gz -C /data . && chown '"$(id -u):$(id -g)"' /backup/storage.tar.gz'
     # Some private files belong to the service accounts, so the archive is written as root in a container.
     docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
-        'umask 077; tar czf /backup/installation.tar.gz -C /home --exclude=runtime/packages settings tag state runtime
+        'umask 077; tar czf /backup/installation.tar.gz -C /home settings tag state runtime
          chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
     (cd "$target.partial" && sha256sum postgres.sql.gz storage.tar.gz installation.tar.gz >SHA256SUMS)
     chmod 600 "$target.partial"/*
@@ -494,7 +503,7 @@ restore() {
     stop_applications
     dc down --remove-orphans >/dev/null 2>&1 || true
     docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
-    local app candidate image
+    local app
     while read -r app; do
         docker image inspect "fuzzypeanut-$app:$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null || echo missing)" >/dev/null 2>&1 ||
             fail "Restore needs this release's images on this host. Run install from the same source release first."
@@ -510,15 +519,16 @@ restore() {
     docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec \
         'tar xzf - -C /data' <"$source/storage.tar.gz"
     dc up -d --wait postgres >/dev/null
+    # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
     gunzip -c "$source/postgres.sql.gz" | dc exec -T postgres sh -ec \
-        'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres' >/dev/null
-    mkdir -p "$FP_SECRETS_DIR/packages"
-    for app in "${apps[@]}"; do
-        read -r candidate image <"$state/candidate/$app"
-        docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
-            -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
-            --strip-components=2 --no-same-owner blobs/sha256
-    done
+        'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres' \
+        >/dev/null 2>"$home/.restore-errors"
+    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep -q 'ERROR'; then
+        cat "$home/.restore-errors" >&2
+        fail 'The database restore reported errors. The installation is stopped; rerun restore after fixing the cause.'
+    fi
+    rm -f "$home/.restore-errors"
+    secure_packages
     start_platform
     reconcile_applications
     echo 'Restore complete.'
@@ -571,9 +581,12 @@ case "${1:-}" in
     done
     ;;
   health)
+    # A wildcard bind is reachable on loopback; a specific address is checked where it listens.
+    address=$FP_BIND
+    [[ "$address" == 0.0.0.0 || "$address" == '::' ]] && address=127.0.0.1
     for role in app admin; do
         if [[ $role == app ]]; then host=$FP_APP_HOST port=$FP_APP_PORT; else host=$FP_ADMIN_HOST port=$FP_ADMIN_PORT; fi
-        curl --noproxy '*' --resolve "$host:$port:127.0.0.1" --cacert "$FP_SECRETS_DIR/development-ca.crt" \
+        curl --noproxy '*' --resolve "$host:$port:$address" --cacert "$FP_SECRETS_DIR/development-ca.crt" \
             --fail --silent --show-error --output /dev/null "https://$host:$port/api/v1/auth/methods" ||
             fail "The $role Shell at https://$host:$port is not healthy."
         echo "$role Shell healthy: https://$host:$port"

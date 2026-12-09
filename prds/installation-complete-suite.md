@@ -48,9 +48,26 @@ One documented, reproducible command installs the complete default product on a 
 
 ## Implementation traceability
 
-The owner approved implementation on 2026-12-09. The first change adds a read-only plan command for I-1, I-4 and I-5. It verifies an Ed25519 signature with a separately established release key, checks both architectures and the full image and package inventory, then lists the provider-first order. It does not provision or activate. The distribution PRD track the independent qualification and publication requirements. I-2, I-3 and I-6 through I-10 remain open, as does actual package staging and activation for I-4 and I-5.
+The owner approved implementation on 2026-12-09. The first change adds a read-only plan command for I-1, I-4 and I-5. It verifies an Ed25519 signature with a separately established release key, checks both architectures and the full image and package inventory, then lists the provider-first order. It does not provision or activate. The distribution PRD track the independent qualification and publication requirements. The source-build installer below implements the remaining Compose requirements.
 
 The Compose preview also commits image overrides and the verified plan to a local checkpoint, reports project health inventory and Docker capacity, and initializes private TLS and application database credentials without starting workloads. Identical preparation and credential initialization can be retried. Existing runtime data remains out of reach of the planning stages. A disposable synthetic-signature test exercised the shell entry point, 0700 runtime permissions, unchanged credentials on rerun, and Docker Compose's interpretation of pinned images. These results cover input validation and local preparation only.
+
+### Source-build installer (`tools/installer/suite.sh`)
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| I-1 | `suite.sh install`, with optional host names, ports, bind address, data directory and organization | `installer.yml` clean-install job |
+| I-2 | Compose project with internal networks, persistent PostgreSQL and object-storage volumes, local CA and certificates; only the two HTTPS ports are published | Same job; `status` |
+| I-3 | Per-service and per-application databases and roles, migrations in order | Same job |
+| I-4 | Locally built packages signed with a per-installation publisher key whose trust is admitted automatically. **Open:** verifying published packages needs a release trust root. | Same job |
+| I-5 | All seven applications approved, given secrets and egress approvals, and activated with providers before consumers; sharing directory admitted | Browser phase `apps` opens all seven |
+| I-6 | One-time invitation printed; browser enrollment sets password, authenticator and recovery codes; `renew-enrollment` | Browser phases `enroll` and `signin` |
+| I-7 | Stage markers under `FP_HOME/state`; per-fence admission; rerun leaves a finished installation unchanged | `qualify.sh` rerun check. **Open:** an interruption test at each stage. |
+| I-8 | Per-service credentials, fenced workloads, approved egress only, loopback by default, 0700/0600 private files, no telemetry | Code review; `qualify.sh` permission checks |
+| I-9 | start, stop, status, health, backup, restore, remove, reissue-certificates. **Open:** `update` with rollback. | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified |
+| I-10 | **Open.** No complete-suite Helm path. | — |
+
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64. Acceptance 3 is met for the rerun of a finished installation; per-stage interruption is not yet tested. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
 
 ## Customer-zero inputs
 
