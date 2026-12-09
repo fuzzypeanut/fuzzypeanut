@@ -56,6 +56,11 @@ for directory in (*directories[:10], "activator"):
         tls(directory, {"app":"fp-app.localhost","admin":"fp-admin.localhost"}.get(directory,directory))
     put(f"{directory}/ca.crt",ca)
 tls("activator","owner-activator","clientAuth")
+if os.environ.get("FP_BOOTSTRAP_GATEWAY_CLIENT") == "1":
+    # The Gateway needs a client certificate for signed native workloads before any app starts.
+    (root/"ca/app-client").mkdir()
+    tls("ca/app-client", "owner-app-probe", "clientAuth")
+    put("app/client.pem", (root/"ca/app-client/tls.crt").read_text()+(root/"ca/app-client/tls.key").read_text())
 put("activator/client.pem",(root/"activator/tls.crt").read_text()+(root/"activator/tls.key").read_text())
 put("operator/ca.crt",ca)
 admin_password=secrets.token_hex(32)

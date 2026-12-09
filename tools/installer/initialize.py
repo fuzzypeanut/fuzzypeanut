@@ -52,7 +52,8 @@ def main():
         stage = Path(tempfile.mkdtemp(prefix=".runtime-", dir=root))
         try:
             subprocess.run([sys.executable, "/owner-dev-secrets.py", str(uid), str(gid)],
-                           check=True, env={**os.environ, "FP_BOOTSTRAP_SECRET_ROOT": str(stage)})
+                           check=True, env={**os.environ, "FP_BOOTSTRAP_SECRET_ROOT": str(stage),
+                                            "FP_BOOTSTRAP_GATEWAY_CLIENT": "1"})
             add_app_credentials(stage, uid)
             marker = stage / "prepared-suite"
             marker.write_text(digest + "\n")

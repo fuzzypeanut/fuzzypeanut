@@ -11,6 +11,10 @@ case "${1:-}" in
     shift
     exec bash "$directory/plan.sh" "$@"
     ;;
+  preflight)
+    shift
+    exec bash "$directory/preflight.sh" "$@"
+    ;;
   initialize)
     [[ $# == 2 && -d "$2/verified-plan" ]] || { echo 'Supply a prepared installation directory.' >&2; exit 2; }
     state=$(realpath "$2")
@@ -38,7 +42,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo 'Usage: fp.sh plan ... | prepare ... | initialize DIRECTORY | status PROJECT | diagnostics PROJECT' >&2
+    echo 'Usage: fp.sh plan ... | prepare ... | initialize DIRECTORY | preflight ... | status PROJECT | diagnostics PROJECT' >&2
     exit 2
     ;;
 esac

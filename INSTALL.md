@@ -242,7 +242,7 @@ Keep backups and the private directory off shared folders and out of Git, becaus
 | Browser certificate warning | Confirm `development-ca.crt` is imported as a website authority in the browser profile you are using, and that the server certificate has not expired. |
 | `fp-app.localhost` does not resolve | Add the hosts-file entry from [section 5](#5-trust-the-development-certificate). |
 | Authenticator code rejected | Wait for the next code. Each code is accepted once across both Shells. Check that the machine clock is accurate. |
-| Enrollment invitation rejected | Invitations expire after one hour. An enrolled administrator can issue a new one under **Accounts**. Recovery if the first invitation expires before any administrator enrolls is [tracked separately](https://github.com/fuzzypeanut/fuzzypeanut/issues/13). |
+| Enrollment invitation rejected | Invitations expire after one hour. An enrolled administrator can issue a new one under **Accounts**. If the first invitation expired before any administrator enrolled, run `bash components/deploy/owner-dev.sh renew-enrollment`. Identity refuses to replace a still-active invitation or create a second bootstrap administrator. |
 | An application is missing from navigation | Run `owner-dev.sh status` and `logs registry controller`. Withdrawn approvals, failed workloads or a changed Registry generation remove the route. |
 | `bootstrap` says already bootstrapped | It runs once per private directory. Use `start`. |
 | A command reports missing PostgreSQL configuration | Restore the private directory's `postgres-config/` files from your backup. |

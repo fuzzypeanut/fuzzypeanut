@@ -10,7 +10,7 @@ if [[ "$FP_SECRETS_DIR" != /* ]]; then
 fi
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 if [[ "${1:-}" == bootstrap ]]; then
-    install -d -m 755 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
+    install -d -m 700 "$FP_SECRETS_DIR" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
     for file in postgresql.conf pg_hba.conf provision-db.sh; do
         target="$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
         [[ -f "$target" ]] || install -m 644 "components/deploy/helm/fuzzypeanut/$file" "$target"
@@ -198,6 +198,22 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     dc up -d --wait "${services[@]}"
     set_connected_id
     dc up -d --wait --no-deps controller
+    ;;
+  renew-enrollment)
+    require_install_file bootstrap-complete 'The development platform must be bootstrapped before renewing enrollment.'
+    actor=$(jq -er '.members | keys | if length == 1 then .[0] else error("bootstrap account is ambiguous") end' "$FP_SECRETS_DIR/operator/policy.json")
+    # Keep the candidate separate until Identity commits the audited renewal.
+    pending=$(mktemp "$FP_SECRETS_DIR/credentials/.enrollment-renewal.XXXXXXXX")
+    docker run --rm --network none \
+        -v "$pending:/invitation" "$python_image" python -c 'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
+    if ! dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$pending:/enrollment/invitation:ro" -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator owner-bootstrap bootstrap-enrollment "$actor" fp_auth /enrollment/invitation; then
+        printf 'Renewal was not confirmed. Keep the protected candidate at %s in case the response was interrupted. Identity refuses renewal while an invitation is active or an administrator has enrolled.\n' "$pending" >&2
+        exit 1
+    fi
+    mv -f -- "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+    echo 'A new invitation is available in credentials/enrollment-invitation. Enroll through the Administrative Shell within one hour.'
     ;;
   conformance)
     require_install_file bootstrap-complete 'The conformance fixture requires a bootstrapped development platform.'
@@ -392,5 +408,5 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
     unified_workloads start
     ;;
-  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
+  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
 esac
