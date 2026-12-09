@@ -1,9 +1,11 @@
 name: Complete-suite installer
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
+      - 'components/deploy/owner-dev-secrets.py'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
@@ -19,9 +21,53 @@ jobs:
           persist-credentials: false
       - name: Test signed suite planning and local bundle inventory
         run: |
-          for script in tools/installer/*.sh; do bash -n "$script"; done
+          for script in tools/installer/*.sh tools/installer/tests/*.sh; do bash -n "$script"; done
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+  clean-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          # The installer signs locally built images by digest, which requires the containerd image store.
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          # Reclaim only the unused Android SDK and .NET on this disposable runner.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h "$RUNNER_TEMP"
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Install, enroll, operate, back up and restore
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_CARGO_JOBS: '4'
+        run: bash tools/installer/tests/qualify.sh
+      - name: Collect diagnostics
+        if: failure()
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+        run: |
+          bash tools/installer/suite.sh status || true
+          docker compose ls || true
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            echo "== $(docker inspect --format '{{.Name}} {{.State.Status}}' "$c")"; docker logs --tail 40 "$c" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: complete-suite-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14

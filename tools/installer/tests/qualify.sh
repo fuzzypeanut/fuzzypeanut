@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Clean-host complete-suite qualification on a disposable machine (hosted CI runner).
+# Installs from this checkout, enrolls the administrator in Chromium, opens all seven applications, then verifies
+# idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
+# Destroys the installation it creates; never run it against an installation you want to keep.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
+evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
+browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
+suite=tools/installer/suite.sh
+mkdir -p "$evidence"
+work=$(mktemp -d)
+chmod 0755 "$work"
+results="$evidence/qualification.txt"
+pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
+measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
+browser() {
+    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
+        -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
+        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
+        /fixture-test/test.mjs "$1" | tee -a "$results"
+}
+memory() { free -m | awk '/^Mem:/ {print $3}'; }
+
+peak=0
+( while sleep 5; do memory; done ) >"$work/memory" &
+sampler=$!
+started=$(date +%s)
+bash "$suite" install | tee "$work/install.out"
+measure "install from a clean host: $(( $(date +%s) - started )) s"
+kill "$sampler"
+peak=$(sort -n "$work/memory" | tail -1)
+measure "peak used memory during install: ${peak:-unknown} MiB; idle after install: $(memory) MiB"
+measure "Docker disk: $(docker system df --format '{{.Type}} {{.Size}}' | tr '\n' ';')"
+grep -q 'installed with all seven applications' "$work/install.out"
+pass 'install completed without manual steps and printed the enrollment invitation'
+bash "$suite" health
+bash "$suite" status | tee -a "$results"
+
+install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+browser enroll
+browser apps
+browser seed
+browser verify
+
+bash "$suite" install | tee "$work/rerun.out"
+grep -q 'already installed' "$work/rerun.out"
+pass 'rerunning install on a finished installation changed nothing'
+
+bash "$suite" stop
+bash "$suite" start
+browser verify
+pass 'stop and start preserved the account, session and data'
+
+sudo systemctl restart docker
+bash "$suite" start
+bash "$suite" health
+browser verify
+pass 'after a Docker daemon restart, start recovered every application with its data'
+
+bash "$suite" backup "$work/backup"
+bash "$suite" remove --delete-data
+[[ ! -e "$FP_HOME" ]]
+pass 'remove --delete-data deleted the installation and its volumes'
+install -d -m 0700 "$FP_HOME"
+bash "$suite" restore "$work/backup" --replace-data
+bash "$suite" health
+browser signin
+browser verify
+pass 'restore from the backup recovered the account and data on an empty installation'
+echo 'PASS complete-suite installation qualification' | tee -a "$results"
