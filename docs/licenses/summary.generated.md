@@ -11,7 +11,7 @@
 | Unicode-3.0 | 18 |
 | MPL-2.0 | 7 |
 | Unlicense OR MIT | 6 |
-| Apache-2.0 | 5 |
+| Apache-2.0 | 6 |
 | Apache-2.0 OR ISC OR MIT | 4 |
 | BSD-3-Clause | 3 |
 | Zlib | 3 |
@@ -28,7 +28,6 @@
 | MIT-0 | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | Apache-2.0 / MIT | 1 |
-| see ./LICENSE | 1 |
 | MIT OR Apache-2.0 OR Zlib | 1 |
 | MIT AND BSD-3-Clause | 1 |
 | Apache-2.0 AND ISC | 1 |
