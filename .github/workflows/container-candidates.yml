@@ -35,19 +35,18 @@ jobs:
             bash tools/distribution/build-image.sh gateway "$ARCH" "$RUNNER_TEMP/oci"
           fi
           bash tools/distribution/build-image.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci"
+      # Trivy 0.77.0 (revision 4443afac), multi-architecture index. Its keyless signature was verified with
+      # cosign against the aquasecurity/trivy release workflow identity before pinning. The repository variable
+      # FP_TRIVY_IMAGE overrides it with another reviewed digest.
       - name: Scan candidate images
         env:
-          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE }}
-        if: vars.FP_TRIVY_IMAGE != ''
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
         run: |
           failure=0
           for archive in "$RUNNER_TEMP"/oci/*.oci.tar; do
             bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json" || failure=1
           done
           exit "$failure"
-      - name: Record unavailable vulnerability qualification
-        if: vars.FP_TRIVY_IMAGE == ''
-        run: echo '::warning::FP_TRIVY_IMAGE is unset. These candidate artifacts are unqualified.'
       - name: Write verified digest summary
         if: always()
         run: |
