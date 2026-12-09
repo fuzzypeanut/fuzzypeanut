@@ -19,3 +19,11 @@ containing the seven Registry candidate records (`version` and `digest`).
 The assembler verifies the OCI bytes again and keeps app versions independent
 of the suite version. Package metadata must come from actual Registry admission.
 This step does not create or publish a multi-platform GHCR index.
+
+Produce the `packages` records with `verify-packages.sh`. It runs the exact
+digest-pinned local Registry on each target architecture without networking,
+uses an externally supplied publisher trust file, checks SDK compatibility and
+package blobs, and ties each signed manifest to the corresponding candidate OCI
+digest. The package directory contains `<app>.json` signed manifests and a
+`blobs/` content store in the existing Registry format. Review and supply the
+infrastructure pins separately.
