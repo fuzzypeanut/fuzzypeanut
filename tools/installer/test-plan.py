@@ -33,6 +33,33 @@ class SuitePlan(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(self.suite, "amd64")
 
+    def test_bundle_inventory_and_metadata(self):
+        plan = resolve(self.suite, "amd64")
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            command = [sys.executable, Path(__file__).with_name("bundle.py"), bundle]
+            for app in DEPENDENCIES:
+                repository, digest = plan["images"][app].split("@")
+                manifest = {"id": f"org.example.{app}", "version": "1.0.0-dev.1",
+                            "services": [{"image": {"repository": repository, "digest": digest}}]}
+                (bundle / f"{app}.json").write_text(json.dumps(manifest))
+            def run():
+                return subprocess.run(command, input=json.dumps(plan), text=True, capture_output=True)
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            packages = [line.split("\t")[1] for line in result.stdout.splitlines()
+                        if line.startswith("package\t")]
+            self.assertEqual(packages, list(DEPENDENCIES))
+            package = bundle / "files.json"
+            wrong_release = json.loads(package.read_text())
+            wrong_release["version"] = "1.0.0-dev.2"
+            package.write_text(json.dumps(wrong_release))
+            result = run()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match the suite plan for files", result.stderr)
+            package.unlink()
+            self.assertNotEqual(run().returncode, 0)
+
     def test_signed_bytes_and_modified_payload(self):
         openssl = lambda *args: subprocess.run(["openssl", *map(str, args)], check=True,
                                                capture_output=True)

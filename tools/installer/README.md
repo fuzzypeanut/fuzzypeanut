@@ -34,10 +34,10 @@ bootstrap credential generator and has no network access. A rerun retains the
 existing material. The invitation becomes usable only after platform
 initialization provisions it in Identity.
 
-Run `bash tools/installer/fp.sh preflight PATH PACKAGE_DIRECTORY PUBLISHER_TRUST`
+Run `bash tools/installer/fp.sh preflight suite.json suite.sig release.pem amd64 PACKAGE_DIRECTORY PUBLISHER_TRUST`
 before applying a suite. The local bundle uses `<app>.json` and a shared
 `blobs/` content store. The command compares every package to the prepared
-suite, checks native architecture and local image availability, and asks the
+suite after rechecking the release signature, checks native architecture and local image availability, and asks the
 digest-pinned Registry to verify all seven packages offline. It reports missing
 artifacts before creating infrastructure, starting services or invoking a build.
 The verification requires the pinned installer Python image to be available locally.

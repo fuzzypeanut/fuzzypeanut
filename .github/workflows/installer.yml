@@ -1,0 +1,27 @@
+name: Complete-suite installer
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/installer.yml'
+      - 'tools/installer/**'
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test signed suite planning and local bundle inventory
+        run: |
+          for script in tools/installer/*.sh; do bash -n "$script"; done
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /installer/test-plan.py

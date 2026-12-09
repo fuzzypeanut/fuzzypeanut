@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 3 ]] || { echo 'Usage: fp.sh preflight PREPARED_DIRECTORY PACKAGE_DIRECTORY PUBLISHER_TRUST' >&2; exit 2; }
+[[ $# == 6 ]] || { echo 'Usage: fp.sh preflight MANIFEST SIGNATURE RELEASE_KEY ARCH PACKAGE_DIRECTORY PUBLISHER_TRUST' >&2; exit 2; }
 directory=$(cd "$(dirname "$0")" && pwd -P)
-[[ -f "$1/verified-plan/plan.json" && -d "$2/blobs" && -f "$3" ]] ||
-    { echo 'A verified plan, complete local package bundle and an independently approved Registry trust file are required.' >&2; exit 1; }
-state=$(realpath "$1")
-bundle=$(realpath "$2")
-trust=$(realpath "$3")
+[[ -d "$5/blobs" && -f "$6" ]] ||
+    { echo 'A complete local package bundle and an independently approved Registry trust file are required.' >&2; exit 1; }
+bundle=$(realpath "$5")
+trust=$(realpath "$6")
 tool=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 docker compose version >/dev/null
-operations=$(docker run --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+plan=$(bash "$directory/plan.sh" "$1" "$2" "$3" "$4") || exit 1
+operations=$(docker run -i --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user "$(id -u):$(id -g)" --mount "type=bind,source=$directory,target=/tools,readonly" \
-    --mount "type=bind,source=$state,target=/installation,readonly" \
-    --mount "type=bind,source=$bundle,target=/bundle,readonly" "$tool" python -B /tools/bundle.py) ||
+    --mount "type=bind,source=$bundle,target=/bundle,readonly" "$tool" python -B /tools/bundle.py /bundle <<<"$plan") ||
     { echo 'Could not validate the complete local application bundle.' >&2; exit 1; }
 {
     IFS=$'\t' read -r architecture registry
