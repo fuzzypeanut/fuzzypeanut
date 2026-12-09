@@ -11,6 +11,18 @@ case "${1:-}" in
     shift
     exec bash "$directory/plan.sh" "$@"
     ;;
+  initialize)
+    [[ $# == 2 && -d "$2/verified-plan" ]] || { echo 'Supply a prepared installation directory.' >&2; exit 2; }
+    state=$(realpath "$2")
+    checkout=$(cd "$directory/../.." && pwd -P)
+    exec docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+      --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,noexec,size=1m,mode=1777 \
+      --mount "type=bind,source=$state,target=/installation" \
+      --mount "type=bind,source=$directory/initialize.py,target=/initialize.py,readonly" \
+      --mount "type=bind,source=$checkout/components/deploy/owner-dev-secrets.py,target=/owner-dev-secrets.py,readonly" \
+      python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+      python -B /initialize.py "$(id -u)" "$(id -g)"
+    ;;
   status|diagnostics)
     [[ $# == 2 && "$2" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || {
       echo 'Supply the exact installation Compose project name.' >&2
@@ -26,7 +38,7 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo 'Usage: fp.sh plan ... | prepare ... | status PROJECT | diagnostics PROJECT' >&2
+    echo 'Usage: fp.sh plan ... | prepare ... | initialize DIRECTORY | status PROJECT | diagnostics PROJECT' >&2
     exit 2
     ;;
 esac

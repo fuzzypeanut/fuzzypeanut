@@ -26,3 +26,10 @@ to persist the verified plan and both Compose image overrides in that directory.
 An identical rerun leaves the verified plan unchanged. A different release is
 refused until an update procedure can preserve the installation's data. This
 stage writes no credentials and starts no workload.
+
+After `prepare`, `bash tools/installer/fp.sh initialize PATH` creates the local
+CA, HTTPS material, one-time invitation and separate service and application
+database credentials in the private runtime directory. It reuses the local
+bootstrap credential generator and has no network access. A rerun retains the
+existing material. The invitation becomes usable only after platform
+initialization provisions it in Identity.

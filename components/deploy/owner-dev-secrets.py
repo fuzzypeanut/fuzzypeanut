@@ -6,7 +6,7 @@ import secrets
 import subprocess
 import sys
 
-root = Path("/owner")
+root = Path(os.environ.get("FP_BOOTSTRAP_SECRET_ROOT", "/owner"))
 os.umask(0o077)
 device_scopes = {
     "owner-app": ["identity:manage-devices", "identity:device-access"],
