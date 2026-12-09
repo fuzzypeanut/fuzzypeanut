@@ -1,6 +1,6 @@
 # Container candidate builds
 
-The candidate workflow builds AMD64 and ARM64 OCI archives using native GitHub runners. It uses the existing component Dockerfiles, pins the target platform, limits Cargo to four jobs, and requests BuildKit provenance and SPDX SBOMs. The verifier checks artifact digests, platform and the SBOM and provenance subjects. Naming follows the intended GHCR repository layout. The workflow uploads CI artifacts and has GitHub contents read access only.
+The candidate workflow builds AMD64 and ARM64 OCI archives using native GitHub runners. It uses the existing component Dockerfiles, pins the target platform, limits Cargo to four jobs, and requests BuildKit provenance and SPDX SBOMs. The verifier checks artifact digests, platform and the SBOM and provenance subjects. Naming follows the intended GHCR repository layout. The workflow records verified digests in CI and keeps all OCI archives on the ephemeral runner. It has GitHub contents read access only.
 
 For a local candidate, use a Docker Buildx builder with the docker-container driver. For Shell, first build Gateway into the same output directory. For example:
 

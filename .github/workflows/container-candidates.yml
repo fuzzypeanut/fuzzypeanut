@@ -5,12 +5,16 @@ on:
     paths:
       - '.github/workflows/container-candidates.yml'
       - 'tools/distribution/**'
+concurrency:
+  group: container-candidates-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   candidate:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -45,10 +49,14 @@ jobs:
       - name: Record unavailable vulnerability qualification
         if: vars.FP_TRIVY_IMAGE == ''
         run: echo '::warning::FP_TRIVY_IMAGE is unset. These candidate artifacts are unqualified.'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Write verified digest summary
         if: always()
-        with:
-          name: oci-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/oci/
-          if-no-files-found: error
-          retention-days: 3
+        run: |
+          shopt -s nullglob
+          {
+            echo 'Verified image manifests from this ephemeral runner'
+            echo
+            for digest in "$RUNNER_TEMP"/oci/*.digest; do
+              printf -- '- `%s` `%s`\n' "$(basename "$digest" .digest)" "$(cat "$digest")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
