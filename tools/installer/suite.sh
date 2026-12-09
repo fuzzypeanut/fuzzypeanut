@@ -150,7 +150,9 @@ build_images() {
 
 image_reference() {
     local reference
-    reference=$(docker image inspect "fuzzypeanut-$1:$FP_SUITE_TAG" --format '{{index .RepoDigests 0}}' 2>/dev/null || true)
+    # The same image can carry other names on a developer host; sign the installer's own repository name.
+    reference=$(docker image inspect "fuzzypeanut-$1:$FP_SUITE_TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null |
+        grep -m1 "^fuzzypeanut-$1@sha256:" || true)
     [[ "$reference" == *@sha256:* ]] || fail "The image store did not record a digest for fuzzypeanut-$1."
     printf 'docker.io/%s' "$reference"
 }
@@ -393,6 +395,10 @@ activate() {
         # Show what the controller compares: the approved reference against the engine's digests and volumes.
         printf 'Workload image: %s\n' "$image" >&2
         docker image inspect "${image#docker.io/}" --format 'RepoDigests={{json .RepoDigests}} Volumes={{json .Config.Volumes}}' >&2 || true
+        controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -c '[.. | .image? // empty]' >&2 || true
+        # The exact Engine API request the controller makes.
+        curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
+            jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
         docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
