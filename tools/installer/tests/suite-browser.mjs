@@ -6,7 +6,7 @@
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 import assert from 'node:assert/strict'
-import {createHmac, randomUUID} from 'node:crypto'
+import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
@@ -91,7 +91,7 @@ try {
       const ready = tab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
       await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
       await ready
-      await tab.getByRole('main').waitFor()
+      await tab.locator('#content').waitFor()
       await tab.screenshot({path: `/evidence/app-${plugin}.png`})
       pass(`${name} mounted in the workspace and its live API answered through the Gateway`)
     }
@@ -99,16 +99,27 @@ try {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.example.contacts', '/contacts',
       {name, email: 'persistence@example.invalid', telephone: '+1 555 0100'}, [201])
-    const folder = await api('POST', 'org.example.files', '/folders', {parent: null, name}, [200, 201])
-    await writeFile('/state/seed.json', JSON.stringify({name, contact: contact.id, folder: folder.id}), {mode: 0o600})
-    pass('created a synthetic contact and a Files folder')
+    const folder = await api('POST', 'org.example.files', '/folders', {parent: 'root', name}, [200, 201])
+    // A file exercises the object storage provider as well as the Files database.
+    const content = randomBytes(64 * 1024)
+    const digest = createHash('sha256').update(content).digest('hex')
+    const upload = await api('POST', 'org.example.files', '/uploads', {parent: folder.id, name: 'persistence.bin', size: content.length}, [200, 201])
+    const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.example.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
+      {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
+        'Content-Type': 'application/octet-stream'}})
+    assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
+    const file = await api('POST', 'org.example.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
+    await writeFile('/state/seed.json', JSON.stringify({name, contact: contact.id, folder: folder.id, file: file.id, digest}), {mode: 0o600})
+    pass('created a synthetic contact, a Files folder and a 64 KiB file in object storage')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.example.contacts', `/contacts?id=${seed.contact}`)
     assert.equal(contact.name, seed.name)
     const node = await api('GET', 'org.example.files', `/node?id=${seed.folder}`)
     assert.equal(node.name, seed.name)
-    pass('the seeded contact and Files folder are intact')
+    const chunk = await api('GET', 'org.example.files', `/content/chunk?id=${seed.file}&seq=0`)
+    assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), seed.digest)
+    pass('the seeded contact, Files folder and file content (SHA-256 verified) are intact')
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)
   }

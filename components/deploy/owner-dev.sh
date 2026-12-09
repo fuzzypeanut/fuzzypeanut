@@ -374,6 +374,12 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then source components/deploy/owner-dev-mail.sh; mail_test_compose stop; fi
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; storage_compose stop; fi
     ;;
+  reissue-certificates)
+    require_install_file bootstrap-complete 'There is no bootstrapped installation to reissue certificates for.'
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py reissue 30
+    echo 'Restart with: bash components/deploy/owner-dev.sh stop && bash components/deploy/owner-dev.sh start'
+    ;;
   status) dc ps;;
   logs) shift; dc logs --tail 60 "$@";;
   health)
@@ -383,6 +389,10 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     printf '\n'
     curl --noproxy '*' --resolve fp-admin.localhost:18444:127.0.0.1 --cacert "$ca" --fail --silent --show-error https://fp-admin.localhost:18444/api/v1/auth/methods
     printf '\n'
+    if ! docker run --rm --network none -v "$FP_SECRETS_DIR:/owner:ro" -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py check 14 >/dev/null; then
+        echo 'Warning: a certificate expires within 14 days. Run: bash components/deploy/owner-dev.sh reissue-certificates' >&2
+    fi
     ;;
   update)
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" ]]
@@ -408,5 +418,5 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
     unified_workloads start
     ;;
-  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
+  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|reissue-certificates|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
 esac

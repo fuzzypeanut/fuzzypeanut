@@ -2,17 +2,21 @@
 # Install and operate the complete native suite from this public source checkout on Docker Compose.
 #
 #   suite.sh install | start | stop | status | health | backup [DIRECTORY] | restore DIRECTORY --replace-data
-#            | renew-enrollment | remove [--delete-data]
+#            | renew-enrollment | reissue-certificates | remove [--delete-data]
 #
 # Configuration (environment, all optional):
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
 #   FP_PROJECT       Compose project name                 default fuzzypeanut
 #   FP_ORGANIZATION  default organization identifier      default household
+#   FP_ADMIN_NAME    first administrator's display name   default Administrator
 #   FP_APP_HOST / FP_ADMIN_HOST   browser host names      default fp-app.localhost / fp-admin.localhost
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2
+#   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
+#                    pools are exhausted; FP_MAIL_SUBNET and FP_CALENDAR_SUBNET then give the two egress
+#                    networks their subnets
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
@@ -74,8 +78,9 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 done_stage() { [[ -f "$state/$1" ]]; }
 mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/$1"; }
 dc() {
-    docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
-        -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" "$@"
+    docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
+        -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
+        ${FP_COMPOSE_OVERRIDE:+-f "$FP_COMPOSE_OVERRIDE"} "$@"
 }
 operator() {
     local service=$1 database=$2
@@ -87,6 +92,10 @@ registry() { operator registry registry catalog "$@"; }
 configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
+}
+certificates() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py "$@"
 }
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
 workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
@@ -107,6 +116,7 @@ build() {
     local tag=$1 dockerfile=$2 context=$3 copy
     shift 3
     if docker image inspect "$tag" >/dev/null 2>&1; then return; fi
+    docker buildx version >/dev/null 2>&1 || fail 'Building images requires the Docker buildx plugin (BuildKit).'
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
     sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
     printf '    %s\n' "$tag"
@@ -211,7 +221,7 @@ bootstrap() {
         mark platform-keys
     fi
     if ! done_stage administrator; then
-        actor=$(operator identity identity operator installer create-user Administrator | tr -d '\r')
+        actor=$(operator identity identity operator installer create-user "${FP_ADMIN_NAME:-Administrator}" | tr -d '\r')
         [[ "$actor" =~ ^[0-9a-f-]{36}$ ]] || fail 'Identity did not return the administrator account.'
         mark administrator "$actor"
     fi
@@ -247,17 +257,29 @@ start_platform() {
             'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
         mark storage-volume
     fi
-    # Mail's approved egress network has no member until Mail runs, so Compose would not create it.
-    # It is internal unless the operator allowed public mail hosts at installation.
-    if ! docker network inspect "${project}_mail" >/dev/null 2>&1; then
-        local internal=(--internal)
-        [[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && internal=()
-        docker network create "${internal[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_mail" >/dev/null
-    fi
+    # Mail's and Calendar's approved egress networks have no member until those workloads run, so Compose would
+    # not create them. Both are internal; Mail's is not if the operator allowed public mail hosts at installation.
+    local name options
+    for name in mail calendar; do
+        docker network inspect "${project}_$name" >/dev/null 2>&1 && continue
+        options=(--internal)
+        [[ "$name" == mail && "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && options=()
+        [[ "$name" == mail && -n "${FP_MAIL_SUBNET:-}" ]] && options+=(--subnet "$FP_MAIL_SUBNET")
+        [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
+        docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
+    done
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
-    # The controller needs the connected network's identity, which exists only after the first start.
-    dc up -d --wait --no-deps controller >/dev/null
+    # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
+    # from the current networks on every start; the controller also needs the connected network's ID.
+    if done_stage inputs; then approve_inputs; fi
+    dc up -d --wait --no-deps --force-recreate controller >/dev/null
+}
+
+approve_inputs() {
+    configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_calendar" --format '{{.Id}}')"
 }
 
 # Sign each application with the installation's local publisher key and stage it in the Registry.
@@ -326,9 +348,8 @@ packages() {
         mark generation "$generation"
     fi
     if ! done_stage inputs; then
-        configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
-            "$(docker network inspect "${project}_storage" --format '{{.Id}}')"
-        for app in mail files; do
+        approve_inputs
+        for app in mail files calendar; do
             configure inputs "$app" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$app" | tr -d '\r')" "$(id -u)"
         done
         dc up -d --wait --no-deps --force-recreate controller >/dev/null
@@ -341,7 +362,7 @@ activate() {
     read -r candidate image <"$state/candidate/$app"
     generation=$(cat "$state/generation")
     if ! done_stage "intent/$app"; then
-        registry intent "$FP_ORGANIZATION" "$candidate" amd64 "$generation" "$request" >/dev/null
+        registry intent "$FP_ORGANIZATION" "$candidate" "$(docker version --format '{{.Server.Arch}}')" "$generation" "$request" >/dev/null
         mark "intent/$app"
     fi
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
@@ -359,7 +380,13 @@ activate() {
     printf '%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" >"$state/workload-$app.partial"
     mv "$state/workload-$app.partial" "$state/workload-$app"
     dc restart identity authorization audit app >/dev/null
-    controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null
+    if ! controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+        # Show what the controller compares: the approved reference against the engine's digests and volumes.
+        printf 'Workload image: %s\n' "$image" >&2
+        docker image inspect "${image#docker.io/}" --format 'RepoDigests={{json .RepoDigests}} Volumes={{json .Config.Volumes}}' >&2 || true
+        docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
+        fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
+    fi
     for attempt in $(seq 1 60); do
         if dc exec -T activator /usr/local/bin/fp-deployment-controller activate-connected compose \
             "$FP_ORGANIZATION" "$request" "$fence" >/dev/null 2>&1; then
@@ -479,7 +506,7 @@ restore() {
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
-    docker volume create "${project}_storage-data" >/dev/null
+    dc create storage >/dev/null 2>&1
     docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec \
         'tar xzf - -C /data' <"$source/storage.tar.gz"
     dc up -d --wait postgres >/dev/null
@@ -502,8 +529,9 @@ case "${1:-}" in
     preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\n' \
-            "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" >"$settings"
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\n' \
+            "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" \
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
     if [[ -f "$state/directory" ]]; then
@@ -550,6 +578,16 @@ case "${1:-}" in
             fail "The $role Shell at https://$host:$port is not healthy."
         echo "$role Shell healthy: https://$host:$port"
     done
+    certificates check 14 >/dev/null ||
+        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    ;;
+  reissue-certificates)
+    [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
+    certificates reissue 30
+    dc restart >/dev/null
+    stop_applications
+    reconcile_applications
+    certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
     ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;
@@ -576,7 +614,7 @@ case "${1:-}" in
     if [[ "${2:-}" == --delete-data ]]; then
         [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
         dc down --volumes --remove-orphans >/dev/null
-        docker network rm "${project}_mail" >/dev/null 2>&1 || true
+        docker network rm "${project}_mail" "${project}_calendar" >/dev/null 2>&1 || true
         docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
             'rm -rf "/parent/$1"' sh "$(basename "$home")"
         echo 'Removed the installation and deleted all of its data.'

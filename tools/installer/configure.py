@@ -13,9 +13,9 @@ interruption converges on the same state. Nothing here prints a secret.
                                 exact-fence workload credentials, Identity and Audit trust and the Gateway route
   directory ORG GROUP PRINCIPAL=APP ...
                                 recipient-directory and group-check admissions for these workloads
-  inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail or Files
-  approvals ORG MAIL_NETWORK STORAGE_NETWORK
-                                controller approval of Mail's and Files' secrets and egress profiles
+  inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
+  approvals ORG MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK
+                                controller approval of Mail's, Files' and Calendar's secrets and egress profiles
 """
 import base64
 import json
@@ -240,18 +240,24 @@ def inputs(app, scope, uid):
                            prefix="files", memberQuotaBytes=10 * 1024 ** 3)
         secure(target / "secret.files-storage-credential", json.dumps(credential), 0o440, uid)
         secure(target / "egress.files-object-storage.json", json.dumps(destination), 0o440, uid)
+    elif app == "calendar":
+        # Calendar subscribes only to destinations the operator lists; none by default.
+        secure(target / "egress.calendar-subscriptions.json", json.dumps({"destinations": []}), 0o440, uid)
     else:
         raise SystemExit(f"{app} takes no operator inputs")
 
 
-def approvals(organization, mail_network, storage_network):
+def approvals(organization, mail_network, storage_network, calendar_network):
     secure(root / "controller" / "application-inputs.json", {
         "egressProfiles": {"mail-destinations": {"composeNetwork": mail_network},
-                           "files-object-storage": {"composeNetwork": storage_network}},
+                           "files-object-storage": {"composeNetwork": storage_network},
+                           "calendar-subscriptions": {"composeNetwork": calendar_network}},
         "approvals": [dict(organization=organization, plugin="org.example.mail", secretRefs=["mail-credential-key"],
                            egressProfiles=["mail-destinations"]),
                       dict(organization=organization, plugin="org.example.files",
-                           secretRefs=["files-storage-credential"], egressProfiles=["files-object-storage"])]})
+                           secretRefs=["files-storage-credential"], egressProfiles=["files-object-storage"]),
+                      dict(organization=organization, plugin="org.example.calendar", secretRefs=[],
+                           egressProfiles=["calendar-subscriptions"])]})
 
 
 COMMANDS = dict(publisher=publisher, database=database, storage=storage, broker=broker, policy=policy,
