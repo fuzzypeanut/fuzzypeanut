@@ -30,6 +30,24 @@ The PRD 0004 visual review refresh is implemented in design system 0.2.0. Live C
 
 The owner accepted design system 0.2.0. The follow-up moved signed applications into the workspace navigation and verified deep links, history and withdrawal in Chromium. Confirmed empty-group removal passed on Compose and through the K3s Gateway. Remaining administrative operations and the broader PRD integration gates are open. [Follow-up evidence](docs/evidence/prd-0004/workspace/README.md)
 
+## Complete-suite installation (2026-12-09)
+
+`tools/installer/suite.sh` installs the platform and all seven native applications from a source checkout with one command, on Docker Compose. It also operates them: start, stop, status, health, backup, restore, enrollment renewal, certificate reissue and removal. [INSTALL.md](INSTALL.md) is rewritten around it (PR #4, `396a76c`).
+
+The `Complete-suite installer` workflow qualifies every change on a clean GitHub-hosted Ubuntu runner (4 vCPU, 16 GiB). Run 48365821656 on `82ecbfc` passed. Install took 1646 s with peak memory 2539 MiB, and 1873 MiB was in use with the suite running. In Chromium, the administrator enrolled and all seven applications mounted with live APIs. Seeded contact, folder and file data, checked by SHA-256, survived an idempotent rerun, stop/start, a Docker daemon restart, and a backup → `remove --delete-data` → restore cycle. Private-file and backup modes were asserted.
+
+Container candidates for all 14 images build on AMD64 and ARM64 hosted runners. They are scanned with a pinned, signature-verified Trivy 0.77.0 and had no HIGH or CRITICAL findings (PR #26, `a81bbc8`).
+
+Open in this area:
+
+- Complete-suite Helm/Restricted K3s path (PRD I-10)
+- `update` with rollback
+- Per-stage interruption tests
+- 4 GiB qualification (#2)
+- Members added after install get no application access (#25)
+- The controller refuses OCI-index images (#27); the installer builds single-manifest images until that is fixed
+- Release trust root for installing published packages
+
 ## Current verification
 
 The qualified dev.13 checkpoint remains available at `documents/1.0.0-dev.13`. Documents dev.14 has passed isolated Compose and Restricted K3s qualification and is now active in the unified workspace. [Evidence](docs/verification-documents.md#documents-dev14-in-persistent-owner-dev)
