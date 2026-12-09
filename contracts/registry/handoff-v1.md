@@ -100,7 +100,9 @@ are still derived from the `workloads` entry. An image store that keeps the
 index, such as Docker's containerd store, addresses the image only through the
 index. Such an executor must run the index reference for the node's platform,
 and only after verifying that the index's one image manifest for that platform
-is exactly the approved one.
+is exactly the approved one. Route destinations keep publishing the
+`workloads` entry, so a Gateway's workload configuration must name that
+approved platform manifest reference, not the signed index reference.
 
 ### Native catalog administration
 
