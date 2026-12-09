@@ -374,7 +374,7 @@ packages() {
 }
 
 activate() {
-    local app=$1 request="suite-$1" candidate image generation fence principal host attempt
+    local app=$1 request="suite-$1" candidate image generation fence handoff principal approved host attempt
     read -r candidate image <"$state/candidate/$app"
     generation=$(cat "$state/generation")
     if ! done_stage "intent/$app"; then
@@ -382,9 +382,13 @@ activate() {
         mark "intent/$app"
     fi
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    principal=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -er .workloadIdentities.api)
+    handoff=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence")
+    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
+    # The Gateway accepts a route only for the workload image the Registry approved: for an image signed by its
+    # index, that is the platform manifest, not the signed index reference.
+    approved=$(jq -er .workloads.api <<<"$handoff")
     host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    configure workload "$app" "$principal" "$host" "$candidate" "$image" "$FP_ORGANIZATION"
+    configure workload "$app" "$principal" "$host" "$candidate" "$approved" "$FP_ORGANIZATION"
     # Admission is recorded per fence: a rerun after an interruption never admits the same key twice.
     if ! done_stage "admitted/$principal"; then
         operator identity identity workload-key admit installer "$principal" "/bootstrap/$principal.pub" >/dev/null
