@@ -33,8 +33,7 @@ bash tools/installer/suite.sh install
 
 | Environment | Status |
 | --- | --- |
-| Linux AMD64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on a clean GitHub-hosted Ubuntu runner |
-| Linux ARM64 | Images build for ARM64 in CI. The installer requests the engine's architecture, but a complete ARM64 install has not been qualified. |
+| Linux AMD64 and ARM64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted Ubuntu runners for both architectures |
 | K3s with Restricted Pod Security and Helm | Per-application qualification only. No complete-suite chart ([section 14](#14-kubernetes-and-helm)). |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
 | Public exposure, public DNS, real certificates | Not supported in this preview |
@@ -51,7 +50,7 @@ bash tools/installer/suite.sh install
   Switching image stores hides images built under the previous store; it does not delete them. The installer refuses to run without this store.
 - `bash`, `git`, `curl`, `jq` and `sha256sum` on the host. Compilers, Python, Node and PostgreSQL tools run in pinned containers.
 - Network access the first time, to pull pinned base images and build dependencies.
-- **Resources.** Measured on a clean GitHub-hosted runner (4 vCPU, 16 GiB, `FP_CARGO_JOBS=4`): `install` took 27 minutes, almost all of it building. Peak memory use was 2.5 GiB during the build and 1.8 GiB with the complete suite running. The build left 25 GB of images, including build-stage images, and 23 GB of build cache, so allow at least 60 GB of free disk. After installation, `docker builder prune` reclaims it; note that it clears the build cache of every project on the host. Each qualification run records these figures in its `qualification.txt` artifact. Running in 4 GiB of memory has not been qualified yet ([#2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2)).
+- **Resources.** Measured on clean GitHub-hosted runners (4 vCPU, 16 GiB, `FP_CARGO_JOBS=4`): `install` took 25 to 27 minutes on AMD64 and 17 minutes on ARM64, almost all of it building. Peak memory use was about 2.5 GiB during the build and 1.7 to 1.9 GiB with the complete suite running. The build left 25 GB of images, including build-stage images, and 23 GB of build cache, so allow at least 60 GB of free disk. After installation, `docker builder prune` reclaims it; note that it clears the build cache of every project on the host. Each qualification run records these figures in its `qualification.txt` artifact. Running in 4 GiB of memory has not been qualified yet ([#2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2)).
 
 `FP_CARGO_JOBS` sets parallel Rust compiler jobs (default 2). Each job can use more than 1 GiB of memory at peak. Raise it on machines with more memory to build faster; lower it to 1 on a 4 GiB machine.
 

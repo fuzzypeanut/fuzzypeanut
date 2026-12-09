@@ -103,6 +103,8 @@ secure_packages() {
     docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec \
         'chown -R "$1:999" /packages; chmod 0750 /packages; find /packages -type f -exec chmod 0440 {} +' sh "$(id -u)"
 }
+# The engine's architecture, as the Registry names it (amd64 or arm64).
+architecture() { docker version --format '{{.Server.Arch}}'; }
 workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
 
 preflight() {
@@ -110,8 +112,8 @@ preflight() {
     docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
     for tool in git jq sha256sum stat; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
     docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon.'
-    [[ "$(docker info --format '{{.OSType}}/{{.Architecture}}')" =~ ^linux/(x86_64|amd64)$ ]] ||
-        fail 'This installer supports Linux AMD64 hosts. ARM64 is not qualified yet.'
+    [[ "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" =~ ^linux/(amd64|arm64)$ ]] ||
+        fail 'This installer supports Linux AMD64 and ARM64 hosts.'
     docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
         fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
 }
@@ -344,7 +346,7 @@ json.dump({\"grants\": [r[\"id\"] for r in m[\"permissions\"][\"requests\"]], \"
         sh "$app" "$dir" "$image" "${release[$app]:-}" "$(id -u)"
     rm -rf "$artifact"
     secure_packages
-    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages "$(docker version --format '{{.Server.Arch}}')" | jq -er .candidate)
+    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages "$(architecture)" | jq -er .candidate)
     mark "candidate/$app" "$candidate $image"
 }
 
@@ -356,7 +358,7 @@ packages() {
         local generation=0 candidate image
         for app in "${apps[@]}"; do
             read -r candidate image <"$state/candidate/$app"
-            generation=$(registry approve "$FP_ORGANIZATION" "$candidate" amd64 "$generation" "/bootstrap/$app-approval.json" |
+            generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "/bootstrap/$app-approval.json" |
                 jq -er .generation)
         done
         mark generation "$generation"
@@ -376,7 +378,7 @@ activate() {
     read -r candidate image <"$state/candidate/$app"
     generation=$(cat "$state/generation")
     if ! done_stage "intent/$app"; then
-        registry intent "$FP_ORGANIZATION" "$candidate" "$(docker version --format '{{.Server.Arch}}')" "$generation" "$request" >/dev/null
+        registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
         mark "intent/$app"
     fi
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
