@@ -1,6 +1,6 @@
 # Follow-up: optional capability binding reconciliation
 
-Status: implemented and qualified in signed Compose. Restricted K3s remains open. Recorded from the Mail, Files and Office interoperability qualification. Do not redesign the Registry as part of application work.
+Status: implemented and qualified in signed Compose and Restricted K3s at the combined review checkpoint. Recorded from the Mail, Files and Office interoperability qualification. Do not redesign the Registry as part of application work.
 
 ## Problem
 

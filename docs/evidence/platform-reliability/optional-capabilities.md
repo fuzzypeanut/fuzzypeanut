@@ -6,6 +6,6 @@ A disposable Compose project installed signed Mail before Files and signed Files
 
 The current operator status is a projection of journaled lifecycle state. It has no independently mutable binding state or separate binding history. No new application grants, stored credentials, consumer migrations or broker admission are introduced. Required capabilities use the existing exact intent fencing.
 
-Qualification covered Compose activation, authorized route reads, live UI withdrawal and the Registry restart. Restricted K3s and a fresh full mailbox-to-Office transfer run with the candidate remain open. Production release remains blocked.
+Qualification covered Compose activation, authorized route reads, live UI withdrawal and the Registry restart. The follow-up [combined qualification](optional-combined-qualification.md) covers Restricted K3s, the full signed transfer suite on Compose and expanded-schema rollback. Production release remains blocked.
 
 [Recorded results](optional-capability-results.txt)
