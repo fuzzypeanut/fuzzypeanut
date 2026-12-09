@@ -13,3 +13,9 @@ The same verified input can render an image-only JSON Compose override. Use
 the separate private object-storage project. These outputs contain no
 credentials and leave network, port, hardening and persistent volume settings
 to the existing templates. Initialization and deployment remain separate gates.
+
+`bash tools/installer/fp.sh plan ...` is the same verify-and-plan entry point.
+`status PROJECT` lists only that Compose project's containers, and
+`diagnostics PROJECT` adds Docker resources and project volume names.
+Diagnostics report host capacity. A measured full-suite workload on an
+isolated 4 GiB deployment is still required to assess viability.
