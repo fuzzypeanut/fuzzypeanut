@@ -12,7 +12,13 @@ work=$(mktemp -d "$output/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive "$revision" | tar -xf - -C "$work/source"
-awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$work/source/$dockerfile" >"$work/Dockerfile"
+awk '
+    /^RUN .*cargo |^RUN target=/ {
+        sub(/^RUN /, "RUN --mount=type=cache,id=fp-cargo-registry,target=/usr/local/cargo/registry,sharing=locked ")
+    }
+    {print}
+    /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}
+'  "$work/source/$dockerfile" >"$work/Dockerfile"
 args=()
 if [[ "$image" == shell ]]; then
     [[ "$(cat "$output/gateway.revision")" == "$revision" ]] || {

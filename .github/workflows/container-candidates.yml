@@ -14,13 +14,10 @@ jobs:
   candidate:
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 8
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            architecture: amd64
-          - runner: ubuntu-24.04-arm
-            architecture: arm64
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -29,13 +26,15 @@ jobs:
           persist-credentials: false
       - name: Build local OCI artifacts
         env:
-          ARCH: ${{ matrix.architecture }}
+          COMPONENT: ${{ matrix.image }}
+          ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'arm64' || 'amd64' }}
         run: |
+          df -h "$RUNNER_TEMP"
           docker buildx create --name candidate --driver docker-container --use
-          while read -r image _; do
-            [[ -n "$image" && "$image" != \#* ]] || continue
-            bash tools/distribution/build-image.sh "$image" "$ARCH" "$RUNNER_TEMP/oci"
-          done < tools/distribution/images.tsv
+          if [[ "$COMPONENT" == shell ]]; then
+            bash tools/distribution/build-image.sh gateway "$ARCH" "$RUNNER_TEMP/oci"
+          fi
+          bash tools/distribution/build-image.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci"
       - name: Scan candidate images
         env:
           FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE }}
@@ -60,3 +59,6 @@ jobs:
               printf -- '- `%s` `%s`\n' "$(basename "$digest" .digest)" "$(cat "$digest")"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove this job’s builder
+        if: always()
+        run: docker buildx rm candidate
