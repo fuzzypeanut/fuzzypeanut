@@ -139,20 +139,15 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
             });
             json!({"pluginId":plugin,"label":label,"path":path,"candidate":candidate,"entryDigest":digest,"configuration":configuration,"navigation":navigation})
         }).collect();
-        let optional = sqlx::query_as::<_, (String,String,String,String,String,String,String)>(
-            "SELECT r.plugin,r.candidate,r.capability,r.version,r.provider,r.provider_candidate,r.path
-             FROM registry_browser_optional_routes r
+        let rows = sqlx::query_as::<_, OptionalRoute>(
+            "SELECT r.plugin,r.candidate,r.capability,r.version_range,r.version,r.provider,r.provider_candidate,r.path
+             FROM registry_live_optional_routes r
              JOIN registry_controller_key k ON k.organization=r.organization AND k.issuer=$2
                  AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE r.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
-             ORDER BY r.plugin,r.capability,r.path LIMIT 33")
+             WHERE r.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5 LIMIT 257")
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
-        let optional: Vec<_> = if optional.len() > 32 { Vec::new() } else {
-            optional.into_iter().map(|(consumer,candidate,capability,version,plugin,provider_candidate,path)|
-                json!({"consumer":consumer,"consumerCandidate":candidate,"capability":capability,"version":version,
-                    "pluginId":plugin,"candidate":provider_candidate,"path":path})).collect()
-        };
+        let optional = resolve_optional(rows).0;
         Ok(Some((routes,optional)))
     }).await;
     match result {
@@ -161,4 +156,63 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
         Ok(Ok(None)) => reply(StatusCode::FORBIDDEN,json!({"code":"CATALOG_ACCESS_DENIED"})),
         _ => reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"})),
     }
+}
+
+#[derive(sqlx::FromRow)]
+struct OptionalRoute {
+    plugin: String,
+    candidate: String,
+    capability: String,
+    version_range: String,
+    version: Option<String>,
+    provider: Option<String>,
+    provider_candidate: Option<String>,
+    path: Option<String>,
+}
+
+fn resolve_optional(rows: Vec<OptionalRoute>) -> (Vec<Value>, Vec<Value>) {
+    use std::collections::BTreeMap;
+    if rows.len() > 256 {
+        return (vec![], vec![json!({"status":"catalog-limit"})]);
+    }
+    let mut choices = BTreeMap::<_, (bool, Vec<_>)>::new();
+    for row in rows {
+        let entry = choices.entry((row.plugin, row.candidate, row.capability, row.version_range.clone())).or_default();
+        let (Some(version), Some(provider), Some(candidate), Some(path)) =
+            (row.version, row.provider, row.provider_candidate, row.path) else { continue };
+        entry.0 = true;
+        if semver::Version::parse(&version).ok().is_some_and(|v|
+            crate::version::matches(&row.version_range, &v).unwrap_or(false))
+        {
+            entry.1.push((version, provider, candidate, path));
+        }
+    }
+    let mut links = Vec::new();
+    let mut diagnostics = Vec::new();
+    for ((consumer, consumer_candidate, capability, range), (offered, compatible)) in choices {
+        let status = match compatible.as_slice() {
+            [(version, plugin, candidate, path)] => {
+                links.push(json!({"consumer":consumer,"consumerCandidate":consumer_candidate,
+                    "capability":capability,"version":version,"pluginId":plugin,"candidate":candidate,"path":path}));
+                "bound"
+            }
+            [] if offered => "incompatible",
+            [] => "unavailable",
+            _ => "ambiguous",
+        };
+        diagnostics.push(json!({"consumer":consumer,"capability":capability,"range":range,"status":status}));
+    }
+    if links.len() > 32 {
+        return (vec![], vec![json!({"status":"binding-limit"})]);
+    }
+    (links, diagnostics)
+}
+
+pub(crate) async fn optional_diagnostics(db: &PgPool, organization: &str) -> Result<Value, sqlx::Error> {
+    let rows = sqlx::query_as::<_, OptionalRoute>(
+        "SELECT plugin,candidate,capability,version_range,version,provider,provider_candidate,path
+         FROM registry_live_optional_routes WHERE organization=$1 LIMIT 257")
+        .bind(organization).fetch_all(db).await?;
+    let (bindings, diagnostics) = resolve_optional(rows);
+    Ok(json!({"bindings":bindings,"diagnostics":diagnostics}))
 }

@@ -1,0 +1,100 @@
+name: Native qualification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/qualification.yml'
+      - 'tools/distribution/qualify-ci.sh'
+      - 'components/**'
+      - 'contracts/**'
+concurrency:
+  group: native-qualification-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        app: [contacts-starter, calendar, mail, documents, spreadsheets, presentations, files]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # Cache dependency downloads, not the compiled distribution.
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/fp-npm
+          key: npm-${{ matrix.app }}-${{ hashFiles(format('components/{0}/package-lock.json', matrix.app)) }}
+      - env:
+          COMPONENT: ${{ matrix.app }}
+        run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
+  service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        app: [contacts-starter, calendar, documents, files, mail]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          COMPONENT: ${{ matrix.app }}
+        run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
+  signed-compose:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner for signed OCI tests
+        run: |
+          # The fixture's Registry stages Docker's OCI blobs and requires repository digests.
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            test -n "$GITHUB_ACTIONS"
+            if sudo test -f /etc/docker/daemon.json; then
+              sudo cat /etc/docker/daemon.json
+            else
+              echo '{}'
+            fi | jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          # Reclaim only the unused Android SDK on this disposable runner.
+          sudo rm -rf /usr/local/lib/android
+          df -h "$RUNNER_TEMP"
+      - run: bash tools/distribution/qualify-ci.sh signed-compose
+  restricted-k3s-probe:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Probe disposable K3s and Restricted admission
+        run: |
+          node=fp-ci-k3s
+          trap 'docker rm -fv "$node" || true' EXIT
+          docker run -d --name "$node" --privileged \
+            rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 \
+            server --disable traefik --disable servicelb --disable metrics-server
+          for attempt in $(seq 1 90); do
+            if docker exec "$node" kubectl get nodes; then break; fi
+            sleep 2
+          done
+          docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=120s
+          docker exec "$node" kubectl create namespace fp-qualified
+          docker exec "$node" kubectl label namespace fp-qualified pod-security.kubernetes.io/enforce=restricted
+          if result=$(docker exec "$node" kubectl -n fp-qualified run forbidden --image=nginx --privileged --dry-run=server 2>&1); then
+            echo 'Restricted admission did not block a privileged workload.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$result"
+          grep -q 'violates PodSecurity' <<<"$result"

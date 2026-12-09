@@ -1,0 +1,16 @@
+# image              context                           Dockerfile
+identity             components/identity               components/identity/Dockerfile
+fp-auth              components/fp-auth                components/fp-auth/Dockerfile
+authorization        components/authorization          components/authorization/Dockerfile
+audit                components/audit                  components/audit/Dockerfile
+registry             .                                 components/registry/Dockerfile
+deployment-controller components/deployment-controller components/deployment-controller/Dockerfile
+gateway              components/gateway                components/gateway/Dockerfile
+shell                .                                 components/shell/Dockerfile
+contacts             .                                 components/contacts-starter/Dockerfile
+calendar             .                                 components/calendar/Dockerfile
+mail                 .                                 components/mail/Dockerfile
+documents            .                                 components/documents/Dockerfile
+spreadsheets         .                                 components/spreadsheets/Dockerfile
+presentations        .                                 components/presentations/Dockerfile
+files                .                                 components/files/Dockerfile

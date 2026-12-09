@@ -227,7 +227,7 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
 
 fn resolve_capabilities(manifest: &Value, active: &[(String, Value)]) -> Result<BTreeMap<String, Value>> {
     let mut bindings = BTreeMap::new();
-    for consumed in items(&manifest["capabilities"]["consumed"]) {
+    for consumed in items(&manifest["capabilities"]["consumed"]).filter(|item| item["optional"] != true) {
         let id = consumed["id"].as_str().ok_or("INVALID_MANIFEST")?;
         let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
         for (digest, provider) in active {
@@ -244,7 +244,7 @@ fn resolve_capabilities(manifest: &Value, active: &[(String, Value)]) -> Result<
                 }
             }
         }
-        if consumed["optional"] != true && !bindings.contains_key(id) {
+        if !bindings.contains_key(id) {
             return Err("DEPENDENCY_MISSING");
         }
     }
@@ -535,10 +535,14 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["purge", rest @ ..] => crate::purge::run(&db, rest).await,
         ["inspect-intent", org, request] => inspect(&db, org, request).await,
         ["prepare-execution", org, request, blobs] => execution_fence(&db, org, request, blobs).await,
+        ["optional-capabilities", org] => {
+            id(org)?;
+            crate::routing::optional_diagnostics(&db, org).await.map_err(unavailable)
+        }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution"),
     }
 }

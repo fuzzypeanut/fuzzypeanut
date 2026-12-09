@@ -1,0 +1,12 @@
+PASS live optional binding after provider activation, concurrent reads, approval withdrawal, tenant isolation and incompatible replacement
+PASS the mounted signed Files module hid withdrawn Documents creation and retained Spreadsheets without remount
+PASS signed exact asset, authorized live API and themes contacts
+PASS signed exact asset, authorized live API and themes calendar
+PASS signed exact asset, authorized live API and themes mail
+PASS signed exact asset, authorized live API and themes documents
+PASS signed exact asset, authorized live API and themes spreadsheets
+PASS signed exact asset, authorized live API and themes presentations
+PASS signed exact asset, authorized live API and themes files
+PASS all seven signed applications and ten authorized optional bindings after Registry restart and provider replacement
+PASS signed Mail before Files and Files before Office, with compatible bindings appearing on activation
+PASS approval withdrawal and replacement updated exact bindings, with unchanged Mail, Files and Calendar workload fences after Registry restart

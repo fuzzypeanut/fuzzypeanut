@@ -536,6 +536,71 @@ with tempfile.TemporaryDirectory() as tmp:
         assert capability_intent["bindings"][capability]["candidate"] == candidate
         approval.write_text(json.dumps({"grants": [manifest["permissions"]["requests"][0]["id"]], "frontend": True}))
 
+        # Use signed packages and the actual eligible-activation projection. As in the required-binding case
+        # above, runtime observations are staged as fixtures so this conformance test needs no workload adapter.
+        def signed_candidate(name, package):
+            package = copy.deepcopy(package)
+            del package["integrity"]["signature"]
+            message = json.dumps(package, separators=(",", ":"), sort_keys=True).encode("ascii")
+            package["integrity"]["signature"] = encoded(key.sign(message))
+            path = folder / f"{name}.json"
+            path.write_text(json.dumps(package))
+            return catalog("stage", path, blobs, "amd64")["candidate"]
+
+        optional_consumer = copy.deepcopy(consumer)
+        optional_consumer["version"] = "1.0.1"
+        optional_consumer["capabilities"]["consumed"][0]["optional"] = True
+        optional_digest = signed_candidate("optional-consumer", optional_consumer)
+        org = "org-live-optional"
+        catalog("controller-key", "admit-activator", "fixture-provider", org, "fixture-key", fixture_activator)
+
+        def prepare_optional(name, package, digest, generation):
+            approval.write_text(json.dumps({"grants":[package["permissions"]["requests"][0]["id"]],"frontend":True}))
+            revision = catalog("approve", org, digest, "amd64", generation, approval)["generation"]
+            plan = catalog("intent", org, digest, "amd64", revision, name)
+            fence = catalog("prepare-execution", org, name, blobs)["fence"]
+            catalog("observe-execution", org, name, fence, "compose", "running")
+            return revision, plan
+
+        def fixture_activate(name, package, digest):
+            with connect(url) as db:
+                db.execute("INSERT INTO registry_active VALUES (%s,%s,%s,'amd64')", (org,package["id"],digest))
+                db.execute("INSERT INTO registry_runtime_activation (organization,plugin,request_id,target,activator,key_id) "
+                           "VALUES (%s,%s,%s,'compose','fixture-provider','fixture-key')", (org,package["id"],name))
+
+        def discovered():
+            return catalog("optional-capabilities", org)
+
+        revision, plan = prepare_optional("consumer", optional_consumer, optional_digest, 0)
+        assert plan["bindings"] == {}
+        fixture_activate("consumer", optional_consumer, optional_digest)
+        assert discovered()["diagnostics"][0]["status"] == "unavailable"
+        revision, _ = prepare_optional("provider", manifest, candidate, revision)
+        assert discovered()["bindings"] == []
+        fixture_activate("provider", manifest, candidate)
+        expected = discovered()
+        assert expected["bindings"][0]["candidate"] == candidate
+        assert expected["bindings"][0]["consumerCandidate"] == optional_digest
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(lambda _: discovered(), range(8))) == [expected]*8
+        revision = catalog("revoke-approval", org, manifest["id"], revision)["generation"]
+        assert discovered()["bindings"] == []
+        with connect(url) as db:
+            db.execute("DELETE FROM registry_active WHERE organization=%s AND plugin=%s", (org,manifest["id"]))
+        changed = copy.deepcopy(manifest)
+        changed["version"] = "2.0.0"
+        changed["capabilities"]["provided"][0]["version"] = "99.0.0"
+        changed_digest = signed_candidate("different-provider", changed)
+        revision, _ = prepare_optional("incompatible-provider", changed, changed_digest, revision)
+        fixture_activate("incompatible-provider", changed, changed_digest)
+        assert discovered()["bindings"] == []
+        assert any(row["consumer"] == optional_consumer["id"] and row["capability"] == capability
+                   and row["status"] == "incompatible" for row in discovered()["diagnostics"])
+        with connect(url) as db:
+            assert db.execute("SELECT request_id FROM registry_runtime_activation WHERE organization=%s AND plugin=%s",
+                              (org,optional_consumer["id"])).fetchone() == ("consumer",)
+        print("PASS live optional binding after provider activation, concurrent reads, approval withdrawal, tenant isolation and incompatible replacement")
+
         catalog("inspect-intent", "org-b", request, error="OPERATION_UNKNOWN")
         entry["status"] = "revoked"
         trust_path.write_text(json.dumps({key_id: entry}))
