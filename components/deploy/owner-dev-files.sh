@@ -64,7 +64,7 @@ install_files() {
     # 1. Coordinated backup: every database and the private runtime configuration.
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres' | gzip >"$state/postgres.sql.gz"
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner:ro" -v "$state:/backup" "$python_image" sh -ec \
-        'cd /owner && tar czf /backup/runtime-config.tar.gz --exclude=./backups --exclude=./packages . && chown '"$(id -u)"' /backup/runtime-config.tar.gz'
+        'umask 077 && cd /owner && tar czf /backup/runtime-config.tar.gz --exclude=./backups --exclude=./packages . && chown '"$(id -u)"' /backup/runtime-config.tar.gz'
 
     # 2. Record each unified application's current fence, principal, candidate and image before retiring it.
     : >"$state/applications"

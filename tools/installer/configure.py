@@ -1,0 +1,267 @@
+"""Operator inputs for a complete-suite installation built from public source.
+
+Runs as root in a disposable, network-less container with the installation's private runtime directory at /owner.
+Every command is idempotent: existing keys, passwords and storage credentials are kept, so a rerun after an
+interruption converges on the same state. Nothing here prints a secret.
+
+  publisher                     local publisher key and the Registry trust file for locally signed packages
+  database APP                  database role passwords and the migration URL for APP
+  storage                       TLS material and root credentials for the bundled object storage provider
+  broker                        Authorization recipient-directory keys and Identity's trust in its projection
+  policy ORG ACTOR GROUP        organization policy for the first administrator with every platform and app action
+  workload APP PRINCIPAL HOST CANDIDATE IMAGE ORG
+                                exact-fence workload credentials, Identity and Audit trust and the Gateway route
+  directory ORG GROUP PRINCIPAL=APP ...
+                                recipient-directory and group-check admissions for these workloads
+  inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
+  approvals ORG MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK
+                                controller approval of Mail's, Files' and Calendar's secrets and egress profiles
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+
+root = Path("/owner")
+operator = root / "operator"
+os.umask(0o077)
+KEY_ID = "org.example.fixture-key"
+APPS = ("contacts", "calendar", "mail", "documents", "spreadsheets", "presentations", "files")
+ROUTE = {"contacts": "personal", "calendar": "personal", "mail": "mailbox", "documents": "personal",
+         "spreadsheets": "personal", "presentations": "personal", "files": "workspace"}
+# Resource type each sharing provider registers with the recipient directory.
+SHARED = {"calendar": "calendar", "mail": "mailbox", "files": "node", "documents": "document",
+          "spreadsheets": "workbook", "presentations": "deck"}
+AUDITED = ("calendar", "documents", "spreadsheets", "presentations")
+
+
+def action(app):
+    return f"org.example.{app}.{ROUTE[app]}"
+
+
+def route(organization, app):
+    return dict(organizationId=organization, owner=f"org.example.{app}", type="platform.route", id=ROUTE[app],
+                capabilityVersion="1.0.0")
+
+
+def openssl(*args, data=None):
+    return subprocess.run(["openssl", *map(str, args)], cwd=root, input=data, check=True, capture_output=True).stdout
+
+
+def secure(path, value, mode=0o640, owner=-1, group=999):
+    data = value if isinstance(value, bytes) else (value if isinstance(value, str) else json.dumps(value)).encode()
+    temporary = path.with_name(f".{path.name}.partial")
+    temporary.write_bytes(data)
+    os.chown(temporary, owner, group)
+    temporary.chmod(mode)
+    temporary.replace(path)
+
+
+def keep(path, factory, mode=0o640):
+    if not path.exists():
+        secure(path, factory(), mode)
+    return path.read_bytes()
+
+
+def certificate(name, hosts, directory, days=90):
+    names = ",".join(f"DNS:{host}" for host in hosts)
+    extension = root / "ca" / f"{name}.ext"
+    extension.write_text(f"subjectAltName={names}\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n")
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hosts[0][:60]}",
+            "-keyout", directory / "tls.key", "-out", root / "ca" / f"{name}.csr")
+    openssl("x509", "-req", "-in", root / "ca" / f"{name}.csr", "-CA", "ca/cert.crt", "-CAkey", "ca/private.key",
+            "-CAcreateserial", "-days", days, "-extfile", extension, "-out", directory / "tls.crt")
+
+
+def trust(service, principal, public, scope):
+    secure(root / service / f"{principal}.pub", public)
+    entries = json.loads((root / service / "trust.json").read_text())
+    entries[principal] = {"public_key_file": f"/run/fp/{principal}.pub", "scopes": [scope]}
+    secure(root / service / "trust.json", entries)
+
+
+def encoded(value):
+    return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+def publisher():
+    key = root / "ca" / "publisher.key"
+    if not key.exists():
+        openssl("genpkey", "-algorithm", "ED25519", "-out", key)
+    # The Contacts packager reads the same local key under its historical file name.
+    shutil.copyfile(key, root / "ca" / "calendar-publisher.key")
+    public = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")[-32:]
+    secure(operator / "publisher-trust.json", {KEY_ID: dict(publisher="org.example", namespace="org.example",
+                                                             status="active", public_key=encoded(public))})
+
+
+def database(app):
+    assert app in APPS, app
+    for role in ("migration", "runtime"):
+        keep(operator / f"{app}-{role}-password", lambda: secrets.token_urlsafe(32))
+    password = (operator / f"{app}-migration-password").read_text()
+    secure(operator / f"{app}-url", f"postgresql://fp_{app}_migration:{password}@postgres/fp_{app}?sslrootcert=/bootstrap/ca.crt")
+
+
+def storage():
+    directory = root / "storage"
+    directory.mkdir(exist_ok=True)
+    if not (directory / "tls.crt").exists():
+        certificate("files-storage", ["storage"], directory, days=825)
+    for name, size in (("access", 20), ("secret", 32)):
+        if not (directory / name).exists():
+            (directory / name).write_text(secrets.token_hex(size))
+    # VersityGW runs as 999:999 and is the only reader of its certificate, key and root credentials.
+    for path in directory.iterdir():
+        if path.is_file():
+            os.chown(path, 999, 999)
+            path.chmod(0o400)
+    os.chown(directory, 999, 999)
+    directory.chmod(0o500)
+
+
+def broker():
+    authorization = root / "authorization"
+    key = authorization / "sharing-identity.key"
+    if not key.exists():
+        openssl("genpkey", "-algorithm", "ED25519", "-out", key)
+        os.chown(key, -1, 999)
+        key.chmod(0o640)
+    public = openssl("pkey", "-in", key, "-pubout").decode()
+    secure(operator / "fp.authorization.pub", public)
+    secure(root / "identity" / "fp.authorization.pub", public)
+    entries = json.loads((root / "identity" / "trust.json").read_text())
+    entries["fp.authorization"] = {"public_key_file": "/run/fp/fp.authorization.pub",
+                                   "scopes": ["identity:project-sharing-account-names"]}
+    secure(root / "identity" / "trust.json", entries)
+    keep(authorization / "sharing-cursor.key", lambda: secrets.token_bytes(32))
+    for name in ("sharing-admission.json", "group-admission.json"):
+        keep(authorization / name, lambda: b"[]")
+
+
+def policy(organization, actor, group):
+    platform = [a for a in json.loads((operator / "actions.json").read_text()) if a != "org.example.calendar.read"]
+    applications = [action(app) for app in APPS]
+    ceiling_path = root / "authorization" / "ceiling.json"
+    ceiling = json.loads(ceiling_path.read_text())
+    ceiling["allow"] = list(dict.fromkeys(ceiling["allow"] + applications))
+    secure(ceiling_path, ceiling)
+    entitlements = []
+    for name in platform:
+        owner, kind, target = (("fp.audit", "platform.audit", "records") if name == "platform.audit.read"
+                               else ("fp.authorization", "platform.organization", organization))
+        entitlements.append(dict(actorId=actor, action=name, effect="allow", resource=dict(
+            organizationId=organization, owner=owner, type=kind, id=target, capabilityVersion="1.0.0")))
+    entitlements += [dict(actorId=actor, action=action(app), effect="allow", resource=route(organization, app))
+                     for app in APPS]
+    allow = platform + applications
+    secure(operator / "policy.json", dict(organization={"allow": allow}, groups={group: {}},
+        members={actor: {"scopes": {"allow": allow}, "groupIds": [group]}}, entitlements=entitlements,
+        sharing_directory={"visibleAccounts": [actor], "visibleGroups": {group: "Members"}}))
+
+
+def workload(app, principal, host, candidate, image, organization):
+    assert app in APPS, app
+    bundle = root / "workload-credentials" / principal
+    bundle.mkdir(parents=True, exist_ok=True)
+    os.chown(bundle, -1, 999)
+    bundle.chmod(0o750)
+    if not (bundle / "readiness.pk8").exists():
+        certificate(f"{app}-workload", [host], bundle)
+        openssl("genpkey", "-algorithm", "ED25519", "-outform", "DER", "-out", bundle / "readiness.pk8")
+    shutil.copyfile(root / "development-ca.crt", bundle / "gateway-ca.crt")
+    password = (operator / f"{app}-runtime-password").read_text()
+    application = dict(databaseUrl=f"postgresql://fp_{app}_runtime:{password}@postgres/fp_{app}",
+                       authorizationOrigin="https://authorization:8443", workloadIdentity=principal)
+    if app in AUDITED:
+        # The Audit writer key exists only inside this workload's private configuration and Audit's trust.
+        private = operator / f"{principal}.audit.pk8"
+        if not private.exists():
+            secure(private, openssl("genpkey", "-algorithm", "ED25519", "-outform", "DER"), 0o600, 0, 0)
+        audit_public = openssl("pkey", "-inform", "DER", "-in", private, "-pubout").decode()
+        application.update(organization=organization, audit=dict(origin="https://audit:8443", issuer=principal,
+                                                                  key=encoded(private.read_bytes())))
+        secure(operator / f"{principal}.audit.pub", audit_public)
+        trust("audit", principal, audit_public, "audit:write")
+    secure(bundle / "application.json", application)
+    for name in ("tls.key", "tls.crt", "readiness.pk8", "gateway-ca.crt"):
+        os.chown(bundle / name, -1, 999)
+        (bundle / name).chmod(0o640)
+    public = openssl("pkey", "-inform", "DER", "-in", bundle / "readiness.pk8", "-pubout").decode()
+    secure(operator / f"{principal}.pub", public)
+    trust("identity", principal, public, "identity:workload-readiness")
+    gateway = json.loads((root / "app" / "gateway.json").read_text())
+    gateway["workloads"][principal] = dict(origin=f"https://{host}:8080", caFile="/run/fp/ca.crt",
+        clientIdentityFile="/run/fp/client.pem", candidate=candidate, image=image)
+    secure(root / "app" / "gateway.json", gateway)
+
+
+def directory(organization, group, *entries):
+    sharing = []
+    checks = json.loads((root / "authorization" / "group-admission.json").read_text())
+    for entry in entries:
+        principal, app = entry.split("=", 1)
+        sharing.append(dict(issuer=principal, route=route(organization, app), action=action(app),
+                            resourceType=SHARED[app], groupIds=[group]))
+        if not any(c["organizationId"] == organization and c["action"] == action(app) for c in checks):
+            checks.append(dict(organizationId=organization, action=action(app), resource=route(organization, app),
+                               groupIds=[group]))
+        trust("authorization", principal, (operator / f"{principal}.pub").read_text(), "authorization:sharing-directory")
+    secure(root / "authorization" / "sharing-admission.json", sharing)
+    secure(root / "authorization" / "group-admission.json", checks)
+
+
+def inputs(app, scope, uid):
+    uid = int(uid)
+    parent = root / "application-inputs"
+    # The controller (group 999) traverses the input root to inspect metadata; nothing else can.
+    os.chown(parent, uid, 999)
+    parent.chmod(0o750)
+    target = parent / scope
+    target.mkdir(exist_ok=True)
+    os.chown(target, uid, 999)
+    target.chmod(0o750)
+    ca = (root / "development-ca.crt").read_text()
+    if app == "mail":
+        # The sealing key protects stored mail account credentials, so it survives reinstallation and upgrades.
+        key = keep(operator / "mail-credential-key", lambda: secrets.token_bytes(32), 0o600)
+        public = os.environ.get("FP_MAIL_PUBLIC_HOSTS") == "1"
+        destinations = dict(allowPublicHosts=public, providers=[])
+        secure(target / "secret.mail-credential-key", key, 0o440, uid)
+        secure(target / "egress.mail-destinations.json", json.dumps(destinations), 0o440, uid)
+    elif app == "files":
+        credential = dict(accessKeyId=(root / "storage" / "access").read_text().strip(),
+                          secretAccessKey=(root / "storage" / "secret").read_text().strip())
+        destination = dict(endpoint=dict(host="storage", port=7070), ca=ca, bucket="fuzzypeanut-files",
+                           prefix="files", memberQuotaBytes=10 * 1024 ** 3)
+        secure(target / "secret.files-storage-credential", json.dumps(credential), 0o440, uid)
+        secure(target / "egress.files-object-storage.json", json.dumps(destination), 0o440, uid)
+    elif app == "calendar":
+        # Calendar subscribes only to destinations the operator lists; none by default.
+        secure(target / "egress.calendar-subscriptions.json", json.dumps({"destinations": []}), 0o440, uid)
+    else:
+        raise SystemExit(f"{app} takes no operator inputs")
+
+
+def approvals(organization, mail_network, storage_network, calendar_network):
+    secure(root / "controller" / "application-inputs.json", {
+        "egressProfiles": {"mail-destinations": {"composeNetwork": mail_network},
+                           "files-object-storage": {"composeNetwork": storage_network},
+                           "calendar-subscriptions": {"composeNetwork": calendar_network}},
+        "approvals": [dict(organization=organization, plugin="org.example.mail", secretRefs=["mail-credential-key"],
+                           egressProfiles=["mail-destinations"]),
+                      dict(organization=organization, plugin="org.example.files",
+                           secretRefs=["files-storage-credential"], egressProfiles=["files-object-storage"]),
+                      dict(organization=organization, plugin="org.example.calendar", secretRefs=[],
+                           egressProfiles=["calendar-subscriptions"])]})
+
+
+COMMANDS = dict(publisher=publisher, database=database, storage=storage, broker=broker, policy=policy,
+                workload=workload, directory=directory, inputs=inputs, approvals=approvals)
+if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+    raise SystemExit(__doc__)
+COMMANDS[sys.argv[1]](*sys.argv[2:])

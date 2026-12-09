@@ -1,0 +1,62 @@
+# Complete-suite installation. Layered on components/deploy/compose.yaml, owner-dev.compose.yaml and
+# owner-dev-sharing.compose.yaml by tools/installer/suite.sh, which sets every variable below.
+services:
+  postgres:
+    restart: unless-stopped
+  identity:
+    image: "fuzzypeanut-identity:${FP_SUITE_TAG}"
+    restart: unless-stopped
+  fp-auth:
+    image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    environment: {FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"}
+  admin-auth:
+    image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    environment: {FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"}
+  authorization:
+    image: "fuzzypeanut-authorization:${FP_SUITE_TAG}"
+    restart: unless-stopped
+  # Audit joins the connected network so the audited applications' signed writers can deliver.
+  audit:
+    image: "fuzzypeanut-audit:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    networks: [postgres, connected]
+  registry:
+    image: "fuzzypeanut-registry:${FP_SUITE_TAG}"
+    restart: unless-stopped
+  app:
+    image: "fuzzypeanut-shell:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    ports: !override ["${FP_BIND}:${FP_APP_PORT}:8443"]
+  admin:
+    image: "fuzzypeanut-shell:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    ports: !override ["${FP_BIND}:${FP_ADMIN_PORT}:8443"]
+  controller:
+    image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    command: [watch-native-installs, compose, "${FP_ORGANIZATION}"]
+  activator:
+    image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
+    restart: unless-stopped
+    command: [watch-native-activation, compose, "${FP_ORGANIZATION}"]
+  # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0). Reachable only on its internal
+  # network, which the operator approves as Files' single egress profile. No published ports.
+  storage:
+    image: versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+    entrypoint: [sh, -ec, 'export ROOT_ACCESS_KEY="$$(cat /tls/access)" ROOT_SECRET_KEY="$$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
+    volumes: ["${FP_SECRETS_DIR}/storage:/tls:ro", "storage-data:/data"]
+    networks:
+      storage: {aliases: [storage]}
+networks:
+  storage:
+    internal: true
+volumes:
+  storage-data:

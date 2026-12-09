@@ -1,0 +1,58 @@
+# Complete-suite installer
+
+`suite.sh` installs and operates the complete native suite from this source checkout on Docker Compose. [INSTALL.md](../../INSTALL.md) is the user guide.
+
+| File | Role |
+| --- | --- |
+| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, reissue-certificates, remove |
+| `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
+| `certificates.py` | Checks and reissues certificates under the existing CA and keys |
+| `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
+| `web.Dockerfile` | Builds the Spreadsheets and Presentations front ends, which embed native modules |
+| `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+
+The remaining files inspect a signed release manifest for the future published-package path described below. No official trust root exists yet, so that path is not usable for installation.
+
+## Inspect a published complete-suite candidate
+
+The installer planning command uses Docker and opens and verifies the exact manifest bytes before interpreting them. Supply a release public key obtained through a separate trusted channel. This preview defines no official trust root and ships no public binary release.
+
+```sh
+bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
+```
+
+The manifest contains a suite version and two platform maps. Each platform lists digest-pinned runtime images and the independently versioned signed Registry package digests. The output lists both the runtime references and the provider-first application activation order. Planning makes no changes to an installation. The [complete-suite PRD](../../prds/installation-complete-suite.md) tracks the remaining deployment and qualification gates.
+
+The same verified input can render an image-only JSON Compose override. Use
+`--format compose-images` for the platform and `--format storage-images` for
+the separate private object-storage project. These outputs contain no
+credentials and leave network, port, hardening and persistent volume settings
+to the existing templates. Initialization and deployment remain separate gates.
+
+`bash tools/installer/fp.sh plan ...` is the same verify-and-plan entry point.
+`status PROJECT` lists only that Compose project's containers, and
+`diagnostics PROJECT` adds Docker resources and project volume names.
+Diagnostics report host capacity. A measured full-suite workload on an
+isolated 4 GiB deployment is still required to assess viability.
+
+Use `mkdir -m 700 PATH` followed by
+`bash tools/installer/fp.sh prepare suite.json suite.sig release.pem amd64 PATH`
+to persist the verified plan and both Compose image overrides in that directory.
+An identical rerun leaves the verified plan unchanged. A different release is
+refused until an update procedure can preserve the installation's data. This
+stage writes no credentials and starts no workload.
+
+After `prepare`, `bash tools/installer/fp.sh initialize PATH` creates the local
+CA, HTTPS material, one-time invitation and separate service and application
+database credentials in the private runtime directory. It reuses the local
+bootstrap credential generator and has no network access. A rerun retains the
+existing material. The invitation becomes usable only after platform
+initialization provisions it in Identity.
+
+Run `bash tools/installer/fp.sh preflight suite.json suite.sig release.pem amd64 PACKAGE_DIRECTORY PUBLISHER_TRUST`
+before applying a suite. The local bundle uses `<app>.json` and a shared
+`blobs/` content store. The command compares every package to the prepared
+suite after rechecking the release signature, checks native architecture and local image availability, and asks the
+digest-pinned Registry to verify all seven packages offline. It reports missing
+artifacts before creating infrastructure, starting services or invoking a build.
+The verification requires the pinned installer Python image to be available locally.

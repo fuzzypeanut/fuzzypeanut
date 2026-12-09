@@ -6,8 +6,11 @@ import secrets
 import subprocess
 import sys
 
-root = Path("/owner")
+root = Path(os.environ.get("FP_BOOTSTRAP_SECRET_ROOT", "/owner"))
 os.umask(0o077)
+# Browser-facing names and loopback ports. The defaults are the development workspace's.
+hosts={"app":os.environ.get("FP_APP_HOST","fp-app.localhost"),"admin":os.environ.get("FP_ADMIN_HOST","fp-admin.localhost")}
+ports={"app":int(os.environ.get("FP_APP_PORT","18443")),"admin":int(os.environ.get("FP_ADMIN_PORT","18444"))}
 device_scopes = {
     "owner-app": ["identity:manage-devices", "identity:device-access"],
     "fp.local.provider": ["identity:issue-device"],
@@ -53,9 +56,14 @@ def tls(directory, hostname, purpose="serverAuth"):
 
 for directory in (*directories[:10], "activator"):
     if directory not in ("controller", "activator"):
-        tls(directory, {"app":"fp-app.localhost","admin":"fp-admin.localhost"}.get(directory,directory))
+        tls(directory, hosts.get(directory,directory))
     put(f"{directory}/ca.crt",ca)
 tls("activator","owner-activator","clientAuth")
+if os.environ.get("FP_BOOTSTRAP_GATEWAY_CLIENT") == "1":
+    # The Gateway needs a client certificate for signed native workloads before any app starts.
+    (root/"ca/app-client").mkdir()
+    tls("ca/app-client", "owner-app-probe", "clientAuth")
+    put("app/client.pem", (root/"ca/app-client/tls.crt").read_text()+(root/"ca/app-client/tls.key").read_text())
 put("activator/client.pem",(root/"activator/tls.crt").read_text()+(root/"activator/tls.key").read_text())
 put("operator/ca.crt",ca)
 admin_password=secrets.token_hex(32)
@@ -126,19 +134,19 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          ("admit","install","upgrade","rollback","enable","disable","uninstall","purge")],"org.example.calendar.read"]
 put("authorization/ceiling.json",{"allow":actions})
 put("operator/actions.json",actions)
-for role, port in (("app",18443),("admin",18444)):
+for role, port in ports.items():
     def peer(name):
         return {"origin":f"https://{name}:8443","caFile":"/run/fp/ca.crt"}
     def signer(name):
         return {"issuer":name,"keyId":"default","privateKeyFile":f"/run/fp/{name}.key"}
     key=signer(f"owner-{role}")
-    config={"publicOrigin":f"https://fp-{role}.localhost:{port}","identity":peer("identity"),
+    config={"publicOrigin":f"https://{hosts[role]}:{port}","identity":peer("identity"),
             "registry":peer("registry"),"authorization":peer("authorization"),
             "localAuth":peer("admin-auth" if role=="admin" else "fp-auth"),
             "registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
             "sessionRevocationKey":key,"workloads":{}}
     if role=="admin":
-        config.update(administrationOnly=True, applicationOrigin="https://fp-app.localhost:18443",
+        config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
             audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
             registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="compose")

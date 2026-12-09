@@ -1,6 +1,6 @@
 # PRD — Reproducible installation of the complete native suite
 
-Status: **Proposed, high priority.** The owner directive of 2026-12-07 recorded this requirement during the public relaunch. Not started. The publication assignment does not implement it.
+Status **In implementation.** Signed release planning, credential initialization and local package preflight are available. Clean automatic activation remains open under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2).
 
 ## Problem
 
@@ -45,3 +45,41 @@ One documented, reproducible command installs the complete default product on a 
 - The existing Registry, controller, signing and generation contracts. The installer orchestrates them and does not bypass them.
 - A release signing identity and published trust roots, for installing published packages.
 - A Valkey default, if the cache is enabled at installation.
+
+## Implementation traceability
+
+The owner approved implementation on 2026-12-09. The first change adds a read-only plan command for I-1, I-4 and I-5. It verifies an Ed25519 signature with a separately established release key, checks both architectures and the full image and package inventory, then lists the provider-first order. It does not provision or activate. The distribution PRD track the independent qualification and publication requirements. The source-build installer below implements the remaining Compose requirements.
+
+The Compose preview also commits image overrides and the verified plan to a local checkpoint, reports project health inventory and Docker capacity, and initializes private TLS and application database credentials without starting workloads. Identical preparation and credential initialization can be retried. Existing runtime data remains out of reach of the planning stages. A disposable synthetic-signature test exercised the shell entry point, 0700 runtime permissions, unchanged credentials on rerun, and Docker Compose's interpretation of pinned images. These results cover input validation and local preparation only.
+
+### Source-build installer (`tools/installer/suite.sh`)
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| I-1 | `suite.sh install`, with optional host names, ports, bind address, data directory and organization | `installer.yml` clean-install job |
+| I-2 | Compose project with internal networks, persistent PostgreSQL and object-storage volumes, local CA and certificates; only the two HTTPS ports are published | Same job; `status` |
+| I-3 | Per-service and per-application databases and roles, migrations in order | Same job |
+| I-4 | Locally built packages signed with a per-installation publisher key whose trust is admitted automatically. **Open:** verifying published packages needs a release trust root. | Same job |
+| I-5 | All seven applications approved, given secrets and egress approvals, and activated with providers before consumers; sharing directory admitted | Browser phase `apps` opens all seven |
+| I-6 | One-time invitation printed; browser enrollment sets password, authenticator and recovery codes; `renew-enrollment` | Browser phases `enroll` and `signin` |
+| I-7 | Stage markers under `FP_HOME/state`; per-fence admission; rerun leaves a finished installation unchanged | `qualify.sh` rerun check. **Open:** an interruption test at each stage. |
+| I-8 | Per-service credentials, fenced workloads, approved egress only, loopback by default, 0700/0600 private files, no telemetry | Code review; `qualify.sh` permission checks |
+| I-9 | start, stop, status, health, backup, restore, remove, reissue-certificates. **Open:** `update` with rollback. | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified |
+| I-10 | **Open.** No complete-suite Helm path. | — |
+
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64. Acceptance 3 is met for the rerun of a finished installation; per-stage interruption is not yet tested. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
+
+## Customer-zero inputs
+
+| Evidence | Requirement carried forward |
+| --- | --- |
+| [Missing conformance image](https://github.com/fuzzypeanut/fuzzypeanut/issues/9) and [unreproducible application procedures](https://github.com/fuzzypeanut/fuzzypeanut/issues/10) | I-4 and I-5 must use the verified application package set and real controller. No conformance workload belongs in customer installation. |
+| [Late and silent failures](https://github.com/fuzzypeanut/fuzzypeanut/issues/11) | I-1 and I-7 validate all prerequisites before image work, backup or persistent state changes. Development commands now report their missing prerequisites before builds. |
+| [Remote access and measurements](https://github.com/fuzzypeanut/fuzzypeanut/issues/12) | I-2 and I-8 keep both HTTPS origins usable without opening public ports. The reported source-build measurement is a platform-only baseline. Run the complete prebuilt suite at 4 GiB under [qualification issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2). |
+| [Expired enrollment](https://github.com/fuzzypeanut/fuzzypeanut/issues/13) and [certificate renewal](https://github.com/fuzzypeanut/fuzzypeanut/issues/14) | I-6 and I-9 need a recoverable first invitation and durable HTTPS rotation. Reuse the audited Identity bootstrap operation and maintain the existing CA trust boundary. |
+
+- The candidate preflight checks all seven manifests and uses the Registry's existing offline verifier with approved publisher trust. It checks native architecture and exact local image availability before changes. The initial credential stage now creates and verifies the Gateway's client-auth certificate independently of the unpublished conformance image. Full default-suite activation and browser qualification remain open under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2).
+- [Private archive modes](https://github.com/fuzzypeanut/fuzzypeanut/issues/16) are part of I-8. [Administrator-facing defaults](https://github.com/fuzzypeanut/fuzzypeanut/issues/17) belong to I-1 and I-6. [Coordinated backup and restoration](https://github.com/fuzzypeanut/fuzzypeanut/issues/15) belong to I-9, including PostgreSQL, the installation-private runtime and Files object storage.
+
+- [Initial administrator credential compromise and recovery](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) requires a documented, qualified operator recovery path under I-6 and I-9. The Identity and fp_auth requirements and implementation are tracked independently in [PR #21](https://github.com/fuzzypeanut/fuzzypeanut/pull/21). This is a production release gate. P0 clean-install qualification can proceed independently.
+- PR #4 head `a886a96` passed the GitHub-hosted installer preflight test, including signature and tamper checks, candidate inventory, ordering and rejection of missing or mismatched package metadata. The definitive offline Registry verification and clean activation of all seven applications still require a complete signed local artifact set.

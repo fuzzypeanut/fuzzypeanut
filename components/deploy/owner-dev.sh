@@ -10,7 +10,7 @@ if [[ "$FP_SECRETS_DIR" != /* ]]; then
 fi
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 if [[ "${1:-}" == bootstrap ]]; then
-    install -d -m 755 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
+    install -d -m 700 "$FP_SECRETS_DIR" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
     for file in postgresql.conf pg_hba.conf provision-db.sh; do
         target="$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
         [[ -f "$target" ]] || install -m 644 "components/deploy/helm/fuzzypeanut/$file" "$target"
@@ -112,6 +112,18 @@ unified_workloads() {
         native_application "$operation" owner-contacts "unified-$application-workload" "unified-$application"
     done
 }
+require_install_file() {
+    if [[ ! -f "$FP_SECRETS_DIR/$1" ]]; then
+        printf '%s\n' "$2" >&2
+        exit 1
+    fi
+}
+require_fresh_application() {
+    if [[ -f "$FP_SECRETS_DIR/$1-complete" ]]; then
+        printf '%s is already installed. Use the documented retained-data lifecycle for replacement.\n' "$1" >&2
+        exit 1
+    fi
+}
 services=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator)
 case "${1:-}" in
   bootstrap)
@@ -187,9 +199,34 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     set_connected_id
     dc up -d --wait --no-deps controller
     ;;
+  renew-enrollment)
+    require_install_file bootstrap-complete 'The development platform must be bootstrapped before renewing enrollment.'
+    actor=$(jq -er '.members | keys | if length == 1 then .[0] else error("bootstrap account is ambiguous") end' "$FP_SECRETS_DIR/operator/policy.json")
+    # Keep the candidate separate until Identity commits the audited renewal.
+    pending=$(mktemp "$FP_SECRETS_DIR/credentials/.enrollment-renewal.XXXXXXXX")
+    docker run --rm --network none \
+        -v "$pending:/invitation" "$python_image" python -c 'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
+    if ! dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$pending:/enrollment/invitation:ro" -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator owner-bootstrap bootstrap-enrollment "$actor" fp_auth /enrollment/invitation; then
+        printf 'Renewal was not confirmed. Keep the protected candidate at %s in case the response was interrupted. Identity refuses renewal while an invitation is active or an administrator has enrolled.\n' "$pending" >&2
+        exit 1
+    fi
+    mv -f -- "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+    echo 'A new invitation is available in credentials/enrollment-invitation. Enroll through the Administrative Shell within one hour.'
+    ;;
   conformance)
-    [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && ! -f "$FP_SECRETS_DIR/calendar-complete" ]]
+    require_install_file bootstrap-complete 'The conformance fixture requires a bootstrapped development platform.'
+    if [[ -f "$FP_SECRETS_DIR/calendar-complete" ]]; then
+        echo 'The conformance fixture is already installed.' >&2
+        exit 1
+    fi
     fixture=fuzzypeanut/prd0003-app-readiness:ingress
+    if ! docker image inspect "$fixture" >/dev/null 2>&1; then
+        echo "The development conformance image $fixture is missing. Build it from the test fixture first:" >&2
+        echo "  docker build -t $fixture -f components/deployment-controller/tests/Readiness.Dockerfile components/deployment-controller/tests" >&2
+        exit 1
+    fi
     image=$(docker image inspect "$fixture" --format 'docker.io/{{index .RepoDigests 0}}')
     configure_calendar() {
         docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD:/source:ro" \
@@ -234,10 +271,21 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     exit 1
     ;;
   contacts)
+    require_fresh_application contacts
+    require_install_file bootstrap-complete 'Contacts requires a bootstrapped development platform.'
+    require_install_file calendar-complete 'Contacts requires the development conformance fixture. See INSTALL.md section 8.'
+    require_install_file app/client.pem 'Contacts requires the development Gateway workload client identity.'
+    if ! docker image inspect fuzzypeanut-contacts:starter fuzzypeanut-contacts-web:starter >/dev/null 2>&1; then
+        echo 'Build both Contacts images described in components/contacts-starter/README.md before installing.' >&2
+        exit 1
+    fi
     source components/deploy/owner-dev-contacts.sh
     install_contacts
     ;;
   mail)
+    require_fresh_application mail
+    require_install_file bootstrap-complete 'Mail requires a bootstrapped development platform.'
+    require_install_file app/client.pem 'Mail requires a Gateway workload client identity. The public preview does not provide the development conformance fixture that creates it.'
     source components/deploy/owner-dev-mail.sh
     docker image inspect "$mail_image" >/dev/null 2>&1 || docker build -f components/mail/Dockerfile -t "$mail_image" .
     docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f components/mail/Web.Dockerfile -t "$mail_web_image" .
@@ -252,7 +300,13 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     mail_seed
     ;;
   files)
+    require_fresh_application files
+    require_install_file bootstrap-complete 'Files requires a bootstrapped development platform.'
     source components/deploy/owner-dev-files.sh
+    for entry in "${unified_apps[@]}"; do
+        read -r plugin marker <<<"$entry"
+        require_install_file "$marker" "Files requires an existing signed $plugin workload in the unified development workspace. See INSTALL.md section 8."
+    done
     if ! docker image inspect "$files_image" "$files_web_image" >/dev/null 2>&1; then
         docker build -f components/files/Dockerfile -t "$files_image" .
         docker build -f components/files/Web.Dockerfile -t "$files_web_image" .
@@ -321,6 +375,12 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/mail-complete" ]]; then source components/deploy/owner-dev-mail.sh; mail_test_compose stop; fi
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; storage_compose stop; fi
     ;;
+  reissue-certificates)
+    require_install_file bootstrap-complete 'There is no bootstrapped installation to reissue certificates for.'
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py reissue 30
+    echo 'Restart with: bash components/deploy/owner-dev.sh stop && bash components/deploy/owner-dev.sh start'
+    ;;
   status) dc ps;;
   logs) shift; dc logs --tail 60 "$@";;
   health)
@@ -330,6 +390,10 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     printf '\n'
     curl --noproxy '*' --resolve fp-admin.localhost:18444:127.0.0.1 --cacert "$ca" --fail --silent --show-error https://fp-admin.localhost:18444/api/v1/auth/methods
     printf '\n'
+    if ! docker run --rm --network none -v "$FP_SECRETS_DIR:/owner:ro" -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py check 14 >/dev/null; then
+        echo 'Warning: a certificate expires within 14 days. Run: bash components/deploy/owner-dev.sh reissue-certificates' >&2
+    fi
     ;;
   update)
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" ]]
@@ -355,5 +419,5 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
     unified_workloads start
     ;;
-  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
+  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|reissue-certificates|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
 esac

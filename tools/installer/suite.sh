@@ -1,0 +1,649 @@
+#!/usr/bin/env bash
+# Install and operate the complete native suite from this public source checkout on Docker Compose.
+#
+#   suite.sh install | start | stop | status | health | backup [DIRECTORY] | restore DIRECTORY --replace-data
+#            | renew-enrollment | reissue-certificates | remove [--delete-data]
+#
+# Configuration (environment, all optional):
+#   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
+#   FP_PROJECT       Compose project name                 default fuzzypeanut
+#   FP_ORGANIZATION  default organization identifier      default household
+#   FP_ADMIN_NAME    first administrator's display name   default Administrator
+#   FP_APP_HOST / FP_ADMIN_HOST   browser host names      default fp-app.localhost / fp-admin.localhost
+#   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
+#   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
+#   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
+#   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2
+#   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
+#                    pools are exhausted; FP_MAIL_SUBNET and FP_CALENDAR_SUBNET then give the two egress
+#                    networks their subnets
+#
+# Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
+# rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
+# permissions; only the one-time enrollment invitation is ever printed.
+set -euo pipefail
+umask 077
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+checkout=$PWD
+installer=tools/installer
+python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+node_image=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+
+home=${FP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut}
+[[ "$home" == /* ]] || { echo 'FP_HOME must be an absolute path.' >&2; exit 2; }
+export FP_SECRETS_DIR="$home/runtime"
+state="$home/state"
+project=${FP_PROJECT:-fuzzypeanut}
+[[ "$project" =~ ^[a-z0-9][a-z0-9_-]{0,40}$ ]] || { echo 'FP_PROJECT must be a lowercase Compose project name.' >&2; exit 2; }
+# The installation's settings are fixed by its first run; later commands read them back.
+settings="$home/settings"
+if [[ -f "$settings" ]]; then
+    # shellcheck disable=SC1090
+    source "$settings"
+else
+    FP_ORGANIZATION=${FP_ORGANIZATION:-household}
+    FP_APP_HOST=${FP_APP_HOST:-fp-app.localhost}
+    FP_ADMIN_HOST=${FP_ADMIN_HOST:-fp-admin.localhost}
+    FP_APP_PORT=${FP_APP_PORT:-8443}
+    FP_ADMIN_PORT=${FP_ADMIN_PORT:-8444}
+    FP_BIND=${FP_BIND:-127.0.0.1}
+    FP_MAIL_PUBLIC_HOSTS=${FP_MAIL_PUBLIC_HOSTS:-0}
+fi
+[[ "$FP_ORGANIZATION" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo 'FP_ORGANIZATION must be a lowercase identifier.' >&2; exit 2; }
+for value in "$FP_APP_HOST" "$FP_ADMIN_HOST"; do
+    [[ "$value" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || { echo "Invalid host name: $value" >&2; exit 2; }
+done
+for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
+    [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
+done
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS
+export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
+export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || git -C "$checkout" rev-parse --short=12 HEAD)}
+export FP_CONNECTED_ID FP_DOCKER_GROUP
+FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)
+FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
+
+# Install order: capability providers before their consumers.
+apps=(contacts documents spreadsheets presentations files mail calendar)
+declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
+    [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
+# Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
+declare -A release=([contacts]=1.0.0-dev.21 [mail]=1.0.0-dev.7 [documents]=1.0.0-dev.19
+    [spreadsheets]=1.0.0-dev.15 [presentations]=1.0.0-dev.12 [files]=1.0.0-dev.6)
+platform=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
+
+say() { printf '==> %s\n' "$*"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+done_stage() { [[ -f "$state/$1" ]]; }
+mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/$1"; }
+dc() {
+    docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
+        -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
+        ${FP_COMPOSE_OVERRIDE:+-f "$FP_COMPOSE_OVERRIDE"} "$@"
+}
+operator() {
+    local service=$1 database=$2
+    shift 2
+    dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
+}
+registry() { operator registry registry catalog "$@"; }
+configure() {
+    docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
+}
+certificates() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
+        "$python_image" python -B /certificates.py "$@"
+}
+controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
+# Package blobs are read by the Registry and Shell (group 999) and by no other user.
+secure_packages() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec \
+        'chown -R "$1:999" /packages; chmod 0750 /packages; find /packages -type f -exec chmod 0440 {} +' sh "$(id -u)"
+}
+workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
+
+preflight() {
+    command -v docker >/dev/null || fail 'Docker Engine is required. See INSTALL.md, Prerequisites.'
+    docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
+    for tool in git jq sha256sum stat; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
+    docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon.'
+    [[ "$(docker info --format '{{.OSType}}/{{.Architecture}}')" =~ ^linux/(x86_64|amd64)$ ]] ||
+        fail 'This installer supports Linux AMD64 hosts. ARM64 is not qualified yet.'
+    docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
+        fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
+}
+
+# Rust build stages get CARGO_BUILD_JOBS from a disposable copy of each Dockerfile; the checkout is unchanged.
+build() {
+    local tag=$1 dockerfile=$2 context=$3 copy
+    shift 3
+    if docker image inspect "$tag" >/dev/null 2>&1; then return; fi
+    docker buildx version >/dev/null 2>&1 || fail 'Building images requires the Docker buildx plugin (BuildKit).'
+    copy=$(mktemp "$home/.Dockerfile.XXXXXX")
+    sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
+    printf '    %s\n' "$tag"
+    # Without attestations BuildKit stores a single image manifest. With them it stores an index, whose digest is
+    # the only one the engine reports, while the Registry approves the platform manifest inside it.
+    docker build -q --provenance=false --sbom=false "$@" -f "$copy" -t "$tag" "$context" >/dev/null ||
+        { rm -f "$copy"; fail "Building $tag failed."; }
+    rm -f "$copy"
+}
+
+build_images() {
+    say "Building images $FP_SUITE_TAG (Rust jobs: ${FP_CARGO_JOBS:-2}; the first build takes a while)"
+    local component app
+    for component in identity fp-auth authorization audit gateway deployment-controller; do
+        build "fuzzypeanut-$component:$FP_SUITE_TAG" "components/$component/Dockerfile" "components/$component"
+    done
+    build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
+    build "fuzzypeanut-shell:$FP_SUITE_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fuzzypeanut-gateway:$FP_SUITE_TAG"
+    for app in "${apps[@]}"; do
+        local dir=${source_dir[$app]}
+        build "fuzzypeanut-$app:$FP_SUITE_TAG" "components/$dir/Dockerfile" .
+        if [[ -f "components/$dir/Web.Dockerfile" ]]; then
+            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "components/$dir/Web.Dockerfile" .
+        else
+            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "$installer/web.Dockerfile" . --build-arg "APP=$dir" --build-arg "NODE_IMAGE=$node_image"
+        fi
+    done
+}
+
+image_reference() {
+    local reference
+    # The same image can carry other names on a developer host; sign the installer's own repository name.
+    reference=$(docker image inspect "fuzzypeanut-$1:$FP_SUITE_TAG" --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null |
+        grep -m1 "^fuzzypeanut-$1@sha256:" || true)
+    [[ "$reference" == *@sha256:* ]] || fail "The image store did not record a digest for fuzzypeanut-$1."
+    printf 'docker.io/%s' "$reference"
+}
+
+initialize() {
+    say 'Creating private keys, certificates and credentials'
+    install -d -m 700 "$home" "$state"
+    if [[ ! -f "$FP_SECRETS_DIR/development-ca.crt" ]]; then
+        rm -rf "$home/.runtime"
+        install -d -m 700 "$home/.runtime"
+        docker run --rm --network none -e FP_BOOTSTRAP_GATEWAY_CLIENT=1 -e FP_APP_HOST -e FP_ADMIN_HOST \
+            -e FP_APP_PORT -e FP_ADMIN_PORT -v "$home/.runtime:/owner" \
+            -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
+            python /generate.py "$(id -u)" "$(id -g)"
+        mv "$home/.runtime" "$FP_SECRETS_DIR"
+    fi
+    install -d -m 700 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
+    for file in postgresql.conf pg_hba.conf provision-db.sh; do
+        [[ -f "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file" ]] ||
+            install -m 640 "components/deploy/helm/fuzzypeanut/$file" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
+    done
+    # PostgreSQL (uid 999) reads its configuration; other users do not.
+    docker run --rm --network none -v "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR:/config" --entrypoint chown "$postgres_image" \
+        -R "$(id -u):999" /config
+    mkdir -p "$FP_SECRETS_DIR/application-inputs" "$FP_SECRETS_DIR/packages" "$FP_SECRETS_DIR/workload-credentials"
+    configure publisher
+    configure storage
+    configure broker
+    local app
+    for app in "${apps[@]}"; do configure database "$app"; done
+}
+
+provision() {
+    docker run --rm --network "${project}_postgres" --user 999:999 --entrypoint sh \
+        -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$checkout/components/deploy/helm/fuzzypeanut/provision-db.sh:/provision.sh:ro" "$postgres_image" -ec '
+        export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt
+        export PGUSER=postgres PGPASSWORD="$(cat /bootstrap/admin-password)"
+        for service in "$@"; do sh /provision.sh "$service" "/bootstrap/$service-migration-password" "/bootstrap/$service-runtime-password" >/dev/null; done' sh "$@"
+}
+
+migrate_app() {
+    docker run --rm --network "${project}_postgres" --read-only --cap-drop ALL --security-opt no-new-privileges \
+        -v "$FP_SECRETS_DIR/operator/$1-url:/bootstrap/url:ro" -v "$FP_SECRETS_DIR/operator/ca.crt:/bootstrap/ca.crt:ro" \
+        -e FP_DATABASE_URL_FILE=/bootstrap/url "fuzzypeanut-$1:$FP_SUITE_TAG" migrate >/dev/null
+}
+
+databases() {
+    say 'Creating databases and running migrations'
+    dc up -d --wait postgres >/dev/null
+    provision identity fp_auth authorization audit registry "${apps[@]}"
+    operator identity identity migrate >/dev/null
+    operator fp-auth fp_auth migrate >/dev/null
+    operator authorization authorization migrate >/dev/null
+    operator audit audit migrate >/dev/null
+    registry migrate >/dev/null
+    local app
+    for app in "${apps[@]}"; do migrate_app "$app"; done
+}
+
+# One-time platform enrollment: workload keys, the native credential provider, the first administrator account,
+# its one-time invitation, the organization policy and the Registry's controller keys.
+bootstrap() {
+    say 'Admitting platform keys and creating the first administrator invitation'
+    local key actor
+    if ! done_stage platform-keys; then
+        for key in owner-app owner-admin owner-accounts fp.local.provider fp.authorization; do
+            operator identity identity workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
+        done
+        for key in owner-app owner-admin owner-delegate; do
+            operator authorization authorization workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
+        done
+        operator audit audit workload-key admit installer owner-admin /bootstrap/owner-admin.pub >/dev/null
+        operator identity identity operator installer add-provider fp_auth urn:fp:auth:local fp.local.provider >/dev/null
+        operator identity identity operator installer enable-provider fp_auth >/dev/null
+        mark platform-keys
+    fi
+    if ! done_stage administrator; then
+        actor=$(operator identity identity operator installer create-user "${FP_ADMIN_NAME:-Administrator}" | tr -d '\r')
+        [[ "$actor" =~ ^[0-9a-f-]{36}$ ]] || fail 'Identity did not return the administrator account.'
+        mark administrator "$actor"
+    fi
+    actor=$(cat "$state/administrator")
+    if ! done_stage enrollment; then
+        dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$FP_SECRETS_DIR/credentials:/enrollment:ro" \
+            -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+            operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/enrollment-invitation >/dev/null
+        mark enrollment
+    fi
+    if ! done_stage policy; then
+        configure policy "$FP_ORGANIZATION" "$actor" members
+        operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 /bootstrap/policy.json >/dev/null
+        mark policy
+    fi
+    if ! done_stage registry-keys; then
+        for key in owner-app owner-admin; do
+            registry controller-key admit-gateway "$key" "$FP_ORGANIZATION" default "/bootstrap/$key.pub" >/dev/null
+        done
+        registry controller-key admit-admin owner-registry "$FP_ORGANIZATION" default /bootstrap/owner-registry.pub >/dev/null
+        registry controller-key admit owner-controller "$FP_ORGANIZATION" default /bootstrap/owner-controller.pub >/dev/null
+        registry controller-key admit-activator owner-activator "$FP_ORGANIZATION" default /bootstrap/owner-activator.pub >/dev/null
+        registry trust 0 /bootstrap/publisher-trust.json >/dev/null
+        mark registry-keys
+    fi
+}
+
+start_platform() {
+    if ! done_stage storage-volume; then
+        # The provider runs as 999:999 and serves one bucket from its private volume.
+        dc create storage >/dev/null 2>&1
+        docker run --rm --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec \
+            'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
+        mark storage-volume
+    fi
+    # Mail's and Calendar's approved egress networks have no member until those workloads run, so Compose would
+    # not create them. Both are internal; Mail's is not if the operator allowed public mail hosts at installation.
+    local name options
+    for name in mail calendar; do
+        docker network inspect "${project}_$name" >/dev/null 2>&1 && continue
+        options=(--internal)
+        [[ "$name" == mail && "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && options=()
+        [[ "$name" == mail && -n "${FP_MAIL_SUBNET:-}" ]] && options+=(--subnet "$FP_MAIL_SUBNET")
+        [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
+        docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
+    done
+    dc up -d --wait "${platform[@]}" >/dev/null
+    FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
+    # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
+    # from the current networks on every start; the controller also needs the connected network's ID.
+    if done_stage inputs; then approve_inputs; fi
+    dc up -d --wait --no-deps --force-recreate controller >/dev/null
+}
+
+approve_inputs() {
+    configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_calendar" --format '{{.Id}}')"
+}
+
+# Sign each application with the installation's local publisher key and stage it in the Registry.
+stage() {
+    local app=$1 dir=${source_dir[$1]} image artifact container candidate
+    image=$(image_reference "$app")
+    artifact=$(mktemp -d "$home/.artifact.XXXXXX")
+    container=$(docker create --network none "fuzzypeanut-$app-web:$FP_SUITE_TAG" /unused)
+    docker cp "$container:/dist/main.js" "$artifact/main.js" >/dev/null
+    docker rm "$container" >/dev/null
+    docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+        -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
+        --strip-components=2 --no-same-owner blobs/sha256
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" \
+        -v "$checkout/components:/components:ro" "$python_image" sh -ec '
+        app=$1 dir=$2 image=$3 version=$4 uid=$5
+        cd /owner
+        rm -f "operator/$app-manifest.json"
+        case $app in
+          contacts|mail|files)
+            FP_PUBLISHER_KEY=/owner/ca/publisher.key python -B "/components/$dir/package.py" /owner "$image" \
+                /artifacts/main.js /owner/operator/publisher-trust.json "$version" >/dev/null ;;
+          calendar)
+            python -B /components/calendar/package.py "$image" /artifacts/main.js /owner/packages org.example.fixture-key \
+                >/tmp/unsigned.json
+            python -B - /tmp/unsigned.json /owner/ca/publisher.key "operator/$app-manifest.json" <<"SIGN"
+import base64, json, subprocess, sys
+unsigned, key, output = sys.argv[1:]
+manifest = json.load(open(unsigned))
+canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+open("/tmp/canonical", "wb").write(canonical)
+signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", "/tmp/canonical"])
+manifest["integrity"]["signature"] = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+json.dump(manifest, open(output, "x"))
+SIGN
+            ;;
+          *)
+            python -B "/components/$dir/package.py" /owner/packages "$image" /artifacts/main.js /owner/ca/publisher.key \
+                "operator/$app-manifest.json" --version "$version" --key-id org.example.fixture-key >/dev/null ;;
+        esac
+        # Approve exactly the route permission each manifest requests and its signed frontend.
+        python -B -c "
+import json, sys
+m = json.load(open(sys.argv[1]))
+json.dump({\"grants\": [r[\"id\"] for r in m[\"permissions\"][\"requests\"]], \"frontend\": True}, open(sys.argv[2], \"w\"))
+" "operator/$app-manifest.json" "operator/$app-approval.json"
+        chown -R "$uid:999" "operator/$app-manifest.json" "operator/$app-approval.json" packages
+        chmod 0640 "operator/$app-manifest.json" "operator/$app-approval.json"' \
+        sh "$app" "$dir" "$image" "${release[$app]:-}" "$(id -u)"
+    rm -rf "$artifact"
+    secure_packages
+    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages "$(docker version --format '{{.Server.Arch}}')" | jq -er .candidate)
+    mark "candidate/$app" "$candidate $image"
+}
+
+packages() {
+    say 'Signing and staging the seven applications'
+    local app
+    for app in "${apps[@]}"; do done_stage "candidate/$app" || stage "$app"; done
+    if ! done_stage generation; then
+        local generation=0 candidate image
+        for app in "${apps[@]}"; do
+            read -r candidate image <"$state/candidate/$app"
+            generation=$(registry approve "$FP_ORGANIZATION" "$candidate" amd64 "$generation" "/bootstrap/$app-approval.json" |
+                jq -er .generation)
+        done
+        mark generation "$generation"
+    fi
+    if ! done_stage inputs; then
+        approve_inputs
+        for app in mail files calendar; do
+            configure inputs "$app" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$app" | tr -d '\r')" "$(id -u)"
+        done
+        dc up -d --wait --no-deps --force-recreate controller >/dev/null
+        mark inputs
+    fi
+}
+
+activate() {
+    local app=$1 request="suite-$1" candidate image generation fence principal host attempt
+    read -r candidate image <"$state/candidate/$app"
+    generation=$(cat "$state/generation")
+    if ! done_stage "intent/$app"; then
+        registry intent "$FP_ORGANIZATION" "$candidate" "$(docker version --format '{{.Server.Arch}}')" "$generation" "$request" >/dev/null
+        mark "intent/$app"
+    fi
+    fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
+    principal=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -er .workloadIdentities.api)
+    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
+    configure workload "$app" "$principal" "$host" "$candidate" "$image" "$FP_ORGANIZATION"
+    # Admission is recorded per fence: a rerun after an interruption never admits the same key twice.
+    if ! done_stage "admitted/$principal"; then
+        operator identity identity workload-key admit installer "$principal" "/bootstrap/$principal.pub" >/dev/null
+        if [[ -f "$FP_SECRETS_DIR/operator/$principal.audit.pub" ]]; then
+            operator audit audit workload-key admit installer "$principal" "/bootstrap/$principal.audit.pub" >/dev/null
+        fi
+        mark "admitted/$principal"
+    fi
+    printf '%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" >"$state/workload-$app.partial"
+    mv "$state/workload-$app.partial" "$state/workload-$app"
+    dc restart identity authorization audit app >/dev/null
+    if ! controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+        # Show what the controller compares: the approved reference against the engine's digests and volumes.
+        printf 'Workload image: %s\n' "$image" >&2
+        docker image inspect "${image#docker.io/}" --format 'RepoDigests={{json .RepoDigests}} Volumes={{json .Config.Volumes}}' >&2 || true
+        controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -c '[.. | .image? // empty]' >&2 || true
+        # The exact Engine API request the controller makes.
+        curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
+            jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
+        docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
+        fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
+    fi
+    for attempt in $(seq 1 60); do
+        if dc exec -T activator /usr/local/bin/fp-deployment-controller activate-connected compose \
+            "$FP_ORGANIZATION" "$request" "$fence" >/dev/null 2>&1; then
+            mark "active/$app"
+            return
+        fi
+        sleep 2
+    done
+    docker logs --tail 30 "$host" >&2 || true
+    fail "$app did not become ready. Rerun install to retry; see suite.sh status."
+}
+
+applications() {
+    say 'Activating applications (providers first)'
+    local app
+    for app in "${apps[@]}"; do
+        if done_stage "active/$app"; then continue; fi
+        printf '    %s\n' "$app"
+        activate "$app"
+    done
+    if ! done_stage directory; then
+        local -a entries=()
+        for app in calendar mail files documents spreadsheets presentations; do
+            entries+=("$(sed -n 4p "$state/workload-$app")=$app")
+        done
+        configure directory "$FP_ORGANIZATION" members "${entries[@]}"
+        for entry in "${entries[@]}"; do
+            done_stage "directory-admitted/${entry%%=*}" && continue
+            operator authorization authorization workload-key admit installer "${entry%%=*}" "/bootstrap/${entry%%=*}.pub" >/dev/null
+            mark "directory-admitted/${entry%%=*}"
+        done
+        dc restart identity authorization >/dev/null
+        mark directory
+    fi
+}
+
+reconcile_applications() {
+    local app fence host request
+    for app in "${apps[@]}"; do
+        [[ -f "$state/workload-$app" ]] || continue
+        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
+    done
+}
+
+stop_applications() {
+    local app fence host request expected actual
+    for app in "${apps[@]}"; do
+        [[ -f "$state/workload-$app" ]] || continue
+        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
+        actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+        if [[ "$actual" == "$expected" ]]; then docker stop "$host" >/dev/null; fi
+    done
+}
+
+enrollment_notice() {
+    cat <<EOF
+
+FuzzyPeanut is installed with all seven applications.
+
+  Administrative Shell  https://$FP_ADMIN_HOST:$FP_ADMIN_PORT
+  Workspace             https://$FP_APP_HOST:$FP_APP_PORT
+  Certificate authority $FP_SECRETS_DIR/development-ca.crt
+
+Trust the certificate authority in your browser, then enroll the first administrator in the Administrative
+Shell within one hour using this one-time invitation:
+
+  $(cat "$FP_SECRETS_DIR/credentials/enrollment-invitation")
+
+If the invitation expires before anyone enrolls, run: bash tools/installer/suite.sh renew-enrollment
+EOF
+}
+
+backup() {
+    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
+    [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
+    [[ ! -e "$target" ]] || fail "$target already exists."
+    install -d -m 700 "$(dirname "$target")" "$target.partial"
+    say "Backing up to $target"
+    dc up -d --wait postgres >/dev/null
+    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists' |
+        gzip >"$target.partial/postgres.sql.gz"
+    docker run --rm --network none -v "${project}_storage-data:/data:ro" -v "$target.partial:/backup" --entrypoint sh \
+        "$postgres_image" -ec 'umask 077; tar czf /backup/storage.tar.gz -C /data . && chown '"$(id -u):$(id -g)"' /backup/storage.tar.gz'
+    # Some private files belong to the service accounts, so the archive is written as root in a container.
+    docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
+        'umask 077; tar czf /backup/installation.tar.gz -C /home settings tag state runtime
+         chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
+    (cd "$target.partial" && sha256sum postgres.sql.gz storage.tar.gz installation.tar.gz >SHA256SUMS)
+    chmod 600 "$target.partial"/*
+    mv "$target.partial" "$target"
+    echo "Backup complete: $target"
+    echo 'It contains every private key and credential of this installation. Store it as you would a password.'
+}
+
+restore() {
+    local source=${1:-}
+    [[ -n "$source" && "${2:-}" == --replace-data ]] ||
+        fail 'Usage: suite.sh restore BACKUP_DIRECTORY --replace-data (replaces all data of this installation).'
+    source=$(realpath "$source")
+    (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification.'
+    say "Restoring $source"
+    stop_applications
+    dc down --remove-orphans >/dev/null 2>&1 || true
+    docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
+    local app
+    while read -r app; do
+        docker image inspect "fuzzypeanut-$app:$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null || echo missing)" >/dev/null 2>&1 ||
+            fail "Restore needs this release's images on this host. Run install from the same source release first."
+    done < <(printf '%s\n' "${apps[@]}")
+    docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
+        --entrypoint sh "$postgres_image" -ec \
+        'rm -rf /home/runtime /home/state /home/settings /home/tag; tar xzpf /installation.tar.gz --same-owner -C /home'
+
+    # shellcheck disable=SC1091
+    source "$settings"
+    FP_SUITE_TAG=$(cat "$home/tag")
+    dc create storage >/dev/null 2>&1
+    docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec \
+        'tar xzf - -C /data' <"$source/storage.tar.gz"
+    dc up -d --wait postgres >/dev/null
+    # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
+    gunzip -c "$source/postgres.sql.gz" | dc exec -T postgres sh -ec \
+        'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres' \
+        >/dev/null 2>"$home/.restore-errors"
+    if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep -q 'ERROR'; then
+        cat "$home/.restore-errors" >&2
+        fail 'The database restore reported errors. The installation is stopped; rerun restore after fixing the cause.'
+    fi
+    rm -f "$home/.restore-errors"
+    secure_packages
+    start_platform
+    reconcile_applications
+    echo 'Restore complete.'
+}
+
+case "${1:-}" in
+  install)
+    preflight
+    install -d -m 700 "$home"
+    if [[ ! -f "$settings" ]]; then
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\n' \
+            "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" \
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" >"$settings"
+    fi
+    [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
+    if [[ -f "$state/directory" ]]; then
+        echo 'FuzzyPeanut is already installed. Use start, stop, status or health.'
+        exit 0
+    fi
+    build_images
+    done_stage initialized || { initialize; mark initialized; }
+    done_stage databases || { databases; mark databases; }
+    bootstrap
+    say 'Starting the platform'
+    start_platform
+    packages
+    applications
+    enrollment_notice
+    ;;
+  start)
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    start_platform
+    reconcile_applications
+    echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
+    ;;
+  stop)
+    stop_applications
+    dc stop >/dev/null
+    echo 'Stopped. All data is retained.'
+    ;;
+  status)
+    dc ps --format 'table {{.Service}}\t{{.Status}}'
+    for app in "${apps[@]}"; do
+        if [[ -f "$state/workload-$app" ]]; then
+            host=$(sed -n 2p "$state/workload-$app")
+            printf '%-14s %s\n' "$app" "$(docker inspect "$host" --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null || echo missing)"
+        else
+            printf '%-14s %s\n' "$app" 'not installed'
+        fi
+    done
+    ;;
+  health)
+    # A wildcard bind is reachable on loopback; a specific address is checked where it listens.
+    address=$FP_BIND
+    [[ "$address" == 0.0.0.0 || "$address" == '::' ]] && address=127.0.0.1
+    for role in app admin; do
+        if [[ $role == app ]]; then host=$FP_APP_HOST port=$FP_APP_PORT; else host=$FP_ADMIN_HOST port=$FP_ADMIN_PORT; fi
+        curl --noproxy '*' --resolve "$host:$port:$address" --cacert "$FP_SECRETS_DIR/development-ca.crt" \
+            --fail --silent --show-error --output /dev/null "https://$host:$port/api/v1/auth/methods" ||
+            fail "The $role Shell at https://$host:$port is not healthy."
+        echo "$role Shell healthy: https://$host:$port"
+    done
+    certificates check 14 >/dev/null ||
+        echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
+    ;;
+  reissue-certificates)
+    [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
+    certificates reissue 30
+    dc restart >/dev/null
+    stop_applications
+    reconcile_applications
+    certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
+    ;;
+  backup) backup "${2:-}" ;;
+  restore) restore "${2:-}" "${3:-}" ;;
+  renew-enrollment)
+    [[ -f "$state/enrollment" ]] || fail 'There is no installation to renew enrollment for.'
+    actor=$(cat "$state/administrator")
+    pending=$(mktemp "$FP_SECRETS_DIR/credentials/.enrollment-renewal.XXXXXXXX")
+    docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
+        'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
+    if ! dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$pending:/enrollment/invitation:ro" \
+        -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/invitation >/dev/null; then
+        rm -f "$pending"
+        fail 'Identity refused renewal. It refuses while an invitation is still active or after the administrator enrolled.'
+    fi
+    mv -f "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+    enrollment_notice
+    ;;
+  remove)
+    stop_applications
+    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker rm -f "$container" >/dev/null
+    done
+    if [[ "${2:-}" == --delete-data ]]; then
+        [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
+        dc down --volumes --remove-orphans >/dev/null
+        docker network rm "${project}_mail" "${project}_calendar" >/dev/null 2>&1 || true
+        docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
+            'rm -rf "/parent/$1"' sh "$(basename "$home")"
+        echo 'Removed the installation and deleted all of its data.'
+    else
+        dc down --remove-orphans >/dev/null
+        echo "Removed the containers. Data is retained in Docker volumes and $home; start resumes it."
+    fi
+    ;;
+  *) sed -n '2,4p' "$0" >&2; exit 2 ;;
+esac
