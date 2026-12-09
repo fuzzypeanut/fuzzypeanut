@@ -65,10 +65,10 @@ def token(org, who, **extra):
         signed = run("openssl","pkeyutl","-sign","-rawin","-inkey","issuer.pem","-in",message.name)
     return payload + "." + encoded(signed)
 
-def request(method="GET", id=None, fields=None, revision=None, key=None, org="org-first", who=actor, expected=200, params=None, path="contacts"):
+def request(method="GET", id=None, fields=None, revision=None, key=None, org="org-first", who=actor, expected=200, params=None, path="contacts", bearer=None, started=None):
     tls = ssl.create_default_context(cafile=root/"ca.crt")
     tls.load_cert_chain(root/"tls.crt",root/"tls.key")
-    headers = {"Authorization":"Bearer "+token(org, who),"Content-Type":"application/json"}
+    headers = {"Authorization":"Bearer "+(bearer or token(org, who)),"Content-Type":"application/json"}
     if method != "GET":
         headers["Idempotency-Key"] = key or str(uuid4())
     if revision:
@@ -76,6 +76,8 @@ def request(method="GET", id=None, fields=None, revision=None, key=None, org="or
     query = dict(params or {})
     if id: query["id"] = id
     target = url.rsplit("/",1)[0] + "/" + path + ("?"+urlencode(query) if query else "")
+    if started is not None:
+        started.append(time.monotonic())
     try:
         answer = urlopen(Request(target, method=method, headers=headers,
                                  data=json.dumps(fields).encode() if fields else None), context=tls, timeout=5)
@@ -153,13 +155,15 @@ def browsing():
 
     from concurrent.futures import ThreadPoolExecutor
     def probe(index):
-        started = time.monotonic()
-        response = request(params={"q":"member25000@example.invalid"} if index % 2 else {"sort":"name-desc"})
+        # Sign the synthetic actor proof (an openssl subprocess in this harness) before timing,
+        # so the measurement covers the request: TLS, the current Authorization check and the query.
+        started = []
+        response = request(params={"q":"member25000@example.invalid"} if index % 2 else {"sort":"name-desc"},
+                           bearer=token("org-first", actor), started=started)
         assert response["items"]
-        return (time.monotonic() - started) * 1000
+        return (time.monotonic() - started[0]) * 1000
 
     # Each request performs TLS plus an actual current Authorization check.
-    # The disposable signer uses a distinct input file per invocation.
     with ThreadPoolExecutor(max_workers=8) as pool:
         timings = sorted(pool.map(probe, range(40)))
     print(f"MEASURE Contacts 25,000 records, 40 mixed requests, 8 concurrent, p95 {timings[37]:.1f} ms, max {timings[-1]:.1f} ms")
