@@ -67,7 +67,7 @@ The Compose preview also commits image overrides and the verified plan to a loca
 | I-9 | start, stop, status, health, backup, restore, remove, reissue-certificates. **Open:** `update` with rollback. | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified |
 | I-10 | **Open.** No complete-suite Helm path. | — |
 
-Acceptance 1, 2 and 6 are met for Compose on Linux AMD64. Acceptance 3 is met for the rerun of a finished installation; per-stage interruption is not yet tested. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met for the rerun of a finished installation; per-stage interruption is not yet tested. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
 
 ## Customer-zero inputs
 
