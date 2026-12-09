@@ -127,11 +127,8 @@ jobs:
             jq -er 'map(select(startswith("localhost/fp-qualification/mail@"))) | .[0]')
           for ref in "$digest" "docker.io/$digest" "docker.io/library/$digest" "$scoped"; do
             printf '\nInspect %s\n' "$ref"
-            curl -sS --unix-socket /var/run/docker.sock -w '\nStatus %{http_code}\n' "http://docker/images/$ref/json" |
-              sed -n -e 's/^\({.*}\)$//p' -e '/^Status /p' |
-              while IFS= read -r line; do
-                if [[ "$line" == "Status "* ]]; then printf '%s\n' "$line"; else
-                  jq -c '{Id,RepoDigests,Volumes:.Config.Volumes,message}' <<<"$line"
-                fi
-              done
+            status=$(curl -sS --unix-socket /var/run/docker.sock -o "$RUNNER_TEMP/inspect.json" -w '%{http_code}' "http://docker/images/$ref/json")
+            printf 'HTTP %s\n' "$status"
+            jq -c '{Id,RepoDigests,Volumes:.Config.Volumes,message}' "$RUNNER_TEMP/inspect.json"
+          done
           done
