@@ -125,7 +125,10 @@ build() {
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
     sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
     printf '    %s\n' "$tag"
-    docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
+    # Without attestations BuildKit stores a single image manifest. With them it stores an index, whose digest is
+    # the only one the engine reports, while the Registry approves the platform manifest inside it.
+    docker build -q --provenance=false --sbom=false "$@" -f "$copy" -t "$tag" "$context" >/dev/null ||
+        { rm -f "$copy"; fail "Building $tag failed."; }
     rm -f "$copy"
 }
 
