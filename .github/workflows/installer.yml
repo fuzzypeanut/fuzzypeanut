@@ -65,6 +65,9 @@ jobs:
           FP_HOME: ${{ runner.temp }}/fuzzypeanut
         run: |
           bash tools/installer/suite.sh status || true
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            docker inspect "$c" --format '{{.Name}} restarts={{.RestartCount}} started={{.State.StartedAt}} status={{.State.Status}} exit={{.State.ExitCode}}' || true
+          done
           docker compose ls || true
           for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
             echo "== $(docker inspect --format '{{.Name}} {{.State.Status}}' "$c")"; docker logs --tail 40 "$c" 2>&1 || true
