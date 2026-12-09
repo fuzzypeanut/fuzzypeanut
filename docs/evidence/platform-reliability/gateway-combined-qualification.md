@@ -24,8 +24,10 @@ The live Registry binary rollback preserved four Files resource IDs and authoriz
 
 ## Hosted qualification
 
-The combined review branch ran the PR #3 frontend and service matrix and signed Compose job. The hosted Restricted K3s probe hit a node registration race before it exercised PodSecurity. The local signed K3s qualification above is independent of that probe. The hosted Contacts performance test exceeded its p95 threshold while its preceding correctness checks passed. These runner findings are tracked separately from the combined application evidence.
+The PR #3 hosted frontend and affected service suites passed. The initial hosted signed run admitted all five packages, then failed Docker exact-image lookup at activation. The hosted build emitted an attested image index, while the controller expects the selected single-platform manifest digest to be available to the local Engine. The qualification-only retry disabled default BuildKit attestations for the locally loaded fixture images and passed the digest lookup probe and full signed Compose suite. Release provenance and controller enforcement were unchanged.
 
-[Combined qualification PR](https://github.com/fuzzypeanut/fuzzypeanut/pull/20) · [Hosted run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48312925454) · [Installer coordination](https://github.com/fuzzypeanut/fuzzypeanut/pull/4#issuecomment-7552985908)
+The hosted Restricted admission probe also passed after waiting for node registration and the namespace ServiceAccount. The separate local signed Restricted K3s coverage above includes running applications and Audit. The initial hosted Contacts performance suite exceeded its p95 threshold after its functional tests passed; that unrelated performance gate is outside these reliability changes.
+
+[Combined qualification PR](https://github.com/fuzzypeanut/fuzzypeanut/pull/20) · [Passing hosted run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48318095783) · [Initial hosted run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48312925454) · [Installer coordination](https://github.com/fuzzypeanut/fuzzypeanut/pull/4#issuecomment-7552985908)
 
 [Selected local test results](gateway-combined-results.txt)
