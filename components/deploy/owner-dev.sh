@@ -223,7 +223,8 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     fi
     fixture=fuzzypeanut/prd0003-app-readiness:ingress
     if ! docker image inspect "$fixture" >/dev/null 2>&1; then
-        echo 'The development conformance image is missing. The public source preview does not provide that fixture. See INSTALL.md section 8.' >&2
+        echo "The development conformance image $fixture is missing. Build it from the test fixture first:" >&2
+        echo "  docker build -t $fixture -f components/deployment-controller/tests/Readiness.Dockerfile components/deployment-controller/tests" >&2
         exit 1
     fi
     image=$(docker image inspect "$fixture" --format 'docker.io/{{index .RepoDigests 0}}')
