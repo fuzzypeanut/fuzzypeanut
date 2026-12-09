@@ -199,6 +199,8 @@ with tempfile.TemporaryDirectory() as tmp:
             for child in value:
                 bind(child)
 
+    if os.environ.get("FP_TEST_GATEWAY") == "1":
+        manifest["registrations"]["routes"][0]["methods"].append("PATCH")
     optional_route = copy.deepcopy(manifest["registrations"]["routes"][0])
     optional_route.update(id="maintain", methods=["POST"], permission=f"{manifest['id']}.maintain")
     manifest["permissions"]["requests"].append({"id": optional_route["permission"], "optional": True})
@@ -307,7 +309,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "pluginId": manifest["id"],
             "routeId": manifest["registrations"]["routes"][0]["id"],
             "prefix": manifest["registrations"]["routes"][0]["prefix"],
-            "methods": ["GET", "HEAD"],
+            "methods": ["GET", "HEAD"] + (["PATCH"] if os.environ.get("FP_TEST_GATEWAY") == "1" else []),
             "destinationId": "api",
             "permission": manifest["permissions"]["requests"][0]["id"],
         }]

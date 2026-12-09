@@ -506,19 +506,56 @@ fn matches_request_origin(parts: &axum::http::request::Parts, public_origin: &st
     }
 }
 
-async fn forward(app: Arc<App>, request: Request) -> Result<Response> {
+#[derive(Debug)]
+struct ForwardFailure {
+    status: StatusCode,
+    dispatched: bool,
+}
+
+impl From<StatusCode> for ForwardFailure {
+    fn from(status: StatusCode) -> Self {
+        Self { status, dispatched: false }
+    }
+}
+
+fn mutation(method: &Method) -> bool {
+    matches!(*method, Method::POST | Method::PUT | Method::PATCH | Method::DELETE)
+}
+
+impl ForwardFailure {
+    fn after_dispatch(status: StatusCode) -> Self {
+        Self { status, dispatched: true }
+    }
+
+    fn response(self, mutation: bool) -> Response {
+        let headers = [(header::CACHE_CONTROL, "no-store")];
+        if !mutation {
+            return (self.status, headers).into_response();
+        }
+        let code = if self.dispatched {
+            "OPERATION_OUTCOME_UNKNOWN"
+        } else if matches!(self.status, StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) {
+            "OPERATION_DENIED"
+        } else {
+            "OPERATION_NOT_DISPATCHED"
+        };
+        (self.status, headers, axum::Json(json!({"code":code}))).into_response()
+    }
+}
+
+async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Response, ForwardFailure> {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path().to_owned();
     if !canonical_path(&path) || !matches_request_origin(&parts, &app.public_origin)
         || !matches!(parts.method, Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE | Method::OPTIONS)
         || parts.headers.contains_key(header::UPGRADE)
     {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS)
         && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
     {
-        return Err(DENIED);
+        return Err(DENIED.into());
     }
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
@@ -536,7 +573,7 @@ async fn forward(app: Arc<App>, request: Request) -> Result<Response> {
         header::HeaderName::from_static("idempotency-key")] {
         let mut values = parts.headers.get_all(&name).iter();
         if let Some(value) = values.next() {
-            if values.next().is_some() { return Err(INVALID); }
+            if values.next().is_some() { return Err(INVALID.into()); }
             upstream = upstream.header(name, value);
         }
     }
@@ -546,16 +583,16 @@ async fn forward(app: Arc<App>, request: Request) -> Result<Response> {
         tokio::select! {
             biased;
             _ = tokio::time::sleep_until(check_at) => {
-                let (_, next) = access.check(&binding).await?;
+                let (_, next) = access.check(&binding).await.map_err(ForwardFailure::after_dispatch)?;
                 check_at = next.max(Instant::now() + Duration::from_millis(50));
             }
-            result = &mut in_flight => break result.map_err(|_| StatusCode::BAD_GATEWAY)?,
+            result = &mut in_flight => break result.map_err(|_| ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY))?,
         }
     };
     if upstream.status().is_redirection() && upstream.status() != StatusCode::NOT_MODIFIED {
-        return Err(StatusCode::BAD_GATEWAY);
+        return Err(ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY));
     }
-    let (_, check_at) = access.check(&binding).await?;
+    let (_, check_at) = access.check(&binding).await.map_err(ForwardFailure::after_dispatch)?;
     let mut response = Response::builder().status(upstream.status())
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
@@ -567,14 +604,15 @@ async fn forward(app: Arc<App>, request: Request) -> Result<Response> {
     }
     let body = stream_body(Transfer { access, binding, upstream,
         check_at, buffered: Bytes::new(), _slot: slot });
-    response.body(body).map_err(|_| UNAVAILABLE)
+    response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
 
 async fn proxy(State(app): State<Arc<App>>, request: Request) -> Response {
     if app.administration_only { return StatusCode::NOT_FOUND.into_response(); }
+    let mutation = mutation(request.method());
     match forward(app, request).await {
         Ok(response) => response,
-        Err(status) => (status, [(header::CACHE_CONTROL, "no-store")]).into_response(),
+        Err(failure) => failure.response(mutation),
     }
 }
 

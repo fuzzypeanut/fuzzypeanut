@@ -1,7 +1,7 @@
 """Gateway conformance with real authorities and a synthetic mTLS workload."""
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from hashlib import sha256
 from http.client import HTTPSConnection, IncompleteRead
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -139,6 +139,11 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
     held = Event()
     release = Event()
     readiness_requested = Event()
+    committed = Event()
+    return_mutation = Event()
+    fixture_database = Path(credential("migration")).read_text()
+    with connect(fixture_database) as db:
+        db.execute("CREATE TABLE fixture_gateway_mutations (id text PRIMARY KEY)")
 
     class Workload(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -153,6 +158,22 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             body = json.dumps({"proof":sign(request["challenge"])}).encode()
             self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_PATCH(self):
+            assert self.connection.getpeercert()
+            assert self.headers["Authorization"].startswith("Bearer ")
+            operation = self.headers["Idempotency-Key"]
+            with connect(fixture_database) as db:
+                db.execute("INSERT INTO fixture_gateway_mutations VALUES (%s) ON CONFLICT DO NOTHING", (operation,))
+            if self.path.endswith("?hold=mutation"):
+                committed.set()
+                assert return_mutation.wait(timeout=6)
+            body = b'{"accepted":true}'
+            self.send_response(202)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -365,6 +386,38 @@ def exercise(folder, tls, callers, identity_admin, gateway_key, subject, route, 
             release.set()
             slow_peer.close()
         install(4, True)
+        def mutate(operation, hold=False):
+            with closing(HTTPSConnection("localhost", 8446, context=tls, timeout=8)) as peer:
+                peer.request("PATCH", endpoint + ("?hold=mutation" if hold else ""),
+                             headers={**cookie, "Origin": gateway_origin, "Idempotency-Key": operation})
+                result = peer.getresponse()
+                return result.status, json.loads(result.read())
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            inflight = pool.submit(mutate, "committed-but-withheld", True)
+            assert committed.wait(timeout=5)
+            with connect(Path(credential("migration")).read_text()) as db:
+                db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE")
+                return_mutation.set()
+                assert inflight.result(timeout=7) == (503, {"code":"OPERATION_OUTCOME_UNKNOWN"})
+                assert mutate("authority-unavailable-before-dispatch") == (503, {"code":"OPERATION_NOT_DISPATCHED"})
+                assert db.execute("SELECT id FROM fixture_gateway_mutations").fetchall() == [("committed-but-withheld",)]
+            assert mutate("committed-but-withheld") == (202, {"accepted":True})
+            assert list(pool.map(mutate, ["parallel-1","parallel-2","parallel-3"])) == [(202, {"accepted":True})]*3
+        print("PASS a committed operation was distinguished from pre-dispatch authority failure; same-key and concurrent accepted responses")
+
+        committed.clear()
+        return_mutation.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            inflight = pool.submit(mutate, "committed-before-withdrawal", True)
+            assert committed.wait(timeout=5)
+            install(5, False)
+            return_mutation.set()
+            assert inflight.result(timeout=7) == (403, {"code":"OPERATION_OUTCOME_UNKNOWN"})
+        assert mutate("denied-before-dispatch") == (403, {"code":"OPERATION_DENIED"})
+        install(6, True)
+        print("PASS entitlement withdrawal withheld a committed mutation response and denied undispatched mutations")
+
         with connect(Path(credential("migration")).read_text()) as db:
             terminate("unavailable authorization", lambda: db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE"))
         with connect(registry_url) as db:
