@@ -335,18 +335,27 @@ impl Adapter {
         } else if !status.is_success() {
             return Err("ADAPTER_OBSERVATION_FAILED");
         }
-        if container["Config"]["Labels"][OWNER] != owner || container["Config"]["Image"] != reference
-            || container["Image"] != image["Id"]
-            || container["Config"]["User"] != "999:999" || !docker_connection_matches(&container, workload)
-            || container["HostConfig"]["Privileged"] != false || container["HostConfig"]["ReadonlyRootfs"] != true
-            || container["HostConfig"]["CapDrop"] != json!(["ALL"])
-            || container["HostConfig"]["SecurityOpt"] != json!(["no-new-privileges:true"])
-            || container["HostConfig"]["NanoCpus"] != u64::from(workload.cpu_millis)*1_000_000
-            || container["HostConfig"]["Memory"] != u64::from(workload.memory_mib)*1_048_576
-            || container["HostConfig"]["PidsLimit"] != 128
-            || !container["HostConfig"]["PortBindings"].is_null()
-                && container["HostConfig"]["PortBindings"] != json!({})
-        {
+        let checks = [
+            ("owner", container["Config"]["Labels"][OWNER] == owner),
+            ("image reference", container["Config"]["Image"] == reference),
+            ("image", container["Image"] == image["Id"]),
+            ("platform manifest", platform.is_none_or(|approved| container["ImageManifestDescriptor"]["digest"] == approved)),
+            ("user", container["Config"]["User"] == "999:999"),
+            ("connection", docker_connection_matches(&container, workload)),
+            ("privileged", container["HostConfig"]["Privileged"] == false),
+            ("read-only root", container["HostConfig"]["ReadonlyRootfs"] == true),
+            ("capabilities", container["HostConfig"]["CapDrop"] == json!(["ALL"])),
+            ("security options", container["HostConfig"]["SecurityOpt"] == json!(["no-new-privileges:true"])),
+            ("cpu", container["HostConfig"]["NanoCpus"] == u64::from(workload.cpu_millis)*1_000_000),
+            ("memory", container["HostConfig"]["Memory"] == u64::from(workload.memory_mib)*1_048_576),
+            ("pids", container["HostConfig"]["PidsLimit"] == 128),
+            ("ports", container["HostConfig"]["PortBindings"].is_null()
+                || container["HostConfig"]["PortBindings"] == json!({})),
+        ];
+        let mismatched: Vec<_> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+        if !mismatched.is_empty() {
+            // Field names only: the observed values can include host paths and identifiers.
+            eprintln!("workload container differs from the approved definition: {}", mismatched.join(", "));
             return Err("ADAPTER_WORKLOAD_MISMATCH");
         }
         let id = container["Id"].as_str().filter(|id| docker_id(id)).ok_or("ADAPTER_RESPONSE_INVALID")?;
