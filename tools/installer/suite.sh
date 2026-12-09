@@ -405,6 +405,10 @@ activate() {
         curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
             jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
         docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
+        # The fields the controller compares on a created workload container.
+        for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            docker inspect "$container" --format '{{.Name}} Image={{.Image}} ConfigImage={{.Config.Image}} User={{.Config.User}} Network={{.HostConfig.NetworkMode}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{json .HostConfig.CapDrop}} SecurityOpt={{json .HostConfig.SecurityOpt}} NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} Pids={{.HostConfig.PidsLimit}} Ports={{json .HostConfig.PortBindings}} Mounts={{json .Mounts}} Networks={{json .NetworkSettings.Networks}} Manifest={{json .ImageManifestDescriptor}}' >&2 || true
+        done
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
     for attempt in $(seq 1 60); do
