@@ -91,6 +91,17 @@ are omitted. The names carry no values, destinations or approval. An executor
 must deliver only inputs the operator approved for the exact organization and
 plugin, and fail closed otherwise.
 
+Version 1.11 adds `workloadIndexes` to newly created pending intents. When a
+service's signed image digest names an OCI image index, the Registry approves
+the single manifest for the intent's architecture and records it in
+`workloads`, as before. `workloadIndexes` maps that service to the signed index
+digest. Services signed by a single manifest are omitted. Workload identities
+are still derived from the `workloads` entry. An image store that keeps the
+index, such as Docker's containerd store, addresses the image only through the
+index. Such an executor must run the index reference for the node's platform,
+and only after verifying that the index's one image manifest for that platform
+is exactly the approved one.
+
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.

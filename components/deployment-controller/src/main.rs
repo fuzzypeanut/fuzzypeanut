@@ -18,6 +18,9 @@ struct Workload {
     memory_mib: u32,
     #[serde(skip)]
     connected: Option<executor::ConnectedWorkload>,
+    /// The signed OCI index digest when `image` names the platform manifest approved from that index.
+    #[serde(skip)]
+    index: Option<String>,
 }
 
 fn dns_label(label: &str) -> bool {
@@ -26,6 +29,12 @@ fn dns_label(label: &str) -> bool {
         && bytes.first().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && bytes.last().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn sha256_digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 fn pinned_image(image: &str) -> bool {
@@ -45,6 +54,22 @@ impl Workload {
     fn valid(&self) -> bool {
         dns_label(&self.namespace) && dns_label(&self.name) && pinned_image(&self.image)
             && (1..=64000).contains(&self.cpu_millis) && (16..=262144).contains(&self.memory_mib)
+            && self.index.as_deref().is_none_or(|index| {
+                sha256_digest(index) && !self.image.ends_with(&format!("@{index}"))
+            })
+    }
+
+    /// The approved platform manifest digest, `sha256:<hex>`.
+    fn platform_digest(&self) -> &str {
+        self.image.rsplit_once('@').map_or("", |(_, digest)| digest)
+    }
+
+    /// The reference an image store addresses: the signed index when there is one, otherwise the image itself.
+    fn engine_image(&self) -> String {
+        match (&self.index, self.image.rsplit_once('@')) {
+            (Some(index), Some((repository, _))) => format!("{repository}@{index}"),
+            _ => self.image.clone(),
+        }
     }
 
     fn compose(&self) -> Value {

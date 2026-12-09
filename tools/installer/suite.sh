@@ -112,6 +112,9 @@ preflight() {
     docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
     for tool in git jq sha256sum stat; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
     docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon.'
+    # Images built by BuildKit are OCI indexes; verifying their platform manifest needs Engine API 1.48 (Docker 28).
+    [[ "$(docker version --format '{{.Server.Version}}' | cut -d. -f1)" -ge 28 ]] 2>/dev/null ||
+        fail 'Docker Engine 28 or later is required.'
     [[ "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" =~ ^linux/(amd64|arm64)$ ]] ||
         fail 'This installer supports Linux AMD64 and ARM64 hosts.'
     docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
@@ -127,10 +130,7 @@ build() {
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
     sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
     printf '    %s\n' "$tag"
-    # Without attestations BuildKit stores a single image manifest. With them it stores an index, whose digest is
-    # the only one the engine reports, while the Registry approves the platform manifest inside it.
-    docker build -q --provenance=false --sbom=false "$@" -f "$copy" -t "$tag" "$context" >/dev/null ||
-        { rm -f "$copy"; fail "Building $tag failed."; }
+    docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
     rm -f "$copy"
 }
 

@@ -120,6 +120,16 @@ signed manifest. Registry 1.10 copies those names into the intent as
 operator approves them in a read-only file named by
 `FP_APPLICATION_INPUT_POLICY`:
 
+For a service in the intent's `workloadIndexes` (Registry 1.11), the Docker
+adapter addresses the image by the signed index digest. It inspects that
+reference with `manifests=true` (Engine API 1.48, Docker 28 or later) and
+requires the engine to list the index digest, no image volumes, and exactly one
+locally available image manifest for the node's platform, equal to the approved
+`workloads` digest. It then creates the container with `platform=linux/<arch>`.
+Older engines omit the manifest list, so the adapter refuses the workload with
+`ADAPTER_IMAGE_UNAVAILABLE`. The Kubernetes adapter keeps the approved platform
+manifest reference, which registries resolve directly.
+
 ```json
 {"egressProfiles": {"mail-destinations": {"composeNetwork": "<64-hex Docker network ID>"}},
  "approvals": [{"organization": "org-a", "plugin": "org.example.mail",

@@ -300,6 +300,8 @@ with tempfile.TemporaryDirectory() as tmp:
         snapshot = json.loads(output)
         assert snapshot["state"] == "pending" and snapshot["candidate"] == candidate
         assert snapshot["workloads"]["api"].endswith("@" + image["digest"])
+        # The workload runs the approved platform manifest; the signed index digest travels with it.
+        assert snapshot["workloadIndexes"] == {service["id"]: index["digest"] for service in manifest["services"]}
         assert snapshot["executionPlans"] == {service["id"]: service["resources"]
                                                for service in manifest["services"]}
         for field, projected in (("secretRefs", "workloadSecrets"), ("egressProfiles", "workloadEgress")):
