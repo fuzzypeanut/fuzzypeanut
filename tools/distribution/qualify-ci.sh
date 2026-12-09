@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+node=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+default_app=${2:-}
+build() {
+    local context=$1 dockerfile=$2 tag=$3
+    awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
+    docker build -f "$work/Dockerfile" -t "$tag" "$context"
+}
+case "${1:-}" in
+  frontend)
+    [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
+    mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
+      -v "$PWD/components/$default_app:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
+      -v "$work/tree:/repo" -v "$RUNNER_TEMP/fp-npm:/cache" "$node" sh -ec '
+        mkdir -p /repo/app /repo/design-system
+        cp -a /source/. /repo/app/
+        cp -a /design /repo/design-system/src
+        cd /repo/app
+        npm ci
+        ln -s app/node_modules ../node_modules
+        npm run check --if-present
+        npm test --if-present
+        npm run build
+        npm run build:native --if-present
+      '
+    case "$default_app" in
+      files|mail) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
+    esac
+    ;;
+  service)
+    [[ "$default_app" =~ ^(contacts-starter|calendar|documents|files|mail)$ ]]
+    build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
+    build . "components/$default_app/Dockerfile" fp-ci-app:local
+    export FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local
+    case "$default_app" in
+      contacts-starter) FP_TEST_CONTACTS_IMAGE=fp-ci-app:local bash components/contacts-starter/tests/run.sh ;;
+      calendar)
+        build components/audit components/audit/Dockerfile fp-ci-audit:local
+        CALENDAR_IMAGE=fp-ci-app:local CALENDAR_AUTHORIZATION_IMAGE=fp-ci-authorization:local CALENDAR_AUDIT_IMAGE=fp-ci-audit:local \
+          CALENDAR_INCREMENT_TWO=1 CALENDAR_GROUP_TEST=1 CALENDAR_INCREMENT_THREE=1 CALENDAR_MAIL_TEST=1 \
+          bash components/calendar/tests/run-service.sh ;;
+      documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash components/documents/tests/run-backend.sh ;;
+      files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash components/files/tests/run.sh ;;
+      mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash components/mail/tests/run.sh ;;
+    esac
+    ;;
+  signed-compose)
+    df -h "$RUNNER_TEMP"
+    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+    FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
+    df -h "$RUNNER_TEMP"
+    ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | signed-compose' >&2; exit 2 ;;
+esac

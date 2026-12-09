@@ -1,0 +1,64 @@
+name: Container candidates
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/container-candidates.yml'
+      - 'tools/distribution/**'
+concurrency:
+  group: container-candidates-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build local OCI artifacts
+        env:
+          COMPONENT: ${{ matrix.image }}
+          ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'arm64' || 'amd64' }}
+        run: |
+          df -h "$RUNNER_TEMP"
+          docker buildx create --name candidate --driver docker-container --use
+          if [[ "$COMPONENT" == shell ]]; then
+            bash tools/distribution/build-image.sh gateway "$ARCH" "$RUNNER_TEMP/oci"
+          fi
+          bash tools/distribution/build-image.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci"
+      - name: Scan candidate images
+        env:
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE }}
+        if: vars.FP_TRIVY_IMAGE != ''
+        run: |
+          failure=0
+          for archive in "$RUNNER_TEMP"/oci/*.oci.tar; do
+            bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json" || failure=1
+          done
+          exit "$failure"
+      - name: Record unavailable vulnerability qualification
+        if: vars.FP_TRIVY_IMAGE == ''
+        run: echo '::warning::FP_TRIVY_IMAGE is unset. These candidate artifacts are unqualified.'
+      - name: Write verified digest summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          {
+            echo 'Verified image manifests from this ephemeral runner'
+            echo
+            for digest in "$RUNNER_TEMP"/oci/*.digest; do
+              printf -- '- `%s` `%s`\n' "$(basename "$digest" .digest)" "$(cat "$digest")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove this job’s builder
+        if: always()
+        run: docker buildx rm candidate
