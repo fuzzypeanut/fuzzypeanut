@@ -44,7 +44,7 @@ Open in this area:
 - `update` with rollback
 - Per-stage interruption tests
 - 4 GiB qualification (#2)
-- Members added after install get no application access (#25)
+- Members added after install get no application access (#32)
 - The controller refuses OCI-index images (#27); the installer builds single-manifest images until that is fixed
 - Release trust root for installing published packages
 

@@ -138,7 +138,7 @@ Use the Administrative Shell:
 - **Organizations.** Add the account to the default organization and, under **Groups**, to `members`. Membership grants no permissions by itself.
 - **Application access.** Assign the account's application roles and entitlements for the organization.
 
-The installer grants application entitlements to the first administrator only. Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application, which offers the accounts and groups in the installation's sharing directory: the first administrator and the `members` group. The directory is written at install; access and directory entries for later accounts are not yet automated ([#25](https://github.com/fuzzypeanut/fuzzypeanut/issues/25)).
+The installer grants application entitlements to the first administrator only. Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application, which offers the accounts and groups in the installation's sharing directory: the first administrator and the `members` group. The directory is written at install; access and directory entries for later accounts are not yet automated ([#32](https://github.com/fuzzypeanut/fuzzypeanut/issues/32)).
 
 ## 8. Storage and Mail
 
