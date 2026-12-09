@@ -1,6 +1,6 @@
 # Follow-up: optional capability binding reconciliation
 
-Status: implementation and qualification in progress. Recorded from the Mail, Files and Office interoperability qualification. Do not redesign the Registry as part of application work.
+Status: implemented and qualified in signed Compose. Restricted K3s remains open. Recorded from the Mail, Files and Office interoperability qualification. Do not redesign the Registry as part of application work.
 
 ## Problem
 
@@ -22,7 +22,7 @@ An installed consumer discovers a newly activated compatible provider of an opti
 - An unapproved or out-of-range provider, or one in another organization, is never bound.
 - Restricted K3s and Compose behave the same.
 
-## Current workaround
+## Workaround for older Registry releases
 
 Activate providers before consumers. The signed qualification at `components/mail/tests/signed/files-interop.sh` does this and asserts each intent's bindings.
 
@@ -42,3 +42,5 @@ An existing consumer also needs a refresh after a provider replacement. For exam
 Use `fp-registry catalog optional-capabilities ORGANIZATION` with the Registry operator credentials to inspect the current binding set and whether each declaration is bound, unavailable, incompatible, or ambiguous. Candidates and routes come from the current eligible activation and approved routing plan. Multiple compatible offers fail closed for the affected capability. Required links stay pinned in the install intent. Optional links have no independent stored state, and each discovery or diagnostic read reconstructs them from the lifecycle state. Approval and activation transitions continue to use the existing Registry journal.
 
 During rolling upgrades, apply the additive Registry migration before starting the new Registry runtime. The earlier runtime can continue to read the older view, but newly installed consumers need the updated runtime to discover optional bindings.
+
+[Signed Compose and conformance results](../docs/evidence/platform-reliability/optional-capabilities.md).
