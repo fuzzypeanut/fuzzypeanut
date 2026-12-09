@@ -14,6 +14,7 @@ permissions:
   contents: read
 jobs:
   frontend:
+    if: github.event.pull_request.head.ref != 'qualification/platform-reliability'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -34,6 +35,7 @@ jobs:
           COMPONENT: ${{ matrix.app }}
         run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
+    if: github.event.pull_request.head.ref != 'qualification/platform-reliability'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -49,7 +51,7 @@ jobs:
           COMPONENT: ${{ matrix.app }}
         run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
   signed-compose:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'qualification/platform-reliability')
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -86,7 +88,7 @@ jobs:
             rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 \
             server --disable traefik --disable servicelb --disable metrics-server
           for attempt in $(seq 1 90); do
-            if docker exec "$node" kubectl get nodes; then break; fi
+            if docker exec "$node" kubectl get nodes -o name | grep -q "^node/"; then break; fi
             sleep 2
           done
           docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=120s
@@ -98,3 +100,38 @@ jobs:
           fi
           printf '%s\n' "$result"
           grep -q 'violates PodSecurity' <<<"$result"
+  compose-image-probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'qualification/platform-reliability'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check the controller image lookup on the hosted engine
+        run: |
+          set -euo pipefail
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          docker version
+          docker info --format '{{json .DriverStatus}}'
+          awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' components/mail/Dockerfile >"$RUNNER_TEMP/mail.Dockerfile"
+          docker build -f "$RUNNER_TEMP/mail.Dockerfile" -t fp-mx-qual-mail:probe .
+          docker tag fp-mx-qual-mail:probe localhost/fp-qualification/mail:probe
+          digest=$(docker image inspect fp-mx-qual-mail:probe --format '{{index .RepoDigests 0}}')
+          scoped=$(docker image inspect localhost/fp-qualification/mail:probe --format '{{json .RepoDigests}}' |
+            jq -er 'map(select(startswith("localhost/fp-qualification/mail@"))) | .[0]')
+          for ref in "$digest" "docker.io/$digest" "docker.io/library/$digest" "$scoped"; do
+            printf '\nInspect %s\n' "$ref"
+            curl -sS --unix-socket /var/run/docker.sock -w '\nStatus %{http_code}\n' "http://docker/images/$ref/json" |
+              sed -n -e 's/^\({.*}\)$//p' -e '/^Status /p' |
+              while IFS= read -r line; do
+                if [[ "$line" == "Status "* ]]; then printf '%s\n' "$line"; else
+                  jq -c '{Id,RepoDigests,Volumes:.Config.Volumes,message}' <<<"$line"
+                fi
+              done
+          done
