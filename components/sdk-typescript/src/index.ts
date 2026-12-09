@@ -86,6 +86,16 @@ export const localSession = {
   rotateRecoveryCodes: (credentials: LocalCredentials, signal?: AbortSignal) =>
     request<{codes: string[]}>('/api/v1/auth/local/recovery-codes/rotate',
       {method: 'POST', body: JSON.stringify(credentials), signal}),
+  /** Starts a replacement ceremony. `code` is a current authenticator code or an unused recovery code. */
+  replaceAuthenticator: (credentials: LocalCredentials, signal?: AbortSignal) =>
+    request<{ceremonyId: string; seed: string; expiresAt: string}>('/api/v1/auth/local/authenticator/replace',
+      {method:'POST',body:JSON.stringify(credentials),signal}),
+  confirmAuthenticatorReplacement: (command: {ceremonyId: string; code: string}, signal?: AbortSignal) =>
+    request<{codes: string[]}>('/api/v1/auth/local/authenticator/replace/confirm',
+      {method:'POST',body:JSON.stringify(command),signal}),
+  cancelAuthenticatorReplacement: (ceremonyId: string, signal?: AbortSignal) =>
+    request<{status: 'cancelled'}>('/api/v1/auth/local/authenticator/replace/cancel',
+      {method:'POST',body:JSON.stringify({ceremonyId}),signal}),
   changePassword: (credentials: LocalCredentials & {newPassword:string}, signal?: AbortSignal) =>
     request<{status:'changed'}>('/api/v1/auth/local/password/change',
       {method:'POST',body:JSON.stringify(credentials),signal}),
