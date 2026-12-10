@@ -427,10 +427,12 @@ try {
         await resetContext.close()
       }
       const actor = (await readFile('/state/actor', 'utf8')).trim()
-      const resetEvents = await auditEvents(shellContext, accountId, ['request', 'contain', 'complete']
-        .map(step => 'fp.identity.account.reset.' + step)
-        .concat('fp.identity.account.sessions.revoke', 'fp.identity.account.devices.revoke', 'fp.auth.credential.retire'))
-      for (const event of resetEvents.filter(event => /reset\.(request|contain)|revoke|retire/.test(event.action))) {
+      // The member's own earlier events, such as sessions.revoke-others from the replacement, keep the member as actor.
+      const byAdministrator = ['fp.identity.account.reset.request', 'fp.identity.account.reset.contain',
+        'fp.identity.account.sessions.revoke', 'fp.identity.account.devices.revoke', 'fp.auth.credential.retire']
+      const resetEvents = await auditEvents(shellContext, accountId,
+        byAdministrator.concat('fp.identity.account.reset.complete'))
+      for (const event of resetEvents.filter(event => byAdministrator.includes(event.action))) {
         assert.equal(event.actorId, actor, `${event.action} is not attributed to the administrator`)
       }
       pass('the member re-enrolled with the reset invitation in the shared interaction as the same account, enrolled '
@@ -471,9 +473,10 @@ try {
       } finally {
         await invitedContext.close()
       }
-      const invitationEvents = await auditEvents(shellContext, invitedId,
-        ['fp.identity.account.invitation.issue', 'fp.identity.organization.membership.admitted'])
-      for (const event of invitationEvents) assert.equal(event.actorId, actor, `${event.action} is not attributed to the inviter`)
+      const byInviter = ['fp.identity.account.invitation.issue', 'fp.identity.organization.membership.admitted']
+      const invitationEvents = await auditEvents(shellContext, invitedId, byInviter)
+      // The account's own enrollment events keep the account as actor.
+      for (const event of invitationEvents.filter(event => byInviter.includes(event.action))) assert.equal(event.actorId, actor, `${event.action} is not attributed to the inviter`)
       pass('an organization invitation from Membership enrolled a new account in the shared interaction, which joined '
         + 'the organization as a plain member; Audit attributes the invitation and the admission to the administrator')
     } finally {
