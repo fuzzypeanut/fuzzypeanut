@@ -65,7 +65,7 @@ def main():
                                  *([name] if name is not None else [])], env=admin, capture_output=True).returncode
             assert (rc == 0) == allowed, rc
 
-        def check(payload=body, *, endpoint="check", method="POST", **overrides):
+        def check(payload=body, *, endpoint="check", base="api", method="POST", **overrides):
             now = int(time.time())
             claims = {"iss":"caller","aud":"fp.authorization","sub":actor,"iat":now,"nbf":now,"exp":now+5,
                       "jti":str(uuid4()),"scope":"authorization:check","organization_id":org,
@@ -74,7 +74,7 @@ def main():
             data = b".".join(urlsafe_b64encode(chunk).rstrip(b"=") for chunk in
                              (b'{"alg":"EdDSA","typ":"JWT"}',json.dumps(claims).encode()))
             proof = (data+b"."+urlsafe_b64encode(key.sign(data)).rstrip(b"=")).decode()
-            url = endpoint if endpoint.startswith("/") else f"/api/v1/authorization/{endpoint}"
+            url = endpoint if endpoint.startswith("/") else f"/{base}/v1/authorization/{endpoint}"
             req = Request(f"https://localhost:8443{url}", data=json.dumps(payload).encode(), method=method,
                           headers={"Content-Type":"application/json","Authorization":f"Bearer {proof}"})
             try:
@@ -257,6 +257,56 @@ def main():
                       "escalation and exposure refusal, tenant binding and one attributed receipt per edit")
             finally:
                 restarted.terminate()
+
+        # PRD 0008: Identity delivers the account that completed an organization invitation, naming the inviter.
+        add = "platform.organizations.members.add"
+        (folder / "ceiling.json").write_text(json.dumps({"allow":[action, manage, write, add]}))
+        organization = {"organizationId":org,"owner":"fp.authorization","type":"platform.organization",
+                        "id":org,"capabilityVersion":"1.0.0"}
+        # A self-contained policy, installed over the revision the role-rule edits above left (14).
+        policy["organization"] = {"allow":[action, add]}
+        policy["groups"] = {}
+        policy["members"] = {actor:{"groupIds":[],"scopes":{"allow":[add]}}}
+        policy["entitlements"] = [{"actorId":actor,"action":add,"resource":organization,"effect":"allow"}]
+        install(14)
+        invitee, outsider = str(uuid4()), str(uuid4())
+
+        def admit(member, request, *, proof_member=None, **overrides):
+            claims = {"action":add,"resource_owner":"fp.authorization","resource_type":"platform.organization",
+                      "resource_id":org,"membership":{"accountId":proof_member or member,"requestId":request,
+                                                      "revision":1,"eligible":True},**overrides}
+            return check({"organizationId":org,"memberId":member,"requestId":request},
+                         base="internal", endpoint="invited-members", **claims)
+
+        def member_entry(account):
+            with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                return db.execute("SELECT snapshot->'members'->%s, revision FROM organization_policy "
+                                  "WHERE organization_id=%s", (account, org)).fetchone()
+
+        with subprocess.Popen([executable], env=runtime) as invited:
+            try:
+                wait_ready(invited)
+                request = str(uuid4())
+                assert admit(invitee, request, iss="untrusted")[0] == 401
+                assert admit(invitee, request, proof_member=outsider)[0] == 403
+                assert admit(invitee, request, organization_id="foreign")[0] == 403
+                assert member_entry(invitee) == (None, 15)
+                status, result = admit(invitee, request)
+                assert status == 200 and result == {"revision":16,"memberId":invitee}, (status, result)
+                assert member_entry(invitee) == ({"scopes":{},"groupIds":[]}, 16)
+                assert admit(invitee, request) == (200, result)
+                assert admit(outsider, request)[0] == 409
+                assert admit(invitee, str(uuid4())) == (200, result)
+                assert member_entry(invitee)[1] == 16
+                print("PASS an invited account is admitted once as a plain member; retries and later deliveries for an "
+                      "existing member change nothing, and mismatched, foreign or untrusted deliveries are refused")
+                policy["members"][actor]["scopes"] = {}
+                install(16)
+                assert admit(outsider, str(uuid4()))[0] == 403
+                assert member_entry(outsider) == (None, 17)
+                print("PASS an invitation completed after the inviter lost member addition admits nobody")
+            finally:
+                invited.terminate()
 
 
 if __name__ == "__main__":

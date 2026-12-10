@@ -16,7 +16,8 @@ device_scopes = {
     "fp.local.provider": ["identity:issue-device"],
 }
 # The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
-provider_scopes = {"fp.local.provider": ["identity:revoke"]}
+# It also carries out an account administrator's authenticator reset of another account (PRD 0008).
+provider_scopes = {"fp.local.provider": ["identity:revoke", "identity:reset-account-authenticator"]}
 if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"

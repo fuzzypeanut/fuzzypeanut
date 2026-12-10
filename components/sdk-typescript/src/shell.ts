@@ -237,9 +237,22 @@ export type ManageAccountAdministratorResponse = {
   protected: boolean
 }
 
+export type ResetAccountAuthenticatorRequest = {
+  login: string
+  password: string
+  code: string
+  accountId: string
+  token: string
+}
+
+export type ResetAccountAuthenticatorResponse = {
+  expiresAt: string
+}
+
 export type IssueLocalEnrollmentInvitationRequest = {
   accountId: string
   token: string
+  organizationId?: string
 }
 
 export type IssueLocalEnrollmentInvitationResponse = {
@@ -256,6 +269,7 @@ export type LookupManagedAccountResponse = {
   revision: number
   protected: boolean
   enrollmentEligible?: boolean
+  resetEligible?: boolean
   administratorRevision?: number
   operatorManaged?: boolean
   canManageAdministrators?: boolean
@@ -686,6 +700,7 @@ export const OPERATIONS = [
   'updateAdministrativeOrganizationProfile',
   'createManagedAccount',
   'manageAccountAdministrator',
+  'resetAccountAuthenticator',
   'issueLocalEnrollmentInvitation',
   'lookupManagedAccount',
   'setManagedAccountStatus',
@@ -836,6 +851,10 @@ export function createManagedAccount(params: {idempotencyKey: string; body: Crea
 
 export function manageAccountAdministrator(params: {ifMatch: string; idempotencyKey: string; body: ManageAccountAdministratorRequest}, options: OperationOptions = {}): Promise<ManageAccountAdministratorResponse> {
   return operation<ManageAccountAdministratorResponse>('/api/v1/admin/accounts/administrators', {method: 'POST', headers: {'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function resetAccountAuthenticator(params: {idempotencyKey: string; body: ResetAccountAuthenticatorRequest}, options: OperationOptions = {}): Promise<ResetAccountAuthenticatorResponse> {
+  return operation<ResetAccountAuthenticatorResponse>('/api/v1/admin/accounts/authenticator-reset', {method: 'POST', headers: {'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function issueLocalEnrollmentInvitation(params: {idempotencyKey: string; body: IssueLocalEnrollmentInvitationRequest}, options: OperationOptions = {}): Promise<IssueLocalEnrollmentInvitationResponse> {

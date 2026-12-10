@@ -185,7 +185,10 @@ export type AdministrativeGroups = {revision: number; groups: string[]; canRemov
 export interface AccountStatus {accountId: string; enabled: boolean; revision: number}
 export interface ManagedAccount extends AccountStatus {
   protected: boolean
+  /** No enabled native sign-in binding: an enrollment or organization invitation can be issued. */
   enrollmentEligible?: boolean
+  /** Another enabled, natively bound account that is not the anchor administrator: its authenticator can be reset. */
+  resetEligible?: boolean
   administratorRevision?: number
   operatorManaged?: boolean
   canManageAdministrators?: boolean
@@ -310,8 +313,15 @@ export const administration = {
   changeApplicationAccess: (organization: string, change: ApplicationAccessChange, revision: number,
     requestId: string, signal?: AbortSignal) =>
     shell.changeApplicationAccess({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: change}, {signal}),
-  inviteAccount: (accountId: string, token: string, requestId: string, signal?: AbortSignal) =>
-    shell.issueLocalEnrollmentInvitation({idempotencyKey: requestId, body: {accountId, token}}, {signal}),
+  /** Issues an enrollment invitation. With an organization, completing it also makes the account a plain member. */
+  inviteAccount: (accountId: string, token: string, requestId: string, signal?: AbortSignal, organizationId?: string) =>
+    shell.issueLocalEnrollmentInvitation({idempotencyKey: requestId,
+      body: organizationId ? {accountId, token, organizationId} : {accountId, token}}, {signal}),
+  /** Resets another account's authenticator after fresh verification of the acting administrator. Every native
+   * factor, session and device of the account is revoked and the one-time reset invitation `token` is issued. */
+  resetAccountAuthenticator: (target: LocalCredentials & {accountId:string; token:string}, requestId: string,
+    signal?: AbortSignal) =>
+    shell.resetAccountAuthenticator({idempotencyKey: requestId, body: target}, {signal}),
   createAccount: (displayName: string, requestId: string, signal?: AbortSignal) =>
     shell.createManagedAccount({idempotencyKey: requestId, body: {displayName}}, {signal}),
   account: (accountId: string, signal?: AbortSignal): Promise<ManagedAccount> =>

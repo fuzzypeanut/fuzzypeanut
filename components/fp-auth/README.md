@@ -20,7 +20,7 @@ The Account screen can replace an exposed or lost TOTP authenticator. Start requ
 
 Remove all passkeys from the Account screen after the same step-up verification. The credential provider advances the registration generation and clears registered passkeys and pending challenges in one transaction. Sign in afterward with the local password and authenticator, or enroll a replacement passkey.
 
-For protected administrator management, set `accountRoleAdministration: true` in the administrative Gateway JSON alongside its dedicated `accountAdministrationKey` and local provider settings. Admit the local credential workload for `identity:manage-account-administrators` in Identity's trust bundle. A current operator-appointed administrator must complete fresh local verification for each browser change. Operator-appointed accounts retain their out-of-band recovery path.
+For protected administrator management, set `accountRoleAdministration: true` in the administrative Gateway JSON alongside its dedicated `accountAdministrationKey` and local provider settings. Admit the local credential workload for `identity:manage-account-administrators` in Identity's trust bundle. A current operator-appointed administrator must complete fresh local verification for each browser change. Operator-appointed accounts retain their out-of-band recovery path. For administrator authenticator resets (`POST /api/v1/admin/accounts/authenticator-reset`), also admit it for `identity:reset-account-authenticator`. Any account administrator, after fresh local verification, can reset another account except the operator-appointed anchor; the provider retires the native credentials Identity returns.
 
 ## Initial enrollment
 

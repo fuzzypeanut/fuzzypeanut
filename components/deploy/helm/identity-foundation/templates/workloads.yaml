@@ -27,6 +27,9 @@ spec:
     metadata:
       labels:
         fuzzypeanut.io/access-postgres: "true"
+{{- if and (eq $name "identity") $service.membershipDelivery }}
+        fuzzypeanut.io/access-authorization: "true"
+{{- end }}
 {{ $labels | toYaml | indent 8 }}
     spec:
       automountServiceAccountToken: false
@@ -105,6 +108,15 @@ spec:
               value: {{ . | quote }}
 {{- end }}
 {{- end }}
+{{- if and (eq $name "identity") $service.membershipDelivery }}
+{{- if not $service.delegationIssuer }}
+{{- fail "identity.membershipDelivery requires identity.delegationIssuer" }}
+{{- end }}
+            - name: FP_AUTHORIZATION_ORIGIN
+              value: https://{{ $.Release.Name }}-authorization:8443
+            - name: FP_AUTHORIZATION_CA_FILE
+              value: /run/fp/authorization-ca.crt
+{{- end }}
           volumeMounts:
             - name: credentials
               mountPath: /run/fp
@@ -158,6 +170,16 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+{{- if and (eq $name "identity") $service.membershipDelivery }}
+    - to:
+        - podSelector:
+            matchLabels:
+              fuzzypeanut.io/identity-component: authorization
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+      ports:
+        - protocol: TCP
+          port: 8443
+{{- end }}
 {{- if eq $name "fp-auth" }}
     - to:
         - podSelector:

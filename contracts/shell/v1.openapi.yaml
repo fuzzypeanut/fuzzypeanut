@@ -758,10 +758,51 @@ paths:
         '428': {description: Expected administrator revision required}
         '429': {description: Rate limited}
         '503': {description: Credential or account authority unavailable}
+  /api/v1/admin/accounts/authenticator-reset:
+    post:
+      operationId: resetAccountAuthenticator
+      description: Resets another account's native authenticator. Requires an installation account administrator session and fresh local password and TOTP verification for it. The anchor administrator and the acting account are never targets. Disables the account's native sign-in, retires its password, authenticator, recovery codes and passkeys, revokes all its sessions and device credentials, keeps federated bindings, memberships and data, and issues the supplied one-hour single-use reset invitation.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, code, accountId, token]
+              properties:
+                login: {type: string, maxLength: 128}
+                password: {type: string, maxLength: 512}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+                accountId: {type: string, format: uuid}
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: Invitation expiration, or the original expiration on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [expiresAt]
+                properties:
+                  expiresAt: {type: string, format: date-time}
+        '400': {description: Invalid command}
+        '401': {description: Session or credential verification failed}
+        '403': {description: Not an administrator, protected or own account, or disabled target}
+        '404': {description: Reset unavailable on this origin}
+        '409': {description: Changed replay or account that never enrolled natively}
+        '429': {description: Rate limited}
+        '503': {description: Credential or account authority unavailable}
   /api/v1/admin/accounts/invitations:
     post:
       operationId: issueLocalEnrollmentInvitation
-      description: Issues an hour-long invitation for an enabled canonical account with no identity binding. Requires current installation account administrator authority.
+      description: Issues an hour-long invitation for an enabled canonical account with no enabled native binding; federated bindings are kept. Requires current installation account administrator authority. With organizationId it is an organization invitation, which also requires platform.organizations.members.add in that organization; the account joins it as a plain member when enrollment completes.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -778,6 +819,7 @@ paths:
               properties:
                 accountId: {type: string, format: uuid}
                 token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                organizationId: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
       responses:
         '200':
           description: Invitation expiration or original expiration on exact replay
@@ -791,7 +833,7 @@ paths:
         '400': {description: Invalid command}
         '401': {description: Browser session required}
         '403': {description: 'Installation authority or origin rejected, or protected account'}
-        '404': {description: Enrollment unavailable on this origin}
+        '404': {description: Enrollment or organization invitations unavailable}
         '409': {description: Changed replay or ineligible account}
         '503': {description: Account authority unavailable}
   /api/v1/admin/accounts/lookup:
@@ -822,6 +864,7 @@ paths:
                   revision: {type: integer, minimum: 1}
                   protected: {type: boolean}
                   enrollmentEligible: {type: boolean}
+                  resetEligible: {type: boolean}
                   administratorRevision: {type: integer, minimum: 1}
                   operatorManaged: {type: boolean}
                   canManageAdministrators: {type: boolean}

@@ -171,7 +171,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 65, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 66, appearance: 5, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -199,6 +199,8 @@ test('facades keep their established wire requests', async () => {
     await administration.admitPluginPackage('org-household', '{"signed":true}')
     await pluginConfiguration.write('org-household', '/api/v1/plugins/org.example.calendar/settings', {revision: 1, requestId: 'r', values: {limit: 3}})
     await readAudit('org-household', 7)
+    await administration.inviteAccount('a1', 't1', 'k3', undefined, 'org-household')
+    await administration.resetAccountAuthenticator({login: 'admin', password: 'p', code: '123456', accountId: 'a2', token: 't2'}, 'k4')
   } finally {
     globalThis.fetch = previous
   }
@@ -209,5 +211,8 @@ test('facades keep their established wire requests', async () => {
     ['/api/v1/admin/plugins/admission', 'POST', 'org-household', null, null, '{"signed":true}'],
     ['/api/v1/plugins/org.example.calendar/settings', 'PUT', 'org-household', null, null, '{"revision":1,"requestId":"r","values":{"limit":3}}'],
     ['/api/v1/admin/audit?after=7', 'GET', 'org-household', null, null, null],
+    ['/api/v1/admin/accounts/invitations', 'POST', null, null, 'k3', '{"accountId":"a1","token":"t1","organizationId":"org-household"}'],
+    ['/api/v1/admin/accounts/authenticator-reset', 'POST', null, null, 'k4',
+      '{"login":"admin","password":"p","code":"123456","accountId":"a2","token":"t2"}'],
   ])
 })
