@@ -648,10 +648,54 @@ async fn audit_actor(app: &App, handle: &str, organization: &str) -> Result<Stri
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AuditPage {
     #[serde(default)]
     after: u64,
+    actor_id: Option<String>,
+    action: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+/// Largest scoped Audit export the Gateway relays. A larger upstream body fails rather than truncating.
+const AUDIT_EXPORT_LIMIT: usize = 8 * 1024 * 1024;
+const AUDIT_EXPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl AuditPage {
+    /// Upstream query parameters. Identifiers are checked here; Audit validates RFC 3339 instants and order.
+    fn query(&self, organization: &str) -> Result<Vec<(&'static str, String)>> {
+        let instant = |value: &str| value.len() <= 64
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b":.+-".contains(&byte));
+        if self.after > 9_007_199_254_740_991
+            || [&self.actor_id, &self.action].into_iter().flatten().any(|value| !super::identifier(value))
+            || [&self.since, &self.until].into_iter().flatten().any(|value| !instant(value)) {
+            return Err(INVALID);
+        }
+        let mut query = vec![("organizationId", organization.to_owned()), ("after", self.after.to_string())];
+        for (name, value) in [("actorId", &self.actor_id), ("action", &self.action), ("since", &self.since),
+            ("until", &self.until)] {
+            if let Some(value) = value { query.push((name, value.clone())); }
+        }
+        Ok(query)
+    }
+}
+
+/// Reads one Audit reply of at most `limit` bytes. Audit's validation failures stay client errors.
+async fn audit_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<(reqwest::header::HeaderMap, Vec<u8>)> {
+    let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
+    match response.status().as_u16() {
+        200 => {}
+        400 => return Err(INVALID),
+        401 | 403 | 404 | 409 => return Err(DENIED),
+        _ => return Err(UNAVAILABLE),
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
+        if body.len() + chunk.len() > limit { return Err(UNAVAILABLE); }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((response.headers().clone(), body))
 }
 
 pub async fn audit_access(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -671,16 +715,55 @@ pub async fn read_audit(State(app): State<Arc<App>>, axum::extract::Query(page):
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let organization = unique_header(request.headers(), "x-fp-organization").filter(|org| super::identifier(org))
         .ok_or(INVALID)?;
-    if page.after > 9_007_199_254_740_991 { return Err(INVALID); }
+    let mut query = page.query(organization)?;
+    query.push(("limit", "10".into()));
     timeout(CHECK_TIMEOUT, async {
         let actor = audit_actor(&app, &handle, organization).await?;
         let proof = signer.proof("fp.audit", "audit:read",
             json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
-        let upstream = peer.client.get(peer.url("/api/v1/audit/records", None)).bearer_auth(proof)
-            .query(&[("organizationId", organization), ("after", &page.after.to_string()), ("limit", "10")]);
-        let audit = super::json_reply(upstream).await?;
+        let upstream = peer.client.get(peer.url("/api/v1/audit/records", None)).bearer_auth(proof).query(&query);
+        let (_, body) = audit_reply(upstream, super::PROOF_REPLY_LIMIT).await?;
+        let audit: serde_json::Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
         if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
         Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(audit)).into_response())
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
+/// Scoped JSON Lines download on the administrative origin only. Authorization is checked before and after
+/// the upstream read, and the record cursor to resume from is relayed when Audit capped the export.
+pub async fn export_audit(State(app): State<Arc<App>>, axum::extract::Query(page): axum::extract::Query<AuditPage>,
+    request: Request) -> Result<Response>
+{
+    if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    let (peer, signer) = app.audit.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    let (parts, _) = request.into_parts();
+    if !super::matches_request_origin(&parts, &app.public_origin)
+        || unique_header(&parts.headers, "origin").is_some_and(|origin| origin != app.public_origin) {
+        return Err(DENIED);
+    }
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let organization = unique_header(&parts.headers, "x-fp-organization").filter(|org| super::identifier(org))
+        .ok_or(INVALID)?;
+    let query = page.query(organization)?;
+    timeout(AUDIT_EXPORT_TIMEOUT, async {
+        let actor = audit_actor(&app, &handle, organization).await?;
+        let proof = signer.proof("fp.audit", "audit:read",
+            json!({"jti":Uuid::new_v4().to_string(),"sub":actor,"organization_id":organization}))?;
+        let upstream = peer.client.get(peer.url("/api/v1/audit/records/export", None)).bearer_auth(proof).query(&query);
+        let (headers, body) = audit_reply(upstream, AUDIT_EXPORT_LIMIT).await?;
+        let next = match headers.get("fp-audit-next-sequence") {
+            None => None,
+            Some(value) => Some(value.to_str().ok().and_then(|text| text.parse::<u64>().ok())
+                .filter(|sequence| *sequence <= 9_007_199_254_740_991).ok_or(UNAVAILABLE)?),
+        };
+        if audit_actor(&app, &handle, organization).await? != actor { return Err(DENIED); }
+        let mut reply = Response::builder()
+            .header(header::CONTENT_TYPE, "application/x-ndjson")
+            .header(header::CONTENT_DISPOSITION, format!("attachment; filename=\"audit-{organization}.jsonl\""))
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("x-content-type-options", "nosniff");
+        if let Some(sequence) = next { reply = reply.header("fp-audit-next-sequence", sequence); }
+        reply.body(Body::from(body)).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
@@ -1076,5 +1159,28 @@ mod navigation_tests {
         ].into_iter().collect();
         let accepted = navigation_parents(&applications);
         assert_eq!(accepted, [("documents".into(),"files".into()), ("slides".into(),"documents".into())].into_iter().collect());
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    fn page(value: serde_json::Value) -> AuditPage { serde_json::from_value(value).unwrap() }
+
+    #[test]
+    fn audit_filters_are_validated_and_forwarded_by_name() {
+        assert_eq!(page(json!({"after":3,"actorId":"8f9e3c0c-8a29-4d39-9a8e-111111111111","action":"fixture.verified",
+            "since":"2026-01-01T00:00:00Z","until":"2026-01-02T00:00:00.5+01:00"})).query("org-household").unwrap(),
+            vec![("organizationId","org-household".into()),("after","3".into()),
+                 ("actorId","8f9e3c0c-8a29-4d39-9a8e-111111111111".into()),("action","fixture.verified".into()),
+                 ("since","2026-01-01T00:00:00Z".into()),("until","2026-01-02T00:00:00.5+01:00".into())]);
+        assert_eq!(page(json!({})).query("org").unwrap(), vec![("organizationId","org".into()),("after","0".into())]);
+        for invalid in [json!({"actorId":""}), json!({"action":"a b"}), json!({"action":"x".repeat(129)}),
+                        json!({"since":"2026-01-01 00:00:00Z"}), json!({"until":"2".repeat(65)}),
+                        json!({"after":9_007_199_254_740_992u64})] {
+            assert_eq!(page(invalid).query("org").unwrap_err(), INVALID);
+        }
+        assert!(serde_json::from_value::<AuditPage>(json!({"limit":5})).is_err());
     }
 }

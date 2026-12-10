@@ -18,9 +18,11 @@ pub struct AccessMutation {
 pub async fn application_access(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     match authorized(&app,&headers,MANAGE_ACCESS).await {
-        Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp =>
+        Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp => {
+            let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
             response(StatusCode::OK,json!({"revision":revision,"roles":policy.application_roles(),
-                "editableRoles":policy.editable_roles()})),
+                "editableRoles":policy.editable_roles(actor),"assignedRoles":policy.assigned_roles(actor)}))
+        }
         Ok(_) => unavailable(),
         Err(error) => error,
     }

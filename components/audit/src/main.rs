@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use axum_server::tls_rustls::RustlsConfig;
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use ledger::{Append, Event, MAX_SEQUENCE, identifier};
 use serde::Deserialize;
@@ -75,41 +75,133 @@ struct Page {
     organization_id: String,
     #[serde(default)]
     after: i64,
-    #[serde(default = "default_limit")]
-    limit: i64,
+    limit: Option<i64>,
+    actor_id: Option<String>,
+    action: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
 }
-fn default_limit() -> i64 { 50 }
+
+/// Validated record filters. Times are normalized RFC 3339 instants compared with the writer-supplied
+/// `occurredAt`; ordering and paging always use the ledger sequence.
+struct Filter {
+    actor_id: Option<String>,
+    action: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+const EXPORT_RECORDS: usize = 10_000;
+const EXPORT_BYTES: usize = 8 * 1024 * 1024;
+
+impl Page {
+    fn filter(&self) -> Option<Filter> {
+        let instant = |value: &Option<String>| match value {
+            None => Some(None),
+            Some(text) if text.len() <= 64 => DateTime::parse_from_rfc3339(text).ok()
+                .map(|time| Some(time.with_timezone(&Utc))),
+            Some(_) => None,
+        };
+        let (since, until) = (instant(&self.since)?, instant(&self.until)?);
+        if since.zip(until).is_some_and(|(since, until)| since > until)
+            || !identifier(&self.organization_id) || !(0..=MAX_SEQUENCE).contains(&self.after)
+            || [&self.actor_id, &self.action].into_iter().flatten().any(|value| !identifier(value)) {
+            return None;
+        }
+        let text = |time: Option<DateTime<Utc>>| time.map(|time| time.to_rfc3339_opts(SecondsFormat::Micros, true));
+        Some(Filter { actor_id: self.actor_id.clone(), action: self.action.clone(), since: text(since), until: text(until) })
+    }
+}
+
+async fn records(db: &PgPool, org: &str, after: i64, filter: &Filter, limit: i64) -> Option<Vec<(i64, Value)>> {
+    let fetch = sqlx::query_as::<_, (i64, Value)>(
+        "SELECT sequence,payload FROM audit_record WHERE organization=$1 AND sequence>$2
+           AND ($4::text IS NULL OR payload->>'actorId'=$4)
+           AND ($5::text IS NULL OR payload->>'action'=$5)
+           AND ($6::text IS NULL OR (payload->>'occurredAt')::timestamptz>=$6::timestamptz)
+           AND ($7::text IS NULL OR (payload->>'occurredAt')::timestamptz<=$7::timestamptz)
+         ORDER BY sequence LIMIT $3")
+        .bind(org).bind(after).bind(limit).bind(&filter.actor_id).bind(&filter.action)
+        .bind(&filter.since).bind(&filter.until).fetch_all(db);
+    tokio::time::timeout(Duration::from_secs(3), fetch).await.ok()?.ok()
+}
+
+async fn scoped(app: &App, headers: &HeaderMap, supplied: Result<Query<Page>, QueryRejection>)
+    -> Result<(trust::Claims, Page, Filter), Response>
+{
+    let claims = match app.trust.verify(&app.db, headers, "audit:read").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return Err(failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED")),
+        Err(_) => return Err(unavailable()),
+    };
+    let Ok(Query(page)) = supplied else { return Err(failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST")) };
+    let Some(filter) = page.filter() else { return Err(failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST")) };
+    if claims.organization_id != page.organization_id {
+        return Err(failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"));
+    }
+    Ok((claims, page, filter))
+}
 
 async fn read(State(app): State<Shared>, headers: HeaderMap, supplied: Result<Query<Page>, QueryRejection>) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
-    let claims = match app.trust.verify(&app.db, &headers, "audit:read").await {
-        Ok(Some(claims)) => claims,
-        Ok(None) => return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED"),
-        Err(_) => return unavailable(),
+    let (claims, page, filter) = match scoped(&app, &headers, supplied).await {
+        Ok(value) => value,
+        Err(error) => return error,
     };
-    let Ok(Query(page)) = supplied else {
-        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
-    };
-    if !identifier(&page.organization_id) || !(0..=MAX_SEQUENCE).contains(&page.after)
-        || !(1..=100).contains(&page.limit) {
+    let limit = page.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
-    if claims.organization_id != page.organization_id {
-        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
-    }
-    let fetch = sqlx::query_as::<_, (i64, Value)>(
-        "SELECT sequence,payload FROM audit_record WHERE organization=$1 AND sequence>$2 ORDER BY sequence LIMIT $3")
-        .bind(page.organization_id).bind(page.after).bind(page.limit + 1).fetch_all(&app.db);
-    let Ok(Ok(rows)) = tokio::time::timeout(Duration::from_secs(3), fetch).await else {
+    let Some(rows) = records(&app.db, &page.organization_id, page.after, &filter, limit + 1).await else {
         return unavailable();
     };
     if Utc::now().timestamp() >= claims.exp {
         return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     }
-    let limit = page.limit as usize;
+    let limit = limit as usize;
     let next = (rows.len() > limit).then(|| rows[limit - 1].0);
     let items: Vec<_> = rows.into_iter().take(limit).map(|(_, payload)| payload).collect();
     response(StatusCode::OK, json!({"items":items,"nextSequence":next}))
+}
+
+/// Scoped JSON Lines export of at most `EXPORT_RECORDS` records and `EXPORT_BYTES` bytes. When more records
+/// match, `FP-Audit-Next-Sequence` names the last exported sequence to resume after.
+async fn export(State(app): State<Shared>, headers: HeaderMap, supplied: Result<Query<Page>, QueryRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let (claims, page, filter) = match scoped(&app, &headers, supplied).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if page.limit.is_some() {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    let Some(rows) = records(&app.db, &page.organization_id, page.after, &filter, EXPORT_RECORDS as i64 + 1).await else {
+        return unavailable();
+    };
+    if Utc::now().timestamp() >= claims.exp {
+        return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    }
+    let mut body = Vec::new();
+    let mut last = None;
+    let mut next = None;
+    for (index, (sequence, payload)) in rows.iter().enumerate() {
+        let Ok(mut line) = serde_json::to_vec(payload) else { return unavailable() };
+        line.push(b'\n');
+        if index == EXPORT_RECORDS || body.len() + line.len() > EXPORT_BYTES {
+            next = last;
+            break;
+        }
+        body.extend_from_slice(&line);
+        last = Some(*sequence);
+    }
+    let mut reply = Response::builder().status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/x-ndjson")
+        .header(header::CONTENT_DISPOSITION, "attachment; filename=\"audit.jsonl\"")
+        .header(header::CACHE_CONTROL, "no-store");
+    if let Some(sequence) = next {
+        reply = reply.header("FP-Audit-Next-Sequence", sequence);
+    }
+    reply.body(axum::body::Body::from(body)).unwrap_or_else(|_| unavailable())
 }
 
 async fn ready(State(app): State<Shared>) -> Response {
@@ -242,6 +334,7 @@ async fn main() -> Result<()> {
                 .route("/health/live", get(|| async { Json(json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
                 .route("/api/v1/audit/records", get(read).post(write))
+                .route("/api/v1/audit/records/export", get(export))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64) }));
             let addr: SocketAddr = env::var("FP_AUDIT_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
