@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Clean-host complete-suite qualification on a disposable machine (hosted CI runner).
-# Installs from this checkout, enrolls the administrator in Chromium, opens all seven applications, qualifies a
-# second member added in the Administrative Shell, then verifies
+# Installs from this checkout, killing the install during each major stage, enrolls the administrator in Chromium,
+# opens all seven applications, qualifies a second member added in the Administrative Shell, then verifies
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
 #
@@ -41,16 +41,86 @@ cgroup_memory() {
 peak=0
 ( while sleep 5; do memory; done ) >"$work/memory" &
 sampler=$!
+# Interruption recovery (PRD 0007 acceptance 3): SIGKILL the whole install process group while each major stage is
+# observed in progress, then rerun. stage_started sees a stage begin and stage_finished sees it complete. The install
+# is frozen with SIGSTOP before the kill, so "not finished" is checked at the instant of the kill. A killed run must
+# exit from SIGKILL; the final rerun must finish the installation as if nothing happened. (The suite starts no
+# RabbitMQ.)
+project=${FP_PROJECT:-fuzzypeanut}
+interrupted=$work/interrupted.out
+interruptions=(postgres databases storage staging activation)
+declare -A interruption=([postgres]='PostgreSQL start' [databases]='database provisioning and migration'
+    [storage]='object storage and platform start' [staging]='package staging (Documents)'
+    [activation]='activation (Spreadsheets)')
+logged() { grep -qF "$1" "$interrupted"; }
+service_container() {
+    docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" \
+        --filter label=com.docker.compose.oneoff=False "${@:2}"
+}
+# A provisioning or migration container (anything on the database network but PostgreSQL itself) is running.
+database_work() {
+    local running postgres
+    running=$(docker ps -q --filter "network=${project}_postgres")
+    postgres=$(service_container postgres)
+    [[ -n $running ]] && grep -qvxF "${postgres:-none}" <<<"$running"
+}
+stage_started() {
+    case $1 in
+      postgres) logged 'Starting PostgreSQL' && [[ -n $(service_container postgres -a) ]] ;;
+      databases) logged 'Creating databases and running migrations' && database_work ;;
+      storage) logged 'Starting the platform' && [[ -n $(service_container storage) ]] ;;
+      staging) [[ -e $FP_HOME/state/candidate/contacts ]] && compgen -G "$FP_HOME/.artifact.*" >/dev/null ;;
+      activation) [[ -e $FP_HOME/state/workload-spreadsheets ]] ;;
+    esac
+}
+stage_finished() {
+    case $1 in
+      postgres) logged 'Creating databases and running migrations' ;;
+      databases) [[ -e $FP_HOME/state/databases ]] ;;
+      storage) logged 'Signing and staging the seven applications' ;;
+      staging) [[ -e $FP_HOME/state/candidate/documents ]] ;;
+      activation) [[ -e $FP_HOME/state/active/spreadsheets ]] ;;
+    esac
+}
+interrupt_install() {
+    local name=${interruption[$1]} pid status=0
+    setsid bash "$suite" install >"$interrupted" 2>&1 &
+    pid=$!
+    until stage_started "$1"; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$interrupted"; echo "install exited before $name was seen in progress" >&2; exit 1
+        fi
+        if stage_finished "$1"; then
+            kill -KILL -- "-$pid" 2>/dev/null || true
+            cat "$interrupted"; echo "$name finished before it was seen in progress" >&2; exit 1
+        fi
+        sleep 0.2
+    done
+    [[ $(ps -o pgid= -p "$pid" | tr -d ' ') == "$pid" ]] || { echo 'install is not its own process group' >&2; exit 1; }
+    kill -STOP -- "-$pid"
+    if stage_finished "$1"; then
+        kill -KILL -- "-$pid"
+        cat "$interrupted"; echo "$name finished before the kill" >&2; exit 1
+    fi
+    kill -KILL -- "-$pid"
+    wait "$pid" || status=$?
+    if [[ $status != 137 ]]; then
+        cat "$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
+    fi
+    ! stage_finished "$1" || { echo "$name finished after the kill" >&2; exit 1; }
+    pass "install was killed by SIGKILL (status 137) during $name, before it finished"
+}
 started=$(date +%s)
+for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 bash "$suite" install | tee "$work/install.out"
-measure "install from a clean host: $(( $(date +%s) - started )) s"
+measure "install from a clean host, including ${#interruptions[@]} interrupted runs: $(( $(date +%s) - started )) s"
 kill "$sampler"
 peak=$(sort -n "$work/memory" | tail -1)
 measure "peak used memory during install: ${peak:-unknown} MiB; idle after install: $(memory) MiB"
 measure "Docker disk: $(docker system df --format '{{.Type}} {{.Size}}' | tr '\n' ';')"
 cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
-pass 'install completed without manual steps and printed the enrollment invitation'
+pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
 bash "$suite" status | tee -a "$results"
 [[ $(stat -c %a "$FP_HOME") == 700 ]]
