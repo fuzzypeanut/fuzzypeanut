@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved; implementation in progress (increment 2 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
+Status: **Approved; implementation in progress (increments 2 and 3 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
@@ -143,6 +143,30 @@ Increment 2 notes:
 - Documents the manifest references but the index does not size (contracts) are fetched with the 256 KiB manifest limit as their maximum.
 - Where the store refuses a hard link to an existing blob, the fetcher copies it into the job directory; the copy is verified like a download.
 
+## Increment 3 acceptance
+
+Workload enrollment and runtime delivery by the controller (Q1, Q2, Q5). Unit checks run in the `unit` CI matrix; Identity and Audit service checks in the `platform-identity` and `platform-audit` jobs. The live Compose enrollment mode needs the prebuilt fixture images and is run by hand; none of these is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I3-1 | Identity migration `0022` and Audit migration `0006` add `admitted_via` and `scopes` (and Audit `organization_id`). Controller rows must have an `fp.workload.<64 hex>` issuer and exactly the readiness or `audit:write` scope. The runtime role changes rows only through `SECURITY DEFINER` admit and withdraw functions. | `identity/tests/workload_admission.py`, `audit/tests/workload_admission.py` (runtime-role privilege checks) |
+| I3-2 | `POST /internal/v1/workload-keys` admits and withdraws only for `fp.workload.<64 hex>` issuers and only the readiness or `audit:write` scope. The caller must hold `identity:workload-admission` or `audit:workload-admission` alone, sign as itself and bind the body digest. Platform issuers, other scopes, workload callers, unbound bodies and replays (Identity) are refused. Withdrawal leaves a tombstone that blocks re-admission of that key, and operator rows are never changed. | `workload_admission.py` in both services |
+| I3-3 | A proof from an `fp.workload.*` issuer with no bundle entry and no key ID verifies against its current controller row and the row's scopes; Audit also requires the row's organization. Platform principals keep bundle-plus-row. | `workload_admission.py` (readiness through the row only) |
+| I3-4 | The controller issues the TLS certificate from the workload CA (common name the identity digest, the workload name, serverAuth, 90 days), generates fresh readiness and, for `audit: true`, writer keys, and writes the five-file bundle. Only workload identities are issued. | `enroll::tests` (chain verified against a fixture CA, bundle files, audit key, Kubernetes names, identity pattern) |
+| I3-5 | Compose: a missing bundle is generated into a `.partial` directory, admitted, then renamed into place with a marker, under a lock. An existing bundle, whoever wrote it, is used unchanged. Removing the workload withdraws the keys and deletes a marked bundle only. | Live Compose enrollment mode (`FP_TEST_LIVE_ENROLLMENT=1`); review |
+| I3-6 | Kubernetes: the controller creates its `fp-workload-*` Secret, tells its own from an operator's with a JSON Patch `test` of its label (no `get` or `list`), re-keys its own, records the outcome in annotations, and adds the `fp-platform-*` egress policy. The admission policy limits it to its labelled Secrets and that policy shape; Helm grants Secrets `create, patch, delete` only. | `helm lint --strict`, `helm template`; review. K3s run: not yet |
+| I3-7 | Registry route resolution returns `host` (the shared workload name, with the vector in `handoff-v1.md`) and `port`. The Gateway's workload table is optional: with `workloadCaFile` and `workloadClientIdentityFile` it builds the origin itself, still checking candidate and image, with no restart. | `workload_names_follow_the_shared_handoff_vector`; gateway `dynamic_tests`; live Compose enrollment mode |
+| I3-8 | Compose image delivery: when the engine lacks the approved image, the controller streams an OCI layout of exactly the approved blobs from the package store to `POST /images/load`, then applies the unchanged approval check. | `image_load::tests` (layout and refusals); `RepoDigests` proven by hand on Docker 29.1.3 with the containerd store; live Compose enrollment mode |
+| I3-9 | Manifest `audit: true` (only `true`) validates; the snapshot lists `workloadAudit`; the install review shows "Writes to the organization audit log" (Registry migration `0027`). | `audit_declaration_tests`; `svelte-check`; SDK generator `--check` |
+
+Increment 3 notes:
+
+- Enrollment is off unless the controller is given the workload CA, so `suite.sh` and installer-written bundles keep working. Creating the workload CA in the installer and turning enrollment on is increment 7.
+- The `applicationActions: administrator-approved` ceiling mode named in Q1 moves to increment 6, which first needs it.
+- No Registry migration was needed for destinations: resolution computes `host` and `port` in Rust. Migration `0027` only adds the review's `audit` flag.
+- The installation CA has `pathlen:0`. rustls verifiers (Gateway, activator) accept the intermediate; OpenSSL verifiers do not (see `docs/security.md`).
+- The live Kubernetes enrollment run is not written yet; the Compose mode is.
+
 ## Error codes
 
 | Code | Raised by | Increment |
@@ -162,6 +186,8 @@ Increment 2 notes:
 | `INVALID_SOURCE` | A source location that is not an HTTPS host URL or a directory directly under the sources root | 2 |
 | `SOURCE_UNKNOWN`, `SOURCE_CONFLICT`, `SOURCE_DISABLED`, `SOURCE_BUSY` | No such source; a different source with that name or URL exists; the source is disabled; a fetch from it is queued or running | 2 |
 | `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY`, `VERSION_CONFLICT` | Existing admission codes, shared by staging | 2 |
+| `WORKLOAD_KEY_REFUSED`, `WORKLOAD_KEY_WITHDRAWN`, `WORKLOAD_KEY_OPERATOR_OWNED` | The workload-key API refused an issuer or scope; the key is a tombstone; an operator row holds the key | 3 |
+| `ENROLLMENT_DENIED`, `ENROLLMENT_UNAVAILABLE`, `ENROLLMENT_CONFIGURATION`, `ENROLLMENT_STORAGE`, `ENROLLMENT_FAILED` | Controller: admission refused; Identity or Audit unreachable; enrollment settings invalid; the bundle could not be written; issuance or the Secret write failed | 3 |
 
 ## Traceability
 
@@ -171,7 +197,7 @@ Increment 2 notes:
 | S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration; local and official source configuration (Q7) | I2-1 to I2-3; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
 | S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation | Unknown-publisher and namespace refusals (acceptance 2); Chromium and Audit record |
 | S-4 | 2 | `fetch.rs` (HTTPS, OCI, local), `staging.rs` (verify, job-directory staging, resume, shared codes), `watch-fetches` | I2-4 to I2-9; `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
-| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
+| S-5 | 3, 4, 6 | Credentials (`enroll.rs`, `image_load.rs`, workload-key APIs, dynamic Gateway routing); database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | I3-1 to I3-9; `live_provisioning.sh` (acceptance 3, 4) |
 | S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |
 | S-7 | 2 | `fetch.rs` client without identifiers, cookies or proxy | I2-10; captured requests (acceptance 5) |
 | S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal (I2-4); installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |
