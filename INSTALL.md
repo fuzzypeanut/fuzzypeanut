@@ -190,7 +190,26 @@ A backup is a consistent set taken while the installation runs:
 
 Backups contain credentials and are written with owner-only permissions. Keep them off shared folders and out of Git, and copy them to separate storage.
 
-`restore` verifies the checksums and **replaces** the installation's data, which is why it requires `--replace-data`. The images it needs must be present: restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+
+### Updating and rolling back
+
+To update, bring the checkout to the new release (for example `git pull`), then run:
+
+```bash
+bash tools/installer/suite.sh update
+```
+
+The steps:
+1. Checks that the installed revision and its images are still present, so that a failed update can return to them.
+2. Builds the new revision's images. The installation keeps serving while it builds.
+3. Stops every application and platform service, then takes a full backup under `FP_HOME/backups/before-update-REVISION-TIME`. Nothing can write between the backup and the update, so the backup holds everything saved before the update started.
+4. Migrates the platform databases and starts the new platform.
+5. Upgrades each application whose signed release version changed. It retires the running version with its data kept, migrates, and activates the new version. Applications whose release is unchanged restart on their existing version.
+
+If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
+
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files, checked out temporarily from this Git checkout, so that revision must still be in it. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 
 ## 11. Certificates and enrollment renewal
 
