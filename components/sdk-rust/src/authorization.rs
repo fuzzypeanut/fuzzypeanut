@@ -74,6 +74,20 @@ pub struct EventEnvelope {
     pub payload: serde_json::Map<String, serde_json::Value>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMembershipCheck {
+    pub check: AuthorizationCheck,
+    pub group_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupMembershipDecision {
+    pub matched_group_ids: Vec<String>,
+    pub policy_revision: u64,
+}
+
 impl Client {
     pub async fn check_authorization(&self, check: &AuthorizationCheck, proof: &str)
         -> Result<AuthorizationDecision, Error>
