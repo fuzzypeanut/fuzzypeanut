@@ -88,7 +88,7 @@ See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust
 
 - [Universal native enrollment completion](Todo/0008-native-enrollment-completion.md)
 - [OIDC profile and binding administration](Todo/0019-oidc-profile-and-binding-administration.md)
-- [Organization and audit administration](Todo/0018-organization-and-audit-administration.md)
+- [Organization and audit administration](Done/0018-organization-and-audit-administration.md) (done; scope set by owner decisions)
 - [Capability provider administration](Todo/0023-capability-provider-administration.md)
 - [SDK contract completion](Todo/0021-sdk-contract-completion.md)
 - [Foundation release qualification](Todo/0009-foundation-release-qualification.md)

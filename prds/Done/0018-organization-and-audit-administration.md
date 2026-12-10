@@ -1,6 +1,6 @@
 # Follow-up PRD — Organization and audit administration
 
-Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
+Owner-approved transfer from [PRD 0004](0004-shell-design-sdks.md#controlled-development-integration).
 
 ## Dependencies
 
@@ -69,4 +69,4 @@ Unsupported actions stay hidden. Verification runs on GitHub CI.
 
 ## Verification status
 
-Organization profile and membership, role definition and assignment, resource entitlements, protected account administration and scoped Audit reads have browser evidence from PRD 0004. Assigned-role rule edits, filtered Audit reads and scoped export are implemented under the decisions above; see the verification record for commands and results. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+Done for the owner-approved scope. Organization profile and membership, role definition and assignment, resource entitlements, protected account administration and scoped Audit reads have PRD 0004 browser evidence. Assigned-role rule edits, filtered Audit reads and scoped export passed the Authorization and Audit suites and AMD64 Compose Chromium on 2026-12-10. ARM64, Restricted K3s and manual screen-reader evidence remain release gates. [Verification record](../../docs/verification-prd-0018.md) · [Original acceptance](0004-shell-design-sdks.md) · [PRD 0004 verification](../../docs/verification-prd-0004.md)
