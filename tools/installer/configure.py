@@ -15,6 +15,7 @@ interruption converges on the same state. Nothing here prints a secret.
   directory ORG GROUP PRINCIPAL=APP ...
                                 recipient-directory and group-check admissions for these workloads
   inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
+  mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
   approvals ORG MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK
                                 controller approval of Mail's, Files' and Calendar's secrets and egress profiles
 """
@@ -233,7 +234,10 @@ def inputs(app, scope, uid):
         # The sealing key protects stored mail account credentials, so it survives reinstallation and upgrades.
         key = keep(operator / "mail-credential-key", lambda: secrets.token_bytes(32), 0o600)
         public = os.environ.get("FP_MAIL_PUBLIC_HOSTS") == "1"
-        destinations = dict(allowPublicHosts=public, providers=[])
+        # Private servers the operator approved with mail-servers survive a rerun.
+        existing = target / "egress.mail-destinations.json"
+        providers = json.loads(existing.read_text())["providers"] if existing.exists() else []
+        destinations = dict(allowPublicHosts=public, providers=providers)
         secure(target / "secret.mail-credential-key", key, 0o440, uid)
         secure(target / "egress.mail-destinations.json", json.dumps(destinations), 0o440, uid)
     elif app == "files":
@@ -250,6 +254,55 @@ def inputs(app, scope, uid):
         raise SystemExit(f"{app} takes no operator inputs")
 
 
+def mail_servers(scope, uid):
+    """Validate the operator's list and write it as Mail's private providers; public-host policy is unchanged."""
+    import re
+    host = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+    try:
+        servers = json.load(sys.stdin)["servers"]
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit('Expected JSON of the form {"servers": [...]}; see INSTALL.md.')
+
+    def endpoint(server, name):
+        value = server.get(name)
+        if not (isinstance(value, dict) and set(value) == {"host", "port", "security"} and isinstance(value["host"], str)
+                and host.match(value["host"]) and isinstance(value["port"], int) and 0 < value["port"] < 65536
+                and value["security"] in ("tls", "starttls")):
+            raise SystemExit(f"{server.get('id', '?')}: {name} needs host, port and security (tls or starttls).")
+        return value
+
+    providers, seen = [], set()
+    for server in servers if isinstance(servers, list) else [None]:
+        if not isinstance(server, dict) or not set(server) <= {"id", "name", "imap", "smtp", "ca", "domains"}:
+            raise SystemExit("Each server takes only id, name, imap, smtp, ca and domains.")
+        ident, name = server.get("id"), server.get("name")
+        if not (isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9-]{1,40}", ident)) or ident in seen or ident == "custom":
+            raise SystemExit("Each server needs a unique id of up to 40 letters, digits and hyphens (not custom).")
+        if not (isinstance(name, str) and 0 < len(name.strip()) <= 80):
+            raise SystemExit(f"{ident}: name must be 1 to 80 characters.")
+        provider = dict(id=ident, name=name.strip(), imap=endpoint(server, "imap"), smtp=endpoint(server, "smtp"),
+                        allowPrivate=True)
+        if "ca" in server:
+            ca = server["ca"]
+            if not (isinstance(ca, str) and "-----BEGIN CERTIFICATE-----" in ca and subprocess.run(
+                    ["openssl", "x509", "-noout"], input=ca.encode(), capture_output=True).returncode == 0):
+                raise SystemExit(f"{ident}: ca must be the PEM text of the server's certificate authority.")
+            provider["ca"] = ca
+        domains = server.get("domains", [])
+        if not (isinstance(domains, list) and len(domains) <= 1 and all(isinstance(d, str) and host.match(d) for d in domains)):
+            raise SystemExit(f"{ident}: domains takes at most one domain name.")
+        provider["domains"] = domains
+        seen.add(ident)
+        providers.append(provider)
+    target = root / "application-inputs" / scope / "egress.mail-destinations.json"
+    if not target.exists():
+        raise SystemExit("Mail has no approved inputs yet; finish install first.")
+    destinations = json.loads(target.read_text())
+    destinations["providers"] = providers
+    secure(target, json.dumps(destinations), 0o440, int(uid))
+    print(f"Approved {len(providers)} private mail server(s).")
+
+
 def approvals(organization, mail_network, storage_network, calendar_network):
     secure(root / "controller" / "application-inputs.json", {
         "egressProfiles": {"mail-destinations": {"composeNetwork": mail_network},
@@ -264,7 +317,8 @@ def approvals(organization, mail_network, storage_network, calendar_network):
 
 
 COMMANDS = dict(publisher=publisher, database=database, storage=storage, broker=broker, policy=policy,
-                workload=workload, directory=directory, inputs=inputs, approvals=approvals)
+                workload=workload, directory=directory, inputs=inputs, approvals=approvals,
+                **{"mail-servers": mail_servers})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])

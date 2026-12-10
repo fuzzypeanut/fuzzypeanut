@@ -2,7 +2,8 @@
 # Install and operate the complete native suite from this public source checkout on Docker Compose.
 #
 #   suite.sh install | start | stop | status | health | backup [DIRECTORY] | restore DIRECTORY --replace-data
-#            | renew-enrollment | recover-administrator | reissue-certificates | remove [--delete-data]
+#            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
+#            | remove [--delete-data]
 #
 # Configuration (environment, all optional):
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
@@ -620,6 +621,27 @@ case "${1:-}" in
     stop_applications
     reconcile_applications
     certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'
+    ;;
+  mail-servers)
+    # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
+    # list, then restart Mail so it loads them. Mail must be able to reach them from its egress network.
+    [[ -f "$state/workload-mail" ]] || fail 'Mail is not installed. Run install first.'
+    [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
+    scope=$(controller application-scope "$FP_ORGANIZATION" org.example.mail | tr -d '\r')
+    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" \
+        "$python_image" python -B /configure.py mail-servers "$scope" "$(id -u)" <"$2"
+    { read -r fence; read -r host; read -r request; } <"$state/workload-mail"
+    expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
+    actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+    [[ "$actual" == "$expected" ]] && docker stop "$host" >/dev/null
+    controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail 'Mail did not restart. See suite.sh status.'
+    for attempt in $(seq 1 60); do
+        [[ $(docker inspect "$host" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
+            { echo 'Mail restarted with the approved servers.'; exit 0; }
+        sleep 2
+    done
+    fail 'Mail did not become ready. See suite.sh status.'
     ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;
