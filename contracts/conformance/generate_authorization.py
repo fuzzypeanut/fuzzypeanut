@@ -9,32 +9,40 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "contracts/authorization/v1.openapi.json"
 spec = json.loads(SPEC.read_text())
 foundation = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text())
-definitions = {
-    name: foundation["$defs"][reference["$ref"].split("/")[-1]]
-    for name, reference in spec["components"]["schemas"].items()
-}
-resource_types = {
-    reference["$ref"].split("/")[-1]: name
-    for name, reference in spec["components"]["schemas"].items()
-}
+schemas = spec["components"]["schemas"]
+# Foundation references keep their established order; inline contract schemas follow them.
+shared = {name: schema for name, schema in schemas.items() if "$ref" in schema}
+definitions = {name: foundation["$defs"][reference["$ref"].split("/")[-1]] for name, reference in shared.items()}
+resource_types = {reference["$ref"].split("/")[-1]: name for name, reference in shared.items()}
 definitions["CapabilityStatus"] = foundation["$defs"]["capabilityStatus"]
 definitions["EventEnvelope"] = foundation["$defs"]["event"]
+definitions.update((name, schema) for name, schema in schemas.items() if "$ref" not in schema)
+assert all(schema["type"] == "object" for schema in definitions.values())
 
 
 def enum_name(field):
     return "CapabilityAvailability" if field == "availability" else field.title()
 
 
-(path, methods), = spec["paths"].items()
-(method, operation), = methods.items()
-assert operation["operationId"] == "checkAuthorization"
-assert path.startswith("/api/v1/") and method in {"get", "post", "put", "delete"}
-assert operation["security"] == [{"delegation": []}]
+operations = {}
+for operation_path, methods in spec["paths"].items():
+    for operation_method, operation in methods.items():
+        assert operation_path.startswith("/api/v1/") and operation_method in {"get", "post", "put", "delete"}
+        assert operation["security"] == [{"delegation": []}]
+        operations[operation["operationId"]] = operation_path, operation_method
+# Only checkAuthorization has a generated client call; other operations contribute wire models.
+path, method = operations["checkAuthorization"]
 
 
 def model_type(name, field, language):
     if "$ref" in field:
-        return resource_types[field["$ref"].split("/")[-1]]
+        reference = field["$ref"]
+        if reference.startswith("#/components/schemas/"):
+            return reference.split("/")[-1]
+        return resource_types[reference.split("/")[-1]]
+    if field.get("type") == "array":
+        item = model_type(name, field["items"], language)
+        return {"ts": f"{item}[]", "py": f"list[{item}]", "rs": f"Vec<{item}>"}[language]
     if "enum" in field:
         if name == "availability":
             return enum_name(name)

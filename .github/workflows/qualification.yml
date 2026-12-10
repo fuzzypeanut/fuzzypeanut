@@ -64,6 +64,101 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
+  # Selects the component suites below from the paths changed by the revision under test: the
+  # pull request merge commit against its base parent. Renames count as both the old and new path.
+  # Manual runs select all.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sdk: ${{ steps.paths.outputs.sdk }}
+      identity: ${{ steps.paths.outputs.identity }}
+      oidc: ${{ steps.paths.outputs.oidc }}
+      audit: ${{ steps.paths.outputs.audit }}
+      browser: ${{ steps.paths.outputs.browser }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            test "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            echo .github/workflows/qualification.yml > "$RUNNER_TEMP/changed"
+          fi
+          shared='^(\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
+          choose() {
+            if grep -Eq -e "$shared" -e "^components/($2)/" "$RUNNER_TEMP/changed"; then
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          choose sdk 'sdk-python|sdk-rust|sdk-typescript'
+          choose identity 'identity|authorization'
+          choose oidc 'oidc-wrapper|identity'
+          choose audit 'audit'
+          choose browser 'shell|gateway|fp-auth|identity|authorization|registry|oidc-wrapper|audit|design-system|sdk-typescript'
+          cat "$GITHUB_OUTPUT"
+  sdk:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/fp-npm
+          key: npm-sdk-typescript-${{ hashFiles('components/sdk-typescript/package-lock.json') }}
+      - run: bash tools/distribution/qualify-ci.sh sdk
+  platform-identity:
+    needs: changes
+    if: needs.changes.outputs.identity == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/qualify-ci.sh platform identity
+  platform-oidc-wrapper:
+    needs: changes
+    if: needs.changes.outputs.oidc == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/qualify-ci.sh platform oidc-wrapper
+  platform-audit:
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/qualify-ci.sh platform audit
+  shell-browser:
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/qualify-ci.sh browser
   unit:
     strategy:
       fail-fast: false

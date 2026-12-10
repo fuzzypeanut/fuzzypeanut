@@ -42,6 +42,16 @@ export interface EventEnvelope {
   payload: Record<string, unknown>
 }
 
+export interface GroupMembershipCheck {
+  check: AuthorizationCheck
+  groupIds: string[]
+}
+
+export interface GroupMembershipDecision {
+  matchedGroupIds: string[]
+  policyRevision: number
+}
+
 /** The transport supplies a scoped proof using the caller's workload identity. */
 export interface WorkloadTransport {
   (path: string, options: {method: string; body: string}): Promise<unknown>
