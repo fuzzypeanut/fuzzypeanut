@@ -229,6 +229,8 @@ export interface InstallablePackage {
   architecture: 'amd64' | 'arm64'
   permissions: {id:string; optional:boolean; description:string | null}[]
   frontend: boolean
+  /** A signed service writes to the organization audit log. */
+  audit: boolean
 }
 
 export type PluginReleaseOperation = 'install' | 'upgrade' | 'rollback' | 'enable'

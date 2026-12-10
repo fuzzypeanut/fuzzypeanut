@@ -1042,6 +1042,10 @@
           "items": {
             "$ref": "#/$defs/key"
           }
+        },
+        "audit": {
+          "description": "The service writes records to the organization audit log. The platform admits an Audit writer key for exactly this service's workload and organization; absent means it does not write.",
+          "const": true
         }
       },
       "required": [

@@ -104,6 +104,27 @@ is exactly the approved one. Route destinations keep publishing the
 `workloads` entry, so a Gateway's workload configuration must name that
 approved platform manifest reference, not the signed index reference.
 
+Version 1.12 (PRD 0031 increment 3) adds `workloadAudit` to the execution
+snapshot. It maps each service whose signed definition declares `audit: true`
+to `true`; other services are omitted. A controller that enrolls workload
+credentials gives such a service an Audit writer key bound to the
+organization. Route resolution adds `host` and `port` to `destination`, so a
+Gateway can reach a workload it has no configuration entry for. `port` is the
+service's approved workload port; without one the route is unavailable.
+`host` is the controller's workload name for the service:
+
+- `execution` is the first 16 bytes, as lowercase hexadecimal, of SHA-256 of
+  `<organization>/<request>/<fence>`;
+- `host` is `fp-` followed by the first 16 bytes, as lowercase hexadecimal, of
+  SHA-256 of `<execution>/<service>`.
+
+Test vector: organization `org-vector`, request `request-vector`, fence
+`6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11` and service `api` give execution
+`2c39664c82328f67beda987e18c46246` and host
+`fp-b0a1bd99dbc7ffcf725647386decdb00`. The Gateway appends its configured
+`workloadDomain`, if any, and still checks `candidate` and `image`. A static
+`workloads` entry, when present, takes precedence.
+
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.
