@@ -7,7 +7,8 @@
     "FP_PROOF_ISSUER" "fp.local.provider" "FP_PROVIDER_ID" "fp_auth" "FP_LOCAL_ISSUER" "urn:fp:auth:local") $db }}
 {{- $controller := dict "FP_REGISTRY_ORIGIN" "https://registry:8443" "FP_REGISTRY_CA_FILE" "/run/fp/ca.crt"
     "FP_CONTROLLER_ISSUER" "owner-controller" "FP_CONTROLLER_KEY_ID" "default"
-    "FP_CONTROLLER_PRIVATE_KEY_FILE" "/run/fp/controller.key" "FP_WORKLOAD_NAMESPACE" .Values.workloadNamespace }}
+    "FP_CONTROLLER_PRIVATE_KEY_FILE" "/run/fp/controller.key" "FP_WORKLOAD_NAMESPACE" .Values.workloadNamespace
+    "FP_INSTALLATION" (include "fp.installation" .) }}
 {{- $services := list
   (dict "name" "identity" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
       "FP_DELEGATION_ISSUER" "owner-delegate" "FP_DELEGATION_KEY_FILE" "/run/fp/delegate.key"

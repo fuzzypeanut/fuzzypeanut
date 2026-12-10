@@ -8,6 +8,7 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
     fuzzypeanut.io/connected-workloads: "true"
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
   annotations: {helm.sh/resource-policy: keep}
 ---
 apiVersion: v1

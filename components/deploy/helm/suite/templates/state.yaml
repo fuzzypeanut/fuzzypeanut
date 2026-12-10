@@ -54,7 +54,9 @@ spec:
         - name: socket
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
   volumeClaimTemplates:
-    - metadata: {name: data}
+    - metadata:
+        name: data
+        labels: {fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}}
       spec:
         accessModes: [ReadWriteOnce]
         {{- with $class }}
@@ -68,7 +70,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: storage-data
-  labels: {{- include "fp.labels" "storage" | nindent 4 }}
+  labels:
+    {{- include "fp.labels" "storage" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
   annotations: {helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]
@@ -120,7 +124,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: packages
-  labels: {{- include "fp.labels" "packages" | nindent 4 }}
+  labels:
+    {{- include "fp.labels" "packages" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
   annotations: {helm.sh/resource-policy: keep}
 spec:
   accessModes: [ReadWriteOnce]

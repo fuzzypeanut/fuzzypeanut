@@ -18,7 +18,9 @@
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_TARGET        compose (default) or helm: the complete suite on a Restricted Kubernetes cluster (INSTALL.md,
-#                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH for the current context
+#                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH
+#   FP_KUBE_CONTEXT  helm only: the kubeconfig context to install on       default: KUBECONFIG's current context;
+#                    install records it with the cluster's identity, and later commands use only that cluster
 #   FP_CTR           helm only: the node's containerd client, to load images    default "k3s ctr"
 #   FP_POD_CIDR      helm only: the cluster's Pod address block                default 10.42.0.0/16 (K3s)
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
@@ -808,6 +810,7 @@ forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP
 if [[ "$FP_TARGET" == helm ]]; then
     # shellcheck source=tools/installer/kubernetes.sh
     source "$installer/kubernetes.sh"
+    bind_cluster "${1:-}"
 fi
 
 case "${1:-}" in

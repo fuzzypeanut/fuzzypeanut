@@ -164,6 +164,12 @@ const CREDENTIALS: &str = "/run/fp/workload";
 const APPLICATION_CONFIG: &str = "application.json";
 const CREDENTIAL_FILES: [&str; 4] = ["tls.crt", "tls.key", "gateway-ca.crt", "readiness.pk8"];
 const SERVICE_OWNER: &str = "fuzzypeanut.io/workload";
+const INSTALLATION: &str = "fuzzypeanut.io/installation";
+
+/// An installation identifier: a label value of 1 to 63 lowercase letters and digits.
+fn installation_id(value: &str) -> bool {
+    (1..=63).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
 
 pub fn workload_name(organization: &str, request: &str, fence: &str, service: &str) -> String {
     let owner = fingerprint(&[organization, request, fence]);
@@ -183,7 +189,8 @@ fn identifier(value: &str) -> bool {
 
 enum Target {
     Compose,
-    Kubernetes { namespace: String, token: String },
+    /// `installation` labels every object the controller creates, so an operator can remove exactly its own.
+    Kubernetes { namespace: String, token: String, installation: Option<String> },
 }
 
 struct Adapter {
@@ -204,6 +211,11 @@ impl Adapter {
                 if !dns_label(&namespace) {
                     return Err("ADAPTER_CONFIGURATION");
                 }
+                let installation = match env::var("FP_INSTALLATION") {
+                    Ok(id) if installation_id(&id) => Some(id),
+                    Ok(_) => return Err("ADAPTER_CONFIGURATION"),
+                    Err(_) => None,
+                };
                 let service_account = "/var/run/secrets/kubernetes.io/serviceaccount";
                 let token = fs::read_to_string(format!("{service_account}/token"))
                     .map_err(|_| "ADAPTER_CONFIGURATION")?;
@@ -214,7 +226,7 @@ impl Adapter {
                 let port: u16 = env::var("KUBERNETES_SERVICE_PORT_HTTPS")
                     .unwrap_or_else(|_| "443".into()).parse().map_err(|_| "ADAPTER_CONFIGURATION")?;
                 let origin = format!("https://{}", SocketAddr::new(host, port));
-                (Target::Kubernetes { namespace, token }, origin,
+                (Target::Kubernetes { namespace, token, installation }, origin,
                     builder.https_only(true).tls_built_in_root_certs(false).add_root_certificate(ca))
             }
             _ => return Err("INVALID_TARGET"),
@@ -408,6 +420,9 @@ impl Adapter {
         for (path, item) in paths.iter().zip(items) {
             let mut item = item.clone();
             item["metadata"]["labels"][OWNER] = json!(owner);
+            if let Target::Kubernetes { installation: Some(id), .. } = &self.target {
+                item["metadata"]["labels"][INSTALLATION] = json!(id);
+            }
             let resource = format!("{path}/{}", workload.name);
             let (mut status, mut live) = self.call(Method::GET, &resource, &[], None).await?;
             if status == StatusCode::NOT_FOUND {
@@ -706,7 +721,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::engine_image_approved;
+    use super::{engine_image_approved, installation_id};
     use serde_json::{Value, json};
 
     const INDEX: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
@@ -725,6 +740,14 @@ mod tests {
     }
 
     fn reference() -> String { format!("docker.io/probe@{INDEX}") }
+
+    #[test]
+    fn installation_identifiers_are_short_lowercase_label_values() {
+        assert!(installation_id("0a1b2c3d4e5f6789"));
+        for invalid in ["", "UPPER", "with-dash", "a/b", &"a".repeat(64)] {
+            assert!(!installation_id(invalid), "{invalid}");
+        }
+    }
 
     #[test]
     fn single_manifest_image_is_approved_by_its_repository_digest() {

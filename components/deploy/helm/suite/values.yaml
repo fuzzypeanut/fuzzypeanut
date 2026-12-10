@@ -12,6 +12,10 @@ images:
   # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0).
   storage: docker.io/versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
 
+# Identifier of the installation that owns this release (suite.sh sets it); it labels every object the release,
+# the installer and the deployment controller create, so removal deletes only this installation's objects.
+installation: ""
+
 # false runs only PostgreSQL, object storage and the access policies, for database creation and migration.
 platform: true
 organization: household

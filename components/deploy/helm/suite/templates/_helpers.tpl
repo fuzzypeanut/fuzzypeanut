@@ -1,6 +1,8 @@
 {{- define "fp.image" -}}{{ .root.Values.imagePrefix }}{{ .name }}:{{ required "Set tag to the installed release" .root.Values.tag }}{{- end }}
 {{- define "fp.labels" -}}app.kubernetes.io/name: {{ . }}
 app.kubernetes.io/part-of: fuzzypeanut{{- end }}
+{{- /* The installation that owns every object the release, the installer and the controller create. */ -}}
+{{- define "fp.installation" -}}{{ required "Set installation to the installation identifier" .Values.installation }}{{- end }}
 {{- define "fp.podSecurity" -}}
 securityContext:
   runAsNonRoot: true

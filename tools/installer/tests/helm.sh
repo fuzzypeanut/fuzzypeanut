@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Complete-suite qualification of the Helm path (FP_TARGET=helm) on a disposable Restricted K3s node in Docker, on a
 # hosted CI runner. Installs from this checkout, enrolls the administrator in Chromium through suite.sh forward, opens
-# all seven applications, qualifies a second member, then verifies an idempotent rerun, stop and start, and backup,
-# removal and restore with synthetic data. Destroys the node and installation it creates.
+# all seven applications, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster
+# binding, an interrupted update, update and rollback across a chart change, and backup, removal and restore with
+# synthetic data, while a foreign Deployment and Service in fp-workloads must survive every one of them. Destroys the
+# node and installation it creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -40,6 +42,7 @@ forward() {
 }
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
+    [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -92,14 +95,126 @@ bash "$suite" health
 browser verify
 pass 'stop and start on Kubernetes preserved the account, session and data'
 
+# Objects of something else in the shared workload namespace, shaped to pass the controller's admission policy.
+foreign=fp-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+kubectl apply -f - <<MANIFEST
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: $foreign, namespace: fp-workloads, labels: {fuzzypeanut.io/execution: f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {fuzzypeanut.io/workload: $foreign}}
+  template:
+    metadata: {labels: {fuzzypeanut.io/workload: $foreign}}
+    spec:
+      automountServiceAccountToken: false
+      volumes:
+        - name: workload-credentials
+          secret:
+            secretName: fp-workload-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+            items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}, {key: gateway-ca.crt, path: gateway-ca.crt},
+                    {key: readiness.pk8, path: readiness.pk8}]
+      containers:
+        - name: foreign
+          image: docker.io/library/foreign@sha256:f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+          resources: {limits: {cpu: 10m, memory: 16Mi}}
+          ports: [{containerPort: 8443}]
+          securityContext: {readOnlyRootFilesystem: true}
+          volumeMounts: [{name: workload-credentials, mountPath: /run/fp/workload, readOnly: true}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: $foreign, namespace: fp-workloads, labels: {fuzzypeanut.io/execution: f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0}}
+spec: {type: ClusterIP, selector: {fuzzypeanut.io/workload: $foreign}, ports: [{port: 8443}]}
+MANIFEST
+foreign_intact() { kubectl -n fp-workloads get "deployment/$foreign" "service/$foreign" -o name >/dev/null; }
+
+# The installation keeps to the cluster it was installed on: a changed current context does not move it, and a context
+# that now reaches another API server is refused before anything changes.
+server=$(kubectl config view -o jsonpath='{.clusters[?(@.name=="default")].cluster.server}')
+kubectl config set-cluster elsewhere --server=https://127.0.0.1:1 >/dev/null
+kubectl config set-context elsewhere --cluster=elsewhere --user=default >/dev/null
+kubectl config use-context elsewhere >/dev/null
+bash "$suite" status >/dev/null
+kubectl config use-context default >/dev/null
+pass 'with another current context, suite.sh still operated the cluster the installation is bound to'
+kubectl config set-cluster default --server=https://localhost:6443 >/dev/null
+if bash "$suite" remove --delete-data >"$work/refused.out" 2>&1; then cat "$work/refused.out"; exit 1; fi
+kubectl config set-cluster default --server="$server" >/dev/null
+grep -q 'no longer reaches the cluster' "$work/refused.out"
+[[ -f "$FP_HOME/settings" ]]
+helm status fuzzypeanut -n fuzzypeanut-system >/dev/null
+[[ $(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o name | wc -l) == 7 ]]
+pass 'remove --delete-data through a context that reaches another API server was refused and changed nothing'
+
+# Update to a newer revision whose chart differs, interrupt it, and let the next update roll it back; then update
+# and roll back. The earlier revision's own chart must restore it: the newer chart's annotation must be gone.
+old=$(git rev-parse --short=12 HEAD)
+git worktree add --detach "$work/newer" HEAD >/dev/null
+sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
+    "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
+git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
+    commit -q -am 'Qualification: a chart change'
+new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
+marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
+[[ -z "$(marker)" ]]
+
+setsid bash "$work/newer/$suite" update >"$work/interrupted.out" 2>&1 &
+updater=$!
+for _ in $(seq 1 3600); do
+    [[ "$(cat "$FP_HOME/tag")" == "$new" ]] && break
+    kill -0 "$updater" 2>/dev/null || { cat "$work/interrupted.out"; echo 'The update ended before it could be interrupted.' >&2; exit 1; }
+    sleep 1
+done
+[[ "$(cat "$FP_HOME/tag")" == "$new" ]]
+sleep 5
+kill -KILL -- "-$updater"
+wait "$updater" 2>/dev/null || true
+[[ -f "$FP_HOME/update-in-progress" ]]
+pass "killed update $old -> $new after the platform was migrated, while it was starting"
+if bash "$work/newer/$suite" update >"$work/recovery.out" 2>&1; then cat "$work/recovery.out"; exit 1; fi
+cat "$work/recovery.out" | tee -a "$results"
+[[ $(cat "$FP_HOME/tag") == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
+[[ -z "$(marker)" ]]
+forward
+bash "$suite" health
+browser signin
+browser verify
+foreign_intact
+pass 'the next update rolled the interrupted update back to the earlier revision and its chart, with the account and data'
+
+started=$(date +%s)
+bash "$work/newer/$suite" update | tee "$work/update.out"
+measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
+[[ $(cat "$FP_HOME/tag") == "$new" && "$(marker)" == newer-chart ]]
+forward
+bash "$work/newer/$suite" health
+browser signin
+browser apps
+browser verify
+pass "update to $new applied its chart and kept the account and data, and every application opens"
+started=$(date +%s)
+bash "$work/newer/$suite" rollback | tee "$work/rollback.out"
+measure "Helm rollback $new -> $old: $(( $(date +%s) - started )) s"
+[[ $(cat "$FP_HOME/tag") == "$old" && -z "$(marker)" ]]
+forward
+bash "$suite" health
+browser signin
+browser verify
+foreign_intact
+pass "rollback restored $old with that revision's own chart and the account and data from before the update"
+
 bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the Helm installation backed up to a 0700 directory of 0600 files'
-bash "$suite" remove --delete-data
+bash "$suite" remove --delete-data | tee "$work/remove.out"
 [[ ! -e "$FP_HOME" ]]
-! kubectl get namespace fuzzypeanut-system fp-workloads >/dev/null 2>&1
-pass 'remove --delete-data deleted the release, both namespaces and their volumes'
+if kubectl get namespace fuzzypeanut-system >/dev/null 2>&1; then echo 'fuzzypeanut-system was kept.' >&2; exit 1; fi
+foreign_intact
+[[ -z "$(kubectl -n fp-workloads get deployments,services,networkpolicies,secrets -l fuzzypeanut.io/installation -o name)" ]]
+grep -q 'Kept namespace fp-workloads' "$work/remove.out"
+pass 'remove --delete-data deleted the release, its volumes, its objects and its own namespace, and kept fp-workloads with the foreign Deployment and Service'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
 forward
@@ -107,5 +222,6 @@ bash "$suite" health
 browser signin
 browser apps
 browser verify
-pass 'restore from the backup recovered the account and data on an empty cluster'
+foreign_intact
+pass 'restore from the backup recovered the account and data on a cluster without the installation'
 echo 'PASS complete-suite Helm qualification on Restricted K3s' | tee -a "$results"

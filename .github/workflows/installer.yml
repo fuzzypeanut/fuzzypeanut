@@ -32,7 +32,7 @@ jobs:
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \
             --mount "type=bind,source=$PWD/components/deploy/helm/suite,target=/chart,readonly" \
             alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 \
-            lint --strict /chart --namespace fuzzypeanut-system --set tag=preflight
+            lint --strict /chart --namespace fuzzypeanut-system --set tag=preflight --set installation=preflight
   clean-install:
     strategy:
       fail-fast: false
@@ -142,7 +142,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
