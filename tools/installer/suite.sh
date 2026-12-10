@@ -554,20 +554,55 @@ teardown() {
     dc down --remove-orphans >/dev/null 2>&1 || true
 }
 
+# Stop every writer: the controllers first, so that none restarts an application, then the applications, then the
+# platform services, object storage and PostgreSQL. Containers and data stay.
+quiesce() {
+    local container
+    dc stop controller activator >/dev/null 2>&1 || true
+    for container in $(docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker stop "$container" >/dev/null
+    done
+    dc stop >/dev/null
+}
+
+installed_apps() {
+    local app
+    for app in "${apps[@]}"; do [[ -f "$state/workload-$app" ]] && printf '%s\n' "$app"; done
+    return 0
+}
+
+# Fail unless every image an installation of revision TAG runs is on this host: the platform services' and those of
+# the applications named.
+require_images() {
+    local tag=$1 image missing=()
+    shift
+    for image in identity fp-auth authorization audit registry shell deployment-controller "$@"; do
+        docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
+    done
+    [[ ${#missing[@]} == 0 ]] || fail "These images of revision $tag are not on this host: ${missing[*]}. Nothing was changed."
+}
+
+# Fail, changing nothing, unless SOURCE is a complete, readable backup of revision REVISION whose images are present.
+check_backup() {
+    local source=$1 revision=$2 tag
+    [[ -f "$source/SHA256SUMS" ]] || fail "$source is not a complete backup. Nothing was changed."
+    (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification. Nothing was changed.'
+    tag=$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null) || fail 'The backup cannot be read. Nothing was changed.'
+    [[ "$tag" == "$revision" ]] || fail "This backup belongs to revision $tag. Restore it with that revision's own installer. Nothing was changed."
+    # shellcheck disable=SC2046
+    require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
+}
+
 restore() {
     local source=${1:-}
     [[ -n "$source" && "${2:-}" == --replace-data ]] ||
         fail 'Usage: suite.sh restore BACKUP_DIRECTORY --replace-data (replaces all data of this installation).'
     source=$(realpath "$source")
-    (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification.'
+    # Everything that can refuse the restore is checked before anything is stopped or deleted.
+    check_backup "$source" "$(git -C "$checkout" rev-parse --short=12 HEAD)"
     say "Restoring $source"
     teardown
     docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
-    local app
-    while read -r app; do
-        docker image inspect "fuzzypeanut-$app:$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null || echo missing)" >/dev/null 2>&1 ||
-            fail "Restore needs this release's images on this host. Run install from the same source release first."
-    done < <(printf '%s\n' "${apps[@]}")
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
         'rm -rf /home/runtime /home/state /home/settings /home/tag; tar xzpf /installation.tar.gz --same-owner -C /home'
@@ -630,33 +665,41 @@ upgrade_app() {
     rm -f "$state/intent/$app" "$state/active/$app" "$state/workload-$app"
 }
 
-# Update to this checkout: back up, rebuild, migrate and restart the platform, upgrade every application whose signed
-# release changed, then refresh the sharing-directory admissions. Any failure restores the backup.
+# Update to this checkout. Build the new images while the installation still serves, then stop every writer, take
+# the backup a failure returns to, migrate and restart the platform, upgrade every application whose signed release
+# changed and refresh the sharing-directory admissions. Any failure, or a rerun after an interruption, stops what runs
+# and restores the backup; nothing runs in between.
 update() {
-    local old new target app
-    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    local old new target
+    [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     if [[ -f "$home/update-in-progress" ]]; then
         echo 'An earlier update did not finish; restoring the installation from before it.' >&2
+        quiesce
         rollback_update
         fail 'Rolled back the interrupted update. Run update again.'
     fi
     old=$(cat "$home/tag")
     new=$(git -C "$checkout" rev-parse --short=12 HEAD)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
+    # A failed update returns to revision $old with its own installer and images, so both must be here first.
+    git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
+        fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."
+    # shellcheck disable=SC2046
+    require_images "$old" $(installed_apps)
+    ( export FP_SUITE_TAG=$new; build_images )
     target="$home/backups/before-update-$new-$(date -u +%Y%m%dT%H%M%SZ)"
     # An update interrupted while backing up leaves only a partial backup, which nothing can restore.
     rm -rf -- "$home"/backups/before-update-*.partial
-    backup "$target"
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
+    say 'Stopping FuzzyPeanut for the update'
+    quiesce
+    backup "$target"
     say "Updating $old -> $new"
     # errexit is ignored inside a subshell used as a condition, so the status is taken afterwards instead.
     local status=0
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
-        build_images
-        stop_applications
-        dc stop identity fp-auth admin-auth authorization audit registry app admin controller activator >/dev/null
         operator identity identity migrate >/dev/null
         operator fp-auth fp_auth migrate >/dev/null
         operator authorization authorization migrate >/dev/null
@@ -675,7 +718,8 @@ update() {
     status=$?
     set -e
     if [[ $status != 0 ]]; then
-        echo 'The update failed; restoring the installation from before it.' >&2
+        echo 'The update failed; stopping it and restoring the installation from before it.' >&2
+        quiesce
         rollback_update
         fail "Update to $new failed and was rolled back to $old. Nothing was lost."
     fi
@@ -683,18 +727,36 @@ update() {
     echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
 }
 
-# Restore the backup taken before the last (or an unfinished) update. Data changed since that update is lost.
+# Return to the installation from before the last (or an unfinished) update. Data changed since that update is lost.
+# Whether the backup can be restored (readable, of the earlier revision, its images present, that revision's
+# installer available) is checked before anything is stopped, so a refused rollback leaves what runs untouched.
 rollback_update() {
-    local record old new target
+    local record old new target tooling status=0
+    local -a action
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    if [[ -d "$target" ]]; then
+        check_backup "$target" "$old"
+        action=(restore "$target" --replace-data)
+    elif [[ -f "$home/update-in-progress" && "$(cat "$home/tag")" == "$old" ]]; then
+        # The update stopped before its backup was complete, so it had changed nothing but stopping the installation.
+        # shellcheck disable=SC2046
+        require_images "$old" $(installed_apps)
+        action=(start)
+    else
+        fail "The backup from before the update, $target, is missing. Nothing was changed."
+    fi
     if [[ "$(git -C "$checkout" rev-parse --short=12 HEAD)" == "$old" ]]; then
-        restore "$target" --replace-data
+        if [[ ${action[0]} == restore ]]; then
+            restore "${action[@]:1}"
+        else
+            start_platform
+            reconcile_applications
+        fi
     else
         # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
         # bring it back. This checkout first takes down what it is running now.
-        local tooling status=0
         rm -rf -- "$home"/.rollback.*
         git -C "$checkout" worktree prune
         tooling=$(mktemp -d "$home/.rollback.XXXXXX")
@@ -703,10 +765,10 @@ rollback_update() {
             fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
         }
         teardown
-        env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" restore "$target" --replace-data || status=$?
+        env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
         git -C "$checkout" worktree remove --force "$tooling/checkout"
         rmdir "$tooling"
-        [[ $status == 0 ]] || fail "Restoring the backup with revision $old failed; run rollback again."
+        [[ $status == 0 ]] || fail "Returning to revision $old failed; run rollback again."
     fi
     rm -f "$home/update-in-progress" "$home/last-update"
     echo "Rolled back to $old."
@@ -737,6 +799,8 @@ case "${1:-}" in
     enrollment_notice
     ;;
   start)
+    [[ ! -f "$home/update-in-progress" ]] ||
+        fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     start_platform
     reconcile_applications

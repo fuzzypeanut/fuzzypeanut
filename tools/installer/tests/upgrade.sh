@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Upgrade qualification on a disposable machine (hosted CI runner): install the suite from an earlier revision,
-# enroll and seed synthetic data with that revision's own browser test, update to this checkout, verify the data and
-# every application, then roll back and verify the earlier revision with its data again.
+# Upgrade qualification on a disposable machine (hosted CI runner). Installs the suite from an earlier revision, enrolls
+# and seeds synthetic data with that revision's own browser test, then qualifies on that one installation:
+#   1. an update that fails after its backup (a new image withdrawn once the backup exists) rolls back automatically,
+#      keeping a write acknowledged while the new images were building, before maintenance began;
+#   2. an update killed after its platform migrations leaves the installation stopped, start refuses, and rerunning
+#      update restores it;
+#   3. an update to this checkout keeps the account and every write, and every application opens;
+#   4. rollback and restore refuse before stopping or deleting anything when an image they need is missing or the
+#      backup belongs to another revision, leaving the running installation and its data untouched;
+#   5. rollback returns to the earlier revision with its data.
 #
 #   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION
 #
@@ -12,10 +19,13 @@ base=${1:?Usage: upgrade.sh BASE_REVISION}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
+project=${FP_PROJECT:-fuzzypeanut}
+suite=tools/installer/suite.sh
 mkdir -p "$evidence"
 results="$evidence/upgrade.txt"
 work=$(mktemp -d)
 chmod 0755 "$work"
+mkdir "$work/seeds"
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 browser() {
@@ -28,6 +38,38 @@ browser() {
         -v "$checkout/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
+# Each seed phase records its records in seed.json; keep every one so that all writes are verified, not only the last.
+seed() {
+    browser "$1" seed
+    last_seed="$work/seeds/$(date +%s%N).json"
+    cp "$work/seed.json" "$last_seed"
+}
+verify_all() {
+    local record
+    for record in "$work"/seeds/*.json; do cp "$record" "$work/seed.json"; browser "$1" verify; done
+}
+# Withdraw an image tag from the installer and give it back; the content stays under another name.
+hide() { docker tag "fuzzypeanut-$1:$2" "fp-qualification-hidden-$1:$2"; docker rmi "fuzzypeanut-$1:$2" >/dev/null; }
+unhide() { docker tag "fp-qualification-hidden-$1:$2" "fuzzypeanut-$1:$2"; docker rmi "fp-qualification-hidden-$1:$2" >/dev/null; }
+# Every container and volume of the installation with its identity and start time: equal snapshots mean nothing was
+# stopped, recreated or deleted in between.
+snapshot() {
+    { docker ps -aq --filter "label=com.docker.compose.project=$project"; docker ps -aq --filter label=fuzzypeanut.io/execution; } |
+        sort -u | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.State.StartedAt}} {{.State.Status}}' | sort
+    docker volume ls -q --filter "label=com.docker.compose.project=$project" | sort |
+        xargs -r docker volume inspect --format '{{.Name}} {{.CreatedAt}}'
+}
+# Wait until a condition holds while the background update still runs.
+await() {
+    local deadline=$((SECONDS + $1)) what=$2
+    shift 2
+    until "$@"; do
+        kill -0 "$updating" 2>/dev/null || { cat "$log" >&2; echo "The update ended before $what." >&2; exit 1; }
+        ((SECONDS < deadline)) || { echo "Timed out waiting for $what." >&2; exit 1; }
+        sleep 0.2
+    done
+}
+expect_tag() { [[ $(cat "$FP_HOME/tag") == "$1" ]] || { echo "The installation runs $(cat "$FP_HOME/tag"), not $1." >&2; exit 1; }; }
 
 old=$(git rev-parse --short=12 "$base")
 new=$(git rev-parse --short=12 HEAD)
@@ -41,28 +83,112 @@ bash "$earlier/tools/installer/suite.sh" install >"$work/install.out"
 measure "install of $old: $(( $(date +%s) - started )) s"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser "$earlier" enroll
-browser "$earlier" seed
+seed "$earlier"
 pass "installed $old, enrolled the administrator and seeded synthetic data with that revision's browser test"
 # A disposable runner holds two complete builds only if the first build's cache is reclaimed (never on a real host).
 if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$FP_HOME" | tail -1; fi
 
+# 1. An update that fails after its backup. The Shell image is withdrawn as soon as the backup is complete, so the
+# platform migrations succeed and starting the new platform fails.
+log="$evidence/update-failed.out"
 started=$(date +%s)
-bash tools/installer/suite.sh update | tee "$work/update.out"
-measure "update $old -> $new: $(( $(date +%s) - started )) s"
-[[ $(cat "$FP_HOME/tag") == "$new" ]]
-grep -q "Updated to $new" "$work/update.out"
-bash tools/installer/suite.sh health
-browser "$PWD" signin
-browser "$PWD" apps
-browser "$PWD" verify
-pass "update to $new kept the account and the seeded data, and every application opens"
-bash tools/installer/suite.sh update | grep -q 'Already up to date'
-pass 'rerunning update on an updated installation changed nothing'
-
-bash tools/installer/suite.sh rollback | tee "$work/rollback.out"
-[[ $(cat "$FP_HOME/tag") == "$old" ]]
+bash "$suite" update >"$log" 2>&1 &
+updating=$!
+await 600 'the build started' grep -q 'Building images' "$log"
+seed "$earlier"
+[[ ! -e "$FP_HOME/update-in-progress" ]] || { echo 'Maintenance began before the write was acknowledged.' >&2; exit 1; }
+pass 'the earlier installation kept serving and acknowledged a write while update built the new images'
+backed_up() { compgen -G "$FP_HOME/backups/before-update-$new-*Z" >/dev/null; }
+await 7200 'the pre-update backup' backed_up
+hide shell "$new"
+if wait "$updating"; then cat "$log" >&2; echo 'The update succeeded without its Shell image.' >&2; exit 1; fi
+unhide shell "$new"
+cat "$log"
+grep -q "failed and was rolled back to $old" "$log"
+measure "failed update and automatic rollback: $(( $(date +%s) - started )) s"
+expect_tag "$old"
+[[ ! -e "$FP_HOME/update-in-progress" ]]
 bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
-browser "$earlier" verify
+verify_all "$earlier"
+pass "an update that failed after its backup rolled back to $old automatically with every write acknowledged before maintenance"
+
+# 2. An update killed after the platform migrations, while the new platform starts.
+log="$evidence/update-interrupted.out"
+setsid bash "$suite" update >"$log" 2>&1 &
+updating=$!
+await 3600 'the platform migrations' grep -qx "$new" "$FP_HOME/tag"
+kill -KILL -- "-$updating"
+wait "$updating" || true
+cat "$log"
+[[ -f "$FP_HOME/update-in-progress" ]]
+if bash "$suite" start >"$work/start-refused.out" 2>&1; then echo 'start ran during an unfinished update.' >&2; exit 1; fi
+grep -q 'An update did not finish' "$work/start-refused.out"
+pass 'start refused to run an installation whose update was interrupted'
+log="$evidence/update-recovered.out"
+if bash "$suite" update >"$log" 2>&1; then cat "$log" >&2; echo 'update did not report the recovery.' >&2; exit 1; fi
+cat "$log"
+grep -q 'Rolled back the interrupted update' "$log"
+expect_tag "$old"
+bash "$earlier/tools/installer/suite.sh" health
+browser "$earlier" signin
+verify_all "$earlier"
+pass "rerunning update after an interrupted update restored $old with every write"
+
+# 3. The update.
+started=$(date +%s)
+bash "$suite" update | tee "$evidence/update.out"
+measure "update $old -> $new: $(( $(date +%s) - started )) s"
+expect_tag "$new"
+grep -q "Updated to $new" "$evidence/update.out"
+bash "$suite" health
+browser "$PWD" signin
+browser "$PWD" apps
+verify_all "$PWD"
+pass "update to $new kept the account and every write, and every application opens"
+bash "$suite" update | grep -q 'Already up to date'
+pass 'rerunning update on an updated installation changed nothing'
+seed "$PWD"
+
+# 4. A refused rollback or restore changes nothing.
+before=$(snapshot)
+hide identity "$old"
+if bash "$suite" rollback >"$evidence/rollback-refused.out" 2>&1; then echo 'rollback ran without its images.' >&2; exit 1; fi
+unhide identity "$old"
+cat "$evidence/rollback-refused.out"
+grep -q "fuzzypeanut-identity:$old" "$evidence/rollback-refused.out"
+[[ "$(snapshot)" == "$before" ]] || { echo 'The refused rollback changed the running installation.' >&2; exit 1; }
+[[ -f "$FP_HOME/last-update" ]]
+expect_tag "$new"
+pass "rollback with an image of $old missing refused before stopping anything"
+earlier_backup=$(cut -d' ' -f3 "$FP_HOME/last-update")
+if bash "$suite" restore "$earlier_backup" --replace-data >"$evidence/restore-refused-revision.out" 2>&1; then
+    echo "restore replaced $new's data with a backup of $old." >&2
+    exit 1
+fi
+grep -q "belongs to revision $old" "$evidence/restore-refused-revision.out"
+bash "$suite" backup "$work/backup-$new" >/dev/null
+before=$(snapshot)
+hide identity "$new"
+if bash "$suite" restore "$work/backup-$new" --replace-data >"$evidence/restore-refused-images.out" 2>&1; then
+    echo 'restore ran without its images.' >&2
+    exit 1
+fi
+unhide identity "$new"
+cat "$evidence/restore-refused-images.out"
+grep -q "fuzzypeanut-identity:$new" "$evidence/restore-refused-images.out"
+[[ "$(snapshot)" == "$before" ]] || { echo 'The refused restore changed the running installation.' >&2; exit 1; }
+pass 'restore refused a backup of another revision and a backup whose images are missing before stopping anything'
+bash "$suite" health
+verify_all "$PWD"
+pass "after the refused rollback and restores, $new runs with every write"
+
+# 5. Rollback to the earlier revision. The write made after the update is lost by design.
+rm -f "$last_seed"
+bash "$suite" rollback | tee "$evidence/rollback.out"
+expect_tag "$old"
+bash "$earlier/tools/installer/suite.sh" health
+browser "$earlier" signin
+verify_all "$earlier"
 pass "rollback returned the installation to $old with the account and data from before the update"
-echo 'PASS complete-suite upgrade and rollback qualification' | tee -a "$results"
+echo 'PASS complete-suite upgrade, failure, interruption and rollback qualification' | tee -a "$results"

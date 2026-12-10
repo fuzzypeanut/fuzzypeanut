@@ -80,8 +80,8 @@ jobs:
           retention-days: 14
 
   upgrade:
-    # Install the previous revision (the pull request's base, or main's previous commit when dispatched), seed data,
-    # update to this revision, verify, then roll back and verify again.
+    # Install the previous revision (the pull request's base, or main's previous commit when dispatched) and seed data,
+    # then qualify a failed update, an interrupted update, the update, refused rollback and restore, and rollback.
     strategy:
       fail-fast: false
       matrix:
@@ -105,7 +105,7 @@ jobs:
           df -h "$RUNNER_TEMP"
       - name: Build the browser test image
         run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-      - name: Install the previous revision, update, verify, roll back
+      - name: Install the previous revision; qualify failed, interrupted and successful updates and rollback
         env:
           FP_HOME: ${{ runner.temp }}/fuzzypeanut
           FP_EVIDENCE: ${{ runner.temp }}/evidence
