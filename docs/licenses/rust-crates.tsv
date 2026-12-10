@@ -31,7 +31,7 @@ base16ct	1.0.0	Apache-2.0 OR MIT	shipped	fp-auth
 base32	0.5.1	MIT OR Apache-2.0	shipped	fp-auth
 base64	0.21.7	MIT OR Apache-2.0	shipped	fp-auth,oidc-wrapper
 base64	0.22.1	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
-base64	0.23.1	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+base64	0.23.1	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 base64ct	1.8.3	Apache-2.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 bit-set	0.8.0	Apache-2.0 OR MIT	shipped	registry
 bit-vec	0.8.0	Apache-2.0 OR MIT	shipped	registry
@@ -51,8 +51,8 @@ cc	1.12.0	MIT OR Apache-2.0	build-only	audit,authorization,fp-auth,identity,oidc
 cc	1.13.0	MIT OR Apache-2.0	build-only	calendar,contacts-starter,deployment-controller,documents,files,gateway,mail,presentations,registry,sdk-rust,spreadsheets
 cfb	0.7.3	MIT	shipped	files
 cfg-if	1.0.5	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
-cfg_aliases	0.2.2	MIT	build-only	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
-chacha20	0.10.2	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+cfg_aliases	0.2.2	MIT	build-only	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+chacha20	0.10.2	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 chrono	0.4.44	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,spreadsheets
 chrono-tz	0.10.4	MIT OR Apache-2.0	shipped	calendar
 cipher	0.5.2	MIT OR Apache-2.0	shipped	fp-auth
@@ -66,6 +66,7 @@ constant_time_eq	0.3.1	CC0-1.0 OR MIT-0 OR Apache-2.0	shipped	fp-auth
 cpubits	0.1.1	MIT OR Apache-2.0	shipped	fp-auth
 cpufeatures	0.2.17	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 cpufeatures	0.3.1	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+cpufeatures	0.3.2	MIT OR Apache-2.0	shipped	identity
 crc	3.4.0	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 crc-catalog	2.5.0	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 crc32fast	1.5.6	MIT OR Apache-2.0	shipped	contacts-starter,files,mail
@@ -180,7 +181,7 @@ humantime	2.4.0	MIT OR Apache-2.0	shipped	files
 hybrid-array	0.4.15	MIT OR Apache-2.0	shipped	fp-auth
 hyper	1.13.0	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 hyper	1.13.1	MIT	shipped	files
-hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 hyper-util	0.1.21	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 iana-time-zone	0.1.65	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,spreadsheets
 ical	0.11.0	Apache-2.0	shipped	calendar,contacts-starter
@@ -199,7 +200,7 @@ indexmap	1.9.3	Apache-2.0 OR MIT	shipped	fp-auth,oidc-wrapper
 indexmap	2.14.2	Apache-2.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 infer	0.19.0	MIT	shipped	files
 inout	0.2.6	MIT OR Apache-2.0	shipped	fp-auth
-ipnet	2.12.3	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+ipnet	2.12.3	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 itertools	0.10.5	MIT/Apache-2.0	shipped	oidc-wrapper
 itertools	0.14.0	MIT OR Apache-2.0	shipped	files
 itoa	1.0.19	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
@@ -219,7 +220,7 @@ linux-raw-sys	0.12.1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	shipped
 litemap	0.8.3	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 lock_api	0.4.14	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 log	0.4.35	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
-lru-slab	0.1.3	MIT OR Apache-2.0 OR Zlib	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+lru-slab	0.1.3	MIT OR Apache-2.0 OR Zlib	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 mail-builder	2.0.1	Apache-2.0 OR MIT	shipped	mail
 mail-parser	1.0.4	Apache-2.0 OR MIT	shipped	mail
 maplit	1.0.2	MIT/Apache-2.0	shipped	mail
@@ -297,20 +298,21 @@ primeorder	0.14.0	Apache-2.0 OR MIT	shipped	fp-auth
 proc-macro2	1.0.107	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 quick-xml	0.38.4	MIT	shipped	files
 quick-xml	0.39.2	MIT	shipped	calendar,contacts-starter
-quinn	0.11.12	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
-quinn-proto	0.11.19	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
-quinn-udp	0.5.16	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+quinn	0.11.12	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+quinn-proto	0.11.19	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+quinn-udp	0.5.16	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 quote	1.0.47	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 rand	0.10.4	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+rand	0.10.5	MIT OR Apache-2.0	shipped	identity
 rand	0.8.8	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 rand	0.9.5	MIT OR Apache-2.0	shipped	files
 rand_chacha	0.10.0	MIT OR Apache-2.0	shipped	fp-auth
 rand_chacha	0.3.1	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 rand_chacha	0.9.0	MIT OR Apache-2.0	shipped	files
-rand_core	0.10.1	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+rand_core	0.10.1	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 rand_core	0.6.4	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 rand_core	0.9.5	MIT OR Apache-2.0	shipped	files
-rand_pcg	0.10.3	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+rand_pcg	0.10.3	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 ref-cast	1.0.27	MIT OR Apache-2.0	shipped	fp-auth,oidc-wrapper,registry
 ref-cast-impl	1.0.27	MIT OR Apache-2.0	shipped	fp-auth,oidc-wrapper,registry
 referencing	0.64.1	MIT	shipped	registry
@@ -318,7 +320,7 @@ regex	1.13.2	MIT OR Apache-2.0	shipped	calendar,registry
 regex-automata	0.4.19	MIT OR Apache-2.0	shipped	calendar,registry
 regex-syntax	0.8.12	MIT OR Apache-2.0	shipped	calendar,registry
 relative-path	2.0.4	MIT OR Apache-2.0	shipped	documents
-reqwest	0.12.28	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+reqwest	0.12.28	MIT OR Apache-2.0	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 rfc6979	0.4.0	Apache-2.0 OR MIT	shipped	audit,authorization,fp-auth,identity,oidc-wrapper,registry
 rfc6979	0.6.0	Apache-2.0 OR MIT	shipped	fp-auth
 ring	0.17.14	Apache-2.0 AND ISC	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
@@ -329,7 +331,7 @@ rrule	0.14.0	MIT OR Apache-2.0	shipped	calendar
 rsa	0.10.0	MIT OR Apache-2.0	shipped	fp-auth
 rsa	0.9.10	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 rustc-hash	2.1.3	Apache-2.0 OR MIT	shipped	fp-auth,oidc-wrapper
-rustc-hash	2.1.4	Apache-2.0 OR MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,gateway,mail,presentations,sdk-rust,spreadsheets
+rustc-hash	2.1.4	Apache-2.0 OR MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,gateway,identity,mail,presentations,sdk-rust,spreadsheets
 rustc_version	0.4.1	MIT OR Apache-2.0	build-only	audit,authorization,fp-auth,identity,oidc-wrapper,registry
 rusticata-macros	4.1.0	MIT/Apache-2.0	shipped	fp-auth
 rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	shipped	mail
@@ -426,13 +428,13 @@ tokio-util	0.7.19	MIT	shipped	audit,authorization,fp-auth,gateway,identity,oidc-
 tokio-util	0.7.20	MIT	shipped	calendar,contacts-starter,documents,files,mail,presentations,spreadsheets
 totp-rs	5.7.0	MIT	shipped	fp-auth
 tower	0.5.3	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
-tower-http	0.6.11	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+tower-http	0.6.11	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 tower-layer	0.3.3	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 tower-service	0.3.3	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 tracing	0.1.44	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 tracing-attributes	0.1.31	MIT	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 tracing-core	0.1.36	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
-try-lock	0.2.5	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+try-lock	0.2.5	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 typenum	1.20.1	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 unicode-bidi	0.3.18	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 unicode-general-category	1.1.0	Apache-2.0	shipped	registry
@@ -449,7 +451,7 @@ uuid-simd	0.8.0	MIT	shipped	registry
 vcpkg	0.2.15	MIT/Apache-2.0	build-only	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 version_check	0.9.5	MIT/Apache-2.0	build-only	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 vsimd	0.8.0	MIT	shipped	registry
-want	0.3.2	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
+want	0.3.2	MIT	shipped	authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,sdk-rust,spreadsheets
 web_atoms	0.3.0	MIT OR Apache-2.0	shipped	mail
 webauthn-attestation-ca	0.6.2	MPL-2.0	shipped	fp-auth
 webauthn-rs	0.6.2	MPL-2.0	shipped	fp-auth

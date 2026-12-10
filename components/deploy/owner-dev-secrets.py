@@ -93,7 +93,7 @@ for service, runtime in (("identity","identity"),("fp_auth","fp-auth"),("authori
             put(f"operator/{service}-runtime-password",password)
 
 for name in ("owner-app","owner-admin","owner-accounts","owner-registry","owner-controller",
-             "owner-activator","owner-delegate","fp.local.provider"):
+             "owner-activator","owner-delegate","owner-identity","owner-auth","fp.local.provider"):
     openssl("genpkey","-algorithm","ED25519","-out",f"operator/{name}.pem")
     openssl("pkey","-in",f"operator/{name}.pem","-pubout","-out",f"operator/{name}.pub")
     if name in ("owner-app","owner-admin","owner-accounts","owner-registry"):
@@ -105,6 +105,10 @@ def copy(src,dst):
 for directory, key in (("controller","controller"),("activator","controller"),("activator","activator")):
     openssl("pkey","-in",f"operator/owner-{key}.pem","-outform","DER","-out",f"{directory}/{key}.key")
 copy("operator/owner-delegate.pem","identity/delegate.key")
+# Identity signs its account security events for Audit with its own writer key.
+copy("operator/owner-identity.pem","identity/audit.key")
+for service in ("fp-auth","admin-auth"):
+    copy("operator/owner-auth.pem",f"{service}/audit.key")
 totp_key=secrets.token_urlsafe(32)
 for service in ("fp-auth","admin-auth"):
     copy("operator/fp.local.provider.pem",f"{service}/proof.key")
@@ -129,7 +133,7 @@ trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-a
     "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
-trust("audit",{"owner-admin":["audit:read"]})
+trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
          "platform.organizations.members.add","platform.organizations.members.remove","platform.application-access.manage",
