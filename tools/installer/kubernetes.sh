@@ -339,6 +339,28 @@ start_platform() {
     ns rollout restart deployment "${deployments[@]}" >/dev/null
     local deployment
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
+    platform_ready
+}
+# Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
+platform_ready() {
+    local spec
+    sync_runtime operator
+    spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg script "$ready_check" --argjson base "$pod_security" \
+        --argjson security "$container_security" '$base + {
+        containers: [{name: "ready", image: $image, imagePullPolicy: "IfNotPresent", securityContext: $security,
+            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
+            volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
+        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')
+    run_pod "$spec" >/dev/null || fail 'Identity or Authorization did not become ready. See suite.sh status.'
+}
+# Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
+# then the applications, then the platform, object storage and PostgreSQL.
+quiesce() {
+    release_owned || return 0
+    ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
+    ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null 2>&1 || true
+    stop_applications
+    platform_stop
 }
 approve_inputs() { configure approvals "$FP_ORGANIZATION"; }
 platform_restart() {
@@ -350,13 +372,8 @@ platform_restart() {
 }
 platform_stop() {
     local selector=app.kubernetes.io/part-of=fuzzypeanut
-    if (($#)); then
-        ns scale deployment "$@" --replicas=0 >/dev/null
-        selector="app.kubernetes.io/name in ($(IFS=,; echo "$*"))"
-    else
-        ns scale deployment -l "$selector" --replicas=0 >/dev/null
-        ns scale statefulset -l "$selector" --replicas=0 >/dev/null
-    fi
+    ns scale deployment -l "$selector" --replicas=0 >/dev/null
+    ns scale statefulset -l "$selector" --replicas=0 >/dev/null
     ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
 }
 # The controller reads its approval file and, for the installed fences, projects application.json.
