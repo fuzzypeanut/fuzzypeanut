@@ -21,7 +21,7 @@ pub(crate) async fn find(State(app):State<Arc<App>>,headers:HeaderMap,Query(quer
     if !(2..=160).contains(&phrase.len()) || phrase.chars().any(char::is_control) {return Err(INVALID)}
     let pattern=format!("%{}%",phrase.replace('!',"!!").replace('%',"!%").replace('_',"!_"));
     let mut tx=app.db.begin().await?;
-    let owner=books::contact_owner(&mut tx,&who,query.book,false).await?;
+    let owner=books::contact_owner(&app,&mut tx,&who,query.book,false).await?;
     let items:Vec<Suggestion>=sqlx::query_as("SELECT c.id AS contact_id,c.name,address.email FROM contact c
         CROSS JOIN LATERAL (
           SELECT DISTINCT email FROM (

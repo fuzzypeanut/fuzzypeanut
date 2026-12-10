@@ -40,7 +40,7 @@ pub(crate) async fn suggest(
     let pattern = format!("%{}%", text.replace('!', "!!").replace('%', "!%").replace('_', "!_"));
     let categories = match search.kind { Kind::Group => "groups", Kind::Label => "labels" };
     let mut tx = app.db.begin().await?;
-    let owner = books::contact_owner(&mut tx, &who, search.book, false).await?;
+    let owner = books::contact_owner(&app,&mut tx,&who, search.book, false).await?;
     let sql = format!("SELECT DISTINCT names.name FROM contact CROSS JOIN LATERAL unnest({categories}) AS names(name)
         WHERE organization=$1 AND actor=$2 AND book_id IS NOT DISTINCT FROM $3 AND names.name ILIKE $4 ESCAPE '!'
         ORDER BY names.name LIMIT 20");

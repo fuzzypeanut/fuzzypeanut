@@ -1,6 +1,6 @@
 use crate::{
-    App, Claims, Fault, INVALID, MISSING, STALE, UNAUTHORIZED, actor, books, checked_actor,
-    exchange,
+    App, Claims, DENIED, Fault, INVALID, MISSING, STALE, UNAUTHORIZED, actor, books::{self, Lock, Role},
+    checked_actor, exchange,
 };
 use axum::{
     Json,
@@ -54,7 +54,7 @@ pub(crate) async fn eligible(
     let mut tx = app.db.begin().await?;
     for name in selection.books {
         let id = book_id(&name)?;
-        books::contact_owner(&mut tx, &who, id, false).await?;
+        books::contact_owner(&app, &mut tx, &who, id, false).await?;
     }
     Ok(Json(json!({"allowed":true})))
 }
@@ -346,21 +346,22 @@ async fn collection_info(
     db: &mut PgConnection,
     who: &Claims,
     owner: Uuid,
+    role: Role,
     name: &str,
     id: Option<Uuid>,
 ) -> Result<String, Fault> {
-    let (title, access): (String, String) = if let Some(id) = id {
-        sqlx::query_as("SELECT name,access FROM address_book WHERE organization=$1 AND id=$2")
+    let title: String = if let Some(id) = id {
+        sqlx::query_scalar("SELECT name FROM address_book WHERE organization=$1 AND id=$2")
             .bind(&who.organization_id)
             .bind(id)
             .fetch_one(&mut *db)
             .await?
     } else {
-        ("Personal address book".into(), "private".into())
+        "Personal address book".into()
     };
     let version = clock(db, who, owner, name).await?;
     let token = sync_value(&sync_key(who, owner, name), version);
-    let write = if owner == who.sub || access == "edit" {
+    let write = if role >= Role::Edit {
         "<D:privilege><D:write-content/></D:privilege><D:privilege><D:bind/></D:privilege><D:privilege><D:unbind/></D:privilege>"
     } else {
         ""
@@ -687,8 +688,11 @@ async fn serve(
         if suffix == "books/" && crate::single(&headers, "depth") == Some("1") {
             for name in allowed {
                 let id = book_id(name)?;
-                if let Ok(owner) = books::contact_owner(&mut tx, &who, id, false).await {
-                    output.push_str(&collection_info(&mut tx, &who, owner, name, id).await?);
+                // A selected book the account can no longer see is omitted; an unavailable decision fails closed.
+                match books::access(&app, &mut tx, &who, id, Lock::Share).await {
+                    Ok((owner, role)) => output.push_str(&collection_info(&mut tx, &who, owner, role, name, id).await?),
+                    Err(Fault(StatusCode::NOT_FOUND | StatusCode::FORBIDDEN, ..)) => {}
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -700,14 +704,16 @@ async fn serve(
             return Err(MISSING);
         }
         let id = book_id(name)?;
-        let owner =
-            books::contact_owner(&mut tx, &who, id, matches!(method_name, "PUT" | "DELETE"))
-                .await?;
+        // The same role function as the browser API decides every collection and item request.
+        let (owner, role) = books::access(&app, &mut tx, &who, id, Lock::Share).await?;
+        if matches!(method_name, "PUT" | "DELETE") && role < Role::Edit {
+            return Err(DENIED);
+        }
         if file.is_empty() {
             let query = parse_xml(&bytes)?;
             match method_name {
                 "PROPFIND" => {
-                    let mut output = collection_info(&mut tx, &who, owner, name, id).await?;
+                    let mut output = collection_info(&mut tx, &who, owner, role, name, id).await?;
                     if crate::single(&headers, "depth") == Some("1") {
                         output.push_str(&list_items(&mut tx, &who, owner, name, id, &query).await?);
                     }
