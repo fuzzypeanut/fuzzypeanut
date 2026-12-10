@@ -364,6 +364,30 @@ and zero mismatches. Latency was 70.4/102.8/124.3 ms at p50/p95/p99 with
 184.9 ms maximum. The post-run memory snapshot was 5.83 MiB for Calendar
 and 107.5 MiB for PostgreSQL.
 
+### Shared-calendar CalDAV writes (`1.0.0-dev.14` source)
+
+`bash tools/distribution/qualify-ci.sh service calendar` ran
+`components/calendar/tests/run-service.sh` on GitHub CI with
+`CALENDAR_INCREMENT_TWO`, `CALENDAR_GROUP_TEST`, `CALENDAR_INCREMENT_THREE`,
+`CALENDAR_MAIL_TEST`, `CALENDAR_INTERCHANGE_TEST`, `CALENDAR_SUBSCRIPTION_TEST`
+and `CALENDAR_DAV_TEST` set, against real PostgreSQL, Authorization and Audit
+([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)). It reported 25 PASS lines and the 5 Rust unit tests passed. The
+new fixtures verified:
+
+- Ungranted, Availability, Limited and Full actors are denied PUT and DELETE and the event is unchanged.
+- Editor create, conditional update and delete are stored under the calendar owner, and stale ETags return 412.
+- Non-owner creates must use default visibility and have no attendees. Non-owner updates keep the owner's visibility.
+- Editors cannot replace or delete events with attendees, reminders, a private exception or private details.
+- Concurrent owner and editor PUTs with one ETag give exactly one 204 and one 412.
+- Manager can create, update and delete.
+- Direct revocation, cross-organization and unscoped writes are denied on the next request.
+- A group-derived Editor can write, and withdrawing group membership denies the next write.
+- `write` is advertised to Owner, Manager and Editor only, and not on subscription calendars.
+- Platform Audit records the editor as `actorId` for the CalDAV create, update and delete.
+
+The release is not yet signed or deployed. Signed Compose and Restricted K3s
+qualification of shared writes remains open.
+
 ### Remaining qualification
 
 Apple Calendar and DAVx5 remain unqualified. macOS and Android client
