@@ -4,6 +4,10 @@
 # second member added in the Administrative Shell, then verifies
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
+#
+# Optional: FP_MEMORY_CGROUP names a cgroup v2 path under /sys/fs/cgroup that holds Docker and every container (the
+# small-host workflow caps it); its peak memory and OOM kills are then recorded, and any OOM kill fails the run.
+# FP_TEST_BROWSER_CGROUP_PARENT runs the browser, which stands in for the user's own device, outside that cgroup.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -20,6 +24,7 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 browser() {
     # Fixed host entries: *.localhost resolution through the runner's resolver is not reliable on every image.
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        ${FP_TEST_BROWSER_CGROUP_PARENT:+--cgroup-parent "$FP_TEST_BROWSER_CGROUP_PARENT"} \
         --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
@@ -27,6 +32,11 @@ browser() {
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 memory() { free -m | awk '/^Mem:/ {print $3}'; }
+cgroup=${FP_MEMORY_CGROUP:+/sys/fs/cgroup/$FP_MEMORY_CGROUP}
+cgroup_memory() {
+    [[ -n "$cgroup" ]] || return 0
+    measure "$1: peak $(( $(cat "$cgroup/memory.peak") / 1048576 )) MiB, now $(( $(cat "$cgroup/memory.current") / 1048576 )) MiB of the $(( $(cat "$cgroup/memory.max") / 1048576 )) MiB cap; OOM kills: $(awk '$1 == "oom_kill" {print $2}' "$cgroup/memory.events")"
+}
 
 peak=0
 ( while sleep 5; do memory; done ) >"$work/memory" &
@@ -38,6 +48,7 @@ kill "$sampler"
 peak=$(sort -n "$work/memory" | tail -1)
 measure "peak used memory during install: ${peak:-unknown} MiB; idle after install: $(memory) MiB"
 measure "Docker disk: $(docker system df --format '{{.Type}} {{.Size}}' | tr '\n' ';')"
+cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
 pass 'install completed without manual steps and printed the enrollment invitation'
 bash "$suite" health
@@ -119,4 +130,9 @@ browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
+if [[ -n "$cgroup" ]]; then
+    cgroup_memory 'Docker and all containers over the whole qualification'
+    [[ $(awk '$1 == "oom_kill" {print $2}' "$cgroup/memory.events") == 0 ]]
+    pass 'no process was killed for lack of memory under the cap'
+fi
 echo 'PASS complete-suite installation qualification' | tee -a "$results"
