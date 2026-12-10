@@ -57,11 +57,11 @@ def main():
 
         subprocess.run([executable,"workload-key","admit","fixture","caller",str(public)], env=admin, check=True)
 
-        def install(expected, *, allowed=True):
+        def install(expected, *, allowed=True, name=None):
             path = folder / "policy.json"
             path.write_text(json.dumps(policy))
-            rc = subprocess.run([executable,"install-policy","fixture-operator",org,str(expected),str(path)],
-                                env=admin, capture_output=True).returncode
+            rc = subprocess.run([executable,"install-policy","fixture-operator",org,str(expected),str(path),
+                                 *([name] if name is not None else [])], env=admin, capture_output=True).returncode
             assert (rc == 0) == allowed, rc
 
         def check(payload=body, *, endpoint="check", **overrides):
@@ -175,6 +175,14 @@ def main():
                     assert db.execute(remove, (org, actor, uuid4(), "household", deadline)).fetchone()[0] is None
                     assert db.execute(remove, (org, actor, uuid4(), "spare", deadline)).fetchone()[0] == 6
                 print("PASS group entitlements follow current membership, stay application-only and keep their group")
+                for name in (" Padded", "", "x" * 121, "Line\nbreak"):
+                    install(6, allowed=False, name=name)
+                install(6, name="Synthetic Household")
+                install(7)
+                with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                    assert db.execute("SELECT display_name FROM organization_policy WHERE organization_id=%s",
+                                      (org,)).fetchone()[0] == "Synthetic Household"
+                print("PASS install-policy sets a validated organization display name and later installs keep it")
             finally:
                 restarted.terminate()
 
