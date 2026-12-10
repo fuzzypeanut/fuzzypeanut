@@ -1,15 +1,17 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **Draft — owner-directed, awaiting approval.** The plugin template it depends on is **to be decided** (requirement R-1).
+Status: **Draft — owner-directed, awaiting approval.** It depends on the plugin template (R-1) and on [one-click installation from configured sources](0031-installation-from-sources.md) (R-6).
 
 ## Decision
 
 The owner directed on 2026-12-10 that each first-party application and the native credential provider move out of this repository into a repository of its own, built from the plugin template. In scope:
 
-- **Applications:** Mail, Calendar, Documents, Files, Spreadsheets and Presentations.
+- **Applications:** Mail, Calendar, Contacts, Documents, Files, Spreadsheets and Presentations. On 2026-12-10 the owner confirmed that Contacts moves (formerly D-1) and that Files moves too.
 - **Provider:** the native credential provider `fp-auth` ("auth").
 
-This replaces the single-repository layout described in [docs/developer-guide.md](../../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling. Contacts is an open question (D-1).
+This replaces the single-repository layout described in [docs/developer-guide.md](../../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling.
+
+On 2026-12-10 the owner also directed that installing a plugin must not need a shell command, and that fuzzypeanut.org will publish what can be installed. Moved applications are therefore installed like any other plugin, through [PRD 0031](0031-installation-from-sources.md), not through an application-specific path in `suite.sh`.
 
 ## Problem
 
@@ -29,12 +31,12 @@ Each in-scope component is built, tested, versioned, signed and released from it
 
 | ID | Requirement |
 | --- | --- |
-| R-1 | **Plugin template (TBD, prerequisite).** A template repository from which an application, and separately a capability provider, is created without editing platform code. It is the specification's plugin template. Its minimum contents: manifest and signing layout; Rust backend and Svelte/TypeScript frontend skeletons with migrations; a multi-stage scratch Dockerfile for AMD64 and ARM64 with Cargo limited to four jobs; CI with containerized tests, DCO and public-history checks; a conformance and browser-qualification harness against a released platform; a release workflow producing a signed package; Apache-2.0 licensing with license-inventory generation; and CONTRIBUTING, SECURITY and branch-protection settings. The template's own design, and whether a provider is a template variant or a second template, are decided under this PRD before R-3 starts. |
+| R-1 | **Plugin template (prerequisite).** Templates in Python, TypeScript and Rust are being built separately. A template repository from which an application, and separately a capability provider, is created without editing platform code. It is the specification's plugin template. Its minimum contents: manifest and signing layout; Rust backend and Svelte/TypeScript frontend skeletons with migrations; a multi-stage scratch Dockerfile for AMD64 and ARM64 with Cargo limited to four jobs; CI with containerized tests, DCO and public-history checks; a conformance and browser-qualification harness against a released platform; a release workflow producing a signed package; Apache-2.0 licensing with license-inventory generation; and CONTRIBUTING, SECURITY and branch-protection settings. The template's own design, and whether a provider is a template variant or a second template, are decided under this PRD before R-3 starts. |
 | R-2 | **Published platform artifacts.** Applications build only against versioned, published artifacts. Those artifacts are the Rust SDK (including `office-provider`), the TypeScript SDK, the design-system package, the manifest schema and the conformance fixtures, each published from this repository under a compatibility and deprecation policy. No path or relative-copy dependency on this repository remains. |
 | R-3 | **One repository per component.** Each in-scope component has its own repository in the `fuzzypeanut` organization, created from the template. Each contains that component's source, migrations, packaging, tests and documentation, with its Git history preserved (a subdirectory split, such as `git filter-repo`, not a fresh import). |
 | R-4 | **Independent CI on free hosted runners.** Each repository builds and tests itself on both architectures and qualifies the component against a released platform (Registry admission, controller reconcile, browser smoke test) without checking out this repository's source. The protections are the same as here: DCO sign-off, public-history checks, protected `main`, required checks and no bypass. |
 | R-5 | **Independent signed releases.** Each repository publishes signed, digest-pinned releases (package, images, SBOM, license notices) under the release trust and gates of [official container distribution](0010-official-container-distribution.md). Version numbers stay independent; today's release map in `suite.sh` becomes a pinned list of component releases. |
-| R-6 | **Installer and suite qualification consume releases.** `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs the in-scope components (including Contacts if D-1 decides to move it) from their verified signed releases instead of `components/*` source. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. |
+| R-6 | **Installer and suite qualification consume releases through sources.** Each moved application is published in the official source index ([PRD 0031](0031-installation-from-sources.md) S-1). `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs it from there through PRD 0031's fetch, provisioning and activation path, instead of building `components/*` source. `fp-auth` is needed before any administrator exists, so the installer installs it from its verified signed release during bootstrap. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. |
 | R-7 | **Platform repository cleanup.** The moved directories, their workflow jobs and their per-application owner-dev scripts are removed only after R-6 passes for that component. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
@@ -42,16 +44,17 @@ Each in-scope component is built, tested, versioned, signed and released from it
 
 - Changing any public contract, data ownership, database schema or runtime behaviour of a component.
 - Splitting the core platform services into separate repositories.
-- A plugin marketplace or third-party publishing service.
+- The fuzzypeanut.org store website and third-party publishing service. Platform-side installation from sources is [PRD 0031](0031-installation-from-sources.md).
 - Publishing official production releases; that stays gated by [official container distribution](0010-official-container-distribution.md) and owner authorization.
 
 ## Migration order
 
 1. **R-1 and R-2.** Decide and build the template; publish the SDKs, design system, schema and fixtures.
-2. **Pilot: `fp-auth`.** It has no path dependency on this repository, so it isolates the template and release mechanics.
-3. **Files, then Mail and Calendar.** Single-crate applications on the Rust SDK only.
-4. **Documents, Spreadsheets and Presentations.** These need the published `office-provider` crate; they move together.
-5. **Cleanup (R-7)** for each component once the installer consumes its release.
+2. **PRD 0031.** Installation from configured sources, so a moved application can be installed without `components/` source.
+3. **Pilot: `fp-auth`.** It has no path dependency on this repository, so it isolates the template and release mechanics.
+4. **Files, then Contacts, Mail and Calendar.** Single-crate applications on the Rust SDK only.
+5. **Documents, Spreadsheets and Presentations.** These need the published `office-provider` crate; they move together.
+6. **Cleanup (R-7)** for each component once the installer consumes its release.
 
 Each step is its own reviewable change set, and this repository stays releasable after each one.
 
@@ -60,27 +63,25 @@ Each step is its own reviewable change set, and this repository stays releasable
 1. A new application created from the template passes its own CI and installs on a released platform without any edit to this repository.
 2. For each in-scope component, its repository's history contains the commits that touched its former directory, and its CI passes on AMD64 and ARM64 with DCO, public-history checks and protected `main`.
 3. No in-scope repository has a path, Git-submodule or relative-copy dependency on this repository; `cargo tree` and the npm lockfile resolve only published versions.
-4. `suite.sh install` (Compose and Helm) installs every in-scope component from its signed component release, and the clean-install, interruption, upgrade, small-host and Helm qualifications pass with those components no longer present under `components/`. The in-scope set depends on D-1:
-   - **If Contacts moves:** all seven applications and `fp-auth` install from signed component releases, and no application source remains under `components/`.
-   - **If Contacts stays:** the six moved applications and `fp-auth` install from signed component releases, Contacts is still built from `components/contacts-starter`, and the same qualifications pass with that mix.
+4. `suite.sh install` (Compose and Helm) installs all seven applications from the official source through PRD 0031, and `fp-auth` from its signed release. The clean-install, interruption, upgrade, small-host and Helm qualifications pass, and no application source remains under `components/`.
 5. Each moved component's former directory and its jobs are gone from this repository, and a link check over all tracked Markdown reports no broken links.
 
 ## Traceability
 
 | Requirement | Implementation | Evidence |
 | --- | --- | --- |
-| R-1 | Template repository (TBD) | New application from template passes CI and installs (acceptance 1) |
+| R-1 | Template repositories (Python, TypeScript, Rust) | New application from template passes CI and installs (acceptance 1) |
 | R-2 | SDK, design-system, schema and fixture publication workflows here | `cargo tree` / lockfile resolution in each component repository (acceptance 3) |
 | R-3 | One repository per component, history split | History and CI per repository (acceptance 2) |
 | R-4 | Template CI in each repository | Hosted-runner runs on both architectures (acceptance 2) |
 | R-5 | Template release workflow | Signed release artifacts and verification |
-| R-6 | `suite.sh` release consumption, pinned suite manifest | Complete-suite workflows (acceptance 4) |
+| R-6 | Official source index entries; `suite.sh` installation through PRD 0031; pinned suite manifest | Complete-suite workflows (acceptance 4) |
 | R-7 | Removal changes and link updates | Link check (acceptance 5) |
 | R-8 | Public-history and boundary checks in every repository | CI on every repository |
 
 ## Open decisions
 
-- **D-1 Contacts.** `contacts-starter` is a first-party application with the same Rust SDK dependency. Recommendation: move it too, after Files, so that all seven suite applications follow one layout.
+- **D-1 Contacts.** Resolved 2026-12-10: Contacts moves.
 - **D-2 Template.** The template's design, and whether providers get a variant of it or a second template (R-1).
 - **D-3 Package hosting.** Where the SDKs and design system are published (crates.io and npm, or GitHub Packages), and the version scheme. Public registries make third-party plugins reproducible; publishing anywhere requires owner authorization.
 - **D-4 Repository creation and visibility.** Creating public repositories and splitting history into them publishes code, and needs owner authorization per repository.
@@ -91,3 +92,4 @@ Each step is its own reviewable change set, and this repository stays releasable
 - [Reproducible installation of the complete suite](0007-installation-complete-suite.md) (I-4: verify published packages; I-10: Helm path).
 - [Official container distribution](0010-official-container-distribution.md) (release trust, signing and publication gates).
 - [SDK contract completion](../Done/0021-sdk-contract-completion.md) (publishable, versioned SDKs).
+- [One-click installation from configured sources](0031-installation-from-sources.md) (R-6: moved applications install through sources).

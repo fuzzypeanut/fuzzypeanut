@@ -76,7 +76,9 @@ Sequence additional identity presets and SAML/access gateway adapters after PRD 
 
 ## Component repositories
 
-[Application and provider components in their own repositories](Todo/0030-component-repositories.md) moves Mail, Calendar, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin template (to be decided), consuming published SDKs. Draft, owner-directed.
+[Application and provider components in their own repositories](Todo/0030-component-repositories.md) moves Mail, Calendar, Contacts, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin templates, consuming published SDKs. Draft, owner-directed.
+
+[One-click installation from configured sources](Todo/0031-installation-from-sources.md) lets an administrator install, upgrade and remove plugins from the Shell using signed source indexes, such as the fuzzypeanut.org app store, with no shell command. Moved applications install this way. Draft, owner-directed.
 
 ## Charter follow-ons
 
