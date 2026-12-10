@@ -7,6 +7,7 @@
   import TagPicker from '../../design-system/src/TagPicker.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import ConnectedDevices from './ConnectedDevices.svelte'
+  import AddressBookSharing from './AddressBookSharing.svelte'
   import ContactDuplicates from './ContactDuplicates.svelte'
   import ContactExchange from './ContactExchange.svelte'
   import ContactGallery, {type Gallery, type Photo} from './ContactGallery.svelte'
@@ -29,11 +30,13 @@
   type Page = {items:Contact[]; nextCursor:string|null}
   let {context}: {context:Context} = $props()
   type BookAccess = 'private'|'view'|'edit'
-  type Book = {id:string; name:string; access:BookAccess; owned:boolean; revision:number}
+  type Book = {id:string; name:string; access:BookAccess; owned:boolean; revision:number; role:'owner'|'edit'|'view'}
   let books = $state<Book[]>([])
   let bookId = $state('')
   let activeBook = $derived(books.find(book => book.id === bookId))
-  let readOnly = $derived(Boolean(activeBook && !activeBook.owned && activeBook.access === 'view'))
+  let readOnly = $derived(activeBook?.role === 'view')
+  let sharingDialog = $state(false)
+  let deleteBookDialog = $state(false)
   let bookDialog = $state(false)
   let bookName = $state('')
   let bookAccess = $state<BookAccess>('private')
@@ -78,6 +81,28 @@
     const response = await context.request<{items:Book[]}>('/books')
     books = response.items
     if (bookId && !books.some(book => book.id === bookId)) bookId = ''
+  }
+
+  // A book can stop being visible at any time (grant removed, group left, book deleted). Reload the books and,
+  // when the selection is gone, fall back to the personal book with a notice. Returns whether it fell back.
+  async function recoverSelection() {
+    if (!bookId) return false
+    const previous = bookId
+    await loadBooks()
+    if (bookId === previous) return false
+    await switchBook('')
+    notice = 'That address book is no longer available to you. Showing your personal address book.'
+    return true
+  }
+
+  async function deleteBook() {
+    if (!activeBook) return
+    await mutation('DELETE','/books?id='+encodeURIComponent(activeBook.id),undefined,activeBook.revision)
+    deleteBookDialog = false
+    retry = undefined
+    await loadBooks()
+    await switchBook('')
+    notice = 'Address book deleted.'
   }
 
   async function switchBook(value:string) {
@@ -130,7 +155,12 @@
     catch (reason) {
       if (!context.signal.aborted) {
         const status = typeof reason === 'object' && reason ? Reflect.get(reason,'status') : undefined
-        error = status === 412 ? 'This contact changed. Return to the list and open it again.' :
+        const code = typeof reason === 'object' && reason ? Reflect.get(reason,'code') : undefined
+        // Access to the selected book may have changed since it was loaded.
+        if ((status === 403 || status === 404) && await recoverSelection().catch(() => false)) return
+        error = code === 'BOOK_NOT_EMPTY' ? 'Move or delete the contacts in this address book before deleting it.' :
+          status === 412 ? 'This contact changed. Return to the list and open it again.' :
+          status === 403 ? 'You can view this address book but not change it.' :
           status === 404 ? 'This contact could not be found.' :
           'Contacts could not complete the request. Try again.'
       }
@@ -325,6 +355,15 @@
       <div class="fp-actions"><Button primary type="submit" disabled={pending}>Save address book</Button></div>
     </form>
   </Dialog>
+  {#if sharingDialog && activeBook}<AddressBookSharing {context} book={activeBook} bind:open={sharingDialog}/>{/if}
+  <Dialog bind:open={deleteBookDialog} title="Delete address book">
+    {#if deleteBookDialog && error}<Status kind="error">{error}</Status>{/if}
+    <p>Delete <strong>{activeBook?.name}</strong>? Everyone it is shared with loses access. Only an empty address book can be deleted.</p>
+    <div class="fp-actions">
+      <Button onclick={() => deleteBookDialog = false} disabled={pending}>Cancel</Button>
+      <Button primary onclick={() => void run(deleteBook)} disabled={pending}>Confirm deletion</Button>
+    </div>
+  </Dialog>
   {#if error}<Status kind="error">{error}</Status>{/if}
   {#if notice}<Status kind="success">{notice}</Status>{/if}
   {#if !loaded && pending}<Status kind="loading">Loading contacts…</Status>{/if}
@@ -356,7 +395,7 @@
           <select value={bookId} onchange={event => void run(() => switchBook(event.currentTarget.value))} disabled={pending}>
             <option value="">Personal address book</option>
             {#each books as book (book.id)}
-              <option value={book.id}>{book.name}{book.access !== 'private' ? ' · Shared' : ''}</option>
+              <option value={book.id}>{book.name}{!book.owned ? (book.role === 'edit' ? ' · Shared, can edit' : ' · Shared, view only') : book.access !== 'private' ? ' · Shared' : ''}</option>
             {/each}
           </select>
         </label>
@@ -367,7 +406,11 @@
           <summary>Manage Contacts</summary>
           <div>
             <Button onclick={() => changeBook()} disabled={pending}>New address book</Button>
-            {#if activeBook?.owned}<Button onclick={() => changeBook(activeBook)} disabled={pending}>Book settings</Button>{/if}
+            {#if activeBook?.role === 'owner'}
+              <Button onclick={() => changeBook(activeBook)} disabled={pending}>Book settings</Button>
+              <Button onclick={() => sharingDialog = true} disabled={pending}>Share address book</Button>
+              <Button onclick={() => deleteBookDialog = true} disabled={pending}>Delete address book</Button>
+            {/if}
             <ContactExchange {context} book={bookId} {books} onimport={async (count,destination) => {
               if (destination !== bookId) await switchBook(destination)
               else await list()

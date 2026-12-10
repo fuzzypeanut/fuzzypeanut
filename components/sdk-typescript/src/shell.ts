@@ -572,6 +572,7 @@ export type ReadApplicationAccessResponse = {
   revision: number
   roles: string[]
   editableRoles?: string[]
+  assignedRoles?: string[]
 }
 
 export type ChangeApplicationAccessRequest = {
@@ -734,6 +735,7 @@ export const OPERATIONS = [
   'removeAdministrativeGroup',
   'inspectAuditAccess',
   'readOrganizationAudit',
+  'exportOrganizationAudit',
   'listApplications',
   'getApprovedModule',
 ] as const
@@ -987,8 +989,13 @@ export function inspectAuditAccess(params: {organization: string}, options: Oper
   return operation<InspectAuditAccessResponse>('/api/v1/admin/audit/access', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
-export function readOrganizationAudit(params: {organization: string; after?: number}, options: OperationOptions = {}): Promise<ReadOrganizationAuditResponse> {
-  return operation<ReadOrganizationAuditResponse>('/api/v1/admin/audit' + queryString({after: integerParameter(params.after, 0, 9007199254740991)}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function readOrganizationAudit(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}, options: OperationOptions = {}): Promise<ReadOrganizationAuditResponse> {
+  return operation<ReadOrganizationAuditResponse>('/api/v1/admin/audit' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+/** URL of GET /api/v1/admin/audit/export, which the browser loads itself. */
+export function exportOrganizationAuditUrl(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}): string {
+  return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
 }
 
 export function listApplications(params: {organization: string}, options: OperationOptions = {}): Promise<ListApplicationsResponse> {

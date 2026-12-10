@@ -15,6 +15,16 @@ root = Path("/fixture")
 action = "org.example.contacts.personal"
 actor = "bffffa2f-48e8-4113-9d7c-d0c24c34b64e"
 other = "46de3c9a-04d8-41ce-a54e-dde67e4dcbac"
+# PRD 0017 sharing accounts. `other` stays the unrelated account.
+editor = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a51"
+viewer = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a52"
+member = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a53"
+twin_one = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a54"
+twin_two = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a55"
+suspended = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a56"
+foreign = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a57"
+team = "contacts-team"
+first_org = (actor, other, editor, viewer, member, twin_one, twin_two, suspended)
 url = "https://client:8080/api/v1/plugins/org.example.contacts/contacts"
 
 def resource(org):
@@ -35,13 +45,38 @@ def prepare():
     run("openssl", "genpkey", "-algorithm", "ED25519", "-out", "issuer.pem")
     run("openssl", "pkey", "-in", "issuer.pem", "-pubout", "-out", "issuer.pub")
     run("openssl", "genpkey", "-algorithm", "ED25519", "-outform", "DER", "-out", "readiness.pk8")
-    write("trust", {"fixture-issuer": {"public_key_file":"/run/fp/issuer.pub","scopes":["authorization:check"]}})
+    run("openssl", "pkey", "-inform", "DER", "-in", "readiness.pk8", "-pubout", "-out", "readiness.pub")
+    run("openssl", "genpkey", "-algorithm", "ED25519", "-out", "sharing-identity.key")
+    (root/"sharing-cursor.key").write_bytes(__import__("os").urandom(32))
+    workload = "fp.workload." + "0"*64
+    write("trust", {"fixture-issuer": {"public_key_file":"/run/fp/issuer.pub","scopes":["authorization:check"]},
+        workload: {"public_key_file":"/run/fp/readiness.pub","scopes":["authorization:sharing-directory"]}})
     write("ceiling", {"allow":[action]})
-    # The same actor has the same route permission in both organizations.
-    for org in ("org-first", "org-second"):
-        write(f"policy-{org}", dict(organization={"allow":[action]}, groups={},
-            members={who:{"scopes":{"allow":[action]}} for who in (actor, other)},
-            entitlements=[dict(actorId=who, action=action, effect="allow", resource=resource(org)) for who in (actor, other)]))
+    # The same actor has the same route permission in every organization. Only org-first has the sharing accounts.
+    def policy(org, accounts):
+        return dict(organization={"allow":[action]}, groups={},
+            members={who:{"scopes":{"allow":[action]}} for who in accounts},
+            entitlements=[dict(actorId=who, action=action, effect="allow", resource=resource(org)) for who in accounts])
+    write("policy-org-second", policy("org-second", (actor, other, editor, foreign)))
+    write("policy-org-legacy", policy("org-legacy", (actor, other)))
+    first = policy("org-first", first_org)
+    first["groups"][team] = {}
+    first["members"][member]["groupIds"] = [team]
+    first["sharing_directory"] = {"visibleAccounts": list(first_org), "visibleGroups": {team: "Contacts team"}}
+    write("policy-org-first", first)
+    # Revision 1: the member leaves the group and the suspended account loses organization membership.
+    first["members"][member]["groupIds"] = []
+    del first["members"][suspended]
+    first["entitlements"] = [e for e in first["entitlements"] if e["actorId"] != suspended]
+    first["sharing_directory"]["visibleAccounts"].remove(suspended)
+    write("policy-withdrawn", first)
+    write("identity-names.json", {actor:"Contacts owner", other:"Unrelated person", editor:"Erin Editor",
+        viewer:"Victor Viewer", member:"Morgan Member", twin_one:"Sam Fixture", twin_two:"Sam Fixture",
+        suspended:"Suspended Person", foreign:"Foreign Fixture"})
+    route = resource("org-first")
+    write("group-admission.json", [dict(organizationId="org-first", action=action, resource=route, groupIds=[team])])
+    write("sharing-admission.json", [dict(issuer=workload, route=route, action=action, resourceType="address-book",
+        groupIds=[team])])
     write("gateway-ca.crt", (root/"ca.crt").read_text())
     write("application.json", dict(databaseUrl=(root/"contacts-runtime").read_text(),
             authorizationOrigin="https://fp-client:8443", workloadIdentity="fp.workload."+"0"*64))
@@ -71,7 +106,7 @@ def request(method="GET", id=None, fields=None, revision=None, key=None, org="or
     headers = {"Authorization":"Bearer "+(bearer or token(org, who)),"Content-Type":"application/json"}
     if method != "GET":
         headers["Idempotency-Key"] = key or str(uuid4())
-    if revision:
+    if revision is not None:
         headers["If-Match"] = f'"{revision}"'
     query = dict(params or {})
     if id: query["id"] = id
@@ -227,7 +262,9 @@ def books():
     assert not request(path="books",who=other)["items"][0]["owned"]
     assert request(id=contact["id"],params=scope,who=other)["name"] == fields["name"]
     request("POST",fields=fields,params=scope,who=other,expected=403)
-    request("PUT",id,data,revision=2,path="books",who=other,expected=404)
+    # A visible non-owner is refused (PRD 0017 AC4); before named sharing this was 404.
+    request("PUT",id,data,revision=2,path="books",who=other,expected=403)
+    assert not request(path="books",who=other)["items"][0]["owned"] and request(path="books",who=other)["items"][0]["role"] == "view"
     request("PUT",id,{"name":data["name"],"access":"edit"},revision=2,path="books")
     request("PUT",contact["id"],{**fields,"name":"Shared Edited"},revision=1,params=scope,who=other)
     assert request(id=contact["id"],params=scope)["name"] == "Shared Edited"
@@ -468,6 +505,266 @@ def carddav():
     print("PASS CardDAV scoped discovery, XML rejection, conditional writes, incremental updates and deletion tombstones")
 
 
+# ---- PRD 0017 named address-book sharing ----
+
+def device(method, path, data=None, expected=207, who=actor, books=("personal",), org="org-first", **headers):
+    """One CardDAV request with a connected-device credential limited to `books`."""
+    tls = ssl.create_default_context(cafile=root/"ca.crt")
+    tls.load_cert_chain(root/"tls.crt", root/"tls.key")
+    headers["Authorization"] = "Bearer " + token(org, who, device_protocol="carddav", device_books=list(books))
+    try:
+        response = urlopen(Request(url.rsplit("/",1)[0] + "/dav/" + path, method=method,
+            data=data.encode() if data is not None else None, headers=headers), context=tls, timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        body = response.read()
+        assert response.code == expected, (method, path, response.code, expected, body[:300])
+        return response.headers, body
+
+def can_write(book, who):
+    from xml.etree import ElementTree as ET
+    _, body = device("PROPFIND", f"books/{book}/", who=who, books=[book], Depth="0")
+    return ET.fromstring(body).find(".//{DAV:}current-user-privilege-set/{DAV:}privilege/{DAV:}write-content") is not None
+
+def card(uid, name):
+    return f"BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{name}\r\nN:{name};;;;\r\nEND:VCARD\r\n"
+
+def share(book, revision, expected=200, key=None, who=actor, **grant):
+    body = {"revision":revision, "grant":{"bookId":book, **grant}}
+    return request("POST", fields=body, path="books/shares", revision=revision, key=key, who=who, expected=expected)
+
+def shares(book, who=actor, expected=200, org="org-first"):
+    return request(path="books/shares", params={"book":book}, who=who, org=org, expected=expected)
+
+def find(params=None, who=actor, expected=200, **query):
+    return request(params={**(params or {}), **query}, who=who, expected=expected)
+
+def visible(who):
+    return {row["id"]:row for row in request(path="books", who=who)["items"]}
+
+def legacy_books():
+    # Retained books written by the previous release keep their visibility, roles, DAV privileges and data.
+    private, readers, editors = (f"10000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3))
+    def get(**kw): return request(org="org-legacy", **kw)
+    mine = {row["id"]:row for row in get(path="books")["items"]}
+    assert {mine[b]["role"] for b in (private, readers, editors)} == {"owner"} and all(mine[b]["owned"] for b in mine)
+    theirs = {row["id"]:row for row in get(path="books", who=other)["items"]}
+    assert set(theirs) == {readers, editors}
+    assert theirs[readers]["role"] == "view" and theirs[editors]["role"] == "edit" and not theirs[editors]["owned"]
+    assert [c["name"] for c in get(params={"book":readers}, who=other)["items"]] == ["Legacy Reader Card"]
+    get(params={"book":private}, who=other, expected=404)
+    assert get(id="20000000-0000-4000-8000-000000000001", params={"book":private})["email"] == "private@example.invalid"
+    fields = dict(name="Retained edit", email="", telephone="")
+    get(method="POST", fields=fields, params={"book":readers}, who=other, expected=403)
+    created = get(method="POST", fields=fields, params={"book":editors}, who=other, expected=201)
+    get(method="DELETE", id=created["id"], revision=1, params={"book":editors}, who=other)
+    for book, writable in ((readers, False), (editors, True)):
+        assert can_write_org(book, other, "org-legacy") == writable
+        assert can_write_org(book, actor, "org-legacy")
+    device("PROPFIND", f"books/{private}/", who=other, books=[private], org="org-legacy", expected=404, Depth="0")
+    print("PASS retained private and organization-wide books, roles, DAV privileges and data after migration 0013")
+
+def can_write_org(book, who, org):
+    from xml.etree import ElementTree as ET
+    _, body = device("PROPFIND", f"books/{book}/", who=who, books=[book], org=org, Depth="0")
+    return ET.fromstring(body).find(".//{DAV:}current-user-privilege-set/{DAV:}privilege/{DAV:}write-content") is not None
+
+def sharing_manage():
+    book = request("POST", fields={"name":"Team contacts","access":"private"}, path="books", expected=201)["id"]
+    write("shared-book", book)
+    assert shares(book) == {"revision":0, "grants":[]}
+    # Before any grant the recipients cannot see the book at all.
+    for who in (editor, viewer, other):
+        shares(book, who=who, expected=404)
+        assert book not in visible(who)
+    # AC1 owner-only discovery: same-name accounts carry distinct disambiguators, the owner and foreign accounts
+    # never appear, and groups are found by label.
+    twins = request("POST", fields={"bookId":book,"query":"Sam Fixture"}, path="books/shares/search")["items"]
+    assert sorted(row["id"] for row in twins) == sorted([twin_one, twin_two]), twins
+    assert len({row["disambiguator"] for row in twins}) == 2 and all(row["displayName"] == "Sam Fixture" for row in twins)
+    assert all(twin_one not in row["disambiguator"] for row in twins)
+    found = request("POST", fields={"bookId":book,"query":"Fixture"}, path="books/shares/search")["items"]
+    assert foreign not in [row["id"] for row in found]
+    assert actor not in [row["id"] for row in request("POST", fields={"bookId":book,"query":"Contacts"},
+                                                      path="books/shares/search")["items"]]
+    assert {"kind":"group","id":team,"displayName":"Contacts team"} in [
+        {k:row[k] for k in ("kind","id","displayName")} for row in
+        request("POST", fields={"bookId":book,"query":"team"}, path="books/shares/search")["items"]]
+    request("POST", fields={"bookId":book,"query":"Sam"}, path="books/shares/search", who=other, expected=404)
+    request("POST", fields={"bookId":book,"query":"Sam"}, path="books/shares/search", org="org-second", expected=404)
+    # AC2 grant, change and remove with share revision and idempotency.
+    key = str(uuid4())
+    assert share(book, 0, key=key, granteeId=editor, role="view") == {"revision":1}
+    assert share(book, 0, key=key, granteeId=editor, role="view") == {"revision":1}
+    share(book, 0, key=key, granteeId=editor, role="edit", expected=409)
+    share(book, 0, granteeId=viewer, role="view", expected=412)
+    assert share(book, 1, granteeId=editor, role="edit") == {"revision":2}
+    assert share(book, 2, granteeId=viewer, role="view") == {"revision":3}
+    assert share(book, 3, groupId=team, role="view") == {"revision":4}
+    assert share(book, 4, granteeId=twin_one, role="view") == {"revision":5}
+    assert share(book, 5, granteeId=twin_one, role=None) == {"revision":6}
+    # Eligibility is rechecked on save: foreign, unknown and unshareable recipients are refused.
+    share(book, 6, granteeId=foreign, role="view", expected=403)
+    share(book, 6, granteeId=str(uuid4()), role="view", expected=403)
+    share(book, 6, groupId="not-shareable", role="view", expected=403)
+    share(book, 6, granteeId=actor, role="view", expected=400)
+    share(book, 6, granteeId=editor, role="owner", expected=400)
+    request("POST", fields={"revision":6,"grant":{"bookId":book,"granteeId":editor,"role":"edit"}},
+            path="books/shares", revision=5, expected=400)
+    # AC3 labels: every stored grant is listed with its directory label.
+    listed = shares(book)
+    assert listed["revision"] == 6
+    labels = {(g.get("granteeId") or g.get("groupId")):(g.get("displayName"), g["role"]) for g in listed["grants"]}
+    assert labels == {editor:("Erin Editor","edit"), viewer:("Victor Viewer","view"), team:("Contacts team","view")}, labels
+    # AC4 editors and viewers cannot manage or delete; unrelated and cross-organization accounts see nothing.
+    for who in (editor, viewer):
+        shares(book, who=who, expected=403)
+        request("POST", fields={"bookId":book,"query":"Sam"}, path="books/shares/search", who=who, expected=403)
+        share(book, 6, who=who, granteeId=other, role="view", expected=403)
+        request("PUT", book, {"name":"Renamed","access":"private"}, revision=1, path="books", who=who, expected=403)
+        request("DELETE", book, revision=1, path="books", who=who, expected=403)
+    for who, org in ((other, "org-first"), (editor, "org-second")):
+        shares(book, who=who, org=org, expected=404)
+        request("PUT", book, {"name":"Renamed","access":"private"}, revision=1, path="books", who=who, org=org, expected=404)
+        request("DELETE", book, revision=1, path="books", who=who, org=org, expected=404)
+    assert book not in visible(other)
+    assert visible(editor)[book]["role"] == "edit" and not visible(editor)[book]["owned"]
+    assert visible(viewer)[book]["role"] == "view" and visible(member)[book]["role"] == "view"
+    assert visible(actor)[book]["role"] == "owner"
+    # Connected-device credentials never reach sharing management.
+    request(path="books/shares", params={"book":book}, bearer=token("org-first", actor, device_protocol="carddav",
+            device_books=[book]), expected=401)
+    print("PASS owner-only discovery with same-name disambiguation, guarded grant changes, labels and non-owner denial")
+
+def sharing_roles():
+    book = (root/"shared-book").read_text()
+    scope = {"book":book}
+    # AC5 editors create, change, delete, bulk-edit, import and merge.
+    fields = dict(name="Editor Fixture", email="editor-fixture@example.invalid", telephone="")
+    made = request("POST", fields=fields, params=scope, who=editor, expected=201)
+    changed = request("PUT", made["id"], {**fields, "telephone":"+1 555 0170"}, 1, params=scope, who=editor)
+    assert request(id=made["id"], params=scope)["telephone"] == "+1 555 0170"
+    assert request("POST", fields={"selection":[changed],"operation":{"action":"addLabel","name":"Shared"}},
+                   path="bulk", params=scope, who=editor) == {"affected":1}
+    text = "name,email,telephone\r\nImported Shared,imported-shared@example.invalid,\r\n"
+    preview = request("POST", fields={"text":text}, path="import", params={**scope,"format":"csv"}, who=editor)
+    assert request("POST", fields={"text":text,"confirmation":preview["confirmation"]}, path="import",
+                   params={**scope,"format":"csv"}, who=editor) == {"affected":1}
+    twin = request("POST", fields=fields, params=scope, who=editor, expected=201)
+    current = request(id=made["id"], params=scope, who=editor)["revision"]
+    merged = request("POST", fields=dict(survivor=made["id"], survivorRevision=current, duplicate=twin["id"],
+                     duplicateRevision=1, takeFromDuplicate=[]), path="merge", params=scope, who=editor)
+    assert merged["id"] == made["id"]
+    # Viewers (direct or through the group) read and export; every write is refused.
+    for who in (viewer, member):
+        assert request(id=made["id"], params=scope, who=who)["name"] == "Editor Fixture"
+        assert any(row["id"] == made["id"] for row in request(params=scope, who=who)["items"])
+        assert "Editor Fixture" in request(path="export", params={**scope,"format":"vcard"}, who=who)["text"]
+        request(path="duplicates", params=scope, who=who)
+        request("POST", fields=fields, params=scope, who=who, expected=403)
+        request("PUT", made["id"], fields, merged["revision"], params=scope, who=who, expected=403)
+        request("DELETE", made["id"], revision=merged["revision"], params=scope, who=who, expected=403)
+        request("POST", fields={"selection":[{"id":made["id"],"revision":merged["revision"]}],
+                "operation":{"action":"delete"}}, path="bulk", params=scope, who=who, expected=403)
+        request("POST", fields={"text":text}, path="import", params={**scope,"format":"csv"}, who=who, expected=403)
+        request("POST", fields=dict(survivor=made["id"], survivorRevision=merged["revision"], duplicate=twin["id"],
+                duplicateRevision=1, takeFromDuplicate=[]), path="merge", params=scope, who=who, expected=403)
+    request(id=made["id"], params=scope, who=other, expected=404)
+    request(id=made["id"], params=scope, who=editor, org="org-second", expected=404)
+    request("DELETE", made["id"], revision=merged["revision"], params=scope, who=editor)
+    print("PASS editor create, change, delete, bulk, import and merge; viewer and group reader read-only")
+
+def book_delete():
+    book = request("POST", fields={"name":"Disposable book","access":"private"}, path="books", expected=201)
+    id, scope = book["id"], {"book":book["id"]}
+    share(id, 0, granteeId=editor, role="edit")
+    contact = request("POST", fields=dict(name="Blocking", email="", telephone=""), params=scope, who=editor, expected=201)
+    assert can_write(id, editor)
+    request("DELETE", id, revision=1, path="books", who=editor, expected=403)
+    request("DELETE", id, revision=1, path="books", who=other, expected=404)
+    request("DELETE", id, path="books", expected=428)
+    request("DELETE", id, revision=2, path="books", expected=412)
+    request("DELETE", id, revision=1, path="books", expected=409)
+    request("DELETE", contact["id"], revision=1, params=scope, who=editor)
+    key = str(uuid4())
+    assert request("DELETE", id, revision=1, path="books", key=key) == {"deleted":True}
+    assert request("DELETE", id, revision=1, path="books", key=key) == {"deleted":True}
+    request(params=scope, expected=404)
+    request(params=scope, who=editor, expected=404)
+    assert id not in visible(editor) and id not in visible(actor)
+    shares(id, expected=404)
+    device("PROPFIND", f"books/{id}/", who=editor, books=[id], expected=404, Depth="0")
+    device("PROPFIND", f"books/{id}/", books=[id], expected=404, Depth="0")
+    print("PASS owner-only empty-book deletion with revision, idempotency, grant removal and device denial")
+
+def sharing_before():
+    from xml.etree import ElementTree as ET
+    book = request("POST", fields={"name":"Device shared","access":"private"}, path="books", expected=201)["id"]
+    write("device-book", book)
+    contact = request("POST", fields=dict(name="Device Card", email="", telephone=""), params={"book":book}, expected=201)
+    write("device-contact", contact["id"])
+    revision = 0
+    for grant in (dict(granteeId=editor, role="edit"), dict(granteeId=viewer, role="view"),
+                  dict(groupId=team, role="view"), dict(granteeId=suspended, role="edit")):
+        revision = share(book, revision, **grant)["revision"]
+    write("device-revision", str(revision))
+    path = f"books/{book}/"
+    item = path + f"{contact['id']}.vcf"
+    # AC8 one role function: privileges, discovery, read, write and delete match the browser API.
+    assert can_write(book, editor) and can_write(book, suspended) and can_write(book, actor)
+    assert not can_write(book, viewer) and not can_write(book, member)
+    _, listing = device("PROPFIND", "books/", who=editor, books=[book], Depth="1")
+    assert ("/dav/carddav/" + path).encode() in listing
+    for who in (editor, viewer, member, suspended):
+        assert b"FN:Device Card" in device("GET", item, who=who, books=[book], expected=200)[1]
+    head, _ = device("PUT", path + "editor.vcf", card("editor-card", "Editor Card"), who=editor, books=[book],
+                     expected=201, **{"If-None-Match":"*"})
+    assert request(params={"book":book,"q":"Editor Card"})["items"]
+    device("DELETE", path + "editor.vcf", who=editor, books=[book], expected=204, **{"If-Match":head["ETag"]})
+    for who in (viewer, member):
+        device("PUT", path + "viewer.vcf", card("viewer-card", "Viewer Card"), who=who, books=[book], expected=403)
+        device("DELETE", item, who=who, books=[book], expected=403, **{"If-Match":"*"})
+    # The credential stays limited to the books it selected, whatever the grants say.
+    device("GET", item, who=editor, books=["personal"], expected=404)
+    _, personal = device("PROPFIND", "books/", who=editor, books=["personal"], Depth="1")
+    assert path.encode() not in personal
+    device("PROPFIND", path, who=other, books=[book], expected=404, Depth="0")
+    _, unrelated = device("PROPFIND", "books/", who=other, books=[book], Depth="1")
+    assert path.encode() not in unrelated
+    device("PROPFIND", path, who=editor, books=[book], org="org-second", expected=404, Depth="0")
+    # AC6 removing a direct grant takes effect on the very next HTTP and DAV request.
+    revision = share(book, revision, granteeId=editor, role=None)["revision"]
+    write("device-revision", str(revision))
+    request(params={"book":book}, who=editor, expected=404)
+    assert book not in visible(editor)
+    device("GET", item, who=editor, books=[book], expected=404)
+    _, gone = device("PROPFIND", "books/", who=editor, books=[book], Depth="1")
+    assert path.encode() not in gone
+    print("PASS CardDAV privileges, discovery, read, write and delete follow the shared role; grant removal is immediate")
+
+def sharing_after():
+    book = (root/"device-book").read_text()
+    item = f"books/{book}/{(root/'device-contact').read_text()}.vcf"
+    # AC6 group withdrawal: the former member loses access on the next request, over HTTP and DAV.
+    request(params={"book":book}, who=member, expected=404)
+    assert book not in visible(member)
+    device("GET", item, who=member, books=[book], expected=404)
+    # Suspension: Authorization refuses the account outright, so neither API serves it.
+    request(params={"book":book}, who=suspended, expected=403)
+    device("GET", item, who=suspended, books=[book], expected=403)
+    # Unaffected grants keep working.
+    assert b"FN:Device Card" in device("GET", item, who=viewer, books=[book], expected=200)[1]
+    assert visible(viewer)[book]["role"] == "view"
+    # The suspended grant's label is unavailable, not an error, and the owner can still remove it.
+    listed = shares(book)
+    stale = [g for g in listed["grants"] if g.get("granteeId") == suspended]
+    assert len(stale) == 1 and "displayName" not in stale[0]
+    assert {g.get("displayName") for g in listed["grants"] if g.get("granteeId") != suspended} == {"Victor Viewer", "Contacts team"}
+    share(book, listed["revision"], granteeId=suspended, role=None)
+    assert suspended not in [g.get("granteeId") for g in shares(book)["grants"]]
+    print("PASS group withdrawal and suspension remove access on the next request; stale grants stay removable")
+
 if sys.argv[1] == "prepare":
     prepare()
 elif sys.argv[1] == "crud":
@@ -490,6 +787,8 @@ elif sys.argv[1] == "gallery":
     gallery()
 elif sys.argv[1] == "guided_import":
     guided_import()
+elif sys.argv[1] in ("legacy_books", "sharing_manage", "sharing_roles", "book_delete", "sharing_before", "sharing_after"):
+    globals()[sys.argv[1]]()
 else:
     assert wait_for_contacts()["items"][0]["id"] == (root/"persistent-id").read_text()
     print("PASS Contacts persisted after replacement of its in-memory runtime state")

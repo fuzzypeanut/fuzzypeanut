@@ -275,6 +275,89 @@ def main():
             assert query(limit=1)[1]["items"][0]["id"] == event["id"]
             subprocess.run([executable, "verify", org, str(anchor)], env=env, check=True, capture_output=True)
             print("PASS private HTTPS, scoped proofs, malformed request, replay/conflict, concurrency, pagination, least privilege, external and signed checkpoint verification, rewrite detection and restart")
+            # PRD 0018: filtered reads and bounded scoped export.
+            scoped_org, other_org = org + "-filters", org + "-other"
+            def write_as(organization, actor, action, occurred):
+                item = {**make_event(organization), "actorId":actor, "action":action, "occurredAt":occurred}
+                token = make_token(key, {"scope":"audit:write", "organization_id":organization, "action":action,
+                    "target":item["target"], "event_id":item["id"]}, sub=actor)
+                status, body = http(tls, RECORDS, token, item)
+                assert status == 201, (status, body)
+                return item["id"]
+            other_id = write_as(other_org, "alice", "a.read", "2026-01-01T00:00:00Z")
+            first = write_as(scoped_org, "alice", "a.read", "2026-01-01T00:00:00Z")
+            second = write_as(scoped_org, "bob", "a.read", "2026-01-02T00:00:00+00:00")
+            third = write_as(scoped_org, "alice", "a.write", "2026-01-03T00:00:00.250000Z")
+            def scoped(path=RECORDS, organization=scoped_org, **params):
+                token = make_token(key, {"scope":"audit:read", "organization_id":scoped_org})
+                return http(tls, path + "?" + urlencode({"organizationId":organization, **params}), token)
+            def ids(**params):
+                status, body = scoped(**params)
+                assert status == 200, (status, body, params)
+                return [item["id"] for item in body["items"]], body["nextSequence"]
+            assert ids() == ([first, second, third], None)
+            assert ids(actorId="alice") == ([first, third], None)
+            assert ids(action="a.read") == ([first, second], None)
+            assert ids(actorId="alice", action="a.read") == ([first], None)
+            assert ids(since="2026-01-02T00:00:00Z") == ([second, third], None)
+            assert ids(until="2026-01-02T01:00:00+01:00") == ([first, second], None)
+            assert ids(since="2026-01-02T00:00:00Z", until="2026-01-02T00:00:00Z") == ([second], None)
+            assert ids(actorId="carol") == ([], None)
+            page, cursor = ids(actorId="alice", limit=1)
+            assert page == [first] and cursor == 1
+            assert ids(actorId="alice", after=cursor) == ([third], None)
+            for invalid in ({"actorId":""}, {"actorId":"a b"}, {"action":"x"*129}, {"since":"yesterday"},
+                            {"until":"2026-01-02"}, {"since":"2026-01-03T00:00:00Z","until":"2026-01-02T00:00:00Z"},
+                            {"since":"2026-01-02T00:00:00Z"+" "*60}, {"unknown":"1"}, {"after":"-1"}):
+                assert scoped(**invalid)[0] == 400, invalid
+            assert scoped(organization=other_org, actorId="alice")[0] == 403
+            assert other_id not in ids(actorId="alice", action="a.read")[0]
+            print("PASS actor, action and time filters return only the scoped organization's matching records in sequence order with paging and validation")
+            def export(organization=scoped_org, token_org=None, **params):
+                token = make_token(key, {"scope":"audit:read", "organization_id":token_org or organization})
+                req = Request(BASE + RECORDS + "/export?" + urlencode({"organizationId":organization, **params}),
+                              headers={"Authorization":"Bearer " + token})
+                try:
+                    with urlopen(req, context=tls, timeout=10) as res:
+                        return res.status, res.headers, res.read()
+                except HTTPError as err:
+                    return err.status, err.headers, err.read()
+            status, headers, body = export(actorId="alice")
+            assert status == 200
+            assert headers["Content-Type"] == "application/x-ndjson"
+            assert headers["Content-Disposition"].startswith("attachment")
+            assert headers["Cache-Control"] == "no-store" and headers["FP-Audit-Next-Sequence"] is None
+            assert [json.loads(line)["id"] for line in body.decode().splitlines()] == [first, third]
+            assert body.endswith(b"\n")
+            assert export(limit=5)[0] == 400
+            assert export(since="never")[0] == 400
+            assert export(organization=other_org, token_org=scoped_org)[0] == 403
+            assert http(tls, RECORDS + "/export?organizationId=" + scoped_org)[0] == 401
+            # Bulk fixture rows, inserted by the migration owner, exercise both caps. Their digests are not a
+            # valid chain; these organizations are never checkpointed.
+            records_org, bytes_org = org + "-bulk-records", org + "-bulk-bytes"
+            with psycopg.connect(migrator, autocommit=True) as db:
+                for bulk, count, padding in ((records_org, 10_005, 0), (bytes_org, 9_000, 1000)):
+                    db.execute("""INSERT INTO audit_record (organization,sequence,issuer,event_id,payload,prior_digest,digest)
+                        SELECT %s, n, 'fixture', gen_random_uuid(),
+                               jsonb_build_object('id',n,'organizationId',%s::text,'actorId','bulk','action','bulk.write',
+                                   'target',repeat('t',%s),'occurredAt','2026-01-01T00:00:00Z'),
+                               decode(repeat('00',32),'hex'), decode(repeat('00',32),'hex')
+                        FROM generate_series(1,%s) AS n""", (bulk, bulk, padding, count))
+            def bulk_export(organization, after=0):
+                status, headers, body = export(organization, after=after)
+                assert status == 200 and len(body) <= 8 * 1024 * 1024
+                lines = [json.loads(line)["id"] for line in body.decode().splitlines()]
+                cursor = headers["FP-Audit-Next-Sequence"]
+                return lines, None if cursor is None else int(cursor)
+            lines, cursor = bulk_export(records_org)
+            assert lines == list(range(1, 10_001)) and cursor == 10_000
+            assert bulk_export(records_org, cursor) == ([10_001, 10_002, 10_003, 10_004, 10_005], None)
+            lines, cursor = bulk_export(bytes_org)
+            assert 0 < len(lines) < 9_000 and lines == list(range(1, len(lines) + 1)) and cursor == len(lines)
+            rest, final = bulk_export(bytes_org, cursor)
+            assert rest == list(range(cursor + 1, 9_001)) and final is None
+            print(f"PASS scoped export caps at 10,000 records and 8 MiB ({len(lines)} padded records), resumes without a gap and keeps tenant, proof and validation checks")
             if os.environ.get("FP_TEST_CUSTODY") == "1":
                 events = [make_event(org) for _ in range(4)]
                 first_sequence = write(events[0])[1]["sequence"]

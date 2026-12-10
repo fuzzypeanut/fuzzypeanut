@@ -189,7 +189,7 @@ pub(crate) async fn import(State(app): State<Arc<App>>, headers: HeaderMap, Quer
     let who = actor(&app,&headers).await?;
     if scope.after.is_some() || input.text.len() > 512 * 1024 { return Err(INVALID); }
     let mut tx = app.db.begin().await?;
-    let owner = books::contact_owner(&mut tx,&who,scope.book,true).await?;
+    let owner = books::contact_owner(&app,&mut tx,&who,scope.book,true).await?;
     if input.inspect {
         if !matches!(scope.format, Format::Csv) || input.confirmation.is_some() ||
             input.mapping.is_some() || input.skip_duplicates { return Err(INVALID); }
@@ -370,7 +370,7 @@ pub(crate) fn write_vcard(output:&mut String,row:&Row,uid:&str) {
 pub(crate) async fn export(State(app): State<Arc<App>>, headers:HeaderMap, Query(scope):Query<Transfer>) -> Result<Response,Fault> {
     let who=actor(&app,&headers).await?;
     let mut tx=app.db.begin().await?;
-    let owner=books::contact_owner(&mut tx,&who,scope.book,false).await?;
+    let owner=books::contact_owner(&app,&mut tx,&who,scope.book,false).await?;
     let (profile, page_size) = match scope.format {
         Format::Csv => ("profile-'photo'", CHUNK),
         Format::Vcard => ("profile", 20),

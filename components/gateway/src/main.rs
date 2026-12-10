@@ -663,6 +663,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/accounts/status", axum::routing::put(browser::admin_account))
         .route("/api/v1/admin/audit/access", axum::routing::get(browser::audit_access))
         .route("/api/v1/admin/audit", axum::routing::get(browser::read_audit))
+        .route("/api/v1/admin/audit/export", axum::routing::get(browser::export_audit))
         .route("/.well-known/carddav", axum::routing::any(carddav::discover))
         .route("/dav/carddav/", axum::routing::any(carddav::forward))
         .route("/dav/carddav", axum::routing::any(carddav::discover))

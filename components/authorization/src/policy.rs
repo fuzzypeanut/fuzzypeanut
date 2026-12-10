@@ -2,6 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+/// Upper bound on member and entitlement pairs re-evaluated for one assigned-role rule edit. Larger edits are
+/// refused rather than evaluated partially.
+const MAX_REEVALUATED: usize = 100_000;
+
 pub fn bounded(value: &str, length: usize) -> bool {
     !value.is_empty() && value.len() <= length && !value.chars().any(char::is_control)
 }
@@ -171,20 +175,62 @@ impl Policy {
             .is_some_and(|scope| !scope.allow.is_empty() || !scope.deny.is_empty())).collect()
     }
 
-    pub fn editable_roles(&self) -> Vec<&str> {
+    /// Application roles whose rules the actor may edit: every role without reserved rules that the actor
+    /// does not hold. Edits to assigned roles are further guarded by `allows_access_change`.
+    pub fn editable_roles(&self, actor: Uuid) -> Vec<&str> {
+        let held = self.members.get(&actor).map(|member| &member.group_ids);
+        self.group_ids().into_iter().filter(|id| self.application_scope(id).is_some()
+            && held.is_none_or(|groups| !groups.contains(*id))).collect()
+    }
+
+    /// Editable roles that at least one member currently holds.
+    pub fn assigned_roles(&self, actor: Uuid) -> Vec<&str> {
         let used: HashSet<_> = self.members.values().flat_map(|member| member.group_ids.iter().map(String::as_str)).collect();
-        self.group_ids().into_iter().filter(|id| !used.contains(id) && self.application_scope(id).is_some()).collect()
+        self.editable_roles(actor).into_iter().filter(|id| used.contains(id)).collect()
     }
 
     pub fn allows_access_change(&mut self, actor: Uuid, org: &str, change: &AccessChange, ceiling: &Scope) -> bool {
         match change {
             AccessChange::Rule {group_id,action,effect,assigned} => {
                 let Some(scope) = self.application_scope(group_id) else { return false; };
-                if !permission(action) || action.starts_with("platform.")
-                    || self.members.values().any(|member| member.group_ids.contains(group_id)) { return false; }
+                if !permission(action) || action.starts_with("platform.") { return false; }
                 let list = match effect { Effect::Allow => &scope.allow, Effect::Deny => &scope.deny };
-                !assigned || (list.len()<1024 && ceiling.allow.contains(action) && self.organization.allow.contains(action)
-                    && !ceiling.deny.contains(action) && !self.organization.deny.contains(action))
+                if *assigned && !(list.len()<1024 && ceiling.allow.contains(action) && self.organization.allow.contains(action)
+                    && !ceiling.deny.contains(action) && !self.organization.deny.contains(action)) { return false; }
+                let holders: Vec<Uuid> = self.members.iter()
+                    .filter(|(_, member)| member.group_ids.contains(group_id)).map(|(id, _)| *id).collect();
+                if holders.is_empty() { return true; }
+                // An assigned role changes its holders' access at once: the actor must not hold it, must hold
+                // any action it widens, and must not expose an entitlement no holder or the actor could reach.
+                if holders.contains(&actor) { return false; }
+                let widening = (*effect == Effect::Allow) == *assigned;
+                if widening && self.members.get(&actor).and_then(|member| self.action_grant(member, action, ceiling)) != Some(true) {
+                    return false;
+                }
+                let relevant: Vec<usize> = self.entitlements.iter().enumerate()
+                    .filter(|(_, rule)| rule.action == *action).map(|(index, _)| index).collect();
+                if holders.len().saturating_mul(relevant.len()) > MAX_REEVALUATED { return false; }
+                let mut before = Vec::new();
+                for holder in &holders {
+                    let groups = &self.members[holder].group_ids;
+                    for index in &relevant {
+                        let rule = &self.entitlements[*index];
+                        if rule.actor_id != Some(*holder) && !rule.group_id.as_ref().is_some_and(|group| groups.contains(group)) {
+                            continue;
+                        }
+                        let check = Check {organization_id:org.into(),action:action.clone(),resource:rule.resource.clone()};
+                        if !self.permits(*holder,&check,ceiling) && !self.permits(actor,&check,ceiling) {
+                            before.push((*holder, check));
+                        }
+                    }
+                }
+                let Some(current) = self.groups.get(group_id).cloned() else { return false; };
+                let Some(edited) = self.groups.get_mut(group_id) else { return false; };
+                let rules = match effect { Effect::Allow => &mut edited.allow, Effect::Deny => &mut edited.deny };
+                if *assigned { rules.insert(action.clone()); } else { rules.remove(action); }
+                let safe = !before.iter().any(|(holder, check)| self.permits(*holder, check, ceiling));
+                self.groups.insert(group_id.clone(), current);
+                safe
             }
             AccessChange::Role {member_id,group_id,assigned} => {
                 if actor==*member_id || !self.application_roles().contains(&group_id.as_str()) { return false; }
@@ -271,25 +317,27 @@ impl Policy {
                 })
     }
 
+    /// Whether the member's scopes or roles grant the action inside both ceilings. `None` when any ceiling,
+    /// scope or role denies it.
+    fn action_grant(&self, member: &Membership, action: &str, ceiling: &Scope) -> Option<bool> {
+        if !ceiling.allow.contains(action) || !self.organization.allow.contains(action) || ceiling.deny.contains(action)
+            || self.organization.deny.contains(action) || member.scopes.deny.contains(action) {
+            return None;
+        }
+        let mut grant = member.scopes.allow.contains(action);
+        for group in &member.group_ids {
+            let scope = self.groups.get(group)?;
+            if scope.deny.contains(action) { return None; }
+            grant |= scope.allow.contains(action);
+        }
+        Some(grant)
+    }
+
     pub fn permits(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> bool {
         let Some(member) = self.members.get(&actor) else { return false };
         let action = &check.action;
-        if check.organization_id != check.resource.organization_id || !ceiling.allow.contains(action)
-            || !self.organization.allow.contains(action) || ceiling.deny.contains(action)
-            || self.organization.deny.contains(action) {
-            return false;
-        }
-        let mut grant = member.scopes.allow.contains(action);
-        if member.scopes.deny.contains(action) {
-            return false;
-        }
-        for group in &member.group_ids {
-            let Some(scope) = self.groups.get(group) else { return false };
-            if scope.deny.contains(action) {
-                return false;
-            }
-            grant |= scope.allow.contains(action);
-        }
+        if check.organization_id != check.resource.organization_id { return false; }
+        let Some(grant) = self.action_grant(member, action, ceiling) else { return false };
         // An account rule needs an action grant from the member's scopes or roles. A group rule is itself
         // the operator's grant of that exact action and resource to the group's current members.
         let mut allowed = false;
@@ -403,5 +451,93 @@ mod tests {
         let left = household(json!([]), json!([]));
         assert!(!left.sharing_account_visible(other, member));
         assert!(left.sharing_accounts(other).is_empty());
+    }
+
+    const READ: &str = "org.example.calendar.read";
+    const WRITE: &str = "org.example.calendar.write";
+
+    fn resource(id: &str) -> Value {
+        json!({"organizationId":"home","owner":"org.example.calendar","type":"platform.route","id":id,
+               "capabilityVersion":"1.0.0"})
+    }
+
+    /// MEMBER administers and holds `read` with access to `shared`; OTHER holds the `readers` role.
+    fn assigned(readers: Value, other_rule: &str) -> Policy {
+        serde_json::from_value(json!({
+            "organization":{"allow":[READ,WRITE,"platform.audit.read"]},
+            "groups":{"readers":readers,"own":{},"spare":{},"ops":{"allow":["platform.audit.read"]}},
+            "members":{MEMBER:{"scopes":{"allow":[READ]},"groupIds":["own"]},
+                       OTHER:{"scopes":{},"groupIds":["readers","ops"]}},
+            "entitlements":[
+                {"actorId":MEMBER,"effect":"allow","action":READ,"resource":resource("shared")},
+                {"actorId":OTHER,"effect":"allow","action":READ,"resource":resource(other_rule)}]
+        })).unwrap()
+    }
+
+    fn rules_ceiling() -> Scope {
+        serde_json::from_value(json!({"allow":[READ,WRITE,"platform.audit.read"]})).unwrap()
+    }
+
+    fn rule(group: &str, action: &str, effect: &str, assigned: bool) -> AccessChange {
+        serde_json::from_value(json!({"kind":"rule","groupId":group,"action":action,"effect":effect,"assigned":assigned}))
+            .unwrap()
+    }
+
+    fn allowed(policy: &mut Policy, change: AccessChange) -> bool {
+        let before = serde_json::to_value(&*policy).unwrap();
+        let result = policy.allows_access_change(Uuid::parse_str(MEMBER).unwrap(), "home", &change, &rules_ceiling());
+        assert_eq!(serde_json::to_value(&*policy).unwrap(), before, "the guard must not change policy");
+        result
+    }
+
+    #[test]
+    fn assigned_roles_are_editable_except_roles_the_actor_holds() {
+        let policy = assigned(json!({"allow":[READ]}), "shared");
+        assert!(policy.valid("home"));
+        let actor = Uuid::parse_str(MEMBER).unwrap();
+        assert_eq!(policy.editable_roles(actor), vec!["readers", "spare"]);
+        assert_eq!(policy.assigned_roles(actor), vec!["readers"]);
+    }
+
+    #[test]
+    fn narrowing_and_held_widening_of_assigned_roles_are_allowed() {
+        let mut policy = assigned(json!({"allow":[READ]}), "shared");
+        assert!(allowed(&mut policy, rule("readers", READ, "deny", true)));
+        assert!(allowed(&mut policy, rule("readers", READ, "allow", false)));
+        let mut denied = assigned(json!({"deny":[READ]}), "shared");
+        assert!(allowed(&mut denied, rule("readers", READ, "deny", false)));
+        let mut empty = assigned(json!({}), "shared");
+        assert!(allowed(&mut empty, rule("readers", READ, "allow", true)));
+        assert!(allowed(&mut empty, rule("spare", WRITE, "allow", true)), "unassigned roles keep the ceiling rule");
+    }
+
+    #[test]
+    fn assigned_role_edits_cannot_escalate() {
+        let mut policy = assigned(json!({"deny":[WRITE]}), "shared");
+        let mut held = assigned(json!({}), "shared");
+        held.members.get_mut(&Uuid::parse_str(OTHER).unwrap()).unwrap().group_ids.insert("own".into());
+        assert!(!allowed(&mut held, rule("own", READ, "deny", true)), "role the actor holds");
+        assert!(!allowed(&mut policy, rule("readers", WRITE, "allow", true)), "allow the actor does not hold");
+        assert!(!allowed(&mut policy, rule("readers", WRITE, "deny", false)), "deny removal without the action");
+        assert!(!allowed(&mut policy, rule("readers", "org.example.outside.read", "allow", true)), "outside ceiling");
+        assert!(!allowed(&mut policy, rule("spare", "org.example.outside.read", "deny", true)), "outside ceiling");
+        assert!(!allowed(&mut policy, rule("ops", READ, "deny", true)), "role with reserved rules");
+        assert!(!allowed(&mut policy, rule("readers", "platform.audit.read", "deny", true)), "reserved action");
+        assert!(!allowed(&mut policy, rule("missing", READ, "deny", true)), "missing role");
+    }
+
+    #[test]
+    fn assigned_role_edits_cannot_expose_unreachable_entitlements() {
+        let mut private = assigned(json!({}), "private");
+        assert!(!allowed(&mut private, rule("readers", READ, "allow", true)));
+        let mut denied = assigned(json!({"allow":[READ],"deny":[READ]}), "private");
+        assert!(!allowed(&mut denied, rule("readers", READ, "deny", false)));
+        let mut group: Policy = assigned(json!({"deny":[READ]}), "shared");
+        group.entitlements.push(serde_json::from_value(json!({"groupId":"readers","effect":"allow","action":READ,
+            "resource":resource("group-only")})).unwrap());
+        assert!(group.valid("home"));
+        assert!(!allowed(&mut group, rule("readers", READ, "deny", false)), "group entitlement behind a deny");
+        let mut shared = assigned(json!({}), "shared");
+        assert!(allowed(&mut shared, rule("readers", READ, "allow", true)), "the actor already reaches it");
     }
 }

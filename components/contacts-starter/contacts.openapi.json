@@ -194,7 +194,30 @@
         "operationId": "listBooks",
         "responses": {
           "200": {
-            "description": "Book or list of visible books"
+            "description": "Book or list of visible books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "maxItems": 500,
+                          "items": {
+                            "$ref": "#/components/schemas/Book"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "description": "Versioned platform error"
@@ -205,7 +228,14 @@
         "operationId": "createBook",
         "responses": {
           "201": {
-            "description": "Book or list of visible books"
+            "description": "Book or list of visible books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            }
           },
           "default": {
             "description": "Versioned platform error"
@@ -249,7 +279,14 @@
         "operationId": "editBook",
         "responses": {
           "200": {
-            "description": "Book or list of visible books"
+            "description": "Book or list of visible books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Book"
+                }
+              }
+            }
           },
           "default": {
             "description": "Versioned platform error"
@@ -292,6 +329,54 @@
                 }
               }
             }
+          }
+        },
+        "description": "Owner only. Visible non-owners receive 403; others 404."
+      },
+      "delete": {
+        "operationId": "deleteBook",
+        "description": "Owner only. Refused with 409 BOOK_NOT_EMPTY while the book holds contacts. Grants are removed with the book.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "$ref": "#/components/parameters/Revision"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can see the book but does not own it"
+          },
+          "409": {
+            "description": "BOOK_NOT_EMPTY or REQUEST_CONFLICT"
+          },
+          "412": {
+            "description": "Stale book revision"
+          },
+          "default": {
+            "description": "Versioned platform error"
           }
         }
       }
@@ -738,6 +823,197 @@
           }
         }
       }
+    },
+    "/api/v1/plugins/org.example.contacts/books/shares": {
+      "get": {
+        "operationId": "listBookShares",
+        "description": "Owner only. Labels are resolved through the recipient directory in batches of 25; an unresolvable label is omitted and the grant stays removable.",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Share revision and grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision",
+                    "grants"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Grant"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "disambiguator": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can see the book but does not own it"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeBookShare",
+        "description": "Owner only. Grants, changes or (role null) removes one grant. Recipient eligibility is rechecked through the recipient directory on every grant or change.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Idempotency"
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The share revision in the body, quoted.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "revision",
+                  "grant"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "grant": {
+                    "$ref": "#/components/schemas/Grant"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New share revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "revision"
+                  ],
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner, or the recipient is not eligible"
+          },
+          "409": {
+            "description": "GRANT_LIMIT or REQUEST_CONFLICT"
+          },
+          "412": {
+            "description": "Stale share revision"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
+    },
+    "/api/v1/plugins/org.example.contacts/books/shares/search": {
+      "post": {
+        "operationId": "searchBookShareRecipients",
+        "description": "Owner only. Recipient discovery v1 search for resource type address-book; the owner is never returned. Device credentials are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bookId",
+                  "query"
+                ],
+                "properties": {
+                  "bookId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "query": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 128
+                  },
+                  "cursor": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recipient discovery v1 page (contracts/recipient-discovery/v1.openapi.json)"
+          },
+          "403": {
+            "description": "The caller can see the book but does not own it"
+          },
+          "429": {
+            "description": "Directory rate limit"
+          },
+          "default": {
+            "description": "Versioned platform error"
+          }
+        }
+      }
     }
   },
   "security": [
@@ -979,6 +1255,84 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Book": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "access",
+          "revision",
+          "owned",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "access": {
+            "description": "Organization-wide setting: private, readable by every member, or editable by every member.",
+            "enum": [
+              "private",
+              "view",
+              "edit"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "owned": {
+            "type": "boolean"
+          },
+          "role": {
+            "description": "The caller's effective role: the highest of the organization-wide setting, a direct grant and a grant to a group the caller currently belongs to.",
+            "enum": [
+              "owner",
+              "edit",
+              "view"
+            ]
+          }
+        }
+      },
+      "Grant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bookId",
+          "role"
+        ],
+        "description": "Exactly one of granteeId (canonical account ID) or groupId.",
+        "properties": {
+          "bookId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "granteeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "role": {
+            "description": "null removes the grant.",
+            "enum": [
+              "view",
+              "edit",
+              null
+            ]
           }
         }
       }

@@ -7,6 +7,7 @@ export interface Session { actorId: string; expiresAt: string; displayName?: str
 export interface LocalCredentials { login: string; password: string; code: string }
 
 export {ApiError, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
+import {ApiError} from './transport.js'
 import * as shell from './shell.js'
 import * as appearance from './appearance.js'
 import * as configuration from './plugin-configuration.js'
@@ -122,14 +123,50 @@ export interface AuditRecord {
   requestId: string
 }
 export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
+/** Application roles under the caller's application-access grant. Editing an assigned role affects its holders. */
+export interface ApplicationAccessCatalog { revision: number; roles: string[]; editableRoles?: string[]; assignedRoles?: string[] }
 
 export function auditAccess(organization: string, signal?: AbortSignal) {
   return shell.inspectAuditAccess({organization}, {signal})
 }
 
-export function readAudit(organization: string, after = 0, signal?: AbortSignal): Promise<AuditPage> {
+/** Exact-match and inclusive RFC 3339 time filters applied by the Audit authority. */
+export interface AuditFilter { actorId?: string; action?: string; since?: string; until?: string }
+export interface AuditExport { blob: Blob; nextSequence: number | null }
+
+function auditQuery(organization: string, after: number, filter: AuditFilter) {
   if (!Number.isSafeInteger(after) || after < 0) throw new TypeError('Invalid audit cursor')
-  return shell.readOrganizationAudit({organization, after}, {signal})
+  const present = (value?: string) => value === undefined || value === '' ? undefined : value
+  return {organization, after, actorId: present(filter.actorId), action: present(filter.action),
+    since: present(filter.since), until: present(filter.until)}
+}
+
+export function readAudit(organization: string, after = 0, signal?: AbortSignal, filter: AuditFilter = {}): Promise<AuditPage> {
+  return shell.readOrganizationAudit(auditQuery(organization, after, filter), {signal})
+}
+
+/**
+ * Download one bounded JSON Lines export. `nextSequence` is set when more records match; pass it as `after`
+ * to continue without a gap.
+ */
+export async function exportAudit(organization: string, filter: AuditFilter = {}, after = 0,
+  signal?: AbortSignal): Promise<AuditExport> {
+  const path = shell.exportOrganizationAuditUrl(auditQuery(organization, after, filter))
+  const response = await fetch(path, {headers: {'X-FP-Organization': organization, Accept: 'application/x-ndjson'},
+    signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
+  if (!response.ok) {
+    let fields: Record<string, unknown> = {}
+    try { const error: unknown = await response.json(); if (error && typeof error === 'object') fields = error as Record<string, unknown> }
+    catch { /* The Gateway may reply without a JSON body. */ }
+    throw new ApiError(response.status, typeof fields.code === 'string' ? fields.code : undefined,
+                       typeof fields.requestId === 'string' ? fields.requestId : undefined)
+  }
+  const next = response.headers.get('FP-Audit-Next-Sequence')
+  const nextSequence = next === null ? null : Number(next)
+  if (nextSequence !== null && (!Number.isSafeInteger(nextSequence) || nextSequence < 1)) {
+    throw new ApiError(response.status, 'INVALID_RESPONSE')
+  }
+  return {blob: await response.blob(), nextSequence}
 }
 
 /** Apply effective availability supplied by the platform authority to optional contributions. */
@@ -271,7 +308,8 @@ export const administration = {
   changeAccountAdministrator: (target: LocalCredentials & {accountId:string; assigned:boolean}, revision: number,
     requestId: string, signal?: AbortSignal) =>
     shell.manageAccountAdministrator({ifMatch: etag(revision), idempotencyKey: requestId, body: target}, {signal}),
-  applicationAccess: (organization: string, signal?: AbortSignal) => shell.readApplicationAccess({organization}, {signal}),
+  applicationAccess: (organization: string, signal?: AbortSignal): Promise<ApplicationAccessCatalog> =>
+    shell.readApplicationAccess({organization}, {signal}),
   changeApplicationAccess: (organization: string, change: ApplicationAccessChange, revision: number,
     requestId: string, signal?: AbortSignal) =>
     shell.changeApplicationAccess({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: change}, {signal}),
