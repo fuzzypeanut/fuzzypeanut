@@ -396,13 +396,29 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
+/// Enabled provider IDs from Identity. The sign-in page offers only configured adapters whose provider is enabled;
+/// when Identity cannot answer, it offers none.
+async fn enabled_providers(app: &App) -> Vec<String> {
+    let Some(signer) = app.session_key.as_ref() else { return Vec::new() };
+    let Ok(proof) = signer.proof("fp.identity", "identity:inspect", json!({"jti":Uuid::new_v4().to_string()})) else {
+        return Vec::new();
+    };
+    let request = app.identity.client.post(app.identity.url("/internal/v1/identity/providers/enabled", None)).bearer_auth(proof);
+    let Ok(Ok(reply)) = timeout(CHECK_TIMEOUT, super::json_reply(request)).await else { return Vec::new() };
+    reply["providers"].as_array().into_iter().flatten().filter_map(|id| id.as_str())
+        .filter(|id| app.federation.contains_key(*id)).map(str::to_owned).collect()
+}
+
 pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
-    let body = json!({"local": app.local_auth.is_some(), "federated": app.federation.is_some(),
+    let providers = if app.federation.is_empty() { Vec::new() } else { enabled_providers(&app).await };
+    let body = json!({"local": app.local_auth.is_some(), "federated": !app.federation.is_empty(),
+        "providers": providers,
         "carddav":super::carddav::enabled(&app),
         "caldav":super::carddav::calendar_enabled(&app),
         "administration":app.administration_only,"accountAdministration":app.account_administration_key.is_some(),
         "federatedAccountLinking":app.federated_account_linking,
         "federatedAccountUnlinking":app.federated_account_unlinking,
+        "federatedAccountMigration":app.federated_account_migration,
         "localEnrollment":app.local_enrollment && app.local_auth.is_some(),
         "accountRoleAdministration":app.account_role_administration,
         "authenticationPolicyAdministration":app.authentication_policy_administration,
@@ -418,27 +434,56 @@ fn link_session_digest(handle: &str) -> String {
         .map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Names the adapter that owns the pending browser flow, so the fixed callback reaches the same adapter.
+const PROVIDER_COOKIE: &str = "__Host-fp_oidc_provider";
+const CLEAR_FLOW: &str = "__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+const CLEAR_PROVIDER: &str = "__Host-fp_oidc_provider=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ProviderChoice {
+    provider_id: String,
+}
+
+/// The configured adapter the browser selected by ID. An empty body selects the only configured adapter.
+fn chosen_provider<'a, T>(federation: &'a std::collections::BTreeMap<String, T>, body: &[u8]) -> Result<(&'a str, &'a T)> {
+    if body.is_empty() {
+        let mut only = federation.iter();
+        return match (only.next(), only.next()) {
+            (Some((id, adapter)), None) => Ok((id.as_str(), adapter)),
+            (None, _) => Err(StatusCode::NOT_FOUND),
+            _ => Err(INVALID),
+        };
+    }
+    let choice: ProviderChoice = serde_json::from_slice(body).map_err(|_| INVALID)?;
+    federation.get_key_value(&choice.provider_id).map(|(id, adapter)| (id.as_str(), adapter))
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
 pub async fn begin_federation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if unique_header(request.headers(), "origin") != Some(app.public_origin.as_str())
         || request.uri().query().is_some() {
         return Err(DENIED);
     }
-    let (peer, approved) = app.federation.as_ref().ok_or(StatusCode::NOT_FOUND)?;
+    if app.federation.is_empty() { return Err(StatusCode::NOT_FOUND); }
     let binding_path = match request.uri().path() {
         "/api/v1/auth/oidc/link" if app.federated_account_linking => Some("/internal/v1/oidc/link/begin"),
         "/api/v1/auth/oidc/unlink" if app.federated_account_unlinking => Some("/internal/v1/oidc/unlink/begin"),
-        "/api/v1/auth/oidc/link" | "/api/v1/auth/oidc/unlink" => return Err(StatusCode::NOT_FOUND),
+        "/api/v1/auth/oidc/migrate" if app.federated_account_migration => Some("/internal/v1/oidc/migrate/begin"),
+        "/api/v1/auth/oidc/link" | "/api/v1/auth/oidc/unlink" | "/api/v1/auth/oidc/migrate" => return Err(StatusCode::NOT_FOUND),
         _ => None,
     };
     let link_handle = if binding_path.is_some() { Some(session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?) } else { None };
-    forward_federation_begin(&app,peer,approved,link_handle.zip(binding_path)).await
+    let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 256)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+    let (id, (peer, approved)) = chosen_provider(&app.federation, &body)?;
+    forward_federation_begin(&app,id,peer,approved,link_handle.zip(binding_path)).await
 }
 
-async fn forward_federation_begin(app: &App, peer: &super::Peer, approved: &reqwest::Url,
+async fn forward_federation_begin(app: &App, provider: &str, peer: &super::Peer, approved: &reqwest::Url,
     bound: Option<(String,&str)>) -> Result<Response> {
     timeout(CHECK_TIMEOUT, async {
         let upstream = if let Some((handle,path)) = bound {
-            if lookup(&app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
+            if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
             peer.client.post(peer.url(path,None))
                 .header("x-fp-link-session",link_session_digest(&handle))
         } else {
@@ -452,27 +497,45 @@ async fn forward_federation_begin(app: &App, peer: &super::Peer, approved: &reqw
             if data.len() + chunk.len() > super::PROOF_REPLY_LIMIT { return Err(UNAVAILABLE); }
             data.extend_from_slice(&chunk);
         }
-        if cookies.len() != 1 { return Err(UNAVAILABLE); }
+        if cookies.len() != 1 || !cookies[0].as_bytes().starts_with(b"__Host-fp_oidc=") { return Err(UNAVAILABLE); }
         let data: serde_json::Value = serde_json::from_slice(&data).map_err(|_| UNAVAILABLE)?;
         let url = data["authorizationUrl"].as_str().and_then(|url| reqwest::Url::parse(url).ok())
             .filter(|url| url.origin() == approved.origin() && url.username().is_empty() &&
                 url.password().is_none() && url.fragment().is_none()).ok_or(UNAVAILABLE)?;
-        Ok(([(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store")),
-            (header::SET_COOKIE, cookies[0].clone())],
-            axum::Json(json!({"authorizationUrl":url.as_str()}))).into_response())
+        let selected = header::HeaderValue::from_str(&format!(
+            "{PROVIDER_COOKIE}={provider}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300")).map_err(|_| UNAVAILABLE)?;
+        let mut response = ([(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"))],
+            axum::Json(json!({"authorizationUrl":url.as_str()}))).into_response();
+        response.headers_mut().append(header::SET_COOKIE, cookies[0].clone());
+        response.headers_mut().append(header::SET_COOKIE, selected);
+        Ok(response)
     }).await.map_err(|_| UNAVAILABLE)?
 }
 
-pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
-    let (peer, _) = app.federation.as_ref().ok_or(StatusCode::NOT_FOUND)?;
-    let query = request.uri().query().filter(|query| query.len() <= 8192).ok_or(INVALID)?;
-    let mut cookies = request.headers().get_all(header::COOKIE).iter()
+/// The single value of browser cookie NAME, when it is present exactly once.
+fn single_cookie<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(header::COOKIE).iter()
         .filter_map(|value| value.to_str().ok()).flat_map(|value| value.split(';'))
-        .filter_map(|value| value.trim().strip_prefix("__Host-fp_oidc="));
-    let cookie = cookies.next().filter(|value| (22..=128).contains(&value.len()) &&
+        .filter_map(|value| value.trim().split_once('=')).filter(|(key, _)| *key == name).map(|(_, value)| value);
+    let value = values.next()?;
+    values.next().is_none().then_some(value)
+}
+
+/// The adapter named by the flow's provider cookie. A tampered name selects at most another configured adapter,
+/// which holds no matching flow state and rejects the callback.
+fn callback_adapter<'a>(app: &'a App, headers: &axum::http::HeaderMap) -> Result<&'a super::Peer> {
+    let provider = single_cookie(headers, PROVIDER_COOKIE).ok_or(DENIED)?;
+    app.federation.get(provider).map(|(peer, _)| peer).ok_or(DENIED)
+}
+
+pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if app.federation.is_empty() { return Err(StatusCode::NOT_FOUND); }
+    let query = request.uri().query().filter(|query| query.len() <= 8192).ok_or(INVALID)?;
+    let cookie = single_cookie(request.headers(), "__Host-fp_oidc").filter(|value| (22..=128).contains(&value.len()) &&
         value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))).ok_or(DENIED)?;
-    if cookies.next().is_some() { return Err(DENIED); }
-    let binding_management = app.federated_account_linking || app.federated_account_unlinking;
+    let peer = callback_adapter(&app, request.headers())?;
+    let binding_management = app.federated_account_linking || app.federated_account_unlinking
+        || app.federated_account_migration;
     let current_handle = session(request.headers());
     let link_digest = if binding_management || (app.administration_only && app.authentication_policy_administration) {
         current_handle.as_deref().map(link_session_digest)
@@ -484,39 +547,43 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
             request_to_adapter = request_to_adapter.header("x-fp-link-session",hash);
         }
         let upstream = request_to_adapter.send().await.map_err(|_| UNAVAILABLE)?;
-        let mut response = Response::builder().status(StatusCode::SEE_OTHER)
-            .header(header::CACHE_CONTROL, "no-store").header(header::REFERRER_POLICY, "no-referrer");
+        let response = Response::builder().status(StatusCode::SEE_OTHER)
+            .header(header::CACHE_CONTROL, "no-store").header(header::REFERRER_POLICY, "no-referrer")
+            .header(header::SET_COOKIE, CLEAR_PROVIDER);
+        let result = unique_header(upstream.headers(),"x-fp-binding-result");
         if !upstream.status().is_success() {
             let destination = if binding_management && upstream.status()==StatusCode::CONFLICT {
-                if unique_header(upstream.headers(),"x-fp-binding-result")==Some("unlinked") {
-                    "/?auth=unlink-failed"
-                } else { "/?auth=link-failed" }
+                match result {
+                    Some("unlinked") => "/?auth=unlink-failed",
+                    Some("migrated") => "/?auth=migrate-failed",
+                    _ => "/?auth=link-failed",
+                }
             } else { "/?auth=failed" };
-            return response.header(header::LOCATION, destination)
-                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+            return response.header(header::LOCATION, destination).header(header::SET_COOKIE,CLEAR_FLOW)
                 .body(Body::empty()).map_err(|_| UNAVAILABLE);
         }
-        let cookies = upstream.headers().get_all(header::SET_COOKIE);
         if upstream.status()==StatusCode::NO_CONTENT
             && unique_header(upstream.headers(),"x-fp-provider-test")==Some("passed") {
             let handle = current_handle.as_deref().ok_or(DENIED)?;
             if !app.administration_only || !app.authentication_policy_administration
                 || lookup(&app,handle,None).await?.is_none() { return Err(DENIED); }
-            return response.header(header::LOCATION,"/?auth=provider-tested")
-                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+            return response.header(header::LOCATION,"/?auth=provider-tested").header(header::SET_COOKIE,CLEAR_FLOW)
                 .body(Body::empty()).map_err(|_| UNAVAILABLE);
         }
         if upstream.status()==StatusCode::NO_CONTENT && binding_management {
-            let destination = if unique_header(upstream.headers(),"x-fp-binding-result")==Some("unlinked") {
-                "/?auth=unlinked"
-            } else { "/?auth=linked" };
-            return response.header(header::LOCATION,destination)
-                .header(header::SET_COOKIE,"__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+            let destination = match result {
+                Some("unlinked") => "/?auth=unlinked",
+                Some("migrated") => "/?auth=migrated",
+                _ => "/?auth=linked",
+            };
+            return response.header(header::LOCATION,destination).header(header::SET_COOKIE,CLEAR_FLOW)
                 .body(Body::empty()).map_err(|_| UNAVAILABLE);
         }
+        let cookies = upstream.headers().get_all(header::SET_COOKIE);
         if !cookies.iter().any(|value| value.as_bytes().starts_with(b"__Host-fp_session=")) {
             return Err(UNAVAILABLE);
         }
+        let mut response = response;
         for value in cookies { response = response.header(header::SET_COOKIE, value); }
         response.header(header::LOCATION, "/").body(Body::empty()).map_err(|_| UNAVAILABLE)
     }).await.map_err(|_| UNAVAILABLE)?
@@ -870,13 +937,35 @@ struct AuthenticationPolicyInput {
     allowed_providers: Vec<String>,
 }
 
+const PROVIDERS: &str = "/api/v1/admin/authentication-providers";
+const PROVIDER: &str = "/api/v1/admin/authentication-providers/{provider}";
+const PROVIDER_ACTIVATE: &str = "/api/v1/admin/authentication-providers/{provider}/activate";
+const PROVIDER_TEST_SIGN_IN: &str = "/api/v1/admin/authentication-providers/{provider}/test-sign-in";
+const PROVIDER_TEST_DISCOVERY: &str = "/api/v1/admin/authentication-providers/{provider}/test-discovery";
+
+/// The route template of PATH and the provider ID it names. Only configured provider IDs are accepted.
+fn provider_route<'a, T>(federation: &std::collections::BTreeMap<String, T>, path: &'a str) -> Result<(&'a str, Option<&'a str>)> {
+    let Some(rest) = path.strip_prefix("/api/v1/admin/authentication-providers/") else { return Ok((path, None)) };
+    let (id, action) = rest.split_once('/').unwrap_or((rest, ""));
+    let route = match action {
+        "" => PROVIDER,
+        "activate" => PROVIDER_ACTIVATE,
+        "test-sign-in" => PROVIDER_TEST_SIGN_IN,
+        "test-discovery" => PROVIDER_TEST_DISCOVERY,
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
+    if !federation.contains_key(id) { return Err(StatusCode::NOT_FOUND); }
+    Ok((route, Some(id)))
+}
+
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
     let query = parts.uri.query();
-    let group_permissions = parts.uri.path() == "/api/v1/admin/group-permissions";
-    let discovery = parts.uri.path() == "/api/v1/admin/authentication-policy/test-discovery";
-    let test_sign_in = parts.uri.path() == "/api/v1/admin/authentication-policy/test-sign-in";
+    let (route, provider) = provider_route(&app.federation, parts.uri.path())?;
+    let group_permissions = route == "/api/v1/admin/group-permissions";
+    let discovery = route == PROVIDER_TEST_DISCOVERY;
+    let test_sign_in = route == PROVIDER_TEST_SIGN_IN;
     let authority = reqwest::Url::parse(&app.public_origin).map_err(|_| UNAVAILABLE)?;
     let actual_host = parts.uri.authority().map(|host| host.as_str())
         .or_else(|| unique_header(&parts.headers, "host"));
@@ -885,23 +974,21 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         || query.is_some_and(|value| !group_permissions || value.len() > 400)
     { return Err(DENIED); }
     use axum::http::Method;
-    let (path, action) = match (parts.uri.path(), parts.method.as_str()) {
+    let (path, action) = match (route, parts.method.as_str()) {
         ("/api/v1/admin/group-permissions", "GET") =>
             ("/internal/v1/authorization/group-permissions", "platform.groups.permissions.read"),
         ("/api/v1/admin/application-access", "GET" | "PUT") =>
             ("/internal/v1/authorization/application-access", "platform.application-access.manage"),
-        ("/api/v1/admin/authentication-provider", "GET" | "PUT") if app.provider_administration =>
+        (PROVIDERS, "GET") | (PROVIDER, "PUT") if app.provider_administration =>
             ("/internal/v1/identity/provider-administration", STAGE_PROVIDER),
-        ("/api/v1/admin/authentication-provider/activate", "PUT") if app.provider_administration =>
+        (PROVIDER_ACTIVATE, "PUT") if app.provider_administration =>
             ("/internal/v1/identity/provider-administration", ACTIVATE_PROVIDER),
-        ("/api/v1/admin/authentication-provider" | "/api/v1/admin/authentication-provider/activate", _) =>
-            return Err(StatusCode::NOT_FOUND),
+        (PROVIDERS | PROVIDER | PROVIDER_ACTIVATE, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/authentication-policy", "GET" | "PUT") if app.authentication_policy_administration =>
             ("/internal/v1/identity/organization-authentication", MANAGE_PROVIDER_POLICY),
-        ("/api/v1/admin/authentication-policy/test-discovery" | "/api/v1/admin/authentication-policy/test-sign-in", "POST")
-            if app.authentication_policy_administration && app.federation.is_some() =>
+        (PROVIDER_TEST_DISCOVERY | PROVIDER_TEST_SIGN_IN, "POST") if app.authentication_policy_administration =>
             ("/internal/v1/identity/organization-authentication", MANAGE_PROVIDER_POLICY),
-        ("/api/v1/admin/authentication-policy/test-discovery" | "/api/v1/admin/authentication-policy/test-sign-in", _) => return Err(StatusCode::NOT_FOUND),
+        (PROVIDER_TEST_DISCOVERY | PROVIDER_TEST_SIGN_IN, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/authentication-policy", _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/plugins", "GET" | "PUT") if app.registry_catalog_key.is_some() =>
             ("/internal/v1/registry/catalog/administration", DISABLE_PLUGIN),
@@ -953,7 +1040,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let release = release_operation(action);
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() { std::time::Duration::from_secs(30) }
-        else if discovery || test_sign_in { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+        else if discovery || test_sign_in || route == PROVIDERS { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
             if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
@@ -1040,11 +1127,22 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .bearer_auth(token).json(&json!({"organizationId":organization,"action":action,"resource":resource}))).await?;
             if decision["decision"]!="allow" { return Err(DENIED); }
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
-                let (adapter, _) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
-                let profile = super::json_reply(adapter.client.get(adapter.url("/internal/v1/oidc/administration-profile",None))).await?;
+                // A change reaches only the named adapter; the review lists every configured adapter's profile.
+                let adapters: Vec<&super::Peer> = match provider {
+                    Some(id) => vec![&app.federation.get(id).ok_or(StatusCode::NOT_FOUND)?.0],
+                    None => app.federation.values().map(|(peer, _)| peer).collect(),
+                };
+                let mut profiles = Vec::with_capacity(adapters.len());
+                for adapter in adapters {
+                    let profile = super::json_reply(adapter.client.get(
+                        adapter.url("/internal/v1/oidc/administration-profile",None))).await
+                        .map_err(|_| UNAVAILABLE)?;
+                    if provider.is_some_and(|id| profile["providerId"] != id) { return Err(UNAVAILABLE); }
+                    profiles.push(profile);
+                }
                 let signer = app.account_administration_key.as_ref().ok_or(UNAVAILABLE)?;
                 let body = serde_json::to_vec(&json!({"handle":handle,"organizationId":organization,
-                    "profile":profile,"change":mutation})).map_err(|_| UNAVAILABLE)?;
+                    "profiles":profiles,"change":mutation})).map_err(|_| UNAVAILABLE)?;
                 let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&body));
                 let scoped = signer.proof("fp.identity","identity:activate-provider",
                     json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
@@ -1099,12 +1197,13 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         let mut result = upstream.send().await.map_err(|_| UNAVAILABLE)?;
         let status = result.status();
         if test_sign_in && status == StatusCode::OK {
-            let (adapter, approved) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
-            return forward_federation_begin(&app,adapter,approved,
+            let id = provider.ok_or(UNAVAILABLE)?;
+            let (adapter, approved) = app.federation.get(id).ok_or(UNAVAILABLE)?;
+            return forward_federation_begin(&app,id,adapter,approved,
                 Some((handle,"/internal/v1/oidc/test-sign-in/begin"))).await;
         }
         if discovery && status == StatusCode::OK {
-            let (adapter, _) = app.federation.as_ref().ok_or(UNAVAILABLE)?;
+            let (adapter, _) = app.federation.get(provider.ok_or(UNAVAILABLE)?).ok_or(UNAVAILABLE)?;
             let tested = super::json_reply(adapter.client.post(adapter.url("/internal/v1/oidc/validate-configuration",None))
                 .header(header::ORIGIN,&app.public_origin)).await.map_err(|_| UNAVAILABLE)?;
             if tested != json!({"discovery":"passed"}) { return Err(UNAVAILABLE); }
@@ -1246,5 +1345,61 @@ mod audit_tests {
         assert_eq!(denied.unwrap_err(), DENIED);
         let failed = audit_reply(client.get(upstream("500 Internal Server Error", Vec::new())), 4096).await;
         assert_eq!(failed.unwrap_err(), UNAVAILABLE);
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn configured(ids: &[&str]) -> BTreeMap<String, ()> {
+        ids.iter().map(|id| (id.to_string(), ())).collect()
+    }
+
+    #[test]
+    fn browser_selects_only_configured_providers_by_id() {
+        let two = configured(&["corporate", "household"]);
+        assert_eq!(chosen_provider(&two, br#"{"providerId":"household"}"#).unwrap().0, "household");
+        assert_eq!(chosen_provider(&two, br#"{"providerId":"unknown"}"#).unwrap_err(), StatusCode::NOT_FOUND);
+        assert_eq!(chosen_provider(&two, b"").unwrap_err(), INVALID);
+        assert_eq!(chosen_provider(&configured(&["only"]), b"").unwrap().0, "only");
+        assert_eq!(chosen_provider(&configured(&[]), b"").unwrap_err(), StatusCode::NOT_FOUND);
+        for forbidden in [r#"{"providerId":"household","issuer":"https://evil.example"}"#,
+                          r#"{"providerId":"household","url":"https://evil.example"}"#,
+                          r#"{"providerId":"household","address":"192.0.2.1"}"#,
+                          r#"{"providerId":"household","clientId":"x"}"#,
+                          r#"{"providerId":"household","secret":"x"}"#, r#"{"issuer":"https://evil.example"}"#, "[]"] {
+            assert_eq!(chosen_provider(&two, forbidden.as_bytes()).unwrap_err(), INVALID, "{forbidden}");
+        }
+    }
+
+    #[test]
+    fn administrative_provider_routes_name_a_configured_provider() {
+        let two = configured(&["corporate", "household"]);
+        assert_eq!(provider_route(&two, PROVIDERS).unwrap(), (PROVIDERS, None));
+        assert_eq!(provider_route(&two, "/api/v1/admin/authentication-providers/household").unwrap(),
+            (PROVIDER, Some("household")));
+        assert_eq!(provider_route(&two, "/api/v1/admin/authentication-providers/corporate/activate").unwrap(),
+            (PROVIDER_ACTIVATE, Some("corporate")));
+        assert_eq!(provider_route(&two, "/api/v1/admin/authentication-providers/corporate/test-sign-in").unwrap(),
+            (PROVIDER_TEST_SIGN_IN, Some("corporate")));
+        assert_eq!(provider_route(&two, "/api/v1/admin/authentication-providers/corporate/test-discovery").unwrap(),
+            (PROVIDER_TEST_DISCOVERY, Some("corporate")));
+        for unknown in ["/api/v1/admin/authentication-providers/unknown", "/api/v1/admin/authentication-providers/",
+                        "/api/v1/admin/authentication-providers/household/delete",
+                        "/api/v1/admin/authentication-providers/house%68old/activate"] {
+            assert_eq!(provider_route(&two, unknown).unwrap_err(), StatusCode::NOT_FOUND, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn callback_cookies_must_be_unique() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.append(header::COOKIE, "__Host-fp_oidc_provider=household; __Host-fp_oidc=state".parse().unwrap());
+        assert_eq!(single_cookie(&headers, PROVIDER_COOKIE), Some("household"));
+        assert_eq!(single_cookie(&headers, "__Host-fp_oidc"), Some("state"));
+        headers.append(header::COOKIE, "__Host-fp_oidc_provider=corporate".parse().unwrap());
+        assert_eq!(single_cookie(&headers, PROVIDER_COOKIE), None);
     }
 }

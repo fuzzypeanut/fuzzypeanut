@@ -36,6 +36,7 @@ def prepare(folder, admin, registry_url):
 
     fixture = b"""
 export async function mount(container, context) {
+  sessionStorage.setItem('fixture.context', JSON.stringify({keys: Object.keys(context).sort(), user: context.user}));
   const label = document.createElement('p');
   const response = await context.request("/summary");
   if (response.status !== "fixture-ready") throw new Error("Application API unavailable");

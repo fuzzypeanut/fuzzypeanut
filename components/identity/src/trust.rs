@@ -84,7 +84,8 @@ impl Trust {
                         | "identity:administer-provider-policy"
                         | "identity:issue-device" | "identity:manage-devices" | "identity:device-access"
                         | "identity:record-provider-test" | "identity:activate-provider"
-                        | "identity:link-federated-account" | "identity:unlink-federated-account")),
+                        | "identity:link-federated-account" | "identity:unlink-federated-account"
+                        | "identity:migrate-federated-account")),
                     "invalid workload trust policy");
             ensure!(entry.keys.len() <= 8 && (entry.public_key_file.is_some() || !entry.keys.is_empty()),
                 "invalid workload key policy");

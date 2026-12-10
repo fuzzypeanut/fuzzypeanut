@@ -17,8 +17,11 @@ export {configuration as pluginConfigurationContract}
 export interface AuthenticationMethods {
   local: boolean
   federated: boolean
+  /** Configured OIDC adapters whose provider is enabled: the providers the sign-in page offers. */
+  providers?: string[]
   federatedAccountLinking?: boolean
   federatedAccountUnlinking?: boolean
+  federatedAccountMigration?: boolean
   administration: boolean
   accountAdministration?: boolean
   localEnrollment?: boolean
@@ -34,9 +37,11 @@ const etag = (revision: number) => `"${revision}"`
 
 export const localSession = {
   methods: (signal?: AbortSignal): Promise<AuthenticationMethods> => shell.authenticationMethods({signal}),
-  beginFederation: () => shell.beginFederation(),
-  beginFederatedAccountLink: () => shell.beginFederatedAccountLink(),
-  beginFederatedAccountUnlink: () => shell.beginFederatedAccountUnlink(),
+  beginFederation: (providerId: string) => shell.beginFederation({body: {providerId}}),
+  beginFederatedAccountLink: (providerId: string) => shell.beginFederatedAccountLink({body: {providerId}}),
+  beginFederatedAccountUnlink: (providerId: string) => shell.beginFederatedAccountUnlink({body: {providerId}}),
+  /** Moves this account's sign-in to an unclaimed identity at another provider, proven at the provider. */
+  beginBindingMigration: (providerId: string) => shell.beginFederatedAccountMigration({body: {providerId}}),
   current: (signal?: AbortSignal): Promise<Session> => shell.currentSession({signal}),
   login: (credentials: LocalCredentials): Promise<Session> => shell.localLogin({body: credentials}),
   recover: (credentials: LocalCredentials): Promise<Session> => shell.localRecover({body: credentials}),
@@ -251,13 +256,15 @@ export type RetainedPurgePlan = {
   confirmation:string
 }
 
+/** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */
 export interface ConfiguredProviderProfile {
   id:string
   issuer:string
+  profileId:string
   endpointReference?:string | null
   credentialReference?:string | null
   generation:number
-  state:'available'|'staged'|'active'|'conflict'
+  state:'available'|'staged'|'changed'|'active'|'conflict'
 }
 
 const release = {
@@ -268,11 +275,12 @@ const release = {
 } as const
 
 export const administration = {
-  configuredProvider: (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile> =>
-    shell.readConfiguredProviderProfile({organization}, {signal}),
-  changeConfiguredProvider: (organization:string, operation:'stage'|'activate', generation:number, requestId:string, signal?:AbortSignal) =>
+  configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
+    (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
+  changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,
+    requestId:string, signal?:AbortSignal) =>
     (operation === 'activate' ? shell.activateConfiguredProviderProfile : shell.stageConfiguredProviderProfile)(
-      {organization, ifMatch: etag(generation), idempotencyKey: requestId}, {signal}),
+      {providerId, organization, ifMatch: etag(generation), idempotencyKey: requestId}, {signal}),
   retainedPurgeCatalog: (organization:string, signal?:AbortSignal): Promise<RetainedPurgeCatalog> =>
     shell.readRetainedPurgeCatalog({organization}, {signal}),
   prepareRetainedPurge: (organization:string, input:RetainedPurgeScope, generation:number, requestId:string, signal?:AbortSignal) =>
@@ -298,10 +306,10 @@ export const administration = {
     shell.disablePlugin({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: {pluginId}}, {signal}),
   authenticationPolicy: (organization: string, signal?: AbortSignal): Promise<AuthenticationPolicy> =>
     shell.readOrganizationAuthenticationPolicy({organization}, {signal}),
-  beginProviderSignInTest: (organization: string, signal?: AbortSignal) =>
-    shell.beginConfiguredProviderSignInTest({organization}, {signal}),
-  testProviderDiscovery: (organization: string, signal?: AbortSignal) =>
-    shell.testConfiguredProviderDiscovery({organization}, {signal}),
+  beginProviderSignInTest: (organization: string, providerId: string, signal?: AbortSignal) =>
+    shell.beginConfiguredProviderSignInTest({providerId, organization}, {signal}),
+  testProviderDiscovery: (organization: string, providerId: string, signal?: AbortSignal) =>
+    shell.testConfiguredProviderDiscovery({providerId, organization}, {signal}),
   setAuthenticationPolicy: (organization: string, policy: {restricted:boolean; allowedProviders:string[]},
     revision: number, requestId: string, signal?: AbortSignal) =>
     shell.updateOrganizationAuthenticationPolicy({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: policy}, {signal}),

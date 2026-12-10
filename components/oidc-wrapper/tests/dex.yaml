@@ -14,9 +14,19 @@ staticClients:
     public: true
     name: FuzzyPeanut conformance
     redirectURIs: ["https://localhost:8443/api/v1/auth/oidc/callback"]
+  # The second configured adapter in the Shell browser suite (binding migration destination).
+  - id: fp-secondary
+    public: true
+    name: FuzzyPeanut secondary adapter
+    redirectURIs: ["https://localhost:8443/api/v1/auth/oidc/callback"]
 enablePasswordDB: true
 staticPasswords:
   - email: "admin@example.com"
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: admin
     userID: "08a8684b-db88-4b73-90a9-3cd1661f5466"
+  # Second test-only account (same fixture password) whose subject is the destination of a binding migration.
+  - email: "migrate@example.com"
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: migrate
+    userID: "6c9b3f1e-6f1d-4a43-9a0b-2b8f7b3e9c21"

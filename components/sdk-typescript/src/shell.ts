@@ -28,8 +28,11 @@ export type CurrentSessionResponse = Session
 export type AuthenticationMethodsResponse = {
   local: boolean
   federated: boolean
+  providers?: string[]
   federatedAccountLinking?: boolean
   federatedAccountUnlinking?: boolean
+  federatedAccountMigration?: boolean
+  providerAdministration?: boolean
   administration: boolean
   accountAdministration?: boolean
   localEnrollment?: boolean
@@ -40,15 +43,35 @@ export type AuthenticationMethodsResponse = {
   pluginUninstall?: boolean
 }
 
+export type BeginFederationRequest = {
+  providerId: string
+}
+
 export type BeginFederationResponse = {
   authorizationUrl: string
+}
+
+export type BeginFederatedAccountLinkRequest = {
+  providerId: string
 }
 
 export type BeginFederatedAccountLinkResponse = {
   authorizationUrl: string
 }
 
+export type BeginFederatedAccountUnlinkRequest = {
+  providerId: string
+}
+
 export type BeginFederatedAccountUnlinkResponse = {
+  authorizationUrl: string
+}
+
+export type BeginFederatedAccountMigrationRequest = {
+  providerId: string
+}
+
+export type BeginFederatedAccountMigrationResponse = {
   authorizationUrl: string
 }
 
@@ -523,13 +546,16 @@ export type ChangeRetainedPurgeResponse = {
   state?: 'confirmed'
 }
 
-export type ReadConfiguredProviderProfileResponse = {
-  id: string
-  issuer: string
-  endpointReference?: string | null
-  credentialReference?: string | null
-  generation: number
-  state: 'available' | 'staged' | 'active' | 'conflict'
+export type ListConfiguredProviderProfilesResponse = {
+  providers: ({
+    id: string
+    issuer: string
+    profileId: string
+    endpointReference?: string | null
+    credentialReference?: string | null
+    generation: number
+    state: 'available' | 'staged' | 'changed' | 'active' | 'conflict'
+  })[]
 }
 
 export type StageConfiguredProviderProfileResponse = {
@@ -677,6 +703,7 @@ export const OPERATIONS = [
   'beginFederation',
   'beginFederatedAccountLink',
   'beginFederatedAccountUnlink',
+  'beginFederatedAccountMigration',
   'completeFederation',
   'localLogin',
   'localRecover',
@@ -719,7 +746,7 @@ export const OPERATIONS = [
   'uninstallPluginRetainingData',
   'readRetainedPurgeCatalog',
   'changeRetainedPurge',
-  'readConfiguredProviderProfile',
+  'listConfiguredProviderProfiles',
   'stageConfiguredProviderProfile',
   'activateConfiguredProviderProfile',
   'beginConfiguredProviderSignInTest',
@@ -748,16 +775,20 @@ export function authenticationMethods(options: OperationOptions = {}): Promise<A
   return operation<AuthenticationMethodsResponse>('/api/v1/auth/methods', {method: 'GET'}, options)
 }
 
-export function beginFederation(options: OperationOptions = {}): Promise<BeginFederationResponse> {
-  return operation<BeginFederationResponse>('/api/v1/auth/oidc/begin', {method: 'POST'}, options)
+export function beginFederation(params: {body: BeginFederationRequest}, options: OperationOptions = {}): Promise<BeginFederationResponse> {
+  return operation<BeginFederationResponse>('/api/v1/auth/oidc/begin', {method: 'POST', body: JSON.stringify(params.body)}, options)
 }
 
-export function beginFederatedAccountLink(options: OperationOptions = {}): Promise<BeginFederatedAccountLinkResponse> {
-  return operation<BeginFederatedAccountLinkResponse>('/api/v1/auth/oidc/link', {method: 'POST'}, options)
+export function beginFederatedAccountLink(params: {body: BeginFederatedAccountLinkRequest}, options: OperationOptions = {}): Promise<BeginFederatedAccountLinkResponse> {
+  return operation<BeginFederatedAccountLinkResponse>('/api/v1/auth/oidc/link', {method: 'POST', body: JSON.stringify(params.body)}, options)
 }
 
-export function beginFederatedAccountUnlink(options: OperationOptions = {}): Promise<BeginFederatedAccountUnlinkResponse> {
-  return operation<BeginFederatedAccountUnlinkResponse>('/api/v1/auth/oidc/unlink', {method: 'POST'}, options)
+export function beginFederatedAccountUnlink(params: {body: BeginFederatedAccountUnlinkRequest}, options: OperationOptions = {}): Promise<BeginFederatedAccountUnlinkResponse> {
+  return operation<BeginFederatedAccountUnlinkResponse>('/api/v1/auth/oidc/unlink', {method: 'POST', body: JSON.stringify(params.body)}, options)
+}
+
+export function beginFederatedAccountMigration(params: {body: BeginFederatedAccountMigrationRequest}, options: OperationOptions = {}): Promise<BeginFederatedAccountMigrationResponse> {
+  return operation<BeginFederatedAccountMigrationResponse>('/api/v1/auth/oidc/migrate', {method: 'POST', body: JSON.stringify(params.body)}, options)
 }
 
 /** URL of GET /api/v1/auth/oidc/callback, which the browser loads itself. */
@@ -929,24 +960,24 @@ export function changeRetainedPurge(params: {organization: string; ifMatch: stri
   return operation<ChangeRetainedPurgeResponse>('/api/v1/admin/plugins/purge', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
-export function readConfiguredProviderProfile(params: {organization: string}, options: OperationOptions = {}): Promise<ReadConfiguredProviderProfileResponse> {
-  return operation<ReadConfiguredProviderProfileResponse>('/api/v1/admin/authentication-provider', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function listConfiguredProviderProfiles(params: {organization: string}, options: OperationOptions = {}): Promise<ListConfiguredProviderProfilesResponse> {
+  return operation<ListConfiguredProviderProfilesResponse>('/api/v1/admin/authentication-providers', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
-export function stageConfiguredProviderProfile(params: {organization: string; ifMatch: string; idempotencyKey: string}, options: OperationOptions = {}): Promise<StageConfiguredProviderProfileResponse> {
-  return operation<StageConfiguredProviderProfileResponse>('/api/v1/admin/authentication-provider', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}}, options)
+export function stageConfiguredProviderProfile(params: {providerId: string; organization: string; ifMatch: string; idempotencyKey: string}, options: OperationOptions = {}): Promise<StageConfiguredProviderProfileResponse> {
+  return operation<StageConfiguredProviderProfileResponse>(`/api/v1/admin/authentication-providers/${pathSegment(params.providerId)}`, {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}}, options)
 }
 
-export function activateConfiguredProviderProfile(params: {organization: string; ifMatch: string; idempotencyKey: string}, options: OperationOptions = {}): Promise<ActivateConfiguredProviderProfileResponse> {
-  return operation<ActivateConfiguredProviderProfileResponse>('/api/v1/admin/authentication-provider/activate', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}}, options)
+export function activateConfiguredProviderProfile(params: {providerId: string; organization: string; ifMatch: string; idempotencyKey: string}, options: OperationOptions = {}): Promise<ActivateConfiguredProviderProfileResponse> {
+  return operation<ActivateConfiguredProviderProfileResponse>(`/api/v1/admin/authentication-providers/${pathSegment(params.providerId)}/activate`, {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}}, options)
 }
 
-export function beginConfiguredProviderSignInTest(params: {organization: string}, options: OperationOptions = {}): Promise<BeginConfiguredProviderSignInTestResponse> {
-  return operation<BeginConfiguredProviderSignInTestResponse>('/api/v1/admin/authentication-policy/test-sign-in', {method: 'POST', headers: {'X-FP-Organization': params.organization}}, options)
+export function beginConfiguredProviderSignInTest(params: {providerId: string; organization: string}, options: OperationOptions = {}): Promise<BeginConfiguredProviderSignInTestResponse> {
+  return operation<BeginConfiguredProviderSignInTestResponse>(`/api/v1/admin/authentication-providers/${pathSegment(params.providerId)}/test-sign-in`, {method: 'POST', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
-export function testConfiguredProviderDiscovery(params: {organization: string}, options: OperationOptions = {}): Promise<TestConfiguredProviderDiscoveryResponse> {
-  return operation<TestConfiguredProviderDiscoveryResponse>('/api/v1/admin/authentication-policy/test-discovery', {method: 'POST', headers: {'X-FP-Organization': params.organization}}, options)
+export function testConfiguredProviderDiscovery(params: {providerId: string; organization: string}, options: OperationOptions = {}): Promise<TestConfiguredProviderDiscoveryResponse> {
+  return operation<TestConfiguredProviderDiscoveryResponse>(`/api/v1/admin/authentication-providers/${pathSegment(params.providerId)}/test-discovery`, {method: 'POST', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
 export function readOrganizationAuthenticationPolicy(params: {organization: string}, options: OperationOptions = {}): Promise<ReadOrganizationAuthenticationPolicyResponse> {

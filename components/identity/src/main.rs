@@ -138,8 +138,13 @@ async fn establish(State(app): State<Arc<App>>, headers: HeaderMap) -> Response 
 
 async fn change_federated_binding(State(app): State<Arc<App>>, OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
-    let unlink = uri.path()=="/internal/v1/identity/bindings/unlink-federated";
-    let scope = if unlink { "identity:unlink-federated-account" } else { "identity:link-federated-account" };
+    let (statement,scope) = match uri.path() {
+        "/internal/v1/identity/bindings/unlink-federated" => ("SELECT unlink_federated_identity(decode($1,'hex'),$2,$3,$4,$5,$6,$7)::text",
+            "identity:unlink-federated-account"),
+        "/internal/v1/identity/bindings/migrate-federated" => ("SELECT migrate_federated_identity(decode($1,'hex'),$2,$3,$4,$5,$6,$7)",
+            "identity:migrate-federated-account"),
+        _ => ("SELECT link_federated_identity(decode($1,'hex'),$2,$3,$4,$5,$6,$7)::text","identity:link-federated-account"),
+    };
     let claims = match app.trust.verify(&app.db,&headers,scope).await {
         Ok(Some(claims)) if claims.exp - claims.iat <= 5 => claims,
         Ok(_) => return unauthorized(),
@@ -150,14 +155,30 @@ async fn change_federated_binding(State(app): State<Arc<App>>, OriginalUri(uri):
         else { return invalid(); };
     if !identifier(&provider) || !bounded(&issuer,512) || hash.len()!=64
         || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) { return invalid(); }
-    let statement = if unlink { "SELECT unlink_federated_identity(decode($1,'hex'),$2,$3,$4,$5,$6,$7)" }
-        else { "SELECT link_federated_identity(decode($1,'hex'),$2,$3,$4,$5,$6,$7)" };
-    let linked: Result<bool,_> = sqlx::query_scalar(statement)
+    // Link and unlink report true or false; migration distinguishes a claimed destination from a denial.
+    let changed: Result<String,_> = sqlx::query_scalar(statement)
         .bind(hash).bind(provider).bind(issuer).bind(claims.sub).bind(claims.iss).bind(claims.jti).bind(expiry)
         .fetch_one(&app.db).await;
-    match linked {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => failure(StatusCode::CONFLICT,"BINDING_UNAVAILABLE"),
+    match changed.as_deref() {
+        Ok("true" | "migrated") => StatusCode::NO_CONTENT.into_response(),
+        Ok("false" | "conflict") => failure(StatusCode::CONFLICT,"BINDING_UNAVAILABLE"),
+        Ok(_) => failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"),
+        Err(_) => unavailable(),
+    }
+}
+
+/// Enabled provider IDs for the Gateway's sign-in page. Requires the Gateway's session inspection scope.
+async fn enabled_providers(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    match app.trust.verify(&app.db,&headers,"identity:inspect").await {
+        Ok(Some(_)) => {}
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    }
+    let enabled: Result<Vec<String>,_> = sqlx::query_scalar(
+        "SELECT coalesce(array_agg(id::text ORDER BY id),'{}') FROM provider WHERE enabled").fetch_one(&app.db).await;
+    match enabled {
+        Ok(providers) => response(StatusCode::OK,json!({"providers":providers})),
         Err(_) => unavailable(),
     }
 }
@@ -501,6 +522,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/sessions", post(establish))
                 .route("/internal/v1/identity/bindings/link-federated", post(change_federated_binding))
                 .route("/internal/v1/identity/bindings/unlink-federated", post(change_federated_binding))
+                .route("/internal/v1/identity/bindings/migrate-federated", post(change_federated_binding))
+                .route("/internal/v1/identity/providers/enabled", post(enabled_providers))
                 .route("/internal/v1/identity/sessions/lookup", post(lookup))
                 .route("/internal/v1/identity/appearance", post(appearance::preferences))
                 .route("/internal/v1/identity/sessions/revoke", post(revoke))

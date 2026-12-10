@@ -15,6 +15,7 @@ pub struct Provider {
     pub issuer: String,
     pub endpoint_reference: Option<String>,
     pub credential_reference: Option<String>,
+    pub profile_name: Option<String>,
     client_id: String,
     client_secret: Option<String>,
     redirect_uri: String,
@@ -102,6 +103,7 @@ impl Provider {
             let mut provider = Self::from_approved(browser, endpoint, client_id, credential)?;
             provider.endpoint_reference = Some(selected.endpoint_ref.clone());
             provider.credential_reference = selected.credential_ref.clone();
+            provider.profile_name = Some(profile);
             return Ok(provider);
         }
         let endpoint = ApprovedEndpoint {
@@ -135,8 +137,16 @@ impl Provider {
         }).transpose()?;
         ensure!(!client_id.is_empty() && client_id.len() <= 512, "invalid client ID");
         let redirect_uri = browser.join("/api/v1/auth/oidc/callback")?.to_string();
-        Ok(Self { issuer:endpoint.issuer.clone(), endpoint_reference:None, credential_reference:None,
+        Ok(Self { issuer:endpoint.issuer.clone(), endpoint_reference:None, credential_reference:None, profile_name:None,
             client_id:client_id.to_owned(),client_secret,redirect_uri,allowed_origin,transport:transport.build()? })
+    }
+
+    /// Stable identifier of this deployment profile: the same configuration yields the same ID across restarts,
+    /// and any change to the provider ID, profile name, issuer, references or client ID yields a new one.
+    pub fn profile_id(&self, provider_id: &str) -> uuid::Uuid {
+        profile_id(&[provider_id, self.profile_name.as_deref().unwrap_or(""), &self.issuer,
+            self.endpoint_reference.as_deref().unwrap_or(""), self.credential_reference.as_deref().unwrap_or(""),
+            &self.client_id])
     }
 
     fn approved(&self, url: &Url) -> bool {
@@ -215,4 +225,83 @@ impl Provider {
 fn approved(origin: &str, url: &Url) -> bool {
     url.origin().ascii_serialization() == origin
         && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
+}
+
+/// A name-based UUID (version 8, RFC 9562) over the length-prefixed fields' SHA-256 digest.
+fn profile_id(fields: &[&str]) -> uuid::Uuid {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"fuzzypeanut.oidc-profile.v1");
+    for field in fields {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog(value: serde_json::Value) -> Result<ProfileCatalog> {
+        Ok(serde_json::from_value(value)?)
+    }
+
+    fn fixture() -> serde_json::Value {
+        serde_json::json!({
+            "endpoints": {"primary": {"issuer": "https://idp.example/oidc", "address": "192.0.2.1"}},
+            "credentials": {"client": "/run/secrets/client"},
+            "profiles": {"configured": {"endpointRef": "primary", "clientId": "fp", "credentialRef": "client"}}
+        })
+    }
+
+    #[test]
+    fn profile_id_is_stable_and_sensitive_to_every_field() {
+        let base = ["oidc", "configured", "https://idp.example/oidc", "primary", "client", "fp"];
+        let id = profile_id(&base);
+        assert_eq!(id, profile_id(&base));
+        assert_eq!(id.get_version_num(), 8);
+        for index in 0..base.len() {
+            let mut changed = base;
+            changed[index] = "other";
+            assert_ne!(id, profile_id(&changed), "field {index} must change the profile ID");
+        }
+        // Length prefixes keep field boundaries distinct.
+        assert_ne!(profile_id(&["ab", "c"]), profile_id(&["a", "bc"]));
+    }
+
+    #[test]
+    fn catalog_rejects_unapproved_references_and_inline_secrets() {
+        let approved = catalog(fixture()).unwrap();
+        assert!(approved.resolve("configured").is_ok());
+        assert!(approved.resolve("missing").is_err());
+        let mut unknown_endpoint = fixture();
+        unknown_endpoint["profiles"]["configured"]["endpointRef"] = "foreign".into();
+        assert!(catalog(unknown_endpoint).unwrap().resolve("configured").is_err());
+        let mut unknown_credential = fixture();
+        unknown_credential["profiles"]["configured"]["credentialRef"] = "missing".into();
+        assert!(catalog(unknown_credential).unwrap().resolve("configured").is_err());
+        let mut relative = fixture();
+        relative["credentials"]["client"] = "secrets/client".into();
+        assert!(catalog(relative).unwrap().resolve("configured").is_err());
+        let mut inline = fixture();
+        inline["profiles"]["configured"]["secret"] = "inline".into();
+        assert!(catalog(inline).is_err());
+        let mut address = fixture();
+        address["profiles"]["configured"]["issuer"] = "https://other.example".into();
+        assert!(catalog(address).is_err());
+    }
+
+    #[test]
+    fn plain_http_and_credentialed_issuers_are_rejected() {
+        let browser = Url::parse("https://fp.example").unwrap();
+        for issuer in ["http://idp.example/oidc", "https://user:pass@idp.example/oidc", "https://192.0.2.1/oidc"] {
+            let endpoint = ApprovedEndpoint { issuer: issuer.into(), address: "192.0.2.1".parse().unwrap(), ca_file: None };
+            assert!(Provider::from_approved(&browser, &endpoint, "fp", None).is_err(), "{issuer}");
+        }
+    }
 }

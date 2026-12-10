@@ -5,10 +5,12 @@
   import Dialog from '../../design-system/src/Dialog.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import ProviderAdministration from './ProviderAdministration.svelte'
+  import ProviderTests from './ProviderTests.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
-  let {organization,discoveryAvailable,providerAdministration}:
-    {organization:string; discoveryAvailable:boolean; providerAdministration?:boolean} = $props()
+  // testProviders: the enabled configured adapters to test here when provider administration is unavailable.
+  let {organization,testProviders,providerAdministration,onproviderschanged}:
+    {organization:string; testProviders:string[]; providerAdministration?:boolean; onproviderschanged?:()=>void} = $props()
   let current = $state<AuthenticationPolicy>()
   let restricted = $state(false)
   let selected = $state<string[]>([])
@@ -17,9 +19,6 @@
   let busy = $state(false)
   let error = $state('')
   let message = $state('')
-  let discovering = $state(false)
-  let testingSignIn = $state(false)
-  let discoveryStatus = $state<'passed'|'failed'>()
   const scope = new AbortController()
   onDestroy(() => scope.abort())
 
@@ -41,31 +40,6 @@
   }
 
   $effect(() => { if (organization) void load(organization) })
-
-  async function testDiscovery() {
-    if (discovering) return
-    discovering = true
-    discoveryStatus = undefined
-    try {
-      await administration.testProviderDiscovery(organization,scope.signal)
-      if (!scope.signal.aborted) discoveryStatus = 'passed'
-    } catch {
-      if (!scope.signal.aborted) discoveryStatus = 'failed'
-    } finally { discovering = false }
-  }
-
-  async function testSignIn() {
-    if (testingSignIn) return
-    testingSignIn = true
-    error = ''
-    try {
-      const result = await administration.beginProviderSignInTest(organization,scope.signal)
-      if (!scope.signal.aborted) window.location.assign(result.authorizationUrl)
-    } catch {
-      if (!scope.signal.aborted) error = 'The provider sign-in test could not start.'
-      testingSignIn = false
-    }
-  }
 
   function prepare(event: SubmitEvent) {
     event.preventDefault()
@@ -104,7 +78,7 @@
 </script>
 
 {#if providerAdministration && organization}
-  <ProviderAdministration {organization} onchanged={() => load(organization)} />
+  <ProviderAdministration {organization} onchanged={() => { void load(organization); onproviderschanged?.() }} />
 {/if}
 
 <PageHeader title="Organization sign-in" />
@@ -129,14 +103,10 @@
       <Button type="submit" disabled={busy}>Review sign-in policy</Button>
     </form>
   </section>
-  {#if discoveryAvailable}
-    <section class="fp-panel">
-      <Button onclick={testDiscovery} disabled={discovering}>Test configured provider discovery</Button>
-      <Button onclick={testSignIn} disabled={testingSignIn}>Test configured provider sign-in</Button>
-      {#if discovering}<Status kind="loading">Checking provider discovery…</Status>{/if}
-      {#if discoveryStatus === 'passed'}<Status kind="success">Provider discovery passed.</Status>{/if}
-      {#if discoveryStatus === 'failed'}<Status kind="error">Provider discovery could not be verified.</Status>{/if}
-    </section>
+  {#if !providerAdministration}
+    {#each testProviders as providerId (providerId)}
+      <section class="fp-panel" aria-label={`Provider ${providerId} tests`}><ProviderTests {organization} {providerId} /></section>
+    {/each}
   {/if}
 {:else if !error}
   <Status kind={organization ? 'loading' : 'empty'}>{organization ? 'Loading sign-in policy…' : 'Select an organization.'}</Status>

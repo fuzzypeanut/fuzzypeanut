@@ -55,7 +55,8 @@ docker run --rm --network none -v "$root/ready:/ready" --entrypoint chown "$post
 sed 's@https://localhost:8443/api/v1/auth/oidc/callback@https://localhost:8446/api/v1/auth/oidc/callback@' \
     components/oidc-wrapper/tests/dex.yaml > "$root/dex.yaml"
 if [[ "${FP_TEST_OIDC_PROFILE_CATALOG:-0}" == 1 ]]; then
-    sed -i 's/public: true/secret: fixture-profile-credential/' "$root/dex.yaml"
+    # Only the first client (fp-conformance) becomes confidential; the second adapter's client stays public.
+    sed -i '0,/public: true/s//secret: fixture-profile-credential/' "$root/dex.yaml"
 fi
 compose up -d --wait postgres
 docker run -d --name "$dex" --network "${project}_postgres" --network-alias fp-client --read-only --user 999:999 \
@@ -69,6 +70,7 @@ compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/f
     sh /etc/fp/provision-db.sh authorization /fixture/second-migration /fixture/second-runtime >/dev/null
     sh /etc/fp/provision-db.sh registry /fixture/third-migration /fixture/third-runtime >/dev/null
     sh /etc/fp/provision-db.sh oidc_wrapper /fixture/first-migration /fixture/first-runtime >/dev/null
+    sh /etc/fp/provision-db.sh oidc_secondary /fixture/first-migration /fixture/first-runtime >/dev/null
     sh /etc/fp/provision-db.sh audit /fixture/second-migration /fixture/second-runtime >/dev/null'
 admission_fixture=()
 if [[ "${FP_TEST_PLUGIN_ADMISSION:-0}" == 1 ]]; then
@@ -79,7 +81,7 @@ if [[ "${FP_TEST_PLUGIN_ADMISSION:-0}" == 1 ]]; then
     docker save "$fixture_image" | docker run --rm -i --network none -v "$root/oci:/oci" --entrypoint tar "$postgres" -x -C /oci blobs/sha256
     admission_fixture=(-v "$root/oci:/admission-oci:ro")
 fi
-docker run -d "${admission_fixture[@]}" --name "$service" --network "${project}_postgres" --user 999:999     -e FP_TEST_PUBLIC_STYLING -e FP_TEST_SHELL=1 -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_ADMIN_K3S -e FP_TEST_WORKSPACE_K3S -e FP_OIDC_APPROVED_IP="$dex_address" -e FP_TEST_BROWSER_ORIGIN=https://localhost:8446     -v "$root/bin:/app:ro" -v "$root/dist:/shell-dist:ro" -v "$root/ready:/fixture-ready"     -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro"     -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/fp-auth/tests:/auth-tests:ro" -v "$PWD/components/shell/tests:/shell-tests:ro"     -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec '
+docker run -d "${admission_fixture[@]}" --name "$service" --network "${project}_postgres" --user 999:999     -e FP_TEST_PUBLIC_STYLING -e FP_TEST_SHELL=1 -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PROVIDER_MIGRATION -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_ADMIN_K3S -e FP_TEST_WORKSPACE_K3S -e FP_OIDC_APPROVED_IP="$dex_address" -e FP_TEST_BROWSER_ORIGIN=https://localhost:8446     -v "$root/bin:/app:ro" -v "$root/dist:/shell-dist:ro" -v "$root/ready:/fixture-ready"     -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro"     -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/fp-auth/tests:/auth-tests:ro" -v "$PWD/components/shell/tests:/shell-tests:ro"     -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec '
       python -m pip install --no-index --find-links /wheels --require-hashes -r /auth-tests/rust-requirements.lock --target /tmp/deps >/dev/null
       PYTHONPATH=/tmp/deps:/shell-tests python -Bu /auth-tests/rust-conformance.py' >/dev/null
 for _ in $(seq 1 30); do
@@ -100,7 +102,7 @@ if [[ "${FP_TEST_APP_NAVIGATION:-0}" == 1 ]]; then
     browser_command=(/fixture-test/navigation-live.mjs)
 fi
 docker run --rm --pull never --network "$browser_network" "${browser_options[@]}" \
-    -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -v "$root/ready:/fixture-ready" "$headless" "${browser_command[@]}" || { docker logs "$service"; docker logs "$dex"; exit 1; }
+    -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PROVIDER_MIGRATION -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -v "$root/ready:/fixture-ready" "$headless" "${browser_command[@]}" || { docker logs "$service"; docker logs "$dex"; exit 1; }
 docker run --rm --network none --user 999:999 -v "$root/ready:/ready" --entrypoint touch "$postgres" /ready/done
 docker wait "$service" | grep -x 0
 docker logs "$service"
