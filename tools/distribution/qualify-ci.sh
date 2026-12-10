@@ -89,23 +89,39 @@ case "${1:-}" in
       -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
     ;;
   sdk)
-    # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures.
+    # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures and
+    # local release packaging (publication is a separate, owner-authorized release gate).
     bash contracts/conformance/run-sdk-https.sh
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/work/components/sdk-python \
       -v "$PWD:/work:ro" -w /work "$python" python -B -m unittest discover -s components/sdk-python/tests -p test_wire.py
-    mkdir -p "${RUNNER_TEMP:?}/fp-npm"
+    mkdir -p "${RUNNER_TEMP:?}/fp-npm" "$work/packages"
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
-      -v "$PWD:/work:ro" -v "$RUNNER_TEMP/fp-npm:/cache" "$node" sh -ec '
-        cp -a /work/components/sdk-typescript /tmp/sdk
-        cd /tmp/sdk
+      -v "$PWD:/work:ro" -v "$RUNNER_TEMP/fp-npm:/cache" -v "$work/packages:/packages" "$node" sh -ec '
+        mkdir -p /tmp/w/components
+        cp -R /work/contracts /tmp/w/
+        cp -R /work/components/sdk-typescript /tmp/w/components/
+        cd /tmp/w/components/sdk-typescript
         npm ci
         npm run build
-        node --test /work/components/sdk-typescript/tests/wire.mjs
+        node --test tests/wire.mjs
+        npm pack --pack-destination /packages
+        tar -tzf /packages/fuzzypeanut-sdk-*.tgz | grep -qx package/LICENSE
       '
     mkdir -p "$work/cargo" "$work/target"
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
       -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD:/work:ro" -w /work/components/sdk-rust \
-      "$rust" cargo test --locked -j 4
+      "$rust" sh -ec '
+        cargo test --locked -j 4
+        cargo package --locked --allow-dirty -j 4
+        tar -tzf /target/package/fuzzypeanut-sdk-*.crate | grep -q "^fuzzypeanut-sdk-[0-9.]*/LICENSE$"
+      '
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/sdk-python:/source:ro" \
+      -v "$work/packages:/packages" "$python" sh -ec '
+        cp -R /source /tmp/sdk-python
+        python -m pip wheel --disable-pip-version-check --no-cache-dir --no-deps /tmp/sdk-python -w /packages
+        python -m zipfile -l /packages/fuzzypeanut_sdk-*.whl | grep -q "dist-info/licenses/LICENSE"
+      '
+    ls -l "$work/packages" "$work/target/package"
     ;;
   browser)
     # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
