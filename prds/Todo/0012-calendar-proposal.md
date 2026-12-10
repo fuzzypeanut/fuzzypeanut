@@ -126,7 +126,7 @@ Further Calendar feature development is frozen following integration.
 |---|---|
 | Apple Calendar and DAVx5 | Verify each actual client in its native environment, including discovery, bidirectional sync, recurrence and credential withdrawal. |
 | CalDAV protocol qualification | Complete the mandatory interoperability scenarios and record coverage by operation and client. The current Thunderbird result covers one actual client and a defined set of operations. |
-| Shared-calendar CalDAV writes | Qualify writes for authorized shared-calendar editors and managers, including permission withdrawal, privacy, audit attribution and concurrent edits. Shared calendars currently allow only authorized CalDAV reads. |
+| Shared-calendar CalDAV writes | Implemented for Calendar `1.0.0-dev.14` and verified by the service suite on CI (see [the slice](#shared-calendar-caldav-writes-slice)). Signing the release, owner-dev rollout, and signed Compose and Restricted K3s qualification remain open. |
 | Durable reminders | Use a future qualified shared notification capability. Calendar currently supports local reminders while its workspace is open. |
 | Google and Microsoft migration | [Separate provider migration PRD](0025-calendar-provider-migration.md). |
 | Enterprise resource booking | [Separate resource booking PRD](0027-calendar-resource-booking.md). |
@@ -151,3 +151,9 @@ for shared calendars.
 | 9 | `current-user-privilege-set` includes `write` for Owner, Manager and Editor only, and never for subscription calendars. | `dav.rs` `writable` | `caldav-shared`, `subscriptions` |
 | 10 | Owner CalDAV, browser sharing, group sharing and iCalendar import still pass. | Owner path unchanged; import passes the actor as owner | `caldav`, `increment-two`, `group-sharing`, `interchange` |
 | 11 | The Calendar manifest version is bumped and STATUS.md records the release and CI evidence. | `manifest.template.json`, STATUS.md | Manifest diff, CI run |
+
+Verification: `bash tools/distribution/qualify-ci.sh service calendar` passed on
+GitHub CI ([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)), including the interchange, subscription and CalDAV
+modes. Release gates still open: signing `1.0.0-dev.14`, owner-dev rollout,
+signed Compose and Restricted K3s qualification of shared CalDAV writes, and
+actual-client coverage (Apple Calendar, DAVx5).
