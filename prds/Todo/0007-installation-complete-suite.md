@@ -62,12 +62,12 @@ The Compose preview also commits image overrides and the verified plan to a loca
 | I-4 | Locally built packages signed with a per-installation publisher key whose trust is admitted automatically. **Open:** verifying published packages needs a release trust root. | Same job |
 | I-5 | All seven applications approved, given secrets and egress approvals, and activated with providers before consumers; sharing directory admitted | Browser phase `apps` opens all seven |
 | I-6 | One-time invitation printed; browser enrollment sets password, authenticator and recovery codes; `renew-enrollment` | Browser phases `enroll` and `signin` |
-| I-7 | Stage markers under `FP_HOME/state`; per-fence admission; rerun leaves a finished installation unchanged | `qualify.sh` rerun check. **Open:** an interruption test at each stage. |
+| I-7 | Stage markers under `FP_HOME/state`; per-fence admission; rerun leaves a finished installation unchanged | `qualify.sh` rerun check, and `interrupt_install`: SIGKILL while each stage is observed in progress (PostgreSQL start, database provisioning and migration, object storage and platform start, package staging, activation), then a resumed install that passes every check ([#45](https://github.com/fuzzypeanut/fuzzypeanut/pull/45); AMD64 [job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507259925/job/149016338564), ARM64 [job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507259925/job/149016339123)). |
 | I-8 | Per-service credentials, fenced workloads, approved egress only, loopback by default, 0700/0600 private files, no telemetry | Code review; `qualify.sh` permission checks |
 | I-9 | start, stop, status, health, backup, restore, remove, reissue-certificates. **Open:** `update` with rollback. | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified |
 | I-10 | **Open.** No complete-suite Helm path. | — |
 
-Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met for the rerun of a finished installation; per-stage interruption is not yet tested. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met on Compose for AMD64 and ARM64: the installation resumes after interruption at each major stage, and a rerun on a finished installation changes nothing. The complete-suite installer starts no RabbitMQ, so there is no RabbitMQ stage to interrupt. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
 
 ## Customer-zero inputs
 
