@@ -521,13 +521,18 @@ backup() {
 }
 
 restore() {
-    local source=${1:-}
+    local source=${1:-} container
     [[ -n "$source" && "${2:-}" == --replace-data ]] ||
         fail 'Usage: suite.sh restore BACKUP_DIRECTORY --replace-data (replaces all data of this installation).'
     source=$(realpath "$source")
     (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification.'
     say "Restoring $source"
     stop_applications
+    # Application containers hold no data, and restoring recreates the networks they were attached to; reconcile
+    # creates them again from their approved definitions.
+    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker rm -f "$container" >/dev/null
+    done
     dc down --remove-orphans >/dev/null 2>&1 || true
     docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
     local app
