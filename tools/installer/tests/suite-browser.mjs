@@ -335,6 +335,36 @@ try {
     else assert.equal(actorId, (await readFile('/state/actor', 'utf8')).trim(), 'sign-in reached a different account')
     await writeFile(session, JSON.stringify(await context.storageState()), {mode: 0o600})
     pass('signed in to the workspace Shell with password and a fresh authenticator code')
+    if (phase === 'recover') {
+      // AR-5: Identity delivered the recovery's metadata-only events to the organization's Audit ledger.
+      const adminLogin = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+        data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+      assert.equal(adminLogin.status(), 200, await adminLogin.text())
+      const expected = ['request', 'contain', 'complete'].map(step => 'fp.identity.account.recovery.' + step)
+        .concat('fp.identity.account.sessions.revoke')
+      let events = []
+      for (let attempt = 0; attempt < 30; attempt++) {
+        events = []
+        for (let after = 0; ;) {
+          const page = await context.request.get(`${admin}/api/v1/admin/audit?after=${after}`,
+            {headers: {Origin: admin, 'X-FP-Organization': organization}})
+          assert.equal(page.status(), 200, await page.text())
+          const body = await page.json()
+          events.push(...body.items.filter(item => item.target === actorId))
+          if (body.nextSequence == null) break
+          after = body.nextSequence
+        }
+        if (expected.every(action => events.some(event => event.action === action))) break
+        await new Promise(resolve => setTimeout(resolve, 2000))
+      }
+      for (const action of expected) assert.ok(events.some(event => event.action === action), `Audit has no ${action}`)
+      assert.ok(events.filter(event => event.action !== expected[2]).every(event => event.actorId === 'installer'),
+        'operator recovery events are not attributed to the installation operator')
+      assert.ok(events.every(event => Object.keys(event).every(key =>
+        ['id', 'organizationId', 'actorId', 'action', 'outcome', 'target', 'occurredAt', 'requestId'].includes(key))),
+        'an Audit event carries more than metadata')
+      pass('Audit holds metadata-only events for the recovery request, containment, session revocation and completion')
+    }
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'members') {

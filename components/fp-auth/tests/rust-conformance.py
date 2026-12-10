@@ -267,6 +267,13 @@ def verify_account_recovery(request, admin, local_account, folder, provider, dat
         journal = [row[0] for row in db.execute(
             "SELECT action FROM identity_operator_journal WHERE user_id=%s", (owner["actor"],))]
         assert {"issue-recovery-invitation","accept-recovery-invitation"} <= set(journal), journal
+        # AR-5: metadata-only Audit events wait in Identity's outbox (no Audit is configured in this fixture).
+        events = sorted(db.execute("SELECT action, actor, delivered_at IS NULL FROM identity_audit_outbox WHERE target=%s",
+                                   (owner["actor"],)).fetchall())
+        assert events == sorted([("fp.identity.account.recovery.request","fixture",True),
+                                 ("fp.identity.account.recovery.contain","fixture",True),
+                                 ("fp.identity.account.sessions.revoke","fixture",True),
+                                 ("fp.identity.account.recovery.complete",owner["actor"],True)]), events
     with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
         assert db.execute("SELECT action FROM credential_event WHERE account_id=%s AND action='operator_retire'",
                           (owner["subject"],)).fetchall() == [("operator_retire",)]
