@@ -6,7 +6,7 @@ Status: **Draft — owner-directed, awaiting approval.** It depends on the plugi
 
 The owner directed on 2026-12-10 that each first-party application and the native credential provider move out of this repository into a repository of its own, built from the plugin template. In scope:
 
-- **Applications:** Mail, Calendar, Contacts, Documents, Files, Spreadsheets and Presentations. The owner confirmed on 2026-12-10 that Contacts moves (formerly D-1).
+- **Applications:** Mail, Calendar, Contacts, Documents, Files, Spreadsheets and Presentations. On 2026-12-10 the owner confirmed that Contacts moves (formerly D-1) and that Files moves too.
 - **Provider:** the native credential provider `fp-auth` ("auth").
 
 This replaces the single-repository layout described in [docs/developer-guide.md](../../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling.

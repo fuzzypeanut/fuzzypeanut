@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Draft — owner-directed, awaiting approval.**
+Status: **Approved by the owner on 2026-12-10, with every recommended decision accepted.** Not started.
 
 ## Decision
 
@@ -86,19 +86,21 @@ An administrator adds a source, sees the plugins it offers, and installs, upgrad
 | S-9 | `suite.sh` default-app installation through sources | Complete-suite workflows (acceptance 6) |
 | S-10 | Privilege review; existing boundary checks | Security review record; CI |
 
-## Open decisions
+## Decisions
 
-- **D-1 Where provisioning runs.** Recommendation: extend the deployment controller, which already holds workload privileges and fencing. Give it a PostgreSQL role limited to creating databases and roles, instead of the administrator credential. That is fewer moving parts than a new provisioner service. The alternative is a separate, minimal provisioner workload.
-- **D-2 Who may add sources and trust publishers.** ADR 008 provisions trust "out of band" by the operator. One-click installation needs an administrator to do this in the Shell. Recommendation: treat a platform administrator with a dedicated, separately granted permission as the operator for this purpose. The Shell shows key fingerprints, and every change is audited. Because this changes how ADR 008 is applied, it needs explicit owner approval.
-- **D-3 Official trust bundle.** Recommendation: a new installation trusts the FuzzyPeanut publisher key for its own namespace (today the installer signs under `org.example`; the official namespace is chosen with PRD 0010), shown at installation. Every other publisher needs explicit administrator acceptance.
-- **D-4 Artifact hosting.** Recommendation: images in an OCI registry referenced by digest, as [official container distribution](0010-official-container-distribution.md) plans, and the static signed index on fuzzypeanut.org. Mirrors copy both.
-- **D-5 Index signing key.** Recommendation: a dedicated index key, separate from publisher keys and from the release-signing key in PRD 0010, so compromising the index key cannot forge a package.
+The owner accepted every recommendation below on 2026-12-10.
+
+- **D-1 Where provisioning runs.** Decided: extend the deployment controller, which already holds workload privileges and fencing. Give it a PostgreSQL role limited to creating databases and roles, instead of the administrator credential. That is fewer moving parts than a new provisioner service. A separate provisioner workload was rejected.
+- **D-2 Who may add sources and trust publishers.** ADR 008 provisions trust "out of band" by the operator. One-click installation needs an administrator to do this in the Shell. Decided: treat a platform administrator with a dedicated, separately granted permission as the operator for this purpose. The Shell shows key fingerprints, and every change is audited. The owner approved this change to how ADR 008 is applied; it is recorded in the [decision register](../../docs/decisions.md).
+- **D-3 Official trust bundle.** Decided: a new installation trusts the FuzzyPeanut publisher key for its own namespace (today the installer signs under `org.example`; the official namespace is chosen with PRD 0010), shown at installation. Every other publisher needs explicit administrator acceptance.
+- **D-4 Artifact hosting.** Decided: images in an OCI registry referenced by digest, as [official container distribution](0010-official-container-distribution.md) plans, and the static signed index on fuzzypeanut.org. Mirrors copy both.
+- **D-5 Index signing key.** Decided: a dedicated index key, separate from publisher keys and from the release-signing key in PRD 0010, so compromising the index key cannot forge a package.
 
 ## Dependencies
 
 - [Registry, routing and lifecycle](../Done/0003-registry-routing-lifecycle.md): admission, approvals and lifecycle this PRD calls.
 - [Reproducible installation of the complete suite](0007-installation-complete-suite.md): the Compose and Helm installer, including the merged Helm path.
 - [Official container distribution](0010-official-container-distribution.md): release signing, digest-indexed artifacts and the official source's contents.
-- ADR 008 (provenance, TLS and revocation), subject to D-2.
+- ADR 008 (provenance, TLS and revocation), as applied under D-2.
 
 Required by [component repositories](0030-component-repositories.md): moved applications are installed through this path.
