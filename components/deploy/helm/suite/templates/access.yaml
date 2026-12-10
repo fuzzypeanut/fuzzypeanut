@@ -130,3 +130,29 @@ spec:
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}}]
       ports: [{protocol: TCP, port: 25}, {protocol: TCP, port: 143}, {protocol: TCP, port: 465}, {protocol: TCP, port: 587}, {protocol: TCP, port: 993}]
 {{- end }}
+{{- if .Values.sources.enabled }}
+---
+# The fetcher reaches HTTPS sources and registries outside the cluster, and operator mirrors on privateCidrs. A
+# NetworkPolicy cannot match host names: the fetcher itself resolves only the configured sources' hosts and the
+# hosts their signed indexes name, and refuses private and reserved addresses unless a source is marked private.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fetcher-egress
+  labels:
+    {{- include "fp.labels" "fetcher-egress" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: fetcher}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8, {{ .Values.podCidr }}]}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- with .Values.sources.privateCidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{protocol: TCP, port: 443}]
+    {{- end }}
+{{- end }}

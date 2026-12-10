@@ -45,3 +45,15 @@ persistence:
   packages: 10Gi
 # FP_MAIL_PUBLIC_HOSTS=1: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
 mailPublicHosts: false
+
+# Installation from configured sources (PRD 0031). enabled runs the fetcher, which verifies signed packages from the
+# sources an administrator configured and writes them into the package store. suite.sh enables it once it installs
+# through sources.
+sources:
+  enabled: false
+  # Size of an optional claim for local directory sources (file:///sources/<name>/), mounted read-only in the
+  # fetcher. Empty: no local sources.
+  localStorage: ""
+  # Address blocks of operator mirrors on the local network that the fetcher may reach on port 443. A source on
+  # them must also be marked private when it is added.
+  privateCidrs: []

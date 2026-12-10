@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved; implementation in progress (increment 1 of 7).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
+Status: **Approved; implementation in progress (increment 2 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
@@ -115,6 +115,34 @@ Each item is checked by the named command; none is claimed until it has run.
 | I1-9 | The verifier takes no trust store and returns only the verified document; nothing from an index reaches publisher trust. | `source.rs` signature (`verify(bytes, expected)`); review |
 | I1-10 | `registry` runs in the qualification `unit` matrix. | `tools/distribution/qualify-ci.sh unit registry`; the `unit (registry)` CI job |
 
+## Increment 2 acceptance
+
+Registry sources, the fetcher and atomic staging, operated through the CLI. Each item is checked by the named test; the service checks run in the `sources` CI job (`tools/distribution/qualify-ci.sh sources`, which runs `components/registry/tests/run-sources.sh`), and none is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I2-1 | Migration `0026_sources.sql` adds `registry_source`, `registry_source_index` and `registry_fetch_job`. The Registry runtime role cannot read them; the fetcher reaches them only through its `SECURITY DEFINER` functions, fenced by the claim's attempt number. | `sources.py` (runtime role refused); the fetcher runs as the runtime role throughout |
+| I2-2 | `catalog source add` accepts only `https://host[:port]/path/` with a host name, or `file:///sources/<name>/` directly under the sources root, and a 64-hex fingerprint. An identical add is accepted again, a different one is `SOURCE_CONFLICT`. `enable`, `disable`, `remove` and `list` work; a disabled source can be neither refreshed nor fetched from (`SOURCE_DISABLED`). Removal is refused while a fetch is queued or running (`SOURCE_BUSY`). | `source_locations_are_https_hosts_or_directories_under_the_root`; `sources.py`. `SOURCE_BUSY`: review only |
+| I2-3 | `catalog source refresh` verifies the index (I1 rules, with the stored serial and Q6 expiry) and keeps it as the last verified index. A tampered, oversized, expired HTTPS, redirected or rolled-back index is refused with its code and the previous index is kept. | `sources.py` |
+| I2-4 | A fetch verifies the stored index, the selection (`VERSION_UNKNOWN`, `VERSION_REVOKED`, and `WORKLOAD_POLICY` for an architecture the index does not list), then the manifest against current publisher trust (`SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`) and against the index entry (`ARTIFACT_MISMATCH`), before downloading any image. | `refusals_leave_nothing_under_a_digest`, `a_tampered_index_or_manifest_is_refused_before_downloading`; `sources.py` |
+| I2-5 | Downloads go to `.incoming.fetch-<job>` in the package store. Every artifact must match its digest (`ARTIFACT_MISMATCH`) and stay within its declared size (`ARTIFACT_TOO_LARGE`); the package must fit 2 GiB and the free space. The existing `artifact::verify` runs on the job directory; only then are the blobs renamed into the store and the candidate recorded through `registry_stage_verified_package`, giving the same candidate as `catalog stage`. | `a_verified_package_is_renamed_into_the_store`, `bytes_past_the_declared_size_are_refused`; `sources.py` |
+| I2-6 | Acceptance 2 at the fetch layer: every refusal above, and a source host outside the allowed set, leaves no new file under any digest, no candidate and no job directory. | `sources.py` (`fetch()` asserts this for each case); `refusals_leave_nothing_under_a_digest` |
+| I2-7 | Egress in code: only the source's host, the registries its index names and its signed `hosts` are resolved; loopback, link-local, multicast and reserved addresses are always refused and private ones unless the source is marked private; the checked addresses are the ones connected to; at most three redirects, only to allowed hosts; an index request is never redirected; no proxy, no cookie store. | `addresses_outside_public_ranges_are_refused`, `redirects_and_requests_stay_on_allowed_https_hosts`, `the_resolver_refuses_hosts_outside_the_allowed_set`; `sources.py` (CDN redirect, unlisted host, fourth redirect, moved index, private address of a non-private source) |
+| I2-8 | Images a static source does not hold are fetched by digest from the OCI registry named in the index, including registries that require an anonymous bearer token. | `bearer_challenges_are_parsed_strictly`; `sources.py` (pinned CNCF Distribution; fixture token registry) |
+| I2-9 | Acceptance 4, fetch half: the fetcher is killed mid-blob; after restart the job is claimed again when its lease expires, resumes with `Range: bytes=<partial length>-` after re-hashing the partial file, and completes with no partial file left. | `a_partial_download_resumes_after_rehashing_its_prefix`, `a_tampered_prefix_fails_the_digest_and_is_discarded`, `a_local_source_resumes_and_stays_inside_its_directory`; `sources.py` |
+| I2-10 | Acceptance 5: every request the test source captured carries only `Host`, `User-Agent: FuzzyPeanut`, `Accept`, `Range` and (token registry only) the anonymous token; no cookie, referer or added query parameter; no job ID, database role, host name or organization identifier. | `sources.py` |
+| I2-11 | Acceptance 7 on Compose: with only the PostgreSQL network, as the Compose fetcher has without its `sources` network, a local directory source is refreshed and fetched and the package staged. An expired local index is accepted with `"warning": "INDEX_EXPIRED"` and `expired` in `source list`. | `sources.py offline` |
+| I2-12 | Compose runs `fetcher` (`watch-fetches`) from the Registry image on `postgres` and a non-internal `sources` network no other service joins, with the store writable and `${FP_SECRETS_DIR}/sources` read-only. Helm renders a `fetcher` Deployment, an optional `sources` claim and a `fetcher-egress` NetworkPolicy when `sources.enabled` is set; the default rendering is unchanged. Neither has a Docker socket or administrator credential. | `docker compose config`; `helm lint --strict` and `helm template` with sources off and on |
+| I2-13 | CI runs the service suite (`sources` job) and `contracts/conformance/validate.py` (in the `sdk` job). | The `sources` and `sdk` CI jobs |
+
+Increment 2 notes:
+
+- `catalog source refresh` fetches in the CLI process, so the operator runs it where the fetcher's network is (the `fetcher` service). Shell-driven refresh belongs to increment 5.
+- `catalog source-fetch` takes `SOURCE PLUGIN VERSION ARCH REQUEST`. Candidates are installation-wide, so it names the source and an idempotency key instead of an organization.
+- `suite.sh` does not start the Compose fetcher and the Helm fetcher is off by default until increment 7 installs through sources.
+- Documents the manifest references but the index does not size (contracts) are fetched with the 256 KiB manifest limit as their maximum.
+- Where the store refuses a hard link to an existing blob, the fetcher copies it into the job directory; the copy is verified like a download.
+
 ## Error codes
 
 | Code | Raised by | Increment |
@@ -130,22 +158,25 @@ Each item is checked by the named command; none is claimed until it has run.
 | `SOURCE_UNAVAILABLE` | The source or an artifact cannot be fetched | 2 |
 | `SOURCE_HOST_DENIED` | A host, address or redirect outside the allowed set | 2 |
 | `ARTIFACT_TOO_LARGE` | An artifact over its declared size or the package limit | 2 |
-| `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY` | Existing admission codes, shared by staging | 2 |
+| `STORAGE_INSUFFICIENT` | The package store lacks the free space for the package's missing blobs | 2 |
+| `INVALID_SOURCE` | A source location that is not an HTTPS host URL or a directory directly under the sources root | 2 |
+| `SOURCE_UNKNOWN`, `SOURCE_CONFLICT`, `SOURCE_DISABLED`, `SOURCE_BUSY` | No such source; a different source with that name or URL exists; the source is disabled; a fetch from it is queued or running | 2 |
+| `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY`, `VERSION_CONFLICT` | Existing admission codes, shared by staging | 2 |
 
 ## Traceability
 
 | Requirement | Increment | Implementation | Evidence |
 | --- | --- | --- | --- |
 | S-1 | 1 | `contracts/sources/v1.md` and schema, `fp-registry` `source.rs`, `verify-index`, `sign-index` | I1-1 to I1-8; refusal cases (acceptance 2) |
-| S-2 | 2, 5, 7 | Source tables and CLI; Shell source administration; local and official source configuration (Q7) | `sources-trust.mjs`; offline source (acceptance 7) |
+| S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration; local and official source configuration (Q7) | I2-1 to I2-3; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
 | S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation | Unknown-publisher and namespace refusals (acceptance 2); Chromium and Audit record |
-| S-4 | 2 | Fetch, verify, job-directory staging, resume, shared codes | `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
+| S-4 | 2 | `fetch.rs` (HTTPS, OCI, local), `staging.rs` (verify, job-directory staging, resume, shared codes), `watch-fetches` | I2-4 to I2-9; `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
 | S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
 | S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |
-| S-7 | 2 | Fetch client without identifiers | Captured requests (acceptance 5) |
-| S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal; installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |
+| S-7 | 2 | `fetch.rs` client without identifiers, cookies or proxy | I2-10; captured requests (acceptance 5) |
+| S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal (I2-4); installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |
 | S-9 | 7 | `suite.sh` default-app installation through a local source | `installer.yml` and `small-host.yml` (acceptance 6) |
-| S-10 | 2, 3, 4 | Fetcher without socket or administrator credential; restricted key admission and RBAC without `get`; non-superuser provisioner | Refusal tests; review record in `docs/verification-prd-0031.md` |
+| S-10 | 2, 3, 4 | Fetcher as its own service with the Registry runtime role, no socket or administrator credential, the only egress (I2-1, I2-12); restricted key admission and RBAC without `get`; non-superuser provisioner | Refusal tests; review record in `docs/verification-prd-0031.md` |
 
 ## Decisions
 

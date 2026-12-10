@@ -103,6 +103,22 @@ services:
       FP_REGISTRY_PACKAGE_ARCH: amd64
       FP_REGISTRY_NATIVE_INSTALL_TARGET: compose
     volumes: ["${FP_SECRETS_DIR}/registry:/run/fp:ro", "${FP_SECRETS_DIR}/packages:/packages:ro"]
+  # Fetches and verifies packages from configured sources into the package store (PRD 0031). The only service on
+  # the sources network, which reaches the internet; the Registry API itself keeps a read-only store and no egress.
+  # Local directory sources are file:///sources/<name>/. No Docker socket and no administrator credential.
+  fetcher:
+    <<: *runtime
+    image: fuzzypeanut-registry:owner-dev
+    command: [watch-fetches]
+    networks: [postgres, sources]
+    environment:
+      <<: *db
+      FP_REGISTRY_PACKAGE_BLOBS: /packages
+      FP_SOURCES_ROOT: /sources
+    volumes:
+      - "${FP_SECRETS_DIR}/registry:/run/fp:ro"
+      - "${FP_SECRETS_DIR}/packages:/packages"
+      - "${FP_SECRETS_DIR}/sources:/sources:ro"
   app:
     <<: *gateway
     environment:
@@ -153,3 +169,5 @@ networks:
   ingress: {}
   connected:
     internal: true
+  # Outbound access for the fetcher alone. Host and address rules are enforced by the fetcher itself.
+  sources: {}
