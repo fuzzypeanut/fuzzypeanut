@@ -36,6 +36,22 @@ impl Dav {
         match self { Self::Contacts => "books/", Self::Calendar => "calendars/" }
     }
 
+    /// Methods forwarded to the application. Contacts also receives the remaining WebDAV Class 1 methods, ACL, and
+    /// the locking and collection methods it answers with 405 itself.
+    fn allows(self, method: &str) -> bool {
+        matches!(method, "OPTIONS" | "PROPFIND" | "REPORT" | "GET" | "HEAD" | "PUT" | "DELETE")
+            || (self == Self::Contacts
+                && matches!(method, "PROPPATCH" | "COPY" | "MOVE" | "ACL" | "LOCK" | "UNLOCK" | "MKCOL"))
+    }
+
+    /// Request headers forwarded to the application.
+    fn headers(self) -> &'static [&'static str] {
+        match self {
+            Self::Contacts => &["depth", "content-type", "if-match", "if-none-match", "if", "destination", "overwrite", "accept"],
+            Self::Calendar => &["depth", "content-type", "if-match", "if-none-match"],
+        }
+    }
+
     fn enabled(self, app: &App) -> bool {
         let key = match self { Self::Contacts => "FP_CARDDAV_ENABLED", Self::Calendar => "FP_CALDAV_ENABLED" };
         !app.administration_only && env::var(key).as_deref() == Ok("1")
@@ -123,14 +139,14 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         || parts.headers.contains_key(header::COOKIE)
         || (parts.headers.contains_key(header::ORIGIN)
             && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()))
-        || !matches!(
-            parts.method.as_str(),
-            "OPTIONS" | "PROPFIND" | "REPORT" | "GET" | "HEAD" | "PUT" | "DELETE"
-        )
+        || !dav.allows(parts.method.as_str())
         || (!suffix.is_empty()
             && !canonical_path(&format!("{}/{}", dav.private(), suffix.trim_end_matches('/'))))
     {
         return Err(INVALID);
+    }
+    if dav == Dav::Contacts && let Some(value) = parts.headers.get("destination") {
+        destination(value.to_str().map_err(|_| INVALID)?, &app.public_origin)?;
     }
     let book = suffix
         .strip_prefix(dav.collection())
@@ -165,7 +181,7 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let path=format!("{}/{suffix}",dav.private());
         let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
         let mut outbound=peer.client.request(parts.method,peer.url(&path,None)).bearer_auth(proof).body(bytes);
-        for name in ["depth","content-type","if-match","if-none-match"] {
+        for &name in dav.headers() {
             if let Some(value)=unique_header(&parts.headers,name) {outbound=outbound.header(name,value);}
             else if parts.headers.contains_key(name) {return Err(INVALID);}
         }
@@ -183,6 +199,31 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         }
         response.body(Body::from(data)).map_err(|_|UNAVAILABLE)
     }).await.map_err(|_|UNAVAILABLE)?
+}
+
+/// A COPY or MOVE Destination must name this service's own CardDAV namespace (RFC 4918 §10.3). Another origin is
+/// a different server (502); anything unparseable or outside the canonical path form is malformed (400).
+fn destination(value: &str, public_origin: &str) -> Result<()> {
+    let base = Url::parse(public_origin).map_err(|_| UNAVAILABLE)?;
+    // The origin comes from the parsed URL; the path is checked as sent, before any dot-segment resolution.
+    let (url, raw) = if value.starts_with('/') && !value.starts_with("//") {
+        (base.join(value), value)
+    } else {
+        let raw = value.split_once("://").and_then(|(_, rest)| rest.find('/').map(|index| &rest[index..])).unwrap_or("/");
+        (Url::parse(value), raw)
+    };
+    let url = url.map_err(|_| INVALID)?;
+    if url.query().is_some() || url.fragment().is_some() || !url.username().is_empty() || url.password().is_some() {
+        return Err(INVALID);
+    }
+    if url.origin().ascii_serialization() != base.origin().ascii_serialization() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let suffix = raw.strip_prefix(Dav::Contacts.public()).ok_or(StatusCode::BAD_GATEWAY)?;
+    if !suffix.is_empty() && !canonical_path(&format!("{}/{}", Dav::Contacts.private(), suffix.trim_end_matches('/'))) {
+        return Err(INVALID);
+    }
+    Ok(())
 }
 
 pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -263,4 +304,57 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, request: Request) -> Res
         .bearer_auth(key).json(&command)))
         .await.map_err(|_|UNAVAILABLE)??;
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ORIGIN: &str = "https://fuzzypeanut.example";
+
+    #[test]
+    fn methods_contacts_receive_webdav_methods_calendar_unchanged() {
+        for method in ["OPTIONS", "PROPFIND", "REPORT", "GET", "HEAD", "PUT", "DELETE"] {
+            assert!(Dav::Contacts.allows(method) && Dav::Calendar.allows(method), "{method}");
+        }
+        for method in ["PROPPATCH", "COPY", "MOVE", "ACL", "LOCK", "UNLOCK", "MKCOL"] {
+            assert!(Dav::Contacts.allows(method) && !Dav::Calendar.allows(method), "{method}");
+        }
+        for method in ["POST", "PATCH", "TRACE", "CONNECT", "SEARCH", "BIND"] {
+            assert!(!Dav::Contacts.allows(method) && !Dav::Calendar.allows(method), "{method}");
+        }
+    }
+
+    #[test]
+    fn methods_headers_are_scoped_to_contacts() {
+        for name in ["if", "destination", "overwrite"] {
+            assert!(Dav::Contacts.headers().contains(&name) && !Dav::Calendar.headers().contains(&name));
+        }
+        assert_eq!(Dav::Calendar.headers(), ["depth", "content-type", "if-match", "if-none-match"]);
+    }
+
+    #[test]
+    fn destination_same_origin_canonical_path() {
+        assert_eq!(destination("https://fuzzypeanut.example/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
+        assert_eq!(destination("/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
+        assert_eq!(destination("https://fuzzypeanut.example:443/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
+    }
+
+    #[test]
+    fn destination_foreign_is_bad_gateway() {
+        for value in ["https://other.example/dav/carddav/books/personal/a.vcf", "http://fuzzypeanut.example/dav/carddav/books/personal/a.vcf",
+            "https://fuzzypeanut.example:8443/dav/carddav/books/personal/a.vcf", "https://fuzzypeanut.example/dav/caldav/calendars/a/b.ics",
+            "/api/v1/plugins/org.example.contacts/contacts"] {
+            assert_eq!(destination(value, ORIGIN), Err(StatusCode::BAD_GATEWAY), "{value}");
+        }
+    }
+
+    #[test]
+    fn destination_malformed_is_invalid() {
+        for value in ["not a url", "/dav/carddav/books/personal/a.vcf?x=1", "/dav/carddav/books/personal/a.vcf#f",
+            "https://user@fuzzypeanut.example/dav/carddav/books/personal/a.vcf", "/dav/carddav/books/%2e%2e/a.vcf",
+            "/dav/carddav/books//a.vcf", "/dav/carddav/books/personal/a%20b.vcf"] {
+            assert_eq!(destination(value, ORIGIN), Err(INVALID), "{value}");
+        }
+    }
 }

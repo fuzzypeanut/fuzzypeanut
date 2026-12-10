@@ -116,7 +116,65 @@ The current owner-dev platform images passed the disposable administrator enroll
 
 Thunderbird 153.8.0 ESR, installed as Debian package `1:153.8.0esr-1~deb13u1` in a disposable virtual display container, exercised its actual CardDAV client code. A private temporary profile trusted the owner-dev CA. Its discovery function found the address book, populated the profile from a synthetic server contact and picked up a subsequent conditional server edit through incremental sync. Chromium ran with `FP_TEST_CARDDAV=1` after deployment and verified requests carrying the exact same Origin, foreign and null Origin denial, scoped credentials, revocation and ordinary Contacts use. Both Shells remained on loopback.
 
-Thunderbird's attempted edit sent a PUT without `If-Match`, received HTTP 412 and left the existing server contact intact. This Thunderbird release remains unqualified for bidirectional sync. Apple Contacts and DAVx5 remain untested. The native edit protection stays enabled. [CardDAV client gates](../prds/Todo/0005-conformance-plugin.md#remaining-carddav-work-by-gate)
+Thunderbird's attempted edit sent a PUT without `If-Match`, received HTTP 412 and left the existing server contact intact. This Thunderbird release remains unqualified for bidirectional sync. Apple Contacts and DAVx5 remain untested. Contacts `1.0.0-dev.23` accepts an unconditional PUT on an existing card by owner decision, so this result applies only to earlier releases. Thunderbird must be re-run against dev.23. The native API still requires revisions. [CardDAV client gates](../prds/Todo/0005-conformance-plugin.md#remaining-carddav-work-by-gate)
+
+<a id="carddav-protocol-conformance-dev23"></a>
+
+## CardDAV protocol conformance (dev.23)
+
+Contacts `1.0.0-dev.23` with migration `0014` implements the mandatory RFC 6352 protocol row of PRD 0005 on top of PRD 0017 sharing. The Gateway forwards the extra methods and headers for Contacts only. Supported scope:
+
+- WebDAV Class 1 and 3 with RFC 3744 access-control reporting. No Class 2: LOCK, UNLOCK and MKCOL get 405, and lock-token `If` conditions evaluate false.
+- Stored vCard 3.0 and 4.0, each returned in its stored version. A request for the other version gets 403 `CARDDAV:supported-address-data-conversion`; no conversion is offered.
+- Both required collations.
+
+The headers and properties advertise exactly this scope.
+
+### Acceptance criteria and traceability
+
+| AC | Requirement | Implementation | Verification | Status |
+|---|---|---|---|---|
+| AC1 | `DAV: 1, 3, access-control, addressbook, sync-collection` on every response. Per-resource Allow. OPTIONS follows the read decision. LOCK, UNLOCK and MKCOL get 405. | `dav/mod.rs` `handle`, `fixed`, `collection`, `card` | `crud.py carddav_options` | CI |
+| AC2 | PROPFIND accepts named, allprop (with include) and propname forms. Unknown properties get a 404 propstat. Infinity or missing Depth gets 403 `propfind-finite-depth`. | `dav/props.rs` `Wanted`, `response`; `propfind_depth` | `props_*` unit tests, `carddav_properties` | Unit passed; service case CI |
+| AC3 | Books carry supported-report-set (7 reports), address-data 3.0 and 4.0, both collations and max-resource-size 204800. Cards carry supported-report-set. Principal properties are present, and the root principal collection answers principal-search-property-set. | `dav/props.rs` `value`, `reports` | `props_book_reports_and_privileges`, `carddav_properties` | Unit passed; service case CI |
+| AC4 | Unconditional PUT and DELETE succeed. A mismatched or weak `If-Match`, `If-None-Match: *` on an existing card, or a false `If` header gets 412. An ETag is returned only when the stored card is octet-equal to the request. Preconditions return `DAV:error` bodies. | `dav/conditions.rs`, `put`, `check_write` | `if_header_*` unit tests, `carddav_conditions`, `carddav_preconditions` | Unit passed; service case CI |
+| AC5 | Query: anyof/allof, any property name including grouped ones, the four match types, negation, both collations (unicode is the default), param-filter, is-not-defined. An unsupported collation gets 403. The limit element is honored, and truncation gives 207 with a 507 entry. Address-data supports property subsets. | `dav/query.rs`, `members` | `filter_*`, `collation_*` unit tests, `carddav_query` | Unit passed; service case CI |
+| AC6 | Nonstandard properties and parameters, groups, and full N and ADR survive byte for byte. Native edits replace only the edited values. Export includes the preserved lines. | `vcard.rs`, `contact.vcard_source`, `exchange::parse_vcard_import` group stripping | `vcard_lines_*` unit tests, `carddav_vcard` | Unit passed; service case CI |
+| AC7 | ACL properties on every resource; DAV:acl gets a 403 propstat. Another owner is never disclosed. acl-principal-prop-set gets 403. principal-match and principal-property-search work. The ACL method gets 403. Every authorization 403 carries need-privileges. | `dav/props.rs`, `DavError::render`, `report` | `carddav_acl` | CI |
+| AC8 | COPY and MOVE across selected books with Destination, Overwrite, `If`, UID conflicts and privileges. MOVE keeps the contact id and leaves a sync tombstone. Each operation is journaled. | `transfer`, migration `0014` trigger | `carddav_copy_move`, `run.sh` journal check | CI |
+| AC9 | expand-property, three levels deep. | `props::expand` | `props_expand_three_levels`, `carddav_expand` | Unit passed; service case CI |
+| AC10 | Adversarial table. An unindexed text-match over 25,000 contacts finishes in under 10 s. | `dav/xml.rs` limits, filter budget, paged scan | `xml_*` unit tests, `carddav_adversarial` | Unit passed; service case CI |
+| AC11 | Every earlier `run.sh` case still passes, including 0017 sharing and the upgrade through migration 0014. | Updated `carddav`, `can_write`, `sharing_before`, `legacy_books` | `qualify-ci.sh service contacts-starter` | CI |
+| AC12 | The Gateway forwards PROPPATCH, COPY, MOVE, ACL, LOCK, UNLOCK and MKCOL, and the `If`, Destination, Overwrite and Accept headers, for Contacts only. A foreign Destination gets 502; a malformed one gets 400. Calendar is unchanged. | `gateway/src/carddav.rs` `allows`, `headers`, `destination` | `methods_*`, `destination_*` unit tests | Unit passed |
+| AC13 | Docs record what ran, the open gates, the absence of LOCK and the cross-adapter limitation. | This section, PRD 0005, STATUS and prd-dependencies | Review | Done |
+
+### Commands and results
+
+The full service suite was not run locally because the local Docker address pools are exhausted. It runs in GitHub CI. These ran in the pinned build image `rust@sha256:c0a38f56…` from each Dockerfile:
+
+- `cargo test --locked` in `components/contacts-starter`: 29 passed.
+- `cargo test --locked` in `components/gateway`: 8 passed, 5 of them new.
+- `cargo clippy --locked --all-targets` reported nothing in new or changed code. The remaining warnings predate this change: five in Contacts (`books.rs`, `exchange.rs` import, `sharing.rs`, `main.rs`) and one in Gateway `browser.rs`. Clippy and rustfmt were added to a throwaway container because the pinned image lacks them.
+- `rustfmt --edition 2024 --check` passed for the new modules `src/vcard.rs` and `src/dav/`.
+- `TMPDIR=… bash docs/licenses/generate.sh` added `icu_casemap`, `icu_casemap_data` (Unicode-3.0), `utf16_iter` and `write16` (Apache-2.0 OR MIT). `icu_normalizer` was already in the shipped inventory.
+
+The CI results are recorded in the PR.
+
+### Not claimed
+
+- Thunderbird, Apple Contacts and DAVx5 interoperability, including the Thunderbird re-run against unconditional PUT.
+- End-to-end Gateway forwarding.
+- The complete-suite Compose and Kubernetes repeat for dev.23. Its prerequisite, PR #48, has merged, but the runs have not been performed.
+- Signed dev.23 in owner-dev.
+- ARM64 runtime.
+- Release accessibility and security.
+
+Known behaviors for client qualification:
+
+- PROPPATCH changes nothing, so Apple's me-card PROPPATCH is refused.
+- A PUT whose stored form differs from the request, for example LF line endings, returns no ETag. The client fetches it.
+- A submitted PHOTO takes the place of the native photo in DAV output.
+- Query and listing costs grow with book size.
 
 ## Contacts workspace and logo
 

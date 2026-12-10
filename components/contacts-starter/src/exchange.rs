@@ -1,4 +1,3 @@
-use base64::engine::general_purpose::STANDARD;
 use crate::{actor, books, single, App, Fault, Fields, INVALID, REPLAY, UNAVAILABLE};
 use crate::profile::{Profile, LabeledValue, Label};
 use axum::{Json, extract::{Query, State}, http::HeaderMap, response::{IntoResponse, Response}};
@@ -150,7 +149,8 @@ fn parse_vcard_import(text: &str) -> Result<Vec<(Fields, Option<String>)>, Fault
                         "home" => Some(Label::Home), "work" => Some(Label::Work),
                         "cell"|"mobile" => Some(Label::Mobile), _=>None
                     })).unwrap_or(Label::Other);
-                match property.name.to_ascii_uppercase().as_str() {
+                // Grouped properties (`item1.EMAIL`) carry the same meaning as ungrouped ones.
+                match property.name.rsplit('.').next().unwrap_or_default().to_ascii_uppercase().as_str() {
                     "UID" if uid.is_none() => {
                         let value = unescape(&value);
                         if value.len() <= 160 && !value.trim().is_empty() && !value.chars().any(char::is_control) {
@@ -280,7 +280,8 @@ async fn conflict(
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct Row {pub(crate) id:Uuid,pub(crate) name:String,pub(crate) email:String,pub(crate) telephone:String,pub(crate) profile:Option<sqlx::types::Json<Profile>>,
-    pub(crate) groups:Vec<String>,pub(crate) labels:Vec<String>,pub(crate) original_uid:Option<String>}
+    pub(crate) groups:Vec<String>,pub(crate) labels:Vec<String>,pub(crate) original_uid:Option<String>,
+    pub(crate) vcard_source:Option<sqlx::types::Json<crate::vcard::Source>>}
 
 fn csv_cell(mut value:String)->String {
     if value.trim_start().starts_with(['=','+','-','@']) { value.insert(0,'\''); }
@@ -307,75 +308,25 @@ fn make_csv(rows:Vec<Row>,header:bool)->Result<String,Fault> {
     String::from_utf8(writer.into_inner().map_err(|_| UNAVAILABLE)?).map_err(|_| UNAVAILABLE)
 }
 
-fn escape(value:&str)->String {
-    value.replace('\\',"\\\\").replace('\n',"\\n").replace(';',"\\;").replace(',',"\\,")
-}
-fn push_line(output:&mut String,name:&str,value:&str){
-    if value.is_empty(){return}
-    let line=format!("{name}:{value}");
-    let mut size=0;
-    for c in line.chars(){
-        if size+c.len_utf8()>75 {output.push_str("\r\n ");size=1;}
-        output.push(c);
-        size+=c.len_utf8();
-    }
-    output.push_str("\r\n");
-}
 pub(crate) fn make_vcard(rows:Vec<Row>)->String{
     let mut output=String::new();
     for row in rows {
         let generated = row.id.to_string();
-        write_vcard(&mut output,&row,row.original_uid.as_deref().unwrap_or(&generated));
+        crate::vcard::write(&mut output,&row,row.original_uid.as_deref().unwrap_or(&generated));
     }
     output
-}
-
-fn vcard_photo(photo: &str) -> Option<String> {
-    let pixels = STANDARD.decode(photo).ok()?;
-    let mut data = Vec::new();
-    let mut encoder = png::Encoder::new(&mut data, 128, 128);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().ok()?;
-    writer.write_image_data(&pixels).ok()?;
-    writer.finish().ok()?;
-    Some(STANDARD.encode(data))
-}
-
-pub(crate) fn write_vcard(output:&mut String,row:&Row,uid:&str) {
-        let empty=Profile::default();
-        let profile=row.profile.as_ref().map(|value|&value.0).unwrap_or(&empty);
-        output.push_str("BEGIN:VCARD\r\nVERSION:3.0\r\n");
-        push_line(output,"UID",&escape(uid));
-        push_line(output,"FN",&escape(&row.name));
-        push_line(output,"N",&format!("{};{};;;",escape(&profile.family_name),escape(&profile.given_name)));
-        for (key,value) in [("ORG",&profile.organization),("TITLE",&profile.title),("NOTE",&profile.notes),
-            ("EMAIL",&row.email),("TEL",&row.telephone)] {push_line(output,key,&escape(value));}
-        for (key,list) in [("EMAIL",&profile.emails),("TEL",&profile.phones),("ADR",&profile.addresses)] {
-            for entry in list {
-                let label=match entry.label {Label::Home=>"HOME",Label::Work=>"WORK",Label::Mobile=>"CELL",Label::Other=>"OTHER"};
-                let name=format!("{key};TYPE={label}");
-                let value=if key=="ADR" {format!(";;{};;;;",escape(&entry.value))}else{escape(&entry.value)};
-                push_line(output,&name,&value);
-            }
-        }
-        push_line(output,"CATEGORIES",&row.groups.iter().map(|value|escape(value)).collect::<Vec<_>>().join(","));
-        push_line(output,"X-FP-LABELS",&row.labels.iter().map(|value|escape(value)).collect::<Vec<_>>().join(","));
-        if let Some(photo) = profile.photo.as_deref().and_then(vcard_photo) {
-            push_line(output,"PHOTO;ENCODING=b;TYPE=PNG",&photo);
-        }
-        output.push_str("END:VCARD\r\n");
 }
 
 pub(crate) async fn export(State(app): State<Arc<App>>, headers:HeaderMap, Query(scope):Query<Transfer>) -> Result<Response,Fault> {
     let who=actor(&app,&headers).await?;
     let mut tx=app.db.begin().await?;
     let owner=books::contact_owner(&app,&mut tx,&who,scope.book,false).await?;
-    let (profile, page_size) = match scope.format {
-        Format::Csv => ("profile-'photo'", CHUNK),
-        Format::Vcard => ("profile", 20),
+    let (profile, source, page_size) = match scope.format {
+        Format::Csv => ("profile-'photo'", "NULL::jsonb", CHUNK),
+        Format::Vcard => ("profile", "vcard_source", 20),
     };
-    let sql = format!("SELECT id,name,email,telephone,{profile} AS profile,groups,labels,import_uid AS original_uid FROM contact
+    let sql = format!("SELECT id,name,email,telephone,{profile} AS profile,groups,labels,
+        coalesce(import_uid,dav_uid) AS original_uid,{source} AS vcard_source FROM contact
         WHERE organization=$1 AND actor=$2 AND book_id IS NOT DISTINCT FROM $3 AND ($4::uuid IS NULL OR id>$4) ORDER BY id LIMIT $5");
     let mut rows:Vec<Row>=sqlx::query_as(&sql)
         .bind(&who.organization_id).bind(owner).bind(scope.book).bind(scope.after)

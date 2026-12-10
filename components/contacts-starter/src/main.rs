@@ -5,6 +5,7 @@ mod exchange;
 mod duplicates;
 mod suggestions;
 mod dav;
+mod vcard;
 mod profile;
 mod gallery;
 mod sharing;
