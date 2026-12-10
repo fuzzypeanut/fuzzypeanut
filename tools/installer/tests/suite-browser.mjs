@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | seed | verify
+// Phases: enroll | signin | apps | members | seed | verify | recover
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -7,6 +7,8 @@
 //           application and appears in each sharing directory; removal from `members` revokes both
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
+//   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
+//           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -239,9 +241,19 @@ try {
     }
   }
 
-  if (phase === 'enroll') {
+  if (phase === 'recover') {
+    const previous = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const before = await context.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
+    assert.equal(before.status(), 401, 'the session from before recovery still works')
+    const refused = await context.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+      data: {login: previous.login, password: previous.password, code: await freshCode(previous.key)}})
+    assert.equal(refused.status(), 401, 'the old password and authenticator still sign in')
+    pass('after recover-administrator the old session, password and authenticator are refused')
+  }
+  if (phase === 'enroll' || phase === 'recover') {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
+    if (phase === 'recover') await tab.context().clearCookies()
     await tab.goto(admin)
     await tab.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await tab.getByLabel('Invitation code', {exact: true}).fill((await readFile('/state/enrollment-invitation', 'utf8')).trim())
@@ -256,13 +268,18 @@ try {
     await tab.getByRole('button', {name: 'Finish enrollment'}).click()
     await tab.getByText('Enrollment complete.', {exact: false}).waitFor()
     await writeFile('/state/account.json', JSON.stringify({login, password, key}), {mode: 0o600})
-    pass('the first administrator enrolled in the Administrative Shell with the installer invitation, a password and an authenticator')
+    pass(phase === 'recover'
+      ? 'the administrator re-enrolled with the recovery invitation, a new password and a new authenticator'
+      : 'the first administrator enrolled in the Administrative Shell with the installer invitation, a password and an authenticator')
   }
-  if (fresh) {
+  if (fresh || phase === 'recover') {
     const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const signedIn = await context.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
       data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
     assert.equal(signedIn.status(), 200, await signedIn.text())
+    const {actorId} = await signedIn.json()
+    if (phase === 'enroll') await writeFile('/state/actor', actorId, {mode: 0o600})
+    else assert.equal(actorId, (await readFile('/state/actor', 'utf8')).trim(), 'sign-in reached a different account')
     await writeFile(session, JSON.stringify(await context.storageState()), {mode: 0o600})
     pass('signed in to the workspace Shell with password and a fresh authenticator code')
   } else if (phase === 'apps') {

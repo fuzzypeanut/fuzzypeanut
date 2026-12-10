@@ -23,6 +23,7 @@ bash tools/installer/suite.sh install
 9. [Start, stop, status and health](#9-start-stop-status-and-health)
 10. [Backup and restoration](#10-backup-and-restoration)
 11. [Certificates and enrollment renewal](#11-certificates-and-enrollment-renewal)
+    - [Recovering the first administrator](#recovering-the-first-administrator)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Removal and data retention](#13-removal-and-data-retention)
 14. [Kubernetes and Helm](#14-kubernetes-and-helm)
@@ -196,6 +197,22 @@ bash tools/installer/suite.sh renew-enrollment
 
 Identity refuses renewal while an invitation is still active or once the administrator has enrolled. After that, administrators issue invitations under **Accounts**.
 
+### Recovering the first administrator
+
+If the first administrator loses their authenticator, recovery codes and passkeys, or any of them may be exposed, and they cannot replace the authenticator themselves under **Account → Local credentials**:
+
+1. **Verify the owner independently.** Confirm in person, or over a channel you already trust, that the request comes from the account's owner. The command below gives whoever receives its invitation full administrator access.
+2. On the server, run:
+
+   ```bash
+   bash tools/installer/suite.sh recover-administrator
+   ```
+
+   In one step this revokes every session of the account and retires its password, authenticator, recovery codes and passkeys. It then prints a single-use recovery invitation that expires after one hour. The account itself is kept, with its organization membership, data and permissions.
+3. Give the owner the invitation privately. They open the Administrative Shell, choose **Use an enrollment invitation**, and set a new password and authenticator, as in [section 5](#5-enroll-the-first-administrator). They must confirm a code from the new authenticator, and they receive new recovery codes.
+
+If the invitation expires, or the command is interrupted, run it again: it leaves the account contained and issues a fresh invitation. Identity's operator journal and fp_auth's credential events record the recovery, its acceptance and the retired credentials. They hold no secrets.
+
 ## 12. Troubleshooting
 
 | Symptom | Check |
@@ -207,7 +224,7 @@ Identity refuses renewal while an invitation is still active or once the adminis
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |
-| Invitation rejected | It expires after one hour. Run `renew-enrollment`. |
+| Invitation rejected | It expires after one hour. Run `renew-enrollment`, or `recover-administrator` for a recovery invitation. |
 | An application is missing from navigation | Run `status`. A stopped workload or an unreconciled restart removes its route until `start`. |
 
 ## 13. Removal and data retention

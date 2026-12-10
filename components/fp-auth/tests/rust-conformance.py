@@ -213,6 +213,67 @@ def verify_authenticator_replacement(request, local_account, database):
           "every prior recovery code, accepts the new seed and single-use codes, and records metadata-only events")
 
 
+def verify_account_recovery(request, admin, local_account, folder, provider, databases):
+    """Operator recovery of an operator-managed administrator after loss of every browser-held factor."""
+    import psycopg
+    owner = local_account("recovered-admin", 2)
+    admin("identity","operator","fixture","admit-account-administrator",owner["actor"])
+
+    def factors(code, password=None):
+        return {"login":owner["login"],"password":password or owner["password"],"code":code}
+
+    def session_valid(cookie):
+        status = request(AUTH+"/passkeys/list",{"login":owner["login"]},cookie=cookie)[0]
+        assert status in (200,401), status
+        return status == 200
+
+    status, headers, _ = request(AUTH+"/recover",factors(owner["codes"][0]))
+    assert status == 200, status
+    cookie = headers["Set-Cookie"].split(";",1)[0]
+    assert session_valid(cookie)
+
+    # Containment and a single-use recovery invitation, issued at the operator boundary only.
+    invitation = folder/"recovery-invitation"
+    invitation.write_text(token())
+    admin("identity","operator","fixture","recover-account",str(uuid4()),provider,str(invitation),success=False)
+    retired = admin("identity","operator","fixture","recover-account",owner["actor"],provider,str(invitation)).split()
+    assert retired == [owner["subject"]], retired
+    assert not session_valid(cookie)
+    admin("fp_auth","operator","retire-account",*retired)
+    admin("fp_auth","operator","retire-account",*retired)
+    assert request(AUTH+"/recover",factors(owner["codes"][1]))[0] == 401
+    print("PASS recovery containment revokes the administrator's sessions and retires every old factor; retry is safe")
+
+    # The owner enrolls new credentials through the ordinary ceremony; nothing old is needed.
+    code = invitation.read_text()
+    status, _, setup = request(AUTH+"/enrollment/setup",{"token":code})
+    assert status == 200, (status, setup)
+    seed = b32decode(setup["seed"] + "=" * (-len(setup["seed"]) % 8))
+    password = token()
+    finish = {"token":code,"login":owner["login"],"password":password,"setupToken":setup["setupToken"]}
+    wrong = f"{(int(totp(seed)) + 1) % 1_000_000:06d}"
+    assert request(AUTH+"/enrollment/finish",{**finish,"code":wrong})[0] == 401
+    if time.time() % 30 > 28:
+        time.sleep(2.1)
+    status, _, result = request(AUTH+"/enrollment/finish",{**finish,"code":totp(seed)})
+    assert status == 200, (status, result)
+    assert request(AUTH+"/enrollment/finish",{**finish,"code":totp(seed)})[0] == 409
+    assert request(AUTH+"/enrollment/setup",{"token":code})[0] == 409
+    status, _, result = request(AUTH+"/recover",factors(setup["recoveryCodes"][0], password))
+    assert status == 200 and result["actorId"] == owner["actor"], (status, result)
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        assert db.execute("SELECT EXISTS (SELECT FROM account_administrator WHERE account_id=%s)",
+                          (owner["actor"],)).fetchone()[0]
+        journal = [row[0] for row in db.execute(
+            "SELECT action FROM identity_operator_journal WHERE user_id=%s", (owner["actor"],))]
+        assert {"issue-recovery-invitation","accept-recovery-invitation"} <= set(journal), journal
+    with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
+        assert db.execute("SELECT action FROM credential_event WHERE account_id=%s AND action='operator_retire'",
+                          (owner["subject"],)).fetchall() == [("operator_retire",)]
+    print("PASS recovery enrollment verifies the new authenticator, issues fresh recovery codes, is single-use "
+          "and restores the same canonical administrator")
+
+
 def main():
     ctx = ssl.create_default_context(cafile=CERT)
     uid = uuid4().hex
@@ -261,7 +322,8 @@ def main():
         trust = folder/"trust.json"
         trust_entries = {workload:{"public_key_file":str(public),
                       "scopes":["identity:establish","identity:revoke"]}}
-        if os.environ.get("FP_TEST_ENROLLMENT") == "1":
+        enrollment = any(os.environ.get(mode) == "1" for mode in ("FP_TEST_ENROLLMENT", "FP_TEST_ACCOUNT_RECOVERY"))
+        if enrollment:
             trust_entries[workload]["scopes"].append("identity:enroll-local")
         if os.environ.get("FP_TEST_PROTECTED_ROLES") == "1":
             trust_entries[workload]["scopes"].append("identity:manage-account-administrators")
@@ -282,7 +344,7 @@ def main():
             base_env.update(FP_IDENTITY_LISTEN="0.0.0.0:8444", FP_AUTH_LISTEN="0.0.0.0:8443")
         if browser:
             base_env.update(FP_DELEGATION_ISSUER="fixture-delegate", FP_DELEGATION_KEY_FILE=str(folder/"delegate.pem"))
-        if os.environ.get("FP_TEST_ENROLLMENT") == "1":
+        if enrollment:
             base_env["FP_ENROLLMENT_PROVIDER_ID"] = provider
 
         def env(component, role):
@@ -345,19 +407,22 @@ def main():
         assert request(AUTH+"/logout",{},cookie=cookie)[0] == 200
         if os.environ.get("FP_TEST_PASSKEYS") == "1":
             verify_passkey(request, seed, credentials, actor)
+        def local_account(name, count):
+            account = {"login":f"{name}-{uid}","password":token(),"seed":secrets.token_bytes(20),
+                       "codes":[token() for _ in range(count)]}
+            for key, data in (("password",account["password"]),("seed",b32encode(account["seed"]).decode()),
+                              ("recovery","\n".join(account["codes"]))):
+                (folder/f"{name}-{key}").write_text(data)
+            account["subject"] = admin("fp_auth","operator","add-account",account["login"],
+                *(str(folder/f"{name}-{key}") for key in ("password","seed","recovery")))
+            account["actor"] = admin("identity","operator","fixture","create-user",name)
+            admin("identity","operator","fixture","link",provider,account["subject"],account["actor"])
+            return account
         if os.environ.get("FP_TEST_REPLACE_AUTHENTICATOR") == "1":
-            def local_account(name, count):
-                account = {"login":f"{name}-{uid}","password":token(),"seed":secrets.token_bytes(20),
-                           "codes":[token() for _ in range(count)]}
-                for key, data in (("password",account["password"]),("seed",b32encode(account["seed"]).decode()),
-                                  ("recovery","\n".join(account["codes"]))):
-                    (folder/f"{name}-{key}").write_text(data)
-                account["subject"] = admin("fp_auth","operator","add-account",account["login"],
-                    *(str(folder/f"{name}-{key}") for key in ("password","seed","recovery")))
-                account["actor"] = admin("identity","operator","fixture","create-user",name)
-                admin("identity","operator","fixture","link",provider,account["subject"],account["actor"])
-                return account
             verify_authenticator_replacement(request, local_account, (folder/"fp_auth-migration").read_text())
+        if os.environ.get("FP_TEST_ACCOUNT_RECOVERY") == "1":
+            verify_account_recovery(request, admin, local_account, folder, provider,
+                {component: (folder/f"{component}-migration").read_text() for component in ("identity","fp_auth")})
         replacement_login = login + "-recovered"
         replacement_password = token()
         replacement_codes = [token(), token()]

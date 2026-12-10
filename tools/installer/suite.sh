@@ -2,7 +2,7 @@
 # Install and operate the complete native suite from this public source checkout on Docker Compose.
 #
 #   suite.sh install | start | stop | status | health | backup [DIRECTORY] | restore DIRECTORY --replace-data
-#            | renew-enrollment | reissue-certificates | remove [--delete-data]
+#            | renew-enrollment | recover-administrator | reissue-certificates | remove [--delete-data]
 #
 # Configuration (environment, all optional):
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
@@ -637,6 +637,44 @@ case "${1:-}" in
     fi
     mv -f "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
     enrollment_notice
+    ;;
+  recover-administrator)
+    # Operator recovery of the first administrator (INSTALL.md section 15): contain the account, retire its native
+    # credentials and issue a one-hour, single-use recovery invitation. The account, its organization membership,
+    # data and grants are kept. Verify the owner independently before running this.
+    [[ -f "$state/enrollment" ]] || fail 'There is no installation to recover.'
+    actor=$(cat "$state/administrator")
+    pending=$(mktemp "$FP_SECRETS_DIR/credentials/.recovery.XXXXXXXX")
+    docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
+        'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
+    if ! retired=$(dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$pending:/enrollment/invitation:ro" \
+        -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator installer recover-account "$actor" fp_auth /enrollment/invitation); then
+        rm -f "$pending"
+        fail 'Identity refused recovery; nothing was changed.'
+    fi
+    # Record the retired subjects first, so a rerun after an interruption always completes the fp_auth step.
+    for subject in $retired; do
+        [[ "$subject" =~ ^[0-9a-f-]{36}$ ]] || fail 'Identity returned an unexpected credential subject.'
+        grep -qx "$subject" "$state/retired-credentials" 2>/dev/null || printf '%s\n' "$subject" >>"$state/retired-credentials"
+    done
+    if [[ -s "$state/retired-credentials" ]]; then
+        # shellcheck disable=SC2046
+        operator fp-auth fp_auth operator retire-account $(cat "$state/retired-credentials") >/dev/null \
+            || fail 'The account is contained, but its old credentials were not retired. Run recover-administrator again.'
+    fi
+    mv -f "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+    cat <<EOF
+
+The first administrator is contained: every session is revoked and the old password, authenticator, recovery
+codes and passkeys no longer work. Give the owner this one-time recovery invitation privately. It expires in one
+hour. They enroll in the Administrative Shell (https://$FP_ADMIN_HOST:$FP_ADMIN_PORT, "Use an enrollment invitation")
+with a new password and authenticator, and receive new recovery codes:
+
+  $(cat "$FP_SECRETS_DIR/credentials/enrollment-invitation")
+
+If it expires, run recover-administrator again.
+EOF
     ;;
   remove)
     stop_applications
