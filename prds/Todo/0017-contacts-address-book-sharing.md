@@ -48,13 +48,32 @@ Intentional change: an organization-wide reader or editor who sends book `PUT` n
 
 | AC | Implementation | Verification (CI unless marked) |
 | --- | --- | --- |
-| AC1 | `src/sharing.rs` `search`, `directory`; `contacts.openapi.json` | `crud.py sharing_manage`; release gate: browser `sharing-owner` |
+| AC1 | `src/sharing.rs` `search`, `directory`; `contacts.openapi.json` | `crud.py sharing_manage`; release gate: `tests/browser-sharing.mjs` |
 | AC2 | `src/sharing.rs` `change`; migration `0013` | `crud.py sharing_manage` |
-| AC3 | `src/sharing.rs` `list`; `web/AddressBookSharing.svelte` | `crud.py sharing_manage` (unavailable label); release gate: browser `sharing-owner` |
-| AC4 | `src/sharing.rs` owner checks; `src/books.rs` `change`, `remove` | `crud.py sharing_manage`, `book_delete`; release gate: browser `sharing-editor`, `sharing-viewer`, `sharing-unrelated` |
-| AC5 | `src/books.rs` `access`/`contact_owner` and every caller | `crud.py sharing_roles`; release gate: browser `sharing-editor`, `sharing-viewer` |
-| AC6 | per-request `access` with live group checks | `crud.py sharing_revocation`, `carddav_sharing` |
-| AC7 | `web/Contacts.svelte` stale-selection fallback | frontend type-check and build; release gate: browser `stale-selection` |
-| AC8 | `src/dav.rs` using `books::access` | `crud.py carddav_sharing` |
-| AC9 | additive migration `0013`; role function defaults | `run.sh` upgrade path (`FP_TEST_CONTACTS_UPGRADE_IMAGE`) with `crud.py legacy_seed`/`legacy_books`; existing `books` and `carddav` scenarios |
-| AC10 | `src/books.rs` `remove` | `crud.py book_delete`; release gate: browser `book-delete` |
+| AC3 | `src/sharing.rs` `list`; `web/AddressBookSharing.svelte` | `crud.py sharing_manage` (unavailable label); release gate: `tests/browser-sharing.mjs` |
+| AC4 | `src/sharing.rs` owner checks; `src/books.rs` `change`, `remove` | `crud.py sharing_manage`, `book_delete`; release gate: `tests/browser-sharing.mjs` |
+| AC5 | `src/books.rs` `access`/`contact_owner` and every caller | `crud.py sharing_roles`; release gate: `tests/browser-sharing.mjs` |
+| AC6 | per-request `access` with live group checks | `crud.py sharing_before`, `sharing_after` |
+| AC7 | `web/Contacts.svelte` stale-selection fallback | frontend type-check and build; release gate: `tests/browser-sharing.mjs` |
+| AC8 | `src/dav.rs` using `books::access` | `crud.py sharing_before`, `sharing_after`, `book_delete` |
+| AC9 | additive migration `0013`; role function defaults | `run.sh` upgrade path from the main-branch image (`FP_TEST_CONTACTS_UPGRADE_IMAGE`) seeding `org-legacy` books in `run.sh`, then `crud.py legacy_books`; existing `books` and `carddav` scenarios |
+| AC10 | `src/books.rs` `remove` | `crud.py book_delete`; release gate: `tests/browser-sharing.mjs` |
+
+### Implementation notes
+
+- Suspension in the service harness is the withdrawal of the account's organization membership in a new Authorization policy revision. Authorization then refuses the route on the next request (403 over HTTP and CardDAV). Identity account disablement acts earlier, at sign-in and delegation issuance, and is not exercised by this harness.
+- The installer admits Contacts in its `directory` stage. No separate upgrade stage was added: `suite.sh update` (PR #46) clears that stage and reruns it, so an updated installation admits Contacts too.
+- Owner-dev's admission files are private operator inputs, not repository files. The entries Contacts needs are documented in `components/deploy/owner-dev.md` and are added at the release gate.
+- The CI upgrade check builds the previous Contacts from `origin/main`. Once this change merges, that check upgrades main to itself on later runs.
+- `tests/browser-sharing.mjs` is the release-gate runner for authenticated browser evidence (owner, editor, viewer, unrelated and cross-organization accounts, keyboard recipient selection, stale selection, deletion). It needs a live signed workspace and has not been run.
+
+### Verification
+
+GitHub CI on PR #54, run against `40e8057`:
+
+- `service (contacts-starter)` passed: `bash tools/distribution/qualify-ci.sh service contacts-starter` with real PostgreSQL, Authorization, the recipient broker, the test-only Identity name projection and a retained-data upgrade from the main-branch image. The new scenarios `legacy_books`, `sharing_manage`, `sharing_roles`, `book_delete`, `sharing_before` and `sharing_after` passed, along with every existing scenario.
+- `frontend (contacts-starter)` passed: `svelte-check` (0 errors, 0 warnings) and the Vite build.
+- `clean-install` passed on AMD64 and ARM64. The complete-suite installer found a member by name through Contacts' sharing directory, granted the member access to a book, and confirmed the member can see it.
+- Locally, in the pinned Rust container: `cargo check --locked -j 4` and `cargo test --locked -j 4` passed (the crate has no unit tests).
+
+Release gate, still open: deploy signed `1.0.0-dev.22`, add the owner-dev admission entries described in `components/deploy/owner-dev.md`, then run `tests/browser-sharing.mjs` with temporary synthetic owner, recipient, unrelated and foreign accounts. That browser evidence does not exist yet.
