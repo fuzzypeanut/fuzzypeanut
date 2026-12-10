@@ -433,6 +433,16 @@ reconcile_applications() {
     done
     refresh_controller
     compose_reconcile_applications
+    for app in "${apps[@]}"; do
+        [[ -f "$state/workload-$app" ]] || continue
+        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        observe_running "$host" "$request" "$fence" || printf 'Warning: %s did not start. See suite.sh status.\n' "$app" >&2
+    done
+}
+# The controller records a workload running only when its Pod is ready, which comes after reconcile creates it; once
+# it is, reconcile again so the Registry sees it running (activation and routing require that).
+observe_running() {
+    workload_ready "$1" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
 }
 workload_logs() {
     kubectl -n "$workloads" get pods,services,endpoints,networkpolicies -o wide >&2 || true

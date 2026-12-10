@@ -129,6 +129,8 @@ refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/d
 # Secret, egress policy and image reference before the controller reconciles it.
 import_images() { :; }
 prepare_workload() { :; }
+# Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
+observe_running() { :; }
 workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
 # Package blobs are read by the Registry and Shell (group 999) and by no other user.
 secure_packages() {
@@ -491,6 +493,7 @@ activate() {
         done
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
+    observe_running "$host" "$request" "$fence" || fail "$app did not start. Rerun install to retry; see suite.sh status."
     local outcome=
     for attempt in $(seq 1 60); do
         if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
