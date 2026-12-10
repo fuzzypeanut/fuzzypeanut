@@ -38,6 +38,8 @@ The `Complete-suite installer` workflow qualifies every change on clean GitHub-h
 
 Container candidates for all 14 images build on AMD64 and ARM64 hosted runners. They are scanned with a pinned, signature-verified Trivy 0.77.0 and had no HIGH or CRITICAL findings (PR #26, `a81bbc8`).
 
+Handoff 1.11 (PR #33, `bf86cff`, #27) lets the Docker controller run workloads signed by an OCI image index, which covers multi-architecture images and default BuildKit builds. The controller verifies the platform manifest the Registry approved. The installer builds index images again and requires Docker Engine 28. Run 48424822411 passed on AMD64 and ARM64.
+
 Open in this area:
 
 - Complete-suite Helm/Restricted K3s path (PRD I-10)
@@ -45,7 +47,6 @@ Open in this area:
 - Per-stage interruption tests
 - 4 GiB qualification (#2)
 - Members added after install get no application access (#32)
-- The controller refuses OCI-index images (#27); the installer builds single-manifest images until that is fixed
 - Release trust root for installing published packages
 
 ## Current verification
