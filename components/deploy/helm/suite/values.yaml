@@ -45,3 +45,16 @@ persistence:
   packages: 10Gi
 # FP_MAIL_PUBLIC_HOSTS=1: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
 mailPublicHosts: false
+
+# Optional OIDC adapters, one per deployment-approved catalog profile (components/oidc-wrapper/README.md). Each entry
+# runs Deployment and Service oidc-<id>, reads Secret oidc-<id>-runtime (database-url, proof.key, tls.crt, tls.key,
+# ca.crt, oidc-profiles.json and the profile's credential files, labelled with this installation), and may reach only
+# its approved endpoint addresses. Add the matching providers[] entry (origin https://oidc-<id>:8443) to the Gateway
+# configuration of the Shell that serves its browser origin. Example:
+#   - id: household          # provider ID: lowercase letters, digits and hyphens
+#     profile: household     # catalog profile name (FP_OIDC_PROFILE)
+#     shell: app             # browser origin of the callback: app or admin
+#     accountLinking: false
+#     providerAdministration: false
+#     egress: [{cidr: 192.0.2.17/32, port: 443}]
+oidcProviders: []

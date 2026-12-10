@@ -64,15 +64,25 @@ struct WorkloadConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FederationConfig {
-    origin: String,
-    ca_file: String,
-    authorization_origin: String,
+    providers: Vec<FederationProvider>,
     #[serde(default)]
     account_linking: bool,
+    #[serde(default)]
+    account_migration: bool,
     #[serde(default)]
     account_unlinking: bool,
     #[serde(default)]
     provider_administration: bool,
+}
+
+/// One deployment-approved OIDC adapter. The browser selects it only by ID.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct FederationProvider {
+    id: String,
+    origin: String,
+    ca_file: String,
+    authorization_origin: String,
 }
 
 #[derive(Deserialize)]
@@ -207,8 +217,10 @@ struct App {
     workloads: BTreeMap<String, Workload>,
     slots: Arc<Semaphore>,
     local_auth: Option<Peer>,
-    federation: Option<(Peer, Url)>,
+    /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
+    federation: BTreeMap<String, (Peer, Url)>,
     federated_account_linking: bool,
+    federated_account_migration: bool,
     federated_account_unlinking: bool,
     provider_administration: bool,
     audit: Option<(Peer, Signer)>,
@@ -251,12 +263,18 @@ impl App {
         let local_auth = config.local_auth.map(|peer| Peer::new(&peer.origin, &peer.ca_file, None)).transpose()?;
         let federated_account_linking = config.federation.as_ref().is_some_and(|value| value.account_linking);
         let federated_account_unlinking = config.federation.as_ref().is_some_and(|value| value.account_unlinking);
+        let federated_account_migration = config.federation.as_ref().is_some_and(|value| value.account_migration);
         let provider_administration = config.federation.as_ref().is_some_and(|value| value.provider_administration);
         if provider_administration && !config.authentication_policy_administration { return Err(INVALID); }
-        let federation = config.federation.map(|config| {
-            Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?,
-                origin_url(&config.authorization_origin)?))
-        }).transpose()?;
+        let mut federation = BTreeMap::new();
+        if let Some(config) = config.federation {
+            if config.providers.is_empty() || config.providers.len() > 16 { return Err(INVALID); }
+            for provider in config.providers {
+                if !identifier(&provider.id) || federation.contains_key(&provider.id) { return Err(INVALID); }
+                federation.insert(provider.id, (Peer::new(&provider.origin, &provider.ca_file, None)?,
+                    origin_url(&provider.authorization_origin)?));
+            }
+        }
         let audit = config.audit.map(|config| {
             Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?, Signer::load(config.key)?))
         }).transpose()?;
@@ -281,7 +299,7 @@ impl App {
             authentication_policy_administration:config.authentication_policy_administration,
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission,
-            federated_account_linking, federated_account_unlinking, provider_administration,
+            federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, slots: Arc::new(Semaphore::new(64)) })
     }
 }
@@ -643,10 +661,11 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/group-permissions", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/application-access", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
-        .route("/api/v1/admin/authentication-policy/test-discovery", axum::routing::post(browser::admin_policy))
-        .route("/api/v1/admin/authentication-provider", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
-        .route("/api/v1/admin/authentication-provider/activate", axum::routing::put(browser::admin_policy))
-        .route("/api/v1/admin/authentication-policy/test-sign-in", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/authentication-providers", axum::routing::get(browser::admin_policy))
+        .route("/api/v1/admin/authentication-providers/{provider}", axum::routing::put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-providers/{provider}/activate", axum::routing::put(browser::admin_policy))
+        .route("/api/v1/admin/authentication-providers/{provider}/test-sign-in", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/authentication-providers/{provider}/test-discovery", axum::routing::post(browser::admin_policy))
         .route("/api/v1/admin/plugins", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/uninstall", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/purge", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
@@ -678,6 +697,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/oidc/begin", axum::routing::post(browser::begin_federation))
         .route("/api/v1/auth/oidc/link", axum::routing::post(browser::begin_federation))
         .route("/api/v1/auth/oidc/unlink", axum::routing::post(browser::begin_federation))
+        .route("/api/v1/auth/oidc/migrate", axum::routing::post(browser::begin_federation))
         .route("/api/v1/auth/oidc/callback", axum::routing::get(browser::complete_federation))
         .route("/api/v1/auth/local/login", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/logout", axum::routing::post(browser::logout))

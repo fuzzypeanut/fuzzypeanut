@@ -34,14 +34,15 @@ async function showNavigation(target) {
   if (await disclosure.isVisible()) await disclosure.click()
   await target.getByRole('navigation', {name:'Workspace'}).waitFor()
 }
-async function signInWithDex(page) {
-  await page.getByRole('button', {name:'Sign in with your identity provider'}).click()
-  await authenticateDex(page)
+// With one enabled provider the sign-in page offers a generic button; with several, one button per provider ID.
+async function signInWithDex(page, provider='fixture-oidc', login='admin@example.com') {
+  await page.getByRole('button', {name:new RegExp(`^Sign in with (your identity provider|${provider})$`)}).click()
+  await authenticateDex(page, login)
 }
 
-async function authenticateDex(page) {
+async function authenticateDex(page, login='admin@example.com') {
   await page.waitForURL(url => url.origin === 'https://fp-client:5556' && url.pathname.startsWith('/dex/auth/local'))
-  await page.locator('input[name=login]').fill('admin@example.com')
+  await page.locator('input[name=login]').fill(login)
   await page.locator('input[name=password]').fill('password')
   await page.locator('button[type=submit]').click()
 }
@@ -299,18 +300,35 @@ try {
   } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {
     const org = 'org-household'
     const path = origin+'/api/v1/admin/authentication-policy'
-    const discoveryPath = path+'/test-discovery'
+    const migration = process.env.FP_TEST_PROVIDER_MIGRATION === '1'
+    const providersPath = origin+'/api/v1/admin/authentication-providers'
+    const discoveryPath = providersPath+'/fixture-oidc/test-discovery'
     const header = {'X-FP-Organization':org}
     if (process.env.FP_TEST_PROVIDER_ACTIVATION === '1') {
-      const profilePath = origin+'/api/v1/admin/authentication-provider'
+      const profilePath = providersPath+'/fixture-oidc'
       const activationPath = profilePath+'/activate'
       const setupHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
-      const profile = async () => await (await context.request.get(profilePath,{headers:header})).json()
-      assert.equal((await profile()).state,'available')
-      assert.equal((await context.request.put(profilePath,{headers:setupHeaders,data:{issuer:'https://unapproved.invalid'}})).status(),400)
+      const list = async () => (await (await context.request.get(providersPath,{headers:header})).json()).providers
+      const profile = async () => (await list()).find(entry=>entry.id==='fixture-oidc')
+      const listed = await list()
+      assert.deepEqual(listed.map(entry=>entry.id),migration ? ['fixture-oidc','fixture-secondary'] : ['fixture-oidc'])
+      if (migration) assert.equal(listed[1].state,'active')
+      const initial = await profile()
+      assert.equal(initial.state,'available')
+      assert.match(initial.profileId,/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+      assert.equal((await profile()).profileId,initial.profileId)
+      for (const forbidden of ['/fixture','address','caFile','clientId','fp-conformance','secret']) {
+        assert.equal(JSON.stringify(listed).includes(forbidden),false,forbidden)
+      }
+      for (const data of [{issuer:'https://unapproved.invalid'},{url:'https://unapproved.invalid'},{address:'192.0.2.1'},
+        {clientId:'other'},{secret:'inline'}]) {
+        assert.equal((await context.request.put(profilePath,{headers:setupHeaders,data})).status(),400)
+      }
+      assert.equal((await context.request.put(providersPath+'/unknown-provider',{headers:setupHeaders})).status(),404)
+      assert.equal((await context.request.put(providersPath+'/unknown-provider/activate',{headers:setupHeaders})).status(),404)
       await showNavigation(page)
       await nav.getByRole('button',{name:'Organization sign-in'}).click()
-      await page.getByRole('button',{name:'Review provider configuration'}).click()
+      await page.getByRole('button',{name:'Review fixture-oidc configuration'}).click()
       if (process.env.FP_TEST_OIDC_PROFILE_CATALOG === '1') {
         const review = page.getByRole('dialog',{name:'Stage provider configuration'})
         await review.getByText('Approved endpoint primary',{exact:true}).waitFor()
@@ -331,7 +349,7 @@ try {
       assert.equal((await context.request.put(activationPath,{
         headers:{...setupHeaders,'X-FP-Organization':'org-work'}
       })).status(),403)
-      await page.getByRole('button',{name:'Test configured provider sign-in'}).click()
+      await page.getByRole('button',{name:'Test fixture-oidc sign-in'}).click()
       await authenticateDex(page)
       await page.getByText('Provider sign-in test passed. Provider activation is unchanged.',{exact:true}).waitFor()
       assert.equal((await profile()).state,'staged')
@@ -340,14 +358,14 @@ try {
       })).status(),409)
       await showNavigation(page)
       await nav.getByRole('button',{name:'Organization sign-in'}).click()
-      await page.getByRole('button',{name:'Review provider activation'}).click()
+      await page.getByRole('button',{name:'Review fixture-oidc activation'}).click()
       const submitted = page.waitForRequest(req=>req.url()===activationPath && req.method()==='PUT')
       const activated = page.waitForResponse(response=>response.url()===activationPath && response.request().method()==='PUT')
       await page.getByRole('button',{name:'Confirm provider activation'}).click()
       const request = await submitted
       const activationResult = await activated
       assert.equal(activationResult.status(),200,await activationResult.text())
-      await page.getByText('Provider is active.',{exact:true}).waitFor()
+      await page.getByText('Provider fixture-oidc is active.',{exact:true}).waitFor()
       assert.equal((await profile()).state,'active')
       assert.equal((await context.request.put(activationPath,{
         headers:{...request.headers(),Origin:origin}
@@ -383,7 +401,7 @@ try {
       })).status(),200)
       assert.equal((await ordinary.request.get(path,{headers:header})).status(),403)
       assert.equal((await ordinary.request.post(discoveryPath,{headers:{...header,Origin:origin}})).status(),403)
-      assert.equal((await ordinary.request.post(path+'/test-sign-in',{headers:{...header,Origin:origin}})).status(),403)
+      assert.equal((await ordinary.request.post(providersPath+'/fixture-oidc/test-sign-in',{headers:{...header,Origin:origin}})).status(),403)
       if (process.env.FP_TEST_PROVIDER_LINK === '1') {
         const start = origin+'/api/v1/auth/oidc/link'
         assert.equal((await ordinary.request.post(start,{headers:{Origin:'https://applications.invalid'}})).status(),403)
@@ -422,7 +440,10 @@ try {
         console.log('PASS native real Dex linking, signed-in session substitution denial, and duplicate binding denial')
       }
     } finally { await ordinary.close() }
-    const testSignInPath = path+'/test-sign-in'
+    const testSignInPath = providersPath+'/fixture-oidc/test-sign-in'
+    assert.equal((await context.request.post(providersPath+'/unknown-provider/test-sign-in',{
+      headers:{...header,Origin:origin}
+    })).status(),404)
     assert.equal((await context.request.post(testSignInPath,{
       headers:{...header,Origin:'https://applications.invalid'}
     })).status(),403)
@@ -445,7 +466,7 @@ try {
     const beforeTest = (await context.cookies(origin)).find(cookie=>cookie.name==='__Host-fp_session')
     await showNavigation(page)
     await nav.getByRole('button',{name:'Organization sign-in'}).click()
-    await page.getByRole('button',{name:'Test configured provider sign-in',exact:true}).click()
+    await page.getByRole('button',{name:'Test fixture-oidc sign-in',exact:true}).click()
     const callback = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/auth/oidc/callback?'))
     await authenticateDex(page)
     const completed = await callback
@@ -456,6 +477,8 @@ try {
     assert.equal((await context.request.get(completed.url(),{maxRedirects:0})).status(),403)
     await providerFixture('restore-provider-test')
     await context.clearCookies({domain:'fp-client'})
+    // The operator re-enabled the provider outside this page: reload so the page offers it again.
+    await page.reload()
     console.log('PASS browser tested the disabled OIDC provider with Dex, preserved the existing session, and rejected callback replay')
     const external = await browser.newContext({ignoreHTTPSErrors:true})
     const externalPage = await external.newPage()
@@ -470,7 +493,7 @@ try {
     }
     await showNavigation(page)
     await nav.getByRole('button',{name:'Organization sign-in'}).click()
-    await page.getByRole('button',{name:'Test configured provider discovery'}).click()
+    await page.getByRole('button',{name:'Test fixture-oidc discovery'}).click()
     await page.getByText('Provider discovery passed.',{exact:true}).waitFor()
     const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
     await restriction.check()
@@ -516,6 +539,76 @@ try {
       await externalPage.getByText('Federated sign-in could not be completed.',{exact:true}).waitFor()
       assert.equal((await external.request.get(origin+'/api/v1/session')).status(),401)
       console.log('PASS native Dex unlinking protects the current sign-in method, revokes existing sessions, and denies future sign-in')
+    }
+    if (migration) {
+      const start = origin+'/api/v1/auth/oidc/migrate'
+      const methods = await (await context.request.get(origin+'/api/v1/auth/methods')).json()
+      assert.deepEqual(methods.providers,['fixture-oidc','fixture-secondary'])
+      assert.equal(methods.federatedAccountMigration,true)
+      for (const forbidden of ['id_token','access_token','https://fp-client:5556/dex','fp-conformance']) {
+        assert.equal(JSON.stringify(methods).includes(forbidden),false,forbidden)
+      }
+      assert.equal((await context.request.post(start,{headers:{Origin:origin},data:{providerId:'unknown-provider'}})).status(),404)
+      for (const data of [{providerId:'fixture-secondary',issuer:'https://unapproved.invalid'},{issuer:'https://unapproved.invalid'},
+        {providerId:'fixture-secondary',clientId:'other'},{providerId:'fixture-secondary',secret:'inline'}]) {
+        assert.equal((await context.request.post(start,{headers:{Origin:origin},data})).status(),400)
+      }
+      assert.equal((await context.request.post(start,{headers:{Origin:'https://applications.invalid'},
+        data:{providerId:'fixture-secondary'}})).status(),403)
+      const anonymous = await browser.newContext({ignoreHTTPSErrors:true})
+      try {
+        assert.equal((await anonymous.request.post(start,{headers:{Origin:origin},data:{providerId:'fixture-secondary'}})).status(),401)
+        // A flow started with one adapter and completed under another adapter's name fails that adapter's state check.
+        const tamperedPage = await anonymous.newPage()
+        await tamperedPage.goto(origin)
+        await tamperedPage.getByRole('button',{name:'Sign in with fixture-secondary'}).click()
+        await tamperedPage.waitForURL(url => url.origin==='https://fp-client:5556')
+        await anonymous.addCookies([{name:'__Host-fp_oidc_provider',value:'fixture-oidc',url:origin,secure:true,httpOnly:true,sameSite:'Lax'}])
+        await authenticateDex(tamperedPage,'migrate@example.com')
+        await tamperedPage.getByText('Federated sign-in could not be completed.',{exact:true}).waitFor()
+        assert.equal((await anonymous.request.get(origin+'/api/v1/session')).status(),401)
+      } finally { await anonymous.close() }
+      async function beginMigration(currentPage, provider, login) {
+        await showNavigation(currentPage)
+        await currentPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Account',exact:true}).click()
+        await currentPage.getByRole('button',{name:'Move sign-in to another provider'}).click()
+        const dialog = currentPage.getByRole('dialog',{name:'Move sign-in to another provider'})
+        await dialog.getByLabel('Identity provider').selectOption(provider)
+        await dialog.getByRole('button',{name:'Continue to identity provider'}).click()
+        await authenticateDex(currentPage,login)
+      }
+      // A destination identity already bound to another account is refused and leaves this session intact.
+      await context.clearCookies({domain:'fp-client'})
+      await beginMigration(page,'fixture-secondary','admin@example.com')
+      await page.getByText('That identity already belongs to an account. Your sign-in was not changed.',{exact:true}).waitFor()
+      assert.equal((await (await context.request.get(origin+'/api/v1/session')).json()).actorId,credentials.actor)
+      const {login,password,secondRecovery,actor} = credentials.ordinary
+      const mover = await browser.newContext({ignoreHTTPSErrors:true})
+      try {
+        assert.equal((await mover.request.post(origin+'/api/v1/auth/local/recover',{
+          headers:{Origin:origin},data:{login,password,code:secondRecovery}
+        })).status(),200)
+        const before = (await (await mover.request.get(origin+'/api/v1/session/organizations')).json()).organizations
+        const moverPage = await mover.newPage()
+        await moverPage.goto(origin)
+        await beginMigration(moverPage,'fixture-secondary','migrate@example.com')
+        await moverPage.getByText('Sign-in moved to the new identity provider. Sign in with it to continue.',{exact:true}).waitFor()
+        assert.equal((await mover.request.get(origin+'/api/v1/session')).status(),401)
+        await mover.clearCookies({domain:'fp-client'})
+        await signInWithDex(moverPage,'fixture-secondary','migrate@example.com')
+        await moverPage.waitForURL(origin+'/')
+        const moved = await mover.request.get(origin+'/api/v1/session')
+        assert.equal(moved.status(),200)
+        assert.equal((await moved.json()).actorId,actor)
+        const after = (await (await mover.request.get(origin+'/api/v1/session/organizations')).json()).organizations
+        // Organization sign-in policy may admit only the previous provider somewhere; memberships are unchanged.
+        assert.deepEqual(after.filter(id=>id!=='org-work').sort(),before.filter(id=>id!=='org-work').sort())
+        const bootstrap = JSON.stringify(await moverPage.evaluate(() => ({storage:{...sessionStorage},local:{...localStorage}})))
+        for (const forbidden of ['id_token','access_token','https://fp-client:5556/dex','6c9b3f1e']) {
+          assert.equal(bootstrap.includes(forbidden),false,forbidden)
+        }
+      } finally { await mover.close() }
+      console.log('PASS browser binding migration with proof of ownership, claimed destination refusal, tampered adapter routing denial, old session withdrawal and preserved actor and memberships')
     }
     await external.close()
     console.log('PASS native provider policy, current-provider protection, organization and origin denial, and live Dex-authenticated session restrictions')
@@ -1546,6 +1639,10 @@ try {
   await showNavigation(page)
   await calendar.click()
   await page.getByText('Signed fixture module in org-household').waitFor()
+  // A plugin receives only the canonical actor and its own routing and transport, never provider data (PRD 0019).
+  assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('fixture.context'))),
+    {keys:['location','navigate','organization','request','route','signal','subscribeOptionalCapabilities','user'],
+     user:{actorId:credentials.actor}})
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   // Following the link closed the narrow-layout menu; reopen it to inspect the current item.
   await showNavigation(page)
@@ -1785,6 +1882,13 @@ try {
   await page.getByText('Account details',{exact:true}).click()
   await page.getByText(credentials.actor, {exact:true}).waitFor()
   assert.equal((await context.cookies(origin)).some(cookie => cookie.name === '__Host-fp_oidc'), false)
+  assert.equal((await context.cookies(origin)).some(cookie => cookie.name === '__Host-fp_oidc_provider'), false)
+  // After OIDC sign-in, the browser bootstrap carries no upstream token, issuer or subject (PRD 0019).
+  const bootstrap = JSON.stringify(await page.evaluate(async () => Promise.all(['/api/v1/session','/api/v1/auth/methods',
+    '/api/v1/session/organizations'].map(async path => (await fetch(path)).json()))))
+  for (const forbidden of ['id_token','access_token','fp-client:5556','CiQwOGE4Njg0Yi1kYjg4LTRiNzMtOTBhOS0zY2QxNjYxZjU0NjYSBWxvY2Fs']) {
+    assert.equal(bootstrap.includes(forbidden),false,forbidden)
+  }
   assert.deepEqual(await page.evaluate(async () =>
     (await (await fetch('/api/v1/session/organizations')).json()).organizations), ['org-household'])
   await page.getByRole('button', {name:'Sign out'}).click()

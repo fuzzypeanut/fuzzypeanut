@@ -69,16 +69,26 @@ impl App {
         Ok(session)
     }
 
-    async fn change_binding(&self, subject: &str, session_hash: &str, unlink: bool) -> Result<StatusCode> {
-        let (scope,path) = if unlink {
-            ("identity:unlink-federated-account","/internal/v1/identity/bindings/unlink-federated")
-        } else {
-            ("identity:link-federated-account","/internal/v1/identity/bindings/link-federated")
+    async fn change_binding(&self, subject: &str, session_hash: &str, change: Binding) -> Result<StatusCode> {
+        let (scope,path) = match change {
+            Binding::Unlink => ("identity:unlink-federated-account","/internal/v1/identity/bindings/unlink-federated"),
+            Binding::Link => ("identity:link-federated-account","/internal/v1/identity/bindings/link-federated"),
+            Binding::Migrate => ("identity:migrate-federated-account","/internal/v1/identity/bindings/migrate-federated"),
         };
         let proof = self.proof(subject,scope,Some(session_hash))?;
         let result = self.identity_client.post(self.identity.join(path)?)
             .bearer_auth(proof).send().await?;
         Ok(result.status())
+    }
+}
+
+/// The binding change a session-bound flow requests at its callback.
+#[derive(Clone,Copy,PartialEq)]
+enum Binding { Link, Unlink, Migrate }
+
+impl Binding {
+    fn outcome(self) -> &'static str {
+        match self { Binding::Link => "linked", Binding::Unlink => "unlinked", Binding::Migrate => "migrated" }
     }
 }
 
@@ -110,7 +120,7 @@ fn cookie_digest(headers: &HeaderMap) -> Option<[u8;32]> {
 }
 
 async fn begin(State(app): State<Arc<App>>,headers: HeaderMap) -> Response {
-    start_flow(app,headers,None,false,false).await
+    start_flow(app,headers,None,None).await
 }
 
 fn link_session(headers: &HeaderMap) -> Option<&str> {
@@ -125,25 +135,34 @@ async fn begin_link(State(app): State<Arc<App>>,OriginalUri(uri): OriginalUri,he
     let Some(hash) = link_session(&headers).map(str::to_owned) else {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     };
-    start_flow(app,headers,Some(hash),uri.path()=="/internal/v1/oidc/unlink/begin",false).await
+    let change = match uri.path() {
+        "/internal/v1/oidc/unlink/begin" => Binding::Unlink,
+        "/internal/v1/oidc/migrate/begin" => Binding::Migrate,
+        _ => Binding::Link,
+    };
+    start_flow(app,headers,Some(hash),Some(change)).await
 }
 
 async fn begin_sign_in_test(State(app): State<Arc<App>>,headers: HeaderMap) -> Response {
     let Some(hash) = link_session(&headers).map(str::to_owned) else {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     };
-    start_flow(app,headers,Some(hash),false,true).await
+    start_flow(app,headers,Some(hash),None).await
 }
 
-async fn start_flow(app: Arc<App>, headers: HeaderMap, link: Option<String>, unlink: bool, test_sign_in: bool) -> Response {
+/// Starts a browser flow. A session-bound flow without a binding change is a provider sign-in test.
+async fn start_flow(app: Arc<App>, headers: HeaderMap, link: Option<String>, change: Option<Binding>) -> Response {
+    let test_sign_in = link.is_some() && change.is_none();
     if headers.get_all(header::ORIGIN).iter().count() != 1
         || headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) != Some(app.browser.as_str()) {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     let Ok(flow) = app.provider.begin().await else { return unavailable() };
-    if sqlx::query("INSERT INTO authentication_flow (state_digest,nonce,verifier,link_session_digest,unlink,test_sign_in) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(digest(&flow.state).as_slice()).bind(flow.nonce).bind(flow.verifier).bind(link).bind(unlink).bind(test_sign_in).execute(&app.db).await.is_err() {
+    if sqlx::query("INSERT INTO authentication_flow (state_digest,nonce,verifier,link_session_digest,unlink,test_sign_in,migrate) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        .bind(digest(&flow.state).as_slice()).bind(flow.nonce).bind(flow.verifier).bind(link)
+        .bind(change==Some(Binding::Unlink)).bind(test_sign_in).bind(change==Some(Binding::Migrate))
+        .execute(&app.db).await.is_err() {
         return unavailable();
     }
     let cookie = format!("{FLOW_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=300",flow.state);
@@ -170,10 +189,10 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
         return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED");
     }
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
-    let flow = sqlx::query_as::<_,(String,String,Option<String>,bool,bool)>("DELETE FROM authentication_flow WHERE state_digest=$1
-        AND expires_at>clock_timestamp() RETURNING nonce,verifier,link_session_digest,unlink,test_sign_in")
+    let flow = sqlx::query_as::<_,(String,String,Option<String>,bool,bool,bool)>("DELETE FROM authentication_flow WHERE state_digest=$1
+        AND expires_at>clock_timestamp() RETURNING nonce,verifier,link_session_digest,unlink,test_sign_in,migrate")
         .bind(state.as_slice()).fetch_optional(&app.db).await;
-    let (nonce,verifier,link,unlink,test_sign_in) = match flow {
+    let (nonce,verifier,link,unlink,test_sign_in,migrate) = match flow {
         Ok(Some(value)) => value,
         Ok(None) => return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
         Err(_) => return unavailable(),
@@ -202,8 +221,9 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
                 HeaderValue::from_static("passed"))]).into_response();
     }
     if let Some(hash) = link {
-        let outcome = if unlink { "unlinked" } else { "linked" };
-        match app.change_binding(&subject,&hash,unlink).await {
+        let change = if migrate { Binding::Migrate } else if unlink { Binding::Unlink } else { Binding::Link };
+        let outcome = change.outcome();
+        match app.change_binding(&subject,&hash,change).await {
             Ok(StatusCode::NO_CONTENT) => return (StatusCode::NO_CONTENT,
                 [(header::SET_COOKIE,clear_flow),(header::HeaderName::from_static("x-fp-binding-result"),
                     HeaderValue::from_static(outcome))]).into_response(),
@@ -212,6 +232,7 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
                 res.headers_mut().insert("x-fp-binding-result",HeaderValue::from_static(outcome));
                 return res;
             }
+            Ok(StatusCode::FORBIDDEN) => return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"),
             _ => return unavailable(),
         }
     }
@@ -274,6 +295,8 @@ async fn main() -> Result<()> {
         [] | ["serve"] => {
             let browser = fixed_origin(&env::var("FP_BROWSER_ORIGIN")?)?;
             let provider = Provider::load(&browser)?;
+            let provider_id = env::var("FP_PROVIDER_ID")?;
+            let profile = provider.profile_id(&provider_id);
             let app = App {
                 db,provider,browser:browser.origin().ascii_serialization(),
                 identity:fixed_origin(&env::var("FP_IDENTITY_ORIGIN")?)?,
@@ -282,10 +305,10 @@ async fn main() -> Result<()> {
                     .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(3)).build()?,
                 proof_key_id:env::var("FP_PROOF_KEY_ID").ok(),
                 proof_key:EncodingKey::from_ed_pem(&fs::read(env::var("FP_PROOF_PRIVATE_KEY_FILE")?)?)?,
-                workload:env::var("FP_PROOF_ISSUER")?,provider_id:env::var("FP_PROVIDER_ID")?,
+                workload:env::var("FP_PROOF_ISSUER")?,provider_id,
                 account_linking:env::var("FP_OIDC_ACCOUNT_LINKING").as_deref()==Ok("1"),
                 provider_administration:env::var("FP_OIDC_PROVIDER_ADMINISTRATION").as_deref()==Ok("1"),
-                profile:Uuid::new_v4(),
+                profile,
                 capacity:tokio::sync::Semaphore::new(16),
             };
             let router = Router::new()
@@ -297,6 +320,7 @@ async fn main() -> Result<()> {
                 .route("/api/v1/auth/oidc/begin",post(begin))
                 .route("/internal/v1/oidc/link/begin",post(begin_link))
                 .route("/internal/v1/oidc/unlink/begin",post(begin_link))
+                .route("/internal/v1/oidc/migrate/begin",post(begin_link))
                 .route("/api/v1/auth/oidc/callback",get(complete))
                 .with_state(Arc::new(app));
             let addr: SocketAddr = env::var("FP_OIDC_LISTEN").unwrap_or_else(|_|"0.0.0.0:8443".into()).parse()?;

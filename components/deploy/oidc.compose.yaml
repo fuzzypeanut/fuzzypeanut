@@ -1,0 +1,46 @@
+# One generic OIDC adapter for one deployment-approved catalog profile (components/oidc-wrapper/README.md). Run this
+# file once per profile as its own Compose project with that profile's environment file, for example:
+#   docker compose -p fp-oidc-household --env-file household.env -f oidc.compose.yaml up -d
+# Before the first start, provision the profile's own database with separate migration and runtime roles and run
+# `fp-oidc-wrapper migrate` once with the migration role. Then add the matching providers[] entry to the Gateway
+# configuration of the Shell that serves FP_BROWSER_ORIGIN. No host ports are published.
+services:
+  oidc-wrapper:
+    image: "${FP_OIDC_IMAGE_REPOSITORY:?Set the approved OIDC adapter image repository}@sha256:${FP_OIDC_IMAGE_DIGEST:?Set the approved OIDC adapter image SHA-256 digest}"
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 64m
+    cpus: 1
+    restart: unless-stopped
+    environment:
+      FP_DATABASE_URL_FILE: /run/fp/database-url
+      FP_BROWSER_ORIGIN: ${FP_BROWSER_ORIGIN:?Set the HTTPS browser origin of the callback}
+      FP_IDENTITY_ORIGIN: ${FP_IDENTITY_ORIGIN:-https://identity:8443}
+      FP_IDENTITY_CA_FILE: /run/fp/ca.crt
+      FP_PROOF_PRIVATE_KEY_FILE: /run/fp/proof.key
+      FP_PROOF_ISSUER: ${FP_OIDC_PROOF_ISSUER:?Set the adapter's admitted Identity proof issuer}
+      FP_PROVIDER_ID: ${FP_OIDC_PROVIDER_ID:?Set the provider ID registered in Identity}
+      FP_OIDC_PROFILE_CATALOG_FILE: /run/fp/oidc-profiles.json
+      FP_OIDC_PROFILE: ${FP_OIDC_PROFILE:?Set the approved catalog profile name}
+      FP_OIDC_ACCOUNT_LINKING: ${FP_OIDC_ACCOUNT_LINKING:-0}
+      FP_OIDC_PROVIDER_ADMINISTRATION: ${FP_OIDC_PROVIDER_ADMINISTRATION:-0}
+    volumes:
+      # database-url, proof.key, tls.crt, tls.key, ca.crt, oidc-profiles.json and the profile's credential files.
+      - type: bind
+        source: "${FP_OIDC_RUNTIME_SECRETS_DIR:?Set this profile's scoped input directory}"
+        target: /run/fp
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [oidc-peers, oidc-egress]
+
+networks:
+  oidc-peers:
+    external: true
+    name: "${FP_OIDC_PEER_NETWORK:?Set the segmented service network shared with Identity and the Shell}"
+  oidc-egress:
+    external: true
+    name: "${FP_OIDC_EGRESS_NETWORK:?Set the network that routes only to the approved identity-provider addresses}"

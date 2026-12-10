@@ -369,7 +369,7 @@ pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, byt
 struct ProviderAdministration {
     handle: String,
     organization_id: String,
-    profile: ProviderProfile,
+    profiles: Vec<ProviderProfile>,
     change: Option<ProviderAdministrationChange>,
 }
 
@@ -400,19 +400,23 @@ pub async fn provider_administration(State(app): State<Arc<App>>, headers: Heade
     };
     let Ok(body) = serde_json::from_slice::<ProviderAdministration>(&bytes) else { return invalid(); };
     let Some(handle) = session_digest(&body.handle) else { return invalid(); };
-    let profile = body.profile;
-    if !identifier(&body.organization_id) || !identifier(&profile.provider_id) || !identifier(&profile.workload)
-        || !bounded(&profile.issuer,512) || !profile.issuer.starts_with("https://")
-        || profile.endpoint_reference.as_deref().is_some_and(|value| !identifier(value))
-        || profile.credential_reference.as_deref().is_some_and(|value| !identifier(value)) { return invalid(); }
+    if !identifier(&body.organization_id) || body.profiles.is_empty() || body.profiles.len()>16
+        || body.profiles.iter().any(|profile| !identifier(&profile.provider_id) || !identifier(&profile.workload)
+            || !bounded(&profile.issuer,512) || !profile.issuer.starts_with("https://")
+            || profile.endpoint_reference.as_deref().is_some_and(|value| !identifier(value))
+            || profile.credential_reference.as_deref().is_some_and(|value| !identifier(value)))
+        || body.profiles.iter().enumerate().any(|(index,profile)|
+            body.profiles[..index].iter().any(|other| other.provider_id==profile.provider_id)) { return invalid(); }
     let denied = || failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     if let Some(change) = body.change {
+        let [profile] = body.profiles.as_slice() else { return invalid(); };
         if !matches!(change.operation.as_str(),"stage-oidc-provider"|"activate-oidc-provider")
             || !(0..=9_007_199_254_740_991).contains(&change.generation) { return invalid(); }
         let result: Result<String,_> = sqlx::query_scalar(
-            "SELECT administer_oidc_provider($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            "SELECT administer_oidc_provider($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)")
             .bind(handle.as_slice()).bind(&body.organization_id).bind(&profile.provider_id)
-            .bind(&profile.issuer).bind(&profile.workload).bind(profile.profile).bind(&change.operation)
+            .bind(&profile.issuer).bind(&profile.workload).bind(profile.profile)
+            .bind(&profile.endpoint_reference).bind(&profile.credential_reference).bind(&change.operation)
             .bind(change.request_id).bind(change.generation).bind(expires).fetch_one(&app.db).await;
         return match result.as_deref() {
             Ok("saved") => response(StatusCode::OK,json!({"status":"saved"})),
@@ -421,23 +425,30 @@ pub async fn provider_administration(State(app): State<Arc<App>>, headers: Heade
             Err(_) => unavailable(),
         };
     }
-    let result: Result<Option<Value>,_> = sqlx::query_scalar("SELECT jsonb_build_object(
-        'id',$2::text,'issuer',$3::text,'generation',coalesce(p.revision,0),
-        'state',CASE WHEN p.id IS NULL THEN 'available'
-          WHEN (p.issuer,p.asserting_workload) IS DISTINCT FROM ($3,$4) THEN 'conflict'
-          WHEN p.enabled THEN 'active' ELSE 'staged' END)
-        FROM current_platform_session s JOIN account_administrator a ON a.account_id=s.user_id
-        LEFT JOIN provider p ON p.id=$2
-        WHERE s.digest=$1 AND $5>clock_timestamp() AND NOT pg_is_in_recovery()")
-        .bind(handle.as_slice()).bind(&profile.provider_id).bind(&profile.issuer).bind(&profile.workload)
-        .bind(expires).fetch_optional(&app.db).await;
-    match result {
-        Ok(Some(mut value)) => {
-            value["endpointReference"] = json!(profile.endpoint_reference);
-            value["credentialReference"] = json!(profile.credential_reference);
-            response(StatusCode::OK,value)
+    // An active registration whose deployment profile changed is a conflict; a disabled one may be staged again.
+    let mut providers = Vec::with_capacity(body.profiles.len());
+    for profile in &body.profiles {
+        let result: Result<Option<Value>,_> = sqlx::query_scalar("SELECT jsonb_build_object(
+            'id',$2::text,'issuer',$3::text,'profileId',$6::uuid,'generation',coalesce(p.revision,0),
+            'state',CASE WHEN p.id IS NULL THEN 'available'
+              WHEN (p.issuer,p.asserting_workload) IS DISTINCT FROM ($3,$4) THEN 'conflict'
+              WHEN p.enabled AND p.profile IS NOT NULL AND p.profile<>$6 THEN 'conflict'
+              WHEN p.enabled THEN 'active'
+              WHEN p.profile IS DISTINCT FROM $6 THEN 'changed' ELSE 'staged' END)
+            FROM current_platform_session s JOIN account_administrator a ON a.account_id=s.user_id
+            LEFT JOIN provider p ON p.id=$2
+            WHERE s.digest=$1 AND $5>clock_timestamp() AND NOT pg_is_in_recovery()")
+            .bind(handle.as_slice()).bind(&profile.provider_id).bind(&profile.issuer).bind(&profile.workload)
+            .bind(expires).bind(profile.profile).fetch_optional(&app.db).await;
+        match result {
+            Ok(Some(mut value)) => {
+                value["endpointReference"] = json!(profile.endpoint_reference);
+                value["credentialReference"] = json!(profile.credential_reference);
+                providers.push(value);
+            }
+            Ok(None) => return denied(),
+            Err(_) => return unavailable(),
         }
-        Ok(None) => denied(),
-        Err(_) => unavailable(),
     }
+    response(StatusCode::OK,json!({"providers":providers}))
 }

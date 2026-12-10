@@ -25,6 +25,9 @@ def configure_browser(folder, origin):
     oidc = Ed25519PrivateKey.generate()
     (folder/"oidc.pem").write_bytes(oidc.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
     (folder/"oidc.pub").write_bytes(oidc.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
+    secondary = Ed25519PrivateKey.generate()
+    (folder/"oidc-secondary.pem").write_bytes(secondary.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
+    (folder/"oidc-secondary.pub").write_bytes(secondary.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
     delegate = Ed25519PrivateKey.generate()
     (folder/"delegate.pem").write_bytes(delegate.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
     (folder/"delegate.pub").write_bytes(delegate.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
@@ -38,7 +41,8 @@ def configure_browser(folder, origin):
         "registry":peer("https://localhost:8447"), "authorization":peer("https://localhost:8445"),
         "audit":{**peer("https://localhost:8450"), "key":signer},
         "membershipKey":signer, "sessionRevocationKey":signer,
-        "federation":{**peer("https://localhost:8449"), "authorizationOrigin":"https://fp-client:5556"},
+        "federation":{"providers":[{"id":"fixture-oidc",**peer("https://localhost:8449"),
+                                    "authorizationOrigin":"https://fp-client:5556"}]},
         "registryKey":signer, "identityKey":signer, "workloads":{},
         "localEnrollment":os.environ.get("FP_TEST_ENROLLMENT")=="1",
     }
@@ -47,6 +51,16 @@ def configure_browser(folder, origin):
             "fixture-oidc":{"public_key_file":str(folder/"oidc.pub"), "scopes":["identity:establish"]}}
     test_provider_link = os.environ.get("FP_TEST_PROVIDER_LINK") == "1"
     test_provider_activation = os.environ.get("FP_TEST_PROVIDER_ACTIVATION") == "1"
+    if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
+        # A second configured adapter (its own Dex client, key and database) as the migration destination.
+        assert test_provider_link
+        config["federation"]["providers"].append({"id":"fixture-secondary",**peer("https://localhost:8451"),
+                                                  "authorizationOrigin":"https://fp-client:5556"})
+        config["federation"]["accountMigration"] = True
+        trust["fixture-oidc"]["scopes"].append("identity:migrate-federated-account")
+        trust["fixture-secondary"] = {"public_key_file":str(folder/"oidc-secondary.pub"),
+            "scopes":["identity:establish","identity:link-federated-account","identity:unlink-federated-account",
+                      "identity:migrate-federated-account"]}
     if test_provider_activation:
         assert test_provider_link
         config["federation"]["providerAdministration"] = True
@@ -159,6 +173,23 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     oidc = stack.enter_context(subprocess.Popen([wrapper], env=dict(oidc_env,
         FP_DATABASE_URL_FILE=database("oidc_wrapper","first","runtime"))))
     stack.callback(oidc.terminate)
+    if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
+        admin("identity","first","workload-key","admit","fixture","fixture-secondary",str(folder/"oidc-secondary.pub"))
+        admin("identity","first","operator","fixture","add-provider","fixture-secondary",issuer,"fixture-secondary")
+        admin("identity","first","operator","fixture","enable-provider","fixture-secondary")
+        secondary_env = dict(os.environ, FP_OIDC_ISSUER=issuer, FP_OIDC_LISTEN=f"{listen}:8451",
+            FP_OIDC_CLIENT_ID="fp-secondary", FP_BROWSER_ORIGIN=os.environ["FP_TEST_BROWSER_ORIGIN"],
+            FP_OIDC_CA_FILE="/fixture/ca.crt", FP_IDENTITY_ORIGIN="https://localhost:8444",
+            FP_IDENTITY_CA_FILE="/fixture/ca.crt", FP_PROOF_PRIVATE_KEY_FILE=str(folder/"oidc-secondary.pem"),
+            FP_PROOF_ISSUER="fixture-secondary", FP_PROVIDER_ID="fixture-secondary", FP_OIDC_ACCOUNT_LINKING="1",
+            FP_OIDC_PROVIDER_ADMINISTRATION="1" if test_provider_activation else "0")
+        for name in ("FP_OIDC_PROFILE_CATALOG_FILE","FP_OIDC_PROFILE"):
+            secondary_env.pop(name, None)
+        subprocess.run([wrapper,"migrate"], check=True,
+            env=dict(secondary_env, FP_DATABASE_URL_FILE=database("oidc_secondary","first","migration")))
+        secondary_wrapper = stack.enter_context(subprocess.Popen([wrapper], env=dict(secondary_env,
+            FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime"))))
+        stack.callback(secondary_wrapper.terminate)
     ordinary = None
     if os.environ.get("FP_TEST_ADMIN_SHELL") == "1" and not (folder/"browser-bootstrap").exists():
         ordinary = {"login":"ordinary-"+uuid4().hex,"password":secrets.token_urlsafe(32),
@@ -516,8 +547,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             if not test_provider_policy:
                 gateway_config.pop("federation", None)
         if workspace_k3s or test_provider_policy:
-            gateway_config["federation"]["origin"] = "https://fp-client:8449"
-            gateway_config["federation"]["caFile"] = "/run/fp/ca.crt"
+            for adapter in gateway_config["federation"]["providers"]:
+                adapter["origin"] = adapter["origin"].replace("localhost", "fp-client")
+                adapter["caFile"] = "/run/fp/ca.crt"
         if workspace_k3s:
             for workload in gateway_config["workloads"].values():
                 workload["origin"] = workload["origin"].replace("localhost", "fp-client")
@@ -589,6 +621,16 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 pending.unlink()
                 execute()
         if (state/"done").exists():
+            if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
+                from psycopg import connect
+                with connect(Path(database("identity","first","migration")).read_text()) as db:
+                    actions = [row[0] for row in db.execute(
+                        "SELECT action FROM identity_operator_journal WHERE user_id=%s ORDER BY created_at",
+                        (ordinary["actor"],)).fetchall()]
+                    assert "link" in actions and {"migrate-federated-identity","retire-migrated-binding"} <= set(actions), actions
+                    assert sorted(db.execute("SELECT provider_id,enabled FROM identity_binding WHERE user_id=%s",
+                        (ordinary["actor"],)).fetchall()) == sorted([("fixture-secondary",True),(local_provider,False)])
+                print("PASS browser migration preserved the account's journal history and retired its previous binding",flush=True)
             if (folder/"browser-bootstrap").exists():
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:
