@@ -14,8 +14,9 @@ COPY components/registry/Cargo.toml components/registry/Cargo.lock ./
 COPY components/registry/migrations/ migrations/
 COPY components/registry/src/ src/
 COPY contracts/plugin-manifest.schema.json /manifest.schema.json
+COPY contracts/sources/v1.schema.json /sources.schema.json
 COPY --from=sdk-metadata /sdk-releases.json /sdk-releases.json
-ENV FP_MANIFEST_SCHEMA=/manifest.schema.json FP_SDK_RELEASES=/sdk-releases.json
+ENV FP_MANIFEST_SCHEMA=/manifest.schema.json FP_SOURCES_SCHEMA=/sources.schema.json FP_SDK_RELEASES=/sdk-releases.json
 RUN target="$(uname -m)-unknown-linux-musl" && rustup target add "$target" && \
     CC=musl-gcc cargo build --target "$target" --locked --release && \
     install -m 0555 "target/$target/release/fp-registry" /fp-registry

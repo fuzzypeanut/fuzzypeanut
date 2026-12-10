@@ -20,7 +20,7 @@ enum KeyStatus {
     Revoked,
 }
 
-fn canonical_base64(input: &str, size: usize) -> Option<Vec<u8>> {
+pub(crate) fn canonical_base64(input: &str, size: usize) -> Option<Vec<u8>> {
     let decoded = URL_SAFE_NO_PAD.decode(input).ok()?;
     (decoded.len() == size && URL_SAFE_NO_PAD.encode(&decoded) == input).then_some(decoded)
 }

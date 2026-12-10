@@ -99,6 +99,28 @@ def main():
             raise ValueError("Expected AI tool declaration rejection")
     print("PASS AI tool declaration and five structural rejections")
 
+    sources = validator("sources/v1.schema.json")
+    vectors = read("fixtures/sources-vectors.json")
+    if vectors["testOnly"] is not True or "TEST-ONLY" not in vectors["warning"]:
+        raise ValueError("sources vectors must mark their keys as test-only")
+    for case in vectors["cases"]:
+        if "document" in case:
+            # Schema-shaped refusals are INDEX_INVALID; every other case is structurally valid.
+            if sources.is_valid(case["document"]) == (case["outcome"] == "INDEX_INVALID"):
+                raise ValueError(f'sources {case["id"]}: unexpected schema result')
+        elif "raw" in case:
+            def unique(pairs):
+                if len({key for key, _ in pairs}) != len(pairs):
+                    raise ValueError("duplicate member")
+                return dict(pairs)
+            try:
+                json.loads(case["raw"], object_pairs_hook=unique)
+            except ValueError:
+                pass
+            else:
+                raise ValueError(f'sources {case["id"]}: raw bytes must hold a duplicate member')
+        print(f'PASS sources {case["id"]}')
+
     foundation = validator("foundation/v1.schema.json")
     for case in read("fixtures/foundation.json"):
         envelope = {"kind": case["kind"], "payload": case["payload"]}
