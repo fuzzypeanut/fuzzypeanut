@@ -8,9 +8,47 @@ from urllib.parse import parse_qs, urlsplit
 FIXTURE = json.loads(Path("/work/contracts/shell/sdk-fixtures.json").read_text())
 ERROR = {"code": "ACCESS_DENIED", "message": "Synthetic denial", "requestId": "fixture-request"}
 PROOFS = {"Bearer fixture-proof", None}
+OFFICE = "/api/v1/plugins/org.example.documents"
+PAGED = FIXTURE["cursorCases"][0]["pages"]
+IDEMPOTENT = {f"{OFFICE}/resources": (201, FIXTURE["officeResource"]),
+              "/api/v1/admin/accounts": (200, {"accountId": "00000000-0000-4000-8000-000000000002"})}
+REPLAY = FIXTURE["idempotencyCases"]["replayConflict"]
+ERRORS = {case["name"]: case for case in FIXTURE["errorCases"]}
+replays = {}
 
 
 class Handler(BaseHTTPRequestHandler):
+    def raw(self, status, body):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def error_case(self, path):
+        """Shared error envelope parity cases, answered for the case's own method."""
+        case = ERRORS.get(path.removeprefix("/api/v1/fixture/error/"))
+        if not path.startswith("/api/v1/fixture/error/") or case is None or case["method"] != self.command:
+            return False
+        self.raw(case["status"], case["body"])
+        return True
+
+    def body(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(size)) if 0 < size <= 16384 else None
+
+    def idempotent(self, path, body):
+        """Exact retries replay the stored outcome; a reused key with another request conflicts."""
+        status, result = IDEMPOTENT[path]
+        key = self.headers.get("Idempotency-Key")
+        if not key:
+            self.emit(428, {"code": "IDEMPOTENCY_KEY_REQUIRED", "requestId": "fixture-request"})
+        elif replays.setdefault((path, key), body) != body:
+            self.raw(REPLAY["status"], REPLAY["body"])
+        else:
+            self.emit(status, result)
+
     def emit(self, status, payload, headers=()):
         data = json.dumps(payload).encode()
         self.send_response(status)
@@ -23,8 +61,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         target = urlsplit(self.path)
+        query = parse_qs(target.query)
         if self.headers.get("Authorization") not in PROOFS:
             self.emit(400, {"code": "UNEXPECTED_AUTHORIZATION"})
+        elif self.error_case(target.path):
+            pass
+        elif (target.path == f"{OFFICE}/resources" and set(query) <= {"after", "limit"}
+                and query.get("limit") == ["2"] and len(query.get("after", [""])) == 1
+                and query.get("after", [""])[0] in PAGED):
+            self.emit(200, PAGED[query.get("after", [""])[0]])
         elif target.path == "/api/v1/fixture/page" and parse_qs(target.query) == {"cursor": ["opaque+page=/"]}:
             self.emit(200, {"items": [FIXTURE["resource"]], "nextCursor": "successor"})
         elif target.path == "/api/v1/fixture/deny":
@@ -36,10 +81,29 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.emit(404, ERROR)
 
+    def do_PUT(self):
+        self.body()
+        if not self.error_case(self.path):
+            self.emit(400, {"code": "WIRE_MISMATCH"})
+
+    def do_DELETE(self):
+        self.body()
+        if not self.error_case(self.path):
+            self.emit(400, {"code": "WIRE_MISMATCH"})
+
     def do_POST(self):
-        size = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(size)) if 0 < size <= 16384 else None
-        if self.path == "/api/v1/authorization/check":
+        body = self.body()
+        if self.error_case(self.path):
+            pass
+        elif self.path in IDEMPOTENT and self.headers.get("Authorization") in PROOFS:
+            self.idempotent(self.path, body)
+        elif self.path == "/api/v1/authorization/group-membership/check":
+            if (self.headers.get("Authorization") == "Bearer fixture-proof"
+                    and body == {"check": FIXTURE["request"], "groupIds": ["family", "guests"]}):
+                self.emit(200, {"matchedGroupIds": ["family"], "policyRevision": 7})
+            else:
+                self.emit(403, ERROR)
+        elif self.path == "/api/v1/authorization/check":
             if self.headers.get("Authorization") != "Bearer fixture-proof" or not isinstance(body, dict):
                 self.emit(403, ERROR)
             elif body == FIXTURE["request"]:

@@ -33,6 +33,19 @@ const apps = [
   ['Files', 'org.example.files', '/recent'],
 ]
 
+// Chromium aborts a navigation with ERR_NETWORK_CHANGED when the host's interfaces change mid-load, which happens
+// while Docker attaches containers on the test host. That says nothing about the Shell, so the load is retried.
+async function open(page, url) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.goto(url)
+    } catch (error) {
+      if (attempt >= 5 || !String(error?.message).includes('net::ERR_NETWORK_CHANGED')) throw error
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+  }
+}
+
 function totp(input) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   const bits = input.toUpperCase().replace(/[^A-Z2-7]/g, '').split('').map(c => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
@@ -78,7 +91,7 @@ try {
       page.on('requestfailed', failed)
       try {
         const ready = page.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-        await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+        await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
         await ready
         await page.locator('#content').waitFor()
       } catch (error) {
@@ -163,7 +176,7 @@ try {
 
   // The shared enrollment interaction (Enrollment.svelte) in the Administrative Shell, for every kind of invitation.
   async function openInvitation(page, token) {
-    await page.goto(admin)
+    await open(page, admin)
     await page.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await page.getByLabel('Invitation code', {exact: true}).fill(token)
     const opened = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/enrollment/setup'))
@@ -231,7 +244,7 @@ try {
     await page.getByText('Passkey enrolled.', {exact: true}).waitFor()
   }
   async function passkeySignIn(page) {
-    await page.goto(origin)
+    await open(page, origin)
     const finished = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
     await page.getByRole('button', {name: 'Sign in with a passkey'}).click()
     return finished
@@ -246,7 +259,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await shell.goto(admin)
+      await open(shell, admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
 
@@ -287,7 +300,7 @@ try {
           setupToken: material.setupToken, code: totp(key)}})
       assert.equal(replay.status(), 409, 'a replayed enrollment setup was accepted')
       pass('unknown and consumed invitations and a replayed setup are refused in the shared enrollment interaction')
-      await member.goto(origin)
+      await open(member, origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
       await virtualAuthenticator(member)
@@ -415,7 +428,7 @@ try {
         page.on('pageerror', error => failures.push(error.message))
         const newPassword = 'Suite member reset ' + randomUUID()
         const {key: newKey} = await enroll(page, resetToken, login, newPassword)
-        await page.goto(origin)
+        await open(page, origin)
         await signIn(page, login, newPassword, newKey)
         const current = await resetContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
         assert.equal((await current.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
@@ -506,7 +519,7 @@ try {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
     if (phase === 'recover') await tab.context().clearCookies()
-    await tab.goto(admin)
+    await open(tab, admin)
     await tab.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await tab.getByLabel('Invitation code', {exact: true}).fill((await readFile('/state/enrollment-invitation', 'utf8')).trim())
     await tab.getByRole('button', {name: 'Open invitation'}).click()

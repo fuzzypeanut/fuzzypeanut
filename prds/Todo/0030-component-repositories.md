@@ -90,4 +90,4 @@ Each step is its own reviewable change set, and this repository stays releasable
 
 - [Reproducible installation of the complete suite](0007-installation-complete-suite.md) (I-4: verify published packages; I-10: Helm path).
 - [Official container distribution](0010-official-container-distribution.md) (release trust, signing and publication gates).
-- [SDK contract completion](0021-sdk-contract-completion.md) (publishable, versioned SDKs).
+- [SDK contract completion](../Done/0021-sdk-contract-completion.md) (publishable, versioned SDKs).

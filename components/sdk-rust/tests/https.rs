@@ -1,4 +1,5 @@
-use fuzzypeanut_sdk::{AuthorizationCheck, Client, Decision, Error};
+use fuzzypeanut_sdk::{AuthorizationCheck, Client, Decision, Error, GroupMembershipCheck, OfficeResources, collect_pages};
+use fuzzypeanut_sdk::office_resources::CreateOfficeResourceRequest;
 use reqwest::Method;
 use serde_json::Value;
 
@@ -30,6 +31,42 @@ fn live_wire_conformance() {
         assert!(matches!(client.check_authorization(&check, proof).await, Err(Error::InvalidDecision)));
         assert!(matches!(client.check_authorization(&check, "invalid-proof").await,
             Err(Error::Api {status:403, ..})));
+        for case in source["errorCases"].as_array().unwrap() {
+            let method = Method::from_bytes(case["method"].as_str().unwrap().as_bytes()).unwrap();
+            let body = (method != Method::GET).then(|| serde_json::json!({}));
+            let path = format!("/api/v1/fixture/error/{}", case["name"].as_str().unwrap());
+            let Err(Error::Api { status, code, request_id }) = client.request::<Value>(method, &path, proof, body.as_ref(), None).await
+            else { panic!("{case}") };
+            let expected = &case["expected"];
+            assert_eq!(status as u64, expected["status"].as_u64().unwrap(), "{case}");
+            assert_eq!(code.as_deref(), expected["code"].as_str(), "{case}");
+            assert_eq!(request_id.as_deref(), expected["requestId"].as_str(), "{case}");
+        }
+        let check = AuthorizationCheck { action: source["request"]["action"].as_str().unwrap().into(), ..check };
+        let membership = client.check_current_group_membership(&GroupMembershipCheck {
+            check: check.clone(), group_ids: vec!["family".into(), "guests".into()] }, proof).await.unwrap();
+        assert_eq!((membership.matched_group_ids, membership.policy_revision), (vec!["family".to_owned()], 7));
+        let office = OfficeResources::new(&client, "/api/v1/plugins/org.example.documents").unwrap();
+        let items = collect_pages(|cursor| {
+            let office = &office;
+            async move {
+                let page = office.list_office_resources(None, cursor.as_deref(), Some(2), proof).await?;
+                Ok((page.items, page.next_cursor))
+            }
+        }).await.unwrap();
+        let ids: Vec<String> = items.into_iter().map(|item| item.reference.id).collect();
+        assert_eq!(serde_json::to_value(ids).unwrap(), source["cursorCases"][0]["ids"]);
+        let key = source["idempotencyCases"]["key"].as_str().unwrap();
+        let budget = CreateOfficeResourceRequest { title: "Budget".into() };
+        for _ in 0..2 {
+            let created = office.create_office_resource(key, &budget, proof).await.unwrap();
+            assert_eq!(serde_json::to_value(created).unwrap(), source["officeResource"]);
+        }
+        let other = CreateOfficeResourceRequest { title: "Other".into() };
+        let Err(Error::Api { status, code, request_id }) = office.create_office_resource(key, &other, proof).await
+        else { panic!("reused Idempotency-Key accepted") };
+        assert_eq!((status, code.as_deref(), request_id.as_deref()), (409, Some("IDEMPOTENCY_CONFLICT"), Some("request-replay")));
+        assert!(matches!(office.create_office_resource("", &budget, proof).await, Err(Error::Argument(_))));
         for (path, expected) in [("deny", 403), ("redirect", 307)] {
             let error = client.request::<Value>(Method::GET, &format!("/api/v1/fixture/{path}"), proof, None, None)
                 .await.unwrap_err();
