@@ -130,7 +130,7 @@ BEGIN
     IF FOUND THEN
         IF (receipt.actor,receipt.target) IS NOT DISTINCT FROM (administrator,target) AND EXISTS (
             SELECT FROM account_invitation WHERE request_id=request AND token_digest=token) THEN
-            RETURN QUERY SELECT 'saved'::text,administrator,i.expires_at,receipt.retired
+            RETURN QUERY SELECT 'saved'::text,receipt.actor,i.expires_at,receipt.retired
                 FROM account_invitation i WHERE i.request_id=request;
         ELSE
             RETURN QUERY SELECT 'conflict'::text,NULL::uuid,NULL::timestamptz,NULL::text[];
