@@ -278,12 +278,15 @@ platform_restart() {
     for service in "${services[@]}"; do ns rollout status "deployment/$service" --timeout=10m >/dev/null; done
 }
 platform_stop() {
+    local selector=app.kubernetes.io/part-of=fuzzypeanut
     if (($#)); then
         ns scale deployment "$@" --replicas=0 >/dev/null
+        selector="app.kubernetes.io/name in ($(IFS=,; echo "$*"))"
     else
         ns scale deployment --all --replicas=0 >/dev/null
         ns scale statefulset --all --replicas=0 >/dev/null
     fi
+    ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
 }
 # The controller reads its approval file and, for the installed fences, projects application.json.
 refresh_controller() {
@@ -402,6 +405,8 @@ archive_objects() {
     stop_helper fp-objects
 }
 restore_objects() {
+    # The restored state names Secrets of the cluster it was backed up from; create every Secret afresh.
+    rm -f "$state"/.synced-* "$home"/.rendered-*
     ensure_cluster
     release false
     ns scale deployment/storage --replicas=0 >/dev/null
