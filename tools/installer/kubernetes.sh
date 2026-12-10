@@ -206,7 +206,7 @@ provision() {
     sync_runtime operator postgres-config
     spec=$(jq -cn --arg image "$postgres_image" --argjson base "$pod_security" --argjson security "$container_security" '$base + {
         containers: [{name: "provision", image: "docker.io/library/\($image)", imagePullPolicy: "IfNotPresent",
-            command: ["sh", "-ec", "export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt PGUSER=postgres PGPASSWORD=\"$(cat /bootstrap/admin-password)\"; for service in \"$@\"; do sh /etc/fp/provision-db.sh \"$service\" \"/bootstrap/$service-migration-password\" \"/bootstrap/$service-runtime-password\" >/dev/null; done", "sh"] + $ARGS.positional,
+            command: (["sh", "-ec", "export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt PGUSER=postgres PGPASSWORD=\"$(cat /bootstrap/admin-password)\"; for service in \"$@\"; do sh /etc/fp/provision-db.sh \"$service\" \"/bootstrap/$service-migration-password\" \"/bootstrap/$service-runtime-password\" >/dev/null; done", "sh"] + $ARGS.positional),
             securityContext: $security,
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}, {name: "config", mountPath: "/etc/fp", readOnly: true},
                            {name: "tmp", mountPath: "/tmp"}]}],
