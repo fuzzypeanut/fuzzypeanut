@@ -270,6 +270,8 @@ bootstrap() {
 }
 
 start_platform() {
+    # Installations created before Identity and fp_auth wrote to Audit gain their writer keys here; existing keys stay.
+    configure audit-writers
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.
         dc create storage >/dev/null 2>&1

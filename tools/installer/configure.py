@@ -16,6 +16,8 @@ interruption converges on the same state. Nothing here prints a secret.
                                 recipient-directory and group-check admissions for these workloads
   inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
+  audit-writers                 Identity's and fp_auth's Audit writer keys and Audit's trust in them, for installations
+                                created before those services wrote to Audit; keeps keys that exist
   approvals ORG MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK
                                 controller approval of Mail's, Files' and Calendar's secrets and egress profiles
 """
@@ -303,6 +305,23 @@ def mail_servers(scope, uid):
     print(f"Approved {len(providers)} private mail server(s).")
 
 
+def audit_writers():
+    entries = json.loads((root / "audit" / "trust.json").read_text())
+    for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth"))):
+        private = operator / f"{name}.pem"
+        if not private.exists():
+            secure(private, openssl("genpkey", "-algorithm", "ED25519"), 0o600, -1, 0)
+        public = operator / f"{name}.pub"
+        if not public.exists():
+            secure(public, openssl("pkey", "-in", private, "-pubout"))
+        for service in services:
+            if not (root / service / "audit.key").exists():
+                secure(root / service / "audit.key", private.read_bytes())
+        secure(root / "audit" / f"{name}.pub", public.read_bytes())
+        entries[name] = {"keys": {"default": f"/run/fp/{name}.pub"}, "scopes": ["audit:write"]}
+    secure(root / "audit" / "trust.json", entries)
+
+
 def approvals(organization, mail_network, storage_network, calendar_network):
     secure(root / "controller" / "application-inputs.json", {
         "egressProfiles": {"mail-destinations": {"composeNetwork": mail_network},
@@ -318,7 +337,7 @@ def approvals(organization, mail_network, storage_network, calendar_network):
 
 COMMANDS = dict(publisher=publisher, database=database, storage=storage, broker=broker, policy=policy,
                 workload=workload, directory=directory, inputs=inputs, approvals=approvals,
-                **{"mail-servers": mail_servers})
+                **{"mail-servers": mail_servers, "audit-writers": audit_writers})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])
