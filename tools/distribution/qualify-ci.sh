@@ -110,6 +110,7 @@ case "${1:-}" in
   browser)
     # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
     # separate fresh fixture run; K3s, plugin admission and other modes stay with their own gates.
+    # The Gateway accepts account and provider administration only on the administrative origin.
     for component in fp-auth identity authorization gateway oidc-wrapper audit; do
       build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
     done
@@ -129,8 +130,8 @@ case "${1:-}" in
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
-        'FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
-        'FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1'; do
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1'; do
       echo "::group::Browser suite ${modes:-default}"
       # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
       if ! env $modes bash components/shell/tests/run-browser.sh; then failed+=("${modes:-default}"); fi

@@ -30,7 +30,9 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', 'fp_audit_' || role, :'passwor
 FROM unnest(ARRAY['custodian', 'expirer', 'purger', 'archiver']) AS role \gexec
 SQL
 docker create --name "$project-binary" --network none "$FP_TEST_AUDIT_IMAGE" >/dev/null
-mkdir "$root/bin" "$root/deps"
+mkdir "$root/bin" "$root/deps" "$root/results"
+# The suite records its measurements to /results as the fixture user.
+docker run --rm --network none -v "$root/results:/results" --entrypoint chown "$postgres" 999:999 /results
 docker cp "$project-binary:/usr/local/bin/fp-audit" "$root/bin/fp-audit"
 # The private PostgreSQL network has no route out: install the hash-locked fixture dependencies first.
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
@@ -38,4 +40,6 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
     python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r /requirements.lock --target /deps
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps -e FP_TEST_CUSTODY=1 \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
-    -v "$root/deps:/deps:ro" -v "$PWD/components/audit/tests:/tests:ro" "$python" python -Bu /tests/blackbox.py
+    -v "$root/results:/results" -v "$root/deps:/deps:ro" -v "$PWD/components/audit/tests:/tests:ro" "$python" \
+    python -Bu /tests/blackbox.py
+cat "$root/results/measurements.json"

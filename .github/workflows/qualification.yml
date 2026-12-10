@@ -64,12 +64,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
-  # Selects the component suites below from the pull request's changed paths; manual runs select all.
+  # Selects the component suites below from the paths changed by the revision under test: the
+  # pull request merge commit against its base parent. Renames count as both the old and new path.
+  # Manual runs select all.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      pull-requests: read
     outputs:
       sdk: ${{ steps.paths.outputs.sdk }}
       identity: ${{ steps.paths.outputs.identity }}
@@ -77,15 +77,17 @@ jobs:
       audit: ${{ steps.paths.outputs.audit }}
       browser: ${{ steps.paths.outputs.browser }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - id: paths
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
         run: |
           if [[ "$EVENT" == pull_request ]]; then
-            gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' > "$RUNNER_TEMP/changed"
+            test "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           else
             echo .github/workflows/qualification.yml > "$RUNNER_TEMP/changed"
           fi
