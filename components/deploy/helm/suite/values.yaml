@@ -1,0 +1,47 @@
+# Installed by tools/installer/suite.sh with FP_TARGET=helm (INSTALL.md, "Installing on Kubernetes with Helm"),
+# which creates every Secret named below from the installation's private runtime directory before installing.
+# The release namespace must be fuzzypeanut-system: the deployment controller admits gateway and activator
+# traffic to connected workloads only from that namespace.
+
+# Platform images: <imagePrefix><component>:<tag>. The installer imports locally built images into the node.
+imagePrefix: docker.io/library/fuzzypeanut-
+tag: ""
+pullPolicy: Never
+images:
+  postgres: docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0).
+  storage: docker.io/versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+
+# Identifier of the installation that owns this release (suite.sh sets it); it labels every object the release,
+# the installer and the deployment controller create, so removal deletes only this installation's objects.
+installation: ""
+
+# false runs only PostgreSQL, object storage and the access policies, for database creation and migration.
+platform: true
+organization: household
+architecture: amd64
+workloadNamespace: fp-workloads
+# Exact fence identities of the installed applications; each receives its application.json.
+applicationConfigIdentities: ""
+# Address blocks of this cluster's Pods: the only destinations of Files' approved object-storage profile, whose
+# single listener is the bundled storage service (its ingress admits only approved Files workloads).
+podCidr: 10.42.0.0/16
+
+# Browser origins of the workspace and Administrative Shell (the Gateway configuration fixes the same origins),
+# and how their two HTTPS Services are exposed.
+appOrigin: https://fp-app.localhost:8443
+adminOrigin: https://fp-admin.localhost:8444
+# ClusterIP keeps them private (reach them with kubectl port-forward, as suite.sh forward does); LoadBalancer
+# publishes them on appPort and adminPort.
+expose:
+  type: ClusterIP
+  appPort: 8443
+  adminPort: 8444
+
+persistence:
+  storageClass: ""
+  postgres: 10Gi
+  objects: 20Gi
+  packages: 10Gi
+# FP_MAIL_PUBLIC_HOSTS=1: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
+mailPublicHosts: false

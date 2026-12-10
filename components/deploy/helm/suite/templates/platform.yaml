@@ -1,0 +1,54 @@
+{{- if ne .Release.Namespace "fuzzypeanut-system" }}
+{{- fail "Install this chart in the fuzzypeanut-system namespace" }}
+{{- end }}
+{{- $db := dict "FP_DATABASE_URL_FILE" "/run/fp/database-url" }}
+{{- $auth := merge (dict "FP_PROOF_PRIVATE_KEY_FILE" "/run/fp/proof.key" "FP_TOTP_KEY_FILE" "/run/fp/totp-key"
+    "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt" "FP_IDENTITY_ORIGIN" "https://identity:8443"
+    "FP_PROOF_ISSUER" "fp.local.provider" "FP_PROVIDER_ID" "fp_auth" "FP_LOCAL_ISSUER" "urn:fp:auth:local") $db }}
+{{- $controller := dict "FP_REGISTRY_ORIGIN" "https://registry:8443" "FP_REGISTRY_CA_FILE" "/run/fp/ca.crt"
+    "FP_CONTROLLER_ISSUER" "owner-controller" "FP_CONTROLLER_KEY_ID" "default"
+    "FP_CONTROLLER_PRIVATE_KEY_FILE" "/run/fp/controller.key" "FP_WORKLOAD_NAMESPACE" .Values.workloadNamespace
+    "FP_INSTALLATION" (include "fp.installation" .) }}
+{{- $services := list
+  (dict "name" "identity" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+      "FP_DELEGATION_ISSUER" "owner-delegate" "FP_DELEGATION_KEY_FILE" "/run/fp/delegate.key"
+      "FP_DELEGATION_KEY_ID" "default" "FP_ENROLLMENT_PROVIDER_ID" "fp_auth") $db))
+  (dict "name" "fp-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.appOrigin) $auth))
+  (dict "name" "admin-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.adminOrigin) $auth))
+  (dict "name" "authorization" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+      "FP_INSTALLATION_CEILING_FILE" "/run/fp/ceiling.json" "FP_GROUP_CHECK_POLICY_FILE" "/run/fp/group-admission.json"
+      "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"
+      "FP_SHARING_IDENTITY_ORIGIN" "https://identity:8443" "FP_SHARING_IDENTITY_CA_FILE" "/run/fp/ca.crt"
+      "FP_SHARING_IDENTITY_KEY_FILE" "/run/fp/sharing-identity.key" "FP_SHARING_CURSOR_KEY_FILE" "/run/fp/sharing-cursor.key") $db))
+  (dict "name" "audit" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
+  (dict "name" "registry" "args" (list "serve-handoff") "packages" true "env" (merge (dict
+      "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_REGISTRY_PACKAGE_ARCH" .Values.architecture
+      "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes") $db))
+  (dict "name" "app" "image" "shell" "component" "gateway" "packages" true "env" (dict
+      "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
+      "FP_CARDDAV_ENABLED" "1" "FP_CALDAV_ENABLED" "1"))
+  (dict "name" "admin" "image" "shell" "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
+  (dict "name" "controller" "image" "deployment-controller" "serviceAccount" "controller" "noPort" true
+      "args" (list "watch-native-installs" "kubernetes" .Values.organization)
+      "env" (merge (dict "FP_CONNECTED_GATEWAY_NAMESPACE" "fuzzypeanut-system"
+        "FP_APPLICATION_INPUT_POLICY" "/run/fp/application-inputs.json"
+        "FP_KUBERNETES_APPLICATION_CONFIG" .Values.applicationConfigIdentities) $controller))
+  (dict "name" "activator" "image" "deployment-controller" "component" "activator" "noPort" true
+      "args" (list "watch-native-activation" "kubernetes" .Values.organization)
+      "env" (merge (dict "FP_IDENTITY_ORIGIN" "https://identity:8443" "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt"
+        "FP_ACTIVATION_ISSUER" "owner-activator" "FP_ACTIVATION_KEY_ID" "default"
+        "FP_ACTIVATION_PRIVATE_KEY_FILE" "/run/fp/activator.key" "FP_CONNECTED_PROBE_CA_FILE" "/run/fp/ca.crt"
+        "FP_CONNECTED_PROBE_IDENTITY_FILE" "/run/fp/client.pem") $controller))
+}}
+{{- /* The installer starts PostgreSQL and storage alone (platform=false) to create and migrate the databases. */}}
+{{- range (ternary $services (list) .Values.platform) }}
+{{- $service := merge (dict "root" $ "secret" .name "image" (include "fp.image" (dict "root" $ "name" (.image | default .name)))) . }}
+---
+{{ include "fp.deployment" $service }}
+{{- if not .noPort }}
+---
+{{- $exposed := has .name (list "app" "admin") }}
+{{ include "fp.service" (dict "name" .name "type" (ternary $.Values.expose.type "ClusterIP" $exposed)
+    "port" (ternary (ternary $.Values.expose.appPort $.Values.expose.adminPort (eq .name "app")) 8443 $exposed)) }}
+{{- end }}
+{{- end }}

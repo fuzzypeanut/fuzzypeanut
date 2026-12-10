@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install and operate the complete native suite from this public source checkout on Docker Compose.
 #
-#   suite.sh install | update | rollback | start | stop | status | health | backup [DIRECTORY]
+#   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
 #            | remove [--delete-data]
@@ -17,6 +17,12 @@
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
+#   FP_TARGET        compose (default) or helm: the complete suite on a Restricted Kubernetes cluster (INSTALL.md,
+#                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH
+#   FP_KUBE_CONTEXT  helm only: the kubeconfig context to install on       default: KUBECONFIG's current context;
+#                    install records it with the cluster's identity, and later commands use only that cluster
+#   FP_CTR           helm only: the node's containerd client, to load images    default "k3s ctr"
+#   FP_POD_CIDR      helm only: the cluster's Pod address block                default 10.42.0.0/16 (K3s)
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
 #                    pools are exhausted; FP_MAIL_SUBNET and FP_CALENDAR_SUBNET then give the two egress
 #                    networks their subnets
@@ -52,7 +58,12 @@ else
     FP_ADMIN_PORT=${FP_ADMIN_PORT:-8444}
     FP_BIND=${FP_BIND:-127.0.0.1}
     FP_MAIL_PUBLIC_HOSTS=${FP_MAIL_PUBLIC_HOSTS:-0}
+    FP_TARGET=${FP_TARGET:-compose}
+    FP_CTR=${FP_CTR:-k3s ctr}
+    FP_POD_CIDR=${FP_POD_CIDR:-10.42.0.0/16}
 fi
+FP_TARGET=${FP_TARGET:-compose}
+[[ "$FP_TARGET" =~ ^(compose|helm)$ ]] || { echo 'FP_TARGET must be compose or helm.' >&2; exit 2; }
 [[ "$FP_ORGANIZATION" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo 'FP_ORGANIZATION must be a lowercase identifier.' >&2; exit 2; }
 for value in "$FP_APP_HOST" "$FP_ADMIN_HOST"; do
     [[ "$value" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || { echo "Invalid host name: $value" >&2; exit 2; }
@@ -60,7 +71,7 @@ done
 for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
     [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
 done
-export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_TARGET
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || git -C "$checkout" rev-parse --short=12 HEAD)}
 export FP_CONNECTED_ID FP_DOCKER_GROUP
@@ -93,14 +104,34 @@ operator() {
 }
 registry() { operator registry registry catalog "$@"; }
 configure() {
-    docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -v "$FP_SECRETS_DIR:/owner" \
+    docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
 }
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
+fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
+activator() { dc exec -T activator /usr/local/bin/fp-deployment-controller "$@"; }
+# Runs an operator command like operator, with FILE readable at /enrollment/invitation.
+operator_file() {
+    local file=$1 service=$2 database=$3
+    shift 3
+    dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$file:/enrollment/invitation:ro" \
+        -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
+}
+database_up() { dc up -d --wait postgres >/dev/null; }
+platform_restart() { dc restart "$@" >/dev/null; }
+platform_stop() { dc stop >/dev/null; }
+refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/dev/null; }
+# Kubernetes-only steps (tools/installer/kubernetes.sh): loading images into the cluster and provisioning a workload's
+# Secret, egress policy and image reference before the controller reconciles it.
+import_images() { :; }
+prepare_workload() { :; }
+# Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
+observe_running() { :; }
+workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
 # Package blobs are read by the Registry and Shell (group 999) and by no other user.
 secure_packages() {
     docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec \
@@ -173,7 +204,7 @@ initialize() {
     if [[ ! -f "$FP_SECRETS_DIR/development-ca.crt" ]]; then
         rm -rf "$home/.runtime"
         install -d -m 700 "$home/.runtime"
-        docker run --rm --network none -e FP_BOOTSTRAP_GATEWAY_CLIENT=1 -e FP_APP_HOST -e FP_ADMIN_HOST \
+        docker run --rm --network none -e FP_BOOTSTRAP_GATEWAY_CLIENT=1 -e FP_APP_HOST -e FP_ADMIN_HOST -e FP_TARGET \
             -e FP_APP_PORT -e FP_ADMIN_PORT -v "$home/.runtime:/owner" \
             -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
             python /generate.py "$(id -u)" "$(id -g)"
@@ -212,7 +243,7 @@ migrate_app() {
 
 databases() {
     say 'Starting PostgreSQL'
-    dc up -d --wait postgres >/dev/null
+    database_up
     say 'Creating databases and running migrations'
     provision identity fp_auth authorization audit registry "${apps[@]}"
     operator identity identity migrate >/dev/null
@@ -248,9 +279,8 @@ bootstrap() {
     fi
     actor=$(cat "$state/administrator")
     if ! done_stage enrollment; then
-        dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$FP_SECRETS_DIR/credentials:/enrollment:ro" \
-            -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
-            operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/enrollment-invitation >/dev/null
+        operator_file "$FP_SECRETS_DIR/credentials/enrollment-invitation" identity identity \
+            operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/invitation >/dev/null
         mark enrollment
     fi
     if ! done_stage policy; then
@@ -308,18 +338,17 @@ start_platform() {
     # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
     # from the current networks on every start; the controller also needs the connected network's ID.
     if done_stage inputs; then approve_inputs; fi
-    dc up -d --wait --no-deps --force-recreate controller >/dev/null
+    refresh_controller
     platform_ready
 }
 
-platform_ready() {
-    # A restarted Identity or Authorization accepts connections before it can serve. Wait until both answer
-    # /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
-    docker run --rm --network "${project}_postgres" -v "$FP_SECRETS_DIR/operator/ca.crt:/ca.crt:ro" "$python_image" \
-        python -B -c '
+# A restarted Identity or Authorization accepts connections before it can serve. Wait until both answer
+# /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
+# The check runs in Python with the CA file as its first argument and the service names after it.
+ready_check='
 import ssl, sys, time, urllib.request
-context = ssl.create_default_context(cafile="/ca.crt")
-pending, deadline = sys.argv[1:], time.monotonic() + 180
+context = ssl.create_default_context(cafile=sys.argv[1])
+pending, deadline = sys.argv[2:], time.monotonic() + 180
 while pending and time.monotonic() < deadline:
     for name in list(pending):
         try:
@@ -328,7 +357,10 @@ while pending and time.monotonic() < deadline:
         except OSError:
             pass
     if pending: time.sleep(2)
-sys.exit(("not ready: " + " ".join(pending)) if pending else 0)' identity authorization >&2 ||
+sys.exit(("not ready: " + " ".join(pending)) if pending else 0)'
+platform_ready() {
+    docker run --rm --network "${project}_postgres" -v "$FP_SECRETS_DIR/operator/ca.crt:/ca.crt:ro" "$python_image" \
+        python -B -c "$ready_check" /ca.crt identity authorization >&2 ||
         fail 'Identity or Authorization did not become ready. See suite.sh status.'
 }
 
@@ -416,7 +448,7 @@ packages() {
         for app in mail files calendar; do
             configure inputs "$app" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$app" | tr -d '\r')" "$(id -u)"
         done
-        dc up -d --wait --no-deps --force-recreate controller >/dev/null
+        refresh_controller
         mark inputs
     fi
 }
@@ -432,7 +464,7 @@ activate() {
         mark "intent/$app"
     fi
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    handoff=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence")
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
     principal=$(jq -er .workloadIdentities.api <<<"$handoff")
     # The Gateway accepts a route only for the workload image the Registry approved: for an image signed by its
     # index, that is the platform manifest, not the signed index reference.
@@ -447,15 +479,16 @@ activate() {
         fi
         mark "admitted/$principal"
     fi
-    printf '%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" >"$state/workload-$app.partial"
+    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
     mv "$state/workload-$app.partial" "$state/workload-$app"
-    dc restart identity authorization audit app >/dev/null
+    platform_restart identity authorization audit app
     platform_ready
-    if ! controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+    prepare_workload "$app" "$principal" "$host" "$approved"
+    if ! controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
         # Show what the controller compares: the approved reference against the engine's digests and volumes.
         printf 'Workload image: %s\n' "$image" >&2
         docker image inspect "${image#docker.io/}" --format 'RepoDigests={{json .RepoDigests}} Volumes={{json .Config.Volumes}}' >&2 || true
-        controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -c '[.. | .image? // empty]' >&2 || true
+        controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" | jq -c '[.. | .image? // empty]' >&2 || true
         # The exact Engine API request the controller makes.
         curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
             jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
@@ -466,15 +499,17 @@ activate() {
         done
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
+    observe_running "$host" "$request" "$fence" || fail "$app did not start. Rerun install to retry; see suite.sh status."
+    local outcome=
     for attempt in $(seq 1 60); do
-        if dc exec -T activator /usr/local/bin/fp-deployment-controller activate-connected compose \
-            "$FP_ORGANIZATION" "$request" "$fence" >/dev/null 2>&1; then
+        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
             mark "active/$app"
             return
         fi
         sleep 2
     done
-    docker logs --tail 30 "$host" >&2 || true
+    printf 'Last activation attempt: %s\n' "$outcome" >&2
+    workload_logs "$host"
     fail "$app did not become ready. Rerun install to retry; see suite.sh status."
 }
 
@@ -497,7 +532,7 @@ applications() {
             operator authorization authorization workload-key admit installer "${entry%%=*}" "/bootstrap/${entry%%=*}.pub" >/dev/null
             mark "directory-admitted/${entry%%=*}"
         done
-        dc restart identity authorization >/dev/null
+        platform_restart identity authorization
         platform_ready
         mark directory
     fi
@@ -508,20 +543,23 @@ reconcile_applications() {
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
         { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
-        controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
     done
 }
 
+# Stops APP's running workload, if it is the installation's current fence; reconcile starts it again.
+stop_workload() {
+    local fence host request expected actual
+    [[ -f "$state/workload-$1" ]] || return 0
+    { read -r fence; read -r host; read -r request; } <"$state/workload-$1"
+    expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
+    actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
+    if [[ "$actual" == "$expected" ]]; then docker stop "$host" >/dev/null; fi
+}
 stop_applications() {
-    local app fence host request expected actual
-    for app in "${apps[@]}"; do
-        [[ -f "$state/workload-$app" ]] || continue
-        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
-        expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
-        actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
-        if [[ "$actual" == "$expected" ]]; then docker stop "$host" >/dev/null; fi
-    done
+    local app
+    for app in "${apps[@]}"; do stop_workload "$app"; done
 }
 
 enrollment_notice() {
@@ -542,17 +580,32 @@ If the invitation expires before anyone enrolls, run: bash tools/installer/suite
 EOF
 }
 
+# Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as a tar.gz stream.
+dump_database() {
+    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists'
+}
+load_database() {
+    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
+}
+archive_objects() {
+    docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec 'tar czf - -C /data .'
+}
+restore_objects() {
+    dc create storage >/dev/null 2>&1
+    docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec 'tar xzf - -C /data'
+}
+# Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
+reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
+
 backup() {
     local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
     [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
     [[ ! -e "$target" ]] || fail "$target already exists."
     install -d -m 700 "$(dirname "$target")" "$target.partial"
     say "Backing up to $target"
-    dc up -d --wait postgres >/dev/null
-    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists' |
-        gzip >"$target.partial/postgres.sql.gz"
-    docker run --rm --network none -v "${project}_storage-data:/data:ro" -v "$target.partial:/backup" --entrypoint sh \
-        "$postgres_image" -ec 'umask 077; tar czf /backup/storage.tar.gz -C /data . && chown '"$(id -u):$(id -g)"' /backup/storage.tar.gz'
+    database_up
+    dump_database | gzip >"$target.partial/postgres.sql.gz"
+    archive_objects >"$target.partial/storage.tar.gz"
     # Some private files belong to the service accounts, so the archive is written as root in a container.
     docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; tar czf /backup/installation.tar.gz -C /home settings tag state runtime
@@ -623,7 +676,7 @@ restore() {
     check_backup "$source" "$(git -C "$checkout" rev-parse --short=12 HEAD)"
     say "Restoring $source"
     teardown
-    docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
+    reset_data
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
         'rm -rf /home/runtime /home/state /home/settings /home/tag; tar xzpf /installation.tar.gz --same-owner -C /home'
@@ -631,14 +684,11 @@ restore() {
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
-    dc create storage >/dev/null 2>&1
-    docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec \
-        'tar xzf - -C /data' <"$source/storage.tar.gz"
-    dc up -d --wait postgres >/dev/null
+    import_images
+    restore_objects <"$source/storage.tar.gz"
+    database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
-    gunzip -c "$source/postgres.sql.gz" | dc exec -T postgres sh -ec \
-        'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres' \
-        >/dev/null 2>"$home/.restore-errors"
+    gunzip -c "$source/postgres.sql.gz" | load_database >/dev/null 2>"$home/.restore-errors"
     if grep -v -e 'role "postgres" already exists' -e 'current user cannot be dropped' "$home/.restore-errors" | grep -q 'ERROR'; then
         cat "$home/.restore-errors" >&2
         fail 'The database restore reported errors. The installation is stopped; rerun restore after fixing the cause.'
@@ -670,13 +720,13 @@ upgrade_app() {
     generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
     mark generation "$generation"
     retirement="suite-$app-retire-$version"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" compose "$generation" >/dev/null
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
     # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
-    if outcome=$(controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+    if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
         fail "$app: the retired workload was still allowed to run."
     fi
     [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" compose "$generation" |
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
         jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
     migrate_app "$app"
     generation=$(registry approve "$FP_ORGANIZATION" "$(cut -d' ' -f1 "$state/candidate/$app")" "$(architecture)" "$generation" \
@@ -721,6 +771,7 @@ update() {
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
+        import_images
         operator identity identity migrate >/dev/null
         operator fp-auth fp_auth migrate >/dev/null
         operator authorization authorization migrate >/dev/null
@@ -795,14 +846,81 @@ rollback_update() {
     echo "Rolled back to $old."
 }
 
+show_status() {
+    local app host
+    dc ps --format 'table {{.Service}}\t{{.Status}}'
+    for app in "${apps[@]}"; do
+        if [[ -f "$state/workload-$app" ]]; then
+            host=$(sed -n 2p "$state/workload-$app")
+            printf '%-14s %s\n' "$app" "$(docker inspect "$host" --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null || echo missing)"
+        else
+            printf '%-14s %s\n' "$app" 'not installed'
+        fi
+    done
+}
+
+# Both Shells answer over HTTPS with the installation's certificate at ADDRESS (default: where they listen).
+check_shells() {
+    local address=${1:-$FP_BIND} role host port
+    # A wildcard bind is reachable on loopback; a specific address is checked where it listens.
+    [[ "$address" == 0.0.0.0 || "$address" == '::' ]] && address=127.0.0.1
+    for role in app admin; do
+        if [[ $role == app ]]; then host=$FP_APP_HOST port=$FP_APP_PORT; else host=$FP_ADMIN_HOST port=$FP_ADMIN_PORT; fi
+        curl --noproxy '*' --resolve "$host:$port:$address" --cacert "$FP_SECRETS_DIR/development-ca.crt" \
+            --fail --silent --show-error --output /dev/null "https://$host:$port/api/v1/auth/methods" ||
+            fail "The $role Shell at https://$host:$port is not healthy."
+        echo "$role Shell healthy: https://$host:$port"
+    done
+}
+
+# Waits until HOST, a running application workload, reports healthy.
+workload_ready() {
+    local attempt
+    for attempt in $(seq 1 60); do
+        [[ $(docker inspect "$1" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
+            return 0
+        sleep 2
+    done
+    return 1
+}
+sync_inputs() { :; }
+
+remove_installation() {
+    local container
+    stop_applications
+    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker rm -f "$container" >/dev/null
+    done
+    if [[ "${1:-}" == --delete-data ]]; then
+        [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
+        dc down --volumes --remove-orphans >/dev/null
+        docker network rm "${project}_mail" "${project}_calendar" >/dev/null 2>&1 || true
+        docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
+            'rm -rf "/parent/$1"' sh "$(basename "$home")"
+        echo 'Removed the installation and deleted all of its data.'
+    else
+        dc down --remove-orphans >/dev/null
+        echo "Removed the containers. Data is retained in Docker volumes and $home; start resumes it."
+    fi
+}
+
+forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP_TARGET=helm.'; }
+
+# FP_TARGET=helm replaces the Compose steps above with their Kubernetes equivalents; every stage below is shared.
+if [[ "$FP_TARGET" == helm ]]; then
+    # shellcheck source=tools/installer/kubernetes.sh
+    source "$installer/kubernetes.sh"
+    bind_cluster "${1:-}"
+fi
+
 case "${1:-}" in
   install)
     preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" \
-            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" >"$settings"
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
     if [[ -f "$state/directory" ]]; then
@@ -812,6 +930,7 @@ case "${1:-}" in
     # Scratch files an interrupted run left behind.
     rm -rf "$home"/.artifact.* "$home"/.Dockerfile.*
     build_images
+    import_images
     done_stage initialized || { initialize; mark initialized; }
     done_stage databases || { databases; mark databases; }
     bootstrap
@@ -831,38 +950,19 @@ case "${1:-}" in
     ;;
   stop)
     stop_applications
-    dc stop >/dev/null
+    platform_stop
     echo 'Stopped. All data is retained.'
     ;;
-  status)
-    dc ps --format 'table {{.Service}}\t{{.Status}}'
-    for app in "${apps[@]}"; do
-        if [[ -f "$state/workload-$app" ]]; then
-            host=$(sed -n 2p "$state/workload-$app")
-            printf '%-14s %s\n' "$app" "$(docker inspect "$host" --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null || echo missing)"
-        else
-            printf '%-14s %s\n' "$app" 'not installed'
-        fi
-    done
-    ;;
+  status) show_status ;;
   health)
-    # A wildcard bind is reachable on loopback; a specific address is checked where it listens.
-    address=$FP_BIND
-    [[ "$address" == 0.0.0.0 || "$address" == '::' ]] && address=127.0.0.1
-    for role in app admin; do
-        if [[ $role == app ]]; then host=$FP_APP_HOST port=$FP_APP_PORT; else host=$FP_ADMIN_HOST port=$FP_ADMIN_PORT; fi
-        curl --noproxy '*' --resolve "$host:$port:$address" --cacert "$FP_SECRETS_DIR/development-ca.crt" \
-            --fail --silent --show-error --output /dev/null "https://$host:$port/api/v1/auth/methods" ||
-            fail "The $role Shell at https://$host:$port is not healthy."
-        echo "$role Shell healthy: https://$host:$port"
-    done
+    check_shells
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
   reissue-certificates)
     [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
     certificates reissue 30
-    dc restart >/dev/null
+    platform_restart
     platform_ready
     stop_applications
     reconcile_applications
@@ -872,23 +972,20 @@ case "${1:-}" in
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
     # list, then restart Mail so it loads them. Mail must be able to reach them from its egress network.
     [[ -f "$state/workload-mail" ]] || fail 'Mail is not installed. Run install first.'
+    [[ "$fp_target" == compose ]] || fail 'mail-servers is not yet available with FP_TARGET=helm (INSTALL.md, section 14).'
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
     scope=$(controller application-scope "$FP_ORGANIZATION" org.example.mail | tr -d '\r')
     docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" \
         "$python_image" python -B /configure.py mail-servers "$scope" "$(id -u)" <"$2"
     { read -r fence; read -r host; read -r request; } <"$state/workload-mail"
-    expected=$(printf '%s' "$FP_ORGANIZATION/$request/$fence" | sha256sum | cut -c1-32)
-    actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
-    [[ "$actual" == "$expected" ]] && docker stop "$host" >/dev/null
-    controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+    sync_inputs
+    stop_workload mail
+    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
         fail 'Mail did not restart. See suite.sh status.'
-    for attempt in $(seq 1 60); do
-        [[ $(docker inspect "$host" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
-            { echo 'Mail restarted with the approved servers.'; exit 0; }
-        sleep 2
-    done
-    fail 'Mail did not become ready. See suite.sh status.'
+    workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
+    echo 'Mail restarted with the approved servers.'
     ;;
+  forward) forward ;;
   update) update ;;
   rollback) rollback_update ;;
   backup) backup "${2:-}" ;;
@@ -899,8 +996,7 @@ case "${1:-}" in
     pending=$(mktemp "$FP_SECRETS_DIR/credentials/.enrollment-renewal.XXXXXXXX")
     docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
         'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
-    if ! dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$pending:/enrollment/invitation:ro" \
-        -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+    if ! operator_file "$pending" identity identity \
         operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/invitation >/dev/null; then
         rm -f "$pending"
         fail 'Identity refused renewal. It refuses while an invitation is still active or after the administrator enrolled.'
@@ -917,8 +1013,7 @@ case "${1:-}" in
     pending=$(mktemp "$FP_SECRETS_DIR/credentials/.recovery.XXXXXXXX")
     docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
         'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
-    if ! retired=$(dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -v "$pending:/enrollment/invitation:ro" \
-        -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+    if ! retired=$(operator_file "$pending" identity identity \
         operator installer recover-account "$actor" fp_auth /enrollment/invitation); then
         rm -f "$pending"
         fail 'Identity refused recovery; nothing was changed.'
@@ -946,22 +1041,6 @@ with a new password and authenticator, and receive new recovery codes:
 If it expires, run recover-administrator again.
 EOF
     ;;
-  remove)
-    stop_applications
-    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
-        docker rm -f "$container" >/dev/null
-    done
-    if [[ "${2:-}" == --delete-data ]]; then
-        [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
-        dc down --volumes --remove-orphans >/dev/null
-        docker network rm "${project}_mail" "${project}_calendar" >/dev/null 2>&1 || true
-        docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
-            'rm -rf "/parent/$1"' sh "$(basename "$home")"
-        echo 'Removed the installation and deleted all of its data.'
-    else
-        dc down --remove-orphans >/dev/null
-        echo "Removed the containers. Data is retained in Docker volumes and $home; start resumes it."
-    fi
-    ;;
+  remove) remove_installation "${2:-}" ;;
   *) sed -n '2,4p' "$0" >&2; exit 2 ;;
 esac
