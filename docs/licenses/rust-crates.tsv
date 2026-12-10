@@ -185,6 +185,8 @@ hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT	shipped	authorization,calendar,con
 hyper-util	0.1.21	MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 iana-time-zone	0.1.65	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,spreadsheets
 ical	0.11.0	Apache-2.0	shipped	calendar,contacts-starter
+icu_casemap	2.4.0	Unicode-3.0	shipped	contacts-starter
+icu_casemap_data	2.4.0	Unicode-3.0	shipped	contacts-starter
 icu_collections	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 icu_locale_core	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 icu_normalizer	2.4.0	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
@@ -444,6 +446,7 @@ unicode-properties	0.1.5	(MIT OR Apache-2.0) AND Unicode-3.0	shipped	audit,autho
 universal-hash	0.6.1	MIT OR Apache-2.0	shipped	fp-auth
 untrusted	0.9.0	ISC	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 url	2.5.9	MIT OR Apache-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
+utf16_iter	1.1.0	Apache-2.0 OR MIT	shipped	contacts-starter
 utf8_iter	1.1.0	Apache-2.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 utf_types	1.0.0	Apache-2.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 uuid	1.21.0	Apache-2.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,spreadsheets
@@ -461,6 +464,7 @@ webpki-roots	0.26.11	CDLA-Permissive-2.0	shipped	audit,authorization,calendar,co
 webpki-roots	1.0.12	CDLA-Permissive-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 whoami	1.6.1	Apache-2.0 OR BSL-1.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 wnaf	0.14.1	Apache-2.0 OR MIT	shipped	fp-auth
+write16	1.0.0	Apache-2.0 OR MIT	shipped	contacts-starter
 writeable	0.6.4	Unicode-3.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 x509-cert	0.3.1	Apache-2.0 OR MIT	shipped	fp-auth
 x509-parser	0.18.1	MIT OR Apache-2.0	shipped	fp-auth

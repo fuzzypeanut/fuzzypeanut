@@ -163,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [deployment-controller, authorization, gateway]
+        component: [deployment-controller, authorization, gateway, contacts-starter]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
