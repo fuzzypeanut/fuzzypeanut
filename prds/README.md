@@ -14,11 +14,11 @@ These are planning baselines. Each milestone must be refined into independently 
 
 0001 bootstrap and deployment → 0002 identity, authorization and audit → 0003 registry, routing and lifecycle → 0004 shell, design and SDKs → 0005 native conformance plugin and Phase 1 verification. See the numbered PRDs for entry gates, contracts and evidence. Phase 1 authorization and the owning ADR approvals apply.
 
-- [0001 Deployment bootstrap](0001-deployment-bootstrap.md)
-- [0002 Identity, authorization and audit](0002-identity-authorization-audit.md)
-- [0003 Registry, routing and lifecycle](0003-registry-routing-lifecycle.md)
-- [0004 Shell, design and SDKs](0004-shell-design-sdks.md)
-- [0005 Conformance plugin and gate](0005-conformance-plugin.md)
+- [0001 Deployment bootstrap](Done/0001-deployment-bootstrap.md)
+- [0002 Identity, authorization and audit](Done/0002-identity-authorization-audit.md)
+- [0003 Registry, routing and lifecycle](Done/0003-registry-routing-lifecycle.md)
+- [0004 Shell, design and SDKs](Done/0004-shell-design-sdks.md)
+- [0005 Conformance plugin and gate](Todo/0005-conformance-plugin.md)
 
 ## Phase 2 — shared infrastructure
 - Scope: canonical storage/sharing, events, search, notifications, jobs and realtime.
@@ -64,15 +64,15 @@ These are planning baselines. Each milestone must be refined into independently 
 
 Sequence additional identity presets and SAML/access gateway adapters after PRD 0002 conformance, registry admission after 0003, then reviewed shared, delivery, media, scanning and recovery providers after their bundled capability defaults. See the [ADR 009 roadmap](../docs/infrastructure-providers.md#roadmap) for dependencies and candidates.
 
-[Follow-on provider PRDs](provider-roadmap.md) define the candidate tracks and their acceptance gates.
+[Follow-on provider PRDs](Todo/0028-provider-roadmap.md) define the candidate tracks and their acceptance gates.
 
-[AI implementation PRDs](ai-roadmap.md) sequence optional fp_ai, local inference, provider and UI qualification, contextual apps, retrieval, tools, assistant and MCP under ADR 011.
+[AI implementation PRDs](Todo/0029-ai-roadmap.md) sequence optional fp_ai, local inference, provider and UI qualification, contextual apps, retrieval, tools, assistant and MCP under ADR 011.
 
 ## High priority: complete-suite installation
 
-[Reproducible installation of the complete native suite](installation-complete-suite.md) automates infrastructure, databases, signed packaging, activation and administrator enrollment for all seven first-party applications with one command. It is the first slice of ADR 014.
+[Reproducible installation of the complete native suite](Todo/0007-installation-complete-suite.md) automates infrastructure, databases, signed packaging, activation and administrator enrollment for all seven first-party applications with one command. It is the first slice of ADR 014.
 
-[Self-hosted, domain-based mail infrastructure](integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
+[Self-hosted, domain-based mail infrastructure](Todo/0026-integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
 
 ## Component repositories
 
@@ -80,15 +80,15 @@ Sequence additional identity presets and SAML/access gateway adapters after PRD 
 
 ## Charter follow-ons
 
-See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](rust-qualification.md), [developer/install/distribution scopes](ecosystem-follow-ons.md), and [licensing evaluation](ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
+See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](Done/rust-qualification.md), [developer/install/distribution scopes](Todo/0022-ecosystem-follow-ons.md), and [licensing evaluation](Done/ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
 
 ## Controlled-development follow-ups from PRD 0004
 
-[Approved integration gate and transfer map](0004-shell-design-sdks.md#controlled-development-integration)
+[Approved integration gate and transfer map](Done/0004-shell-design-sdks.md#controlled-development-integration)
 
-- [Universal native enrollment completion](native-enrollment-completion.md)
-- [OIDC profile and binding administration](oidc-profile-and-binding-administration.md)
-- [Organization and audit administration](organization-and-audit-administration.md)
-- [Capability provider administration](capability-provider-administration.md)
-- [SDK contract completion](sdk-contract-completion.md)
-- [Foundation release qualification](foundation-release-qualification.md)
+- [Universal native enrollment completion](Todo/0008-native-enrollment-completion.md)
+- [OIDC profile and binding administration](Todo/0019-oidc-profile-and-binding-administration.md)
+- [Organization and audit administration](Todo/0018-organization-and-audit-administration.md)
+- [Capability provider administration](Todo/0023-capability-provider-administration.md)
+- [SDK contract completion](Todo/0021-sdk-contract-completion.md)
+- [Foundation release qualification](Todo/0009-foundation-release-qualification.md)

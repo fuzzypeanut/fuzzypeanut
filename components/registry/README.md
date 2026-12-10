@@ -10,7 +10,7 @@ The initial Rust implementation provides an offline manifest and dependency vali
 
 - `verify-package MANIFEST TRUST_STORE BLOBS ARCH` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory.
 
-The commands operate on caller-supplied local files and do not change a catalog. Publisher trust lifecycle, OCI repository and deployment policy approval, organization approval, capability-provider bindings and live registry state are separate activation checks under [PRD 0003](../../prds/0003-registry-routing-lifecycle.md).
+The commands operate on caller-supplied local files and do not change a catalog. Publisher trust lifecycle, OCI repository and deployment policy approval, organization approval, capability-provider bindings and live registry state are separate activation checks under [PRD 0003](../../prds/Done/0003-registry-routing-lifecycle.md).
 
 Build with `docker build -f components/registry/Dockerfile -t fuzzypeanut-registry:prd0003 .`. The runtime is scratch with a single musl executable and a non-root user.
 

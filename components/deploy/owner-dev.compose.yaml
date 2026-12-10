@@ -30,6 +30,17 @@ x-controller-env: &controller-env
   FP_CONTROLLER_ISSUER: owner-controller
   FP_CONTROLLER_KEY_ID: default
   FP_CONTROLLER_PRIVATE_KEY_FILE: /run/fp/controller.key
+# Account security events and credential changes go to the development organization's Audit ledger, each service
+# signing with its own writer key (owner-dev.sh provisions missing keys before starting).
+x-audit-identity: &audit-identity
+  FP_AUDIT_ORIGIN: https://audit:8443
+  FP_AUDIT_CA_FILE: /run/fp/ca.crt
+  FP_AUDIT_ISSUER: owner-identity
+  FP_AUDIT_KEY_FILE: /run/fp/audit.key
+  FP_AUDIT_ORGANIZATION: owner-development
+x-audit-auth: &audit-auth
+  <<: *audit-identity
+  FP_AUDIT_ISSUER: owner-auth
 services:
   postgres:
     networks: [postgres, connected]
@@ -41,7 +52,7 @@ services:
     <<: *runtime
     image: fuzzypeanut-identity:owner-dev
     environment:
-      <<: *db
+      <<: [*db, *audit-identity]
       FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
       FP_DELEGATION_ISSUER: owner-delegate
       FP_DELEGATION_KEY_FILE: /run/fp/delegate.key
@@ -52,14 +63,14 @@ services:
     <<: *runtime
     image: fuzzypeanut-fp-auth:owner-dev
     environment:
-      <<: *auth
+      <<: [*auth, *audit-auth]
       FP_BROWSER_ORIGIN: https://fp-app.localhost:18443
     volumes: ["${FP_SECRETS_DIR}/fp-auth:/run/fp:ro"]
   admin-auth:
     <<: *runtime
     image: fuzzypeanut-fp-auth:owner-dev
     environment:
-      <<: *auth
+      <<: [*auth, *audit-auth]
       FP_BROWSER_ORIGIN: https://fp-admin.localhost:18444
     volumes: ["${FP_SECRETS_DIR}/admin-auth:/run/fp:ro"]
   authorization:
