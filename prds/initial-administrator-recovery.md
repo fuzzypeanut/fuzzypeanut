@@ -30,3 +30,10 @@ Operator recovery of the initial administrator (AR-3) is implemented as `suite.s
   - wrong-code rejection, single use, and fresh recovery codes;
   - preservation of the administrator role, and journal entries.
 - **Installer qualification.** The installer qualification runs the procedure on Compose after every browser-held factor is discarded.
+
+Audit events (AR-5, Identity part): Identity records metadata-only account security events in `identity_audit_outbox` and delivers them to the installation organization's Audit ledger with its own signed writer key (`owner-identity`). The events are:
+- the recovery request, containment and session revocation of `recover-account`;
+- recovery completion;
+- self-service revocation of other sessions.
+
+Audit accepts identical replays, so retries and replicas are safe. The fp-auth conformance checks the outbox rows; the installer qualification reads the events back through the administrative Audit API after recovery. fp_auth delivers its credential changes the same way, with its own writer key (`owner-auth`): enrollment, authenticator replacement, password change, recovery-code rotation, passkey removal, operator retirement, and incomplete session revocation. They target the canonical account, which fp_auth learns from Identity when it establishes a session. owner-dev and the installer configure both writers; `owner-dev.sh start` and `update`, and `suite.sh` install and start, create any missing writer key first, so existing installations keep starting. Still open: Helm. The Helm chart deploys infrastructure only, so this depends on the complete-suite Helm deployment.

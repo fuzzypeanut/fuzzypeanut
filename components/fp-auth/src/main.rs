@@ -1,3 +1,4 @@
+mod audit;
 mod authenticator;
 mod credentials;
 mod enrollment;
@@ -112,6 +113,9 @@ async fn establish(app: &App, subject: Uuid) -> Result<Session> {
     let session: Session = reply.json().await?;
     ensure!(credentials::valid_recovery(&session.handle) && session.expires_at > Utc::now(),
         "invalid session result");
+    // Audit names the canonical account as the target of this account's credential changes.
+    sqlx::query("UPDATE local_account SET canonical_actor=$2 WHERE id=$1 AND canonical_actor IS DISTINCT FROM $2")
+        .bind(subject).bind(session.actor_id).execute(&app.db).await?;
     Ok(session)
 }
 
@@ -481,6 +485,10 @@ async fn main() -> Result<()> {
             let origin = https_origin(&env::var("FP_BROWSER_ORIGIN")?)?;
             let webauthn = WebauthnBuilder::new(origin.host_str().context("browser origin host required")?,&origin)?
                 .rp_name("FuzzyPeanut").build()?;
+            match audit::Delivery::from_env()? {
+                Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
+                None => eprintln!("Audit delivery is not configured; credential changes stay recorded until it is."),
+            }
             let app = App {
                 webauthn,
                 db,

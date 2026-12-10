@@ -212,6 +212,40 @@ try {
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
 
+      // Self-service authenticator replacement in the Account screen (issue #19): verify with password and a current
+      // code, confirm a code from the new seed, then only the new authenticator signs in.
+      await member.getByRole('button', {name: 'Account', exact: true}).first().click()
+      await member.getByRole('button', {name: 'Replace authenticator', exact: true}).click()
+      const dialog = member.getByRole('dialog')
+      await dialog.getByLabel('Local sign-in name').fill(login)
+      await dialog.getByLabel('Current password').fill(password)
+      await dialog.getByLabel('Authenticator code or recovery code').fill(await freshCode(key))
+      const started = member.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/authenticator/replace'))
+      await dialog.getByRole('button', {name: 'Verify and set up new authenticator'}).click()
+      assert.equal((await started).status(), 200, 'starting the replacement was refused')
+      await dialog.getByText('Enter the setup key manually', {exact: true}).click()
+      const replacement = await dialog.getByLabel('Authenticator setup key').inputValue()
+      assert.notEqual(replacement, key)
+      if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
+      await dialog.getByLabel('New authenticator code').fill(totp(replacement))
+      const confirmed = member.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/authenticator/replace/confirm'))
+      await dialog.getByRole('button', {name: 'Verify and replace authenticator'}).click()
+      const confirmation = await confirmed
+      assert.equal(confirmation.status(), 200, `confirming the replacement answered ${confirmation.status()} ${await confirmation.text()}`)
+      await dialog.getByRole('list', {name: 'New recovery codes'}).waitFor()
+      const probe = await browser.newContext({ignoreHTTPSErrors: true})
+      try {
+        const attempt = async seed => (await probe.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+          data: {login, password, code: await freshCode(seed)}})).status()
+        assert.equal(await attempt(key), 401, 'the replaced authenticator still signs in')
+        assert.equal(await attempt(replacement), 200, 'the new authenticator does not sign in')
+      } finally {
+        await probe.close()
+      }
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 200,
+        'replacing the authenticator signed out the session that performed it')
+      pass('the member replaced their authenticator in the Account screen; the old one is refused and the new one signs in')
+
       await nav.getByRole('button', {name: 'Membership', exact: true}).click()
       await shell.getByLabel('Account ID to add').fill(accountId)
       await shell.getByRole('button', {name: 'Add membership', exact: true}).click()
@@ -262,12 +296,20 @@ try {
 
   if (phase === 'recover') {
     const previous = JSON.parse(await readFile('/state/account.json', 'utf8'))
-    const before = await context.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
-    assert.equal(before.status(), 401, 'the session from before recovery still works')
+    // AR-4: the sessions held at both Shell origins before recovery (signin proved them live) are refused, and the
+    // administrative one can no longer reach an administrative API.
+    for (const shell of [origin, admin]) {
+      assert.ok((await context.cookies(shell)).length > 0, `no session from before recovery is held for ${shell}`)
+      const before = await context.request.get(shell + '/api/v1/session', {headers: {Origin: shell}})
+      assert.equal(before.status(), 401, `the ${shell} session from before recovery still works`)
+    }
+    const audit = await context.request.get(`${admin}/api/v1/admin/audit?after=0`,
+      {headers: {Origin: admin, 'X-FP-Organization': organization}})
+    assert.equal(audit.status(), 401, 'the old administrative session still reads Audit')
     const refused = await context.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
       data: {login: previous.login, password: previous.password, code: await freshCode(previous.key)}})
     assert.equal(refused.status(), 401, 'the old password and authenticator still sign in')
-    pass('after recover-administrator the old session, password and authenticator are refused')
+    pass('after recover-administrator the old sessions at both Shells, the old password and the old authenticator are refused')
   }
   if (phase === 'enroll' || phase === 'recover') {
     const login = 'suite-administrator'
@@ -299,8 +341,47 @@ try {
     const {actorId} = await signedIn.json()
     if (phase === 'enroll') await writeFile('/state/actor', actorId, {mode: 0o600})
     else assert.equal(actorId, (await readFile('/state/actor', 'utf8')).trim(), 'sign-in reached a different account')
+    if (phase === 'signin') {
+      // Hold a live Administrative Shell session as well, so recovery's cross-origin revocation can be checked.
+      const adminSession = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+        data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+      assert.equal(adminSession.status(), 200, await adminSession.text())
+      assert.equal((await context.request.get(admin + '/api/v1/session', {headers: {Origin: admin}})).status(), 200)
+    }
     await writeFile(session, JSON.stringify(await context.storageState()), {mode: 0o600})
     pass('signed in to the workspace Shell with password and a fresh authenticator code')
+    if (phase === 'recover') {
+      // AR-5: Identity delivered the recovery's metadata-only events to the organization's Audit ledger.
+      const adminLogin = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+        data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+      assert.equal(adminLogin.status(), 200, await adminLogin.text())
+      const expected = ['request', 'contain', 'complete'].map(step => 'fp.identity.account.recovery.' + step)
+        .concat('fp.identity.account.sessions.revoke', 'fp.auth.credential.retire', 'fp.auth.credential.enroll')
+      let events = []
+      for (let attempt = 0; attempt < 30; attempt++) {
+        events = []
+        for (let after = 0; ;) {
+          const page = await context.request.get(`${admin}/api/v1/admin/audit?after=${after}`,
+            {headers: {Origin: admin, 'X-FP-Organization': organization}})
+          assert.equal(page.status(), 200, await page.text())
+          const body = await page.json()
+          events.push(...body.items.filter(item => item.target === actorId))
+          if (body.nextSequence == null) break
+          after = body.nextSequence
+        }
+        if (expected.every(action => events.some(event => event.action === action))) break
+        await new Promise(resolve => setTimeout(resolve, 2000))
+      }
+      for (const action of expected) assert.ok(events.some(event => event.action === action), `Audit has no ${action}`)
+      const actor = action => events.find(event => event.action === action).actorId
+      for (const action of expected.slice(0, 2).concat(expected[3])) assert.equal(actor(action), 'installer', action)
+      assert.equal(actor('fp.auth.credential.retire'), 'operator')
+      for (const action of [expected[2], 'fp.auth.credential.enroll']) assert.equal(actor(action), actorId, action)
+      assert.ok(events.every(event => Object.keys(event).every(key =>
+        ['id', 'organizationId', 'actorId', 'action', 'outcome', 'target', 'occurredAt', 'requestId'].includes(key))),
+        'an Audit event carries more than metadata')
+      pass('Audit holds attributed, metadata-only events for the recovery request, containment, session revocation, credential retirement, re-enrollment and completion')
+    }
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'members') {
