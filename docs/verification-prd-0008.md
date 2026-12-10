@@ -1,0 +1,70 @@
+# PRD 0008 verification
+
+[PRD 0008](../prds/Todo/0008-native-enrollment-completion.md) adds organization invitations and administrator authenticator reset on the shared enrollment interaction. This record lists the exact commands and their results. Checks that did not run are listed as open, not as passed.
+
+## Service conformance
+
+Both suites run on GitHub-hosted runners through the qualification workflow on pull request #57.
+
+```bash
+bash tools/distribution/qualify-ci.sh platform fp-auth
+bash tools/distribution/qualify-ci.sh platform authorization
+```
+
+The fp-auth suite builds the fp_auth and Identity images and runs `components/fp-auth/tests/run.sh`, which now sets `FP_TEST_ADMIN_RESET=1`. The administrator reset scenario checks:
+
+- The account lookup offers a reset only for another enabled account with a native enrollment, never for the anchor administrator or yourself.
+- A reset is refused for a non-administrator, a self-target, the anchor administrator, another account's session, a wrong password or authenticator code, a missing or invalid request ID and a suspended account. A non-anchor administrator can reset another non-anchor administrator.
+- The browser response carries only `expiresAt`. A replayed authenticator code and a changed request under the same request ID are refused. An exact retry returns the same expiry.
+- Containment revokes the target's sessions, password, authenticator, recovery codes, passkey and device credential. The canonical account, its federated binding and federated sign-in through a signed OIDC fixture proof remain.
+- The reset invitation enrolls a verified new authenticator, fresh recovery codes and a passkey for the same canonical account. Consumed, replayed, unknown and expired invitations and setups are refused. A second reset after a lapsed reset invitation is accepted.
+- A federated-only account enrolls native credentials through an organization invitation, keeps its federated binding, and leaves a pending membership delivery row.
+- The Identity and fp_auth audit outboxes hold only metadata, with the administrator as the actor of the request, containment and retirement events. The invitation tokens, passwords, TOTP seeds and recovery codes do not appear in service logs or outbox rows.
+
+The Authorization suite installs a policy revision granting `platform.organizations.members.add` and checks invited-member admission. It covers the new revision, receipt replay, a body that differs from the signed proof, a foreign organization, an untrusted issuer, an existing member, and an inviter whose permission was revoked before delivery (refused, nothing added).
+
+### Results
+
+| Check | Commit | Result |
+|---|---|---|
+| `platform-authorization` | `706f453` | Passed |
+| `platform-auth` | `706f453` | Failed at the exact-retry assertion: 503 instead of the saved expiry |
+| `platform-auth` | `5cdef27` | See the pull request checks |
+
+The `706f453` failure was a defect in this change. In the replay branch of `reset_account_authenticator`, `administrator` named both the PL/pgSQL variable and a column of `account_invitation`, so PostgreSQL rejected the query as ambiguous. `5cdef27` returns the receipt's actor instead.
+
+The fix was reproduced and confirmed against the pinned PostgreSQL image with no network. All Identity migrations were applied, and fixture rows exercised:
+
+- the first reset and its exact retry, which now return the same saved row;
+- reset acceptance, binding and replay;
+- an organization invitation, its replay and acceptance into `membership_outbox`;
+- `record_membership_outcome`, which takes effect once only;
+- the resulting audit actions.
+
+## Browser qualification
+
+The complete-suite installer workflow runs `bash tools/installer/tests/qualify.sh` on AMD64 and ARM64. Its Chromium `members` phase (`tools/installer/tests/suite-browser.mjs`) covers:
+
+- unknown and consumed invitation codes, and a setup replay;
+- passkey enrollment with the CDP virtual authenticator, and the passkey surviving self-service authenticator replacement;
+- an administrator reset where a wrong password is refused, then a correct one succeeds;
+- after the reset, the old session, password, authenticator and passkey are all refused;
+- re-enrollment of the same canonical account with a new passkey, with organization membership kept;
+- audit attribution;
+- an organization invitation completing into membership with its audit event.
+
+## Local checks
+
+Run in containers:
+
+- `cargo check` for identity, authorization, fp-auth and gateway.
+- Shell `svelte-check`: 0 errors and 1 warning that was already present.
+- Shell `vite build`.
+- SDK `tsc` build and `wire.mjs`: 0 failures.
+- `node --check tools/installer/tests/suite-browser.mjs`.
+- `helm template` of identity-foundation with `membershipDelivery` off and on.
+
+## Open
+
+- **Federation in Chromium (AC7).** Federated sign-in after a reset, and native enrollment of a federated-only account, are verified at the service level with a signed OIDC fixture proof, not in a browser. The installer has no OIDC provider, and the Shell's Dex browser suite does not run in CI yet. PRD 0008 stays in Todo until a Chromium run against Dex passes.
+- Manual screen-reader verification of the reset dialog and the invite section remains part of the release gate, as for PRD 0004.
