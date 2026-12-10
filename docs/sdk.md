@@ -87,7 +87,7 @@ The check needs PyYAML from `contracts/conformance/generator-requirements.lock`.
    - wire fixtures in the three SDKs;
    - `npm pack`, `cargo package --locked` and `pip wheel --no-deps`, each verified to contain the Apache-2.0 `LICENSE`.
    It must also pass the Shell browser job and the service jobs of the Rust consumers.
-4. Publication to npm, crates.io and PyPI is an owner-authorized release step. It shares the package hosting and namespace decision in PR #49 (D-3). Until that authorization exists, packages are built and verified only locally and in CI.
+4. Publication to npm, crates.io and PyPI is an owner-authorized release step. It shares the package hosting and namespace decision D-3 in [PRD 0030](../prds/Todo/0030-component-repositories.md). Until that authorization exists, packages are built and verified only locally and in CI.
 5. Update this matrix and the migration notes.
 
 ## Support window
