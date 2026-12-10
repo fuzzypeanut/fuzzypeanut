@@ -131,3 +131,23 @@ Further Calendar feature development is frozen following integration.
 | Google and Microsoft migration | [Separate provider migration PRD](0025-calendar-provider-migration.md). |
 | Enterprise resource booking | [Separate resource booking PRD](0027-calendar-resource-booking.md). |
 | Production release | Complete production, recovery, accessibility, security and interoperability qualification before release. |
+
+### Shared-calendar CalDAV writes slice
+
+The owner approved this slice during the feature freeze. It ships as a new
+signed Calendar development release. CalDAV writes follow the browser rules
+for shared calendars.
+
+| # | Acceptance criterion | Implementation | Verification (`run-service.sh` fixture) |
+|---|---|---|---|
+| 1 | An Editor and a Manager can each create with `If-None-Match: *` and get 201. The event is stored under the calendar owner in the shared calendar, and the owner sees it in range reads. | `dav.rs` `write`; owner parameter of `store_event` and `matching` | `caldav-shared` |
+| 2 | With the ETag the editor read, update returns 204 and delete returns 204. A stale ETag returns 412. | `dav.rs` `write` ETag under the editor's projection | `caldav-shared` |
+| 3 | Availability, Limited, Full, ungranted and cross-organization actors get 403 or 404 on PUT and DELETE, and the stored event is unchanged. | `dav.rs` `write` requires Editor | `caldav-shared` |
+| 4 | Revoking a direct grant or withdrawing group membership denies the next write. | Access re-read with the calendar row lock on every write | `caldav-shared`, `caldav-group-write`, `caldav-group-withdrawn` |
+| 5 | A non-owner gets 412 and no change when the event or any exception has attendees or reminders, when the body adds attendees, or when the event or an exception is private to them. | `dav.rs` non-owner guards | `caldav-shared` |
+| 6 | A non-owner cannot create an event with non-default visibility. A non-owner update keeps the stored visibility. | `dav.rs` non-owner guards | `caldav-shared` |
+| 7 | Each editor create, update and delete records the editor as actor, and platform Audit receives the editor as `actorId`. | `calendar_event_changes.owner_id` stays the actor | Audit SQL check in `run-service.sh` |
+| 8 | Two concurrent PUTs with the same ETag, by the owner and an editor, give exactly one 204 and one 412. | Calendar row lock and owner-keyed advisory lock | `caldav-shared` |
+| 9 | `current-user-privilege-set` includes `write` for Owner, Manager and Editor only, and never for subscription calendars. | `dav.rs` `writable` | `caldav-shared`, `subscriptions` |
+| 10 | Owner CalDAV, browser sharing, group sharing and iCalendar import still pass. | Owner path unchanged; import passes the actor as owner | `caldav`, `increment-two`, `group-sharing`, `interchange` |
+| 11 | The Calendar manifest version is bumped and STATUS.md records the release and CI evidence. | `manifest.template.json`, STATUS.md | Manifest diff, CI run |
