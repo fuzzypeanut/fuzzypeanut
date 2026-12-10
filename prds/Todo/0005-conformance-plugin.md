@@ -64,10 +64,38 @@ Each row names the earliest gate affected. Mandatory protocol work also gates an
 |---|---|---|
 | Blocking practical client interoperability | Qualify account setup and discovery from the server URL, personal and shared book selection, vCard field and extension round trips, CRUD, reconnect, bounded incremental sync and stale-write recovery with Thunderbird, Apple Contacts and DAVx5. Resolve client-visible gaps in property selection, privilege discovery or reports demonstrated by those runs. | Versioned per-client results through trusted HTTPS. vdirsyncer upload and deletion and Chromium credential checks are separate interim evidence. |
 | Blocking controlled development integration | Run Contacts and connected-device scope checks through the complete Compose and Kubernetes installations. Verify tenant and book boundaries, shared-reader denial, withdrawal and suspension, signed lifecycle and failure cases with Contacts-owned data, and behavior when the capability or application is unavailable. | Real lifecycle and authenticated browser/API results. A restricted Helm Gateway discovery probe and disposable backend fixtures cover individual boundaries. |
-| Blocking production release | Qualify remaining mandatory RFC 6352 requirements, including WebDAV Class 3 and ACL, address-object report advertisement, expand-property, mandatory filters and collations, nonstandard vCard properties and parameters, and conditional and protocol error semantics. Finish adversarial parser and resource-budget verification and the existing release gates. | Standards test matrix and repeatable cases on both deployment targets. Any item that affects the common-client or controlled-development cases above also gates that earlier milestone. |
+| Blocking production release | Qualify remaining mandatory RFC 6352 requirements, including WebDAV Class 3 and ACL, address-object report advertisement, expand-property, mandatory filters and collations, nonstandard vCard properties and parameters, and conditional and protocol error semantics. Class 3 means Class 1 plus the RFC 4918 revisions (RFC 4918 §18.3). It does not require Class 2 locking, so LOCK and UNLOCK are not mandatory. Finish adversarial parser and resource-budget verification and the existing release gates. | Standards test matrix and repeatable cases on both deployment targets. Any item that affects the common-client or controlled-development cases above also gates that earlier milestone. Contacts `1.0.0-dev.23` implements this row in source. See [Protocol conformance increment](#protocol-conformance-increment). |
 | Optional protocol extensions | Additional negotiated formats, collations beyond the required pair, and optional reports on ordinary collections. RFC 6352 recommends vCard 4 and extended MKCOL. Track those interoperability recommendations separately from mandatory WebDAV methods and promote them if a supported client needs them. | Record the implemented and tested scope before advertising any extension. |
 
 References: [RFC 6352 requirements](https://www.rfc-editor.org/rfc/rfc6352.html#section-3), [WebDAV](https://www.rfc-editor.org/rfc/rfc4918.html), [WebDAV ACL](https://www.rfc-editor.org/rfc/rfc3744.html), [sync limits](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.7).
+
+### Protocol conformance increment
+
+Contacts `1.0.0-dev.23` with migration `0014` implements the mandatory protocol row above. It builds on PRD 0017 sharing. [Protocol matrix and evidence](../../docs/verification-prd-0005.md#carddav-protocol-conformance-dev23)
+
+Owner decisions applied:
+
+- A PUT or DELETE on an existing card is allowed without `If-Match`. A supplied `If-Match` that does not match still gets 412, and `If-None-Match: *` on an existing card gets 412. The native API keeps requiring revisions.
+- Cards are stored and returned in vCard 3.0 or 4.0, as submitted, and both versions are advertised. A request for the other version gets 403 `CARDDAV:supported-address-data-conversion`.
+- WebDAV Class 3 without Class 2. LOCK, UNLOCK and MKCOL get 405. Lock-token conditions in `If` evaluate false.
+
+Closure criteria. PRD 0005 closes on development evidence once the owner accepts these results:
+
+- the CI `service contacts-starter` run of the conformance cases;
+- the Contacts and Gateway unit suites;
+- the existing qualification above.
+
+These gates stay open and are not claimed:
+
+| Open gate | Depends on |
+|---|---|
+| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | PR #48 (complete-suite installation) |
+| Thunderbird, Apple Contacts and DAVx5 interoperability | A human-run client session per client |
+| End-to-end Gateway forwarding of the new methods and headers | A complete-suite run. The forwarding rules have unit tests only. |
+| Signed dev.23 in owner-dev | Owner deployment |
+| ARM64 runtime, release accessibility and security qualification | Existing release gates |
+
+**Cross-adapter uninstall (deferred).** Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation. This limitation is recorded, not fixed, in PRD 0005. [PRD 0009](0009-foundation-release-qualification.md) is the suggested destination; no scope was added to it.
 
 <a id="controlled-development-evidence-still-required"></a>
 
