@@ -192,12 +192,21 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
     let flow = sqlx::query_as::<_,(String,String,Option<String>,bool,bool,bool)>("DELETE FROM authentication_flow WHERE state_digest=$1
         AND expires_at>clock_timestamp() RETURNING nonce,verifier,link_session_digest,unlink,test_sign_in,migrate")
         .bind(state.as_slice()).fetch_optional(&app.db).await;
-    let (nonce,verifier,link,unlink,test_sign_in,migrate) = match flow {
+    let flow = match flow {
         Ok(Some(value)) => value,
         Ok(None) => return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
         Err(_) => return unavailable(),
     };
-    if link.as_deref().is_some_and(|expected| (!test_sign_in && !app.account_linking) || link_session(&headers)!=Some(expected)) {
+    // The flow is consumed, so every outcome, refusals included, retires its browser cookie.
+    let mut res = finish(&app,&headers,params,flow).await;
+    res.headers_mut().append(header::SET_COOKIE,
+        HeaderValue::from_static("__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"));
+    res
+}
+
+async fn finish(app: &App,headers: &HeaderMap,params: Callback,
+    (nonce,verifier,link,unlink,test_sign_in,migrate): (String,String,Option<String>,bool,bool,bool)) -> Response {
+    if link.as_deref().is_some_and(|expected| (!test_sign_in && !app.account_linking) || link_session(headers)!=Some(expected)) {
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
     let Some(code) = params.code.filter(|code| params.error.is_none() && !code.is_empty() && code.len() <= 4096) else {
@@ -206,7 +215,6 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
     let Ok(subject) = app.provider.complete(code,nonce,verifier).await else {
         return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED");
     };
-    let clear_flow = HeaderValue::from_static("__Host-fp_oidc=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
     if test_sign_in {
         if app.provider_administration {
             let Ok(proof) = app.proof(&app.profile.to_string(),"identity:record-provider-test",link.as_deref())
@@ -217,7 +225,7 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
             if recorded.status()!=StatusCode::NO_CONTENT { return unavailable(); }
         }
         return (StatusCode::NO_CONTENT,
-            [(header::SET_COOKIE,clear_flow),(header::HeaderName::from_static("x-fp-provider-test"),
+            [(header::HeaderName::from_static("x-fp-provider-test"),
                 HeaderValue::from_static("passed"))]).into_response();
     }
     if let Some(hash) = link {
@@ -225,7 +233,7 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
         let outcome = change.outcome();
         match app.change_binding(&subject,&hash,change).await {
             Ok(StatusCode::NO_CONTENT) => return (StatusCode::NO_CONTENT,
-                [(header::SET_COOKIE,clear_flow),(header::HeaderName::from_static("x-fp-binding-result"),
+                [(header::HeaderName::from_static("x-fp-binding-result"),
                     HeaderValue::from_static(outcome))]).into_response(),
             Ok(StatusCode::CONFLICT) => {
                 let mut res = failure(StatusCode::CONFLICT,"BINDING_UNAVAILABLE");
@@ -241,7 +249,6 @@ async fn complete(State(app): State<Arc<App>>,headers: HeaderMap,supplied: Resul
     let cookie = format!("__Host-fp_session={}; Path=/; Secure; HttpOnly; SameSite=Lax",session.handle);
     let Ok(cookie) = HeaderValue::from_str(&cookie) else { return unavailable() };
     res.headers_mut().append(header::SET_COOKIE,cookie);
-    res.headers_mut().append(header::SET_COOKIE,clear_flow);
     res
 }
 

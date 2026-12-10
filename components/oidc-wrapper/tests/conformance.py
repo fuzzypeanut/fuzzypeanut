@@ -275,9 +275,6 @@ def main():
                 time.sleep(.05)
         else:
             raise AssertionError("outage fixture readiness timeout")
-        # Earlier flows may leave a transaction cookie; the outage request must not set a new one.
-        for cookie in [cookie for cookie in cookies if cookie.name == "__Host-fp_oidc"]:
-            cookies.clear(cookie.domain, cookie.path, cookie.name)
         status_code, response = status(Request(endpoint + "/api/v1/auth/oidc/begin", method="POST",
                                                headers={"Origin": ORIGIN}))
         assert status_code == 503 and response["code"] == "AUTHENTICATION_UNAVAILABLE"
