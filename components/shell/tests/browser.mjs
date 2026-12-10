@@ -830,12 +830,15 @@ try {
     await nav.getByRole('button',{name:'Application access',exact:true}).click()
     await page.getByLabel('Member account ID').fill(memberId)
     await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
+    // Wait for this confirmation's own PUT to complete before reading the status message: consecutive changes
+    // show the same message, so a message still visible from the previous change must not end the wait early.
     const confirm = async message => {
       await page.getByRole('button',{name:'Review access change'}).click()
-      const sent = page.waitForRequest(request=>request.url()===path && request.method()==='PUT')
+      const done = page.waitForResponse(response=>response.url()===path && response.request().method()==='PUT')
       await page.getByRole('button',{name:'Confirm access change'}).click()
+      const response = await done
       await page.getByText(message,{exact:true}).waitFor()
-      return sent
+      return response.request()
     }
     const assigned = await confirm('Role assignment updated.')
     const originalRevision = Number(assigned.headers()['if-match'].replaceAll('"',''))
