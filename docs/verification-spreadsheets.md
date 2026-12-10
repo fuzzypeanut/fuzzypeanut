@@ -18,7 +18,7 @@ The supplied Svelte 5 and TypeScript workspace, sparse workbook model and canvas
 
 The original prototype passed 295 unit tests and 30 Chromium tests. The Svelte checker reported zero errors and 11 warnings. Independent pre-fix tests passed nine of 12 and reproduced three failing cases. After hardening, the containerized unit suite passed 311 tests. Native Vite builds one entry module. The Rust service passed cargo check and the pinned musl scratch image build.
 
-The [native PRD](../prds/spreadsheets-native.md) tracks signed-browser qualification and later sharing, collaboration and Office interoperability. Production release remains blocked.
+The [native PRD](../prds/Todo/0015-spreadsheets-native.md) tracks signed-browser qualification and later sharing, collaboration and Office interoperability. Production release remains blocked.
 
 ## Signed Increment 1 qualification
 
@@ -58,7 +58,7 @@ Browser evidence comes from `components/spreadsheets/tests/native-browser.mjs` w
 
 [Light library](evidence/spreadsheets/restricted-k3s/library-light.png) · [Dark library](evidence/spreadsheets/restricted-k3s/library-dark.png) · [Light editor](evidence/spreadsheets/restricted-k3s/editor-light.png) · [Dark editor](evidence/spreadsheets/restricted-k3s/editor-dark.png) · [Narrow library](evidence/spreadsheets/restricted-k3s/library-narrow.png) · [Populated ledger](evidence/spreadsheets/restricted-k3s/populated-editor-light.png)
 
-Pending coordinated integration approval, the destination is the existing unified `owner-contacts` organization. The 4 MiB limit remains in place. The [Spreadsheets PRD](../prds/spreadsheets-native.md) carries incremental mutations, periodic snapshots and compaction into collaboration. Production release remains blocked on the retained platform obligations, manual accessibility qualification, ARM64, comprehensive Office interoperability and formula compatibility, enterprise persistence and workload qualification, and public redistribution.
+Pending coordinated integration approval, the destination is the existing unified `owner-contacts` organization. The 4 MiB limit remains in place. The [Spreadsheets PRD](../prds/Todo/0015-spreadsheets-native.md) carries incremental mutations, periodic snapshots and compaction into collaboration. Production release remains blocked on the retained platform obligations, manual accessibility qualification, ARM64, comprehensive Office interoperability and formula compatibility, enterprise persistence and workload qualification, and public redistribution.
 
 ## Persistent owner-dev integration
 

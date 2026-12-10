@@ -9,7 +9,7 @@ bash tools/distribution/build-image.sh gateway amd64 /tmp/fp-oci
 bash tools/distribution/build-image.sh shell amd64 /tmp/fp-oci
 ```
 
-Every candidate is scanned with a digest-pinned Trivy image whose signature was verified before pinning; the repository variable `FP_TRIVY_IMAGE` can select another reviewed digest. The scan produces a JSON report per candidate and fails on high or critical vulnerabilities. BuildKit SBOM coverage of static Rust binaries and frontend dependencies still needs independent verification. Current output is a development candidate without complete per-artifact redistribution notices, suite assembly, release signing, or binary approval. These gates must hold before a separately reviewed publication workflow is enabled. See the [distribution PRD](../../prds/official-container-distribution.md).
+Every candidate is scanned with a digest-pinned Trivy image whose signature was verified before pinning; the repository variable `FP_TRIVY_IMAGE` can select another reviewed digest. The scan produces a JSON report per candidate and fails on high or critical vulnerabilities. BuildKit SBOM coverage of static Rust binaries and frontend dependencies still needs independent verification. Current output is a development candidate without complete per-artifact redistribution notices, suite assembly, release signing, or binary approval. These gates must hold before a separately reviewed publication workflow is enabled. See the [distribution PRD](../../prds/Todo/0010-official-container-distribution.md).
 
 Use `python3 tools/distribution/assemble-suite.py inputs.json ARTIFACTS` to
 assemble an unsigned candidate from the verified archives. `ARTIFACTS` holds

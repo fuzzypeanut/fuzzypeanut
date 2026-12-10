@@ -21,7 +21,7 @@ Keep commits app-local. Share changes to contracts, Shell or common engines thro
 
 Give each disposable run its own Compose project, ports, secrets, package staging and database volumes or Kubernetes namespace and artifact inputs. Tag images by branch and commit. Avoid retagging owner-dev images from a worktree. Only the approved, signed integration build is deployed to persistent owner-dev. Use ordinary Git reviews and isolated tests for coordination.
 
-Read `prds/calendar-proposal.md` in the Calendar worktree and `prds/mail-proposal.md` in the Mail worktree. Both proposals are also available in the PRD 0005 checkout.
+Read `prds/Todo/0012-calendar-proposal.md` in the Calendar worktree and `prds/Todo/0011-mail-proposal.md` in the Mail worktree. Both proposals are also available in the PRD 0005 checkout.
 
 ## Integration qualification
 

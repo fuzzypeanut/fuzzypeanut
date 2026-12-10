@@ -1,6 +1,6 @@
 # Public styling pilot verification
 
-[Comparison gallery](index.html) · [Public contract](../../../components/design-system/README.md) · [Acceptance and theme plan](../../../prds/public-styling.md)
+[Comparison gallery](index.html) · [Public contract](../../../components/design-system/README.md) · [Acceptance and theme plan](../../../prds/Todo/0020-public-styling.md)
 
 Baseline `f29e281`. The Shell and existing design-system package own the CSS. The Documents pilot changes its library container, header and toolbar use of public classes. Editor code is outside the pilot.
 

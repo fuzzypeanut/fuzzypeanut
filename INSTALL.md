@@ -146,7 +146,7 @@ Sharing a calendar, folder, document, workbook, deck or mailbox happens inside t
 
 - **Databases.** One PostgreSQL instance on the persistent Compose volume, with a separate database and roles for each service and application.
 - **Files content.** A private S3-compatible provider (VersityGW) on an internal network and a persistent Compose volume. It publishes no host port, and browsers never receive its credentials. The default quota is 10 GiB per member.
-- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `FP_MAIL_PUBLIC_HOSTS=1` at install allows public hosts. Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
+- **Mail.** FuzzyPeanut Mail is a client for existing IMAP and SMTP providers. By default it can reach no outbound host. `FP_MAIL_PUBLIC_HOSTS=1` at install allows public hosts. Many public providers require OAuth, which is not implemented yet. Integrated mail hosting is a planned option ([PRD](prds/Todo/0026-integrated-mail-hosting.md)). **Do not connect real email accounts to this preview.**
 - **A private mail server.** To offer a household IMAP/SMTP server, for example one on your own network or one whose certificate comes from your own certificate authority, describe it in a JSON file and run `bash tools/installer/suite.sh mail-servers FILE`. The command validates the list, replaces any earlier one, and restarts Mail. Members then pick the server by name when they connect an account.
 
   ```json
@@ -252,7 +252,7 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 The repository contains Helm charts under [components/deploy/helm](components/deploy/helm) for infrastructure (`fuzzypeanut`) and the `shell`. Each application's signed release has been qualified in disposable K3s clusters with the Restricted Pod Security Standard, using the harnesses in each component's `tests/` directory.
 
-There is **no complete-suite Helm installation yet.** It is required before production release ([PRD](prds/installation-complete-suite.md)). Chart requirements are in [components/deploy/README.md](components/deploy/README.md).
+There is **no complete-suite Helm installation yet.** It is required before production release ([PRD](prds/Todo/0007-installation-complete-suite.md)). Chart requirements are in [components/deploy/README.md](components/deploy/README.md).
 
 ## 15. The private development deployment
 
