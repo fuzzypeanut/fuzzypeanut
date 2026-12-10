@@ -38,7 +38,14 @@ case "${1:-}" in
     build . "components/$default_app/Dockerfile" fp-ci-app:local
     export FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local
     case "$default_app" in
-      contacts-starter) FP_TEST_CONTACTS_IMAGE=fp-ci-app:local bash components/contacts-starter/tests/run.sh ;;
+      contacts-starter)
+        # Retained-data upgrade from the Contacts source on main (the previous release until this change merges).
+        git fetch --no-tags --depth=1 origin main
+        mkdir -p "$work/base"
+        git archive FETCH_HEAD components/contacts-starter components/sdk-rust | tar -x -C "$work/base"
+        build "$work/base" "$work/base/components/contacts-starter/Dockerfile" fp-ci-contacts-base:local
+        FP_TEST_CONTACTS_IMAGE=fp-ci-app:local FP_TEST_CONTACTS_UPGRADE_IMAGE=fp-ci-contacts-base:local \
+          bash components/contacts-starter/tests/run.sh ;;
       calendar)
         build components/audit components/audit/Dockerfile fp-ci-audit:local
         CALENDAR_IMAGE=fp-ci-app:local CALENDAR_AUTHORIZATION_IMAGE=fp-ci-authorization:local CALENDAR_AUDIT_IMAGE=fp-ci-audit:local \

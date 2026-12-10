@@ -5,7 +5,7 @@
   import type {Context} from './main'
 
   type Format = 'csv'|'vcard'
-  type Book = {id:string;name:string;owned:boolean;access:'private'|'view'|'edit'}
+  type Book = {id:string;name:string;owned:boolean;access:'private'|'view'|'edit';role:'owner'|'edit'|'view'}
   type Row = {name:string; email:string; telephone:string; existingSource:boolean; possibleDuplicate:boolean}
   type Preview = {count:number;confirmation:string;possibleDuplicates:string[];knownSources:number;rows:Row[]}
   const guides = {
@@ -43,7 +43,7 @@
   let preview = $state<Preview>()
   let skipDuplicates = $state(true)
   const hasName = $derived(Boolean(mapping.name || mapping.given_name || mapping.family_name))
-  let writable = $derived(books.filter(item => item.owned || item.access==='edit'))
+  let writable = $derived(books.filter(item => item.role !== 'view'))
 
   const scope = (format:Format, selected:string, after?:string) =>
     new URLSearchParams({format,...(selected?{book:selected}:{}),...(after?{after}:{})})
