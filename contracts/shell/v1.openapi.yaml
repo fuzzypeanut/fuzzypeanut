@@ -788,7 +788,7 @@ paths:
         '401': {description: Session or credential verification failed}
         '403': {description: Not an administrator, protected or own account, or disabled target}
         '404': {description: Reset unavailable on this origin}
-        '409': {description: Changed replay or account without native sign-in}
+        '409': {description: Changed replay or account that never enrolled natively}
         '429': {description: Rate limited}
         '503': {description: Credential or account authority unavailable}
   /api/v1/admin/accounts/invitations:

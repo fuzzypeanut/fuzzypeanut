@@ -294,6 +294,7 @@ struct AccountDetails {
     revision: Option<i64>,
     protected: Option<bool>,
     native_bound: bool,
+    native_enrolled: bool,
     is_self: bool,
     administrator_revision: Option<i64>,
     operator_managed: Option<bool>,
@@ -334,6 +335,7 @@ pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, byt
             u.enabled,u.session_generation*2 + u.enabled::integer AS revision,
             (target_role.account_id IS NOT NULL) AS protected,
             EXISTS (SELECT 1 FROM identity_binding WHERE user_id=u.id AND provider_id=$4 AND enabled) AS native_bound,
+            EXISTS (SELECT 1 FROM identity_binding WHERE user_id=u.id AND provider_id=$4) AS native_enrolled,
             EXISTS (SELECT 1 FROM administrator WHERE account_id=u.id) AS is_self,
             u.administrator_revision,target_role.operator_managed,
             EXISTS (SELECT 1 FROM administrator WHERE operator_managed) AS can_manage_administrators,
@@ -348,7 +350,7 @@ pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, byt
         Ok(AccountDetails {allowed:false,..}) => denied(),
         Ok(AccountDetails {enabled:Some(enabled),revision:Some(revision),protected:Some(protected),
             administrator_revision:Some(admin_revision),operator_managed,can_manage_administrators,
-            administrator_eligible,native_bound,is_self,..}) =>
+            administrator_eligible,native_bound,native_enrolled,is_self,..}) =>
             response(StatusCode::OK,json!({"accountId":body.account_id,"enabled":enabled,"revision":revision,
                 "protected":protected,"administratorRevision":admin_revision,"operatorManaged":operator_managed.unwrap_or(false),
                 "canManageAdministrators":can_manage_administrators,
@@ -356,7 +358,7 @@ pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, byt
                 // Federated bindings never block native enrollment; an enabled native binding does.
                 "enrollmentEligible":enabled && !protected && !native_bound && enrollment,
                 // The anchor administrator and the acting administrator are never reset targets.
-                "resetEligible":enabled && native_bound && enrollment && !is_self && !operator_managed.unwrap_or(false)})),
+                "resetEligible":enabled && native_enrolled && enrollment && !is_self && !operator_managed.unwrap_or(false)})),
         Ok(_) => failure(StatusCode::NOT_FOUND, "ACCOUNT_NOT_FOUND"),
         Err(_) => unavailable(),
     }

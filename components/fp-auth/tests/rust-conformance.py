@@ -468,6 +468,11 @@ def verify_admin_reset(request, admin, local_account, databases, fixture):
 
     # The expired, the unknown and the reset invitation through the shared enrollment ceremony.
     assert request(AUTH+"/enrollment/setup",{"token":peer_token})[0] == 401, "an expired reset invitation opened"
+    # A lapsed reset invitation is replaced by resetting again; nothing is left to retire.
+    renewed = token()
+    status, _, again = reset(deputy, peer["actor"], cookie=sessions["deputy"], invitation=renewed)
+    assert status == 200 and set(again) == {"expiresAt"}, (status, again)
+    assert request(AUTH+"/enrollment/setup",{"token":renewed})[0] == 200
     assert request(AUTH+"/enrollment/setup",{"token":token()})[0] == 401, "an unknown invitation opened"
     status, _, setup = request(AUTH+"/enrollment/setup",{"token":reset_token})
     assert status == 200, (status, setup)

@@ -147,15 +147,17 @@ BEGIN
         RETURN QUERY SELECT 'denied'::text,NULL::uuid,NULL::timestamptz,NULL::text[]; RETURN;
     END IF;
     SELECT p.revision INTO provider_revision FROM provider p WHERE p.id=selected_provider AND p.enabled FOR SHARE;
+    -- An account that never enrolled natively gets an ordinary invitation instead. One whose native binding is already
+    -- disabled (an earlier reset or recovery whose invitation lapsed) can be reset again; nothing is left to retire.
     IF provider_revision IS NULL
-        OR NOT EXISTS (SELECT FROM identity_binding WHERE user_id=target AND provider_id=selected_provider AND enabled)
+        OR NOT EXISTS (SELECT FROM identity_binding WHERE user_id=target AND provider_id=selected_provider)
         OR EXISTS (SELECT FROM account_invitation WHERE token_digest=token) THEN
         RETURN QUERY SELECT 'conflict'::text,NULL::uuid,NULL::timestamptz,NULL::text[]; RETURN;
     END IF;
     WITH disabled AS (
         UPDATE identity_binding SET enabled=false
             WHERE user_id=target AND provider_id=selected_provider AND enabled RETURNING subject::text
-    ) SELECT array_agg(subject ORDER BY subject) INTO subjects FROM disabled;
+    ) SELECT coalesce(array_agg(subject ORDER BY subject),'{}') INTO subjects FROM disabled;
     UPDATE platform_session SET revoked_at=clock_timestamp() WHERE user_id=target AND revoked_at IS NULL;
     UPDATE canonical_user SET session_generation=session_generation+1 WHERE id=target;
     UPDATE device_credential SET revoked_at=clock_timestamp() WHERE account=target AND revoked_at IS NULL;

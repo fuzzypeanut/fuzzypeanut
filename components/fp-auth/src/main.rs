@@ -322,7 +322,8 @@ async fn reset_authenticator(app: &App, subject: Uuid, handle: &str, command: Re
     match status {
         StatusCode::OK => {
             let Ok(reset) = result.json::<ResetResult>().await else { return unavailable(); };
-            if reset.retired_subjects.is_empty() || reset.retired_subjects.len() > 16 { return unavailable(); }
+            // Empty when the account's native sign-in was already disabled by an earlier reset or recovery.
+            if reset.retired_subjects.len() > 16 { return unavailable(); }
             match credentials::retire_subjects(&app.db,&reset.retired_subjects,Some(reset.actor_id)).await {
                 Ok(()) => response(StatusCode::OK,json!({"expiresAt":reset.expires_at})),
                 Err(_) => unavailable(),
