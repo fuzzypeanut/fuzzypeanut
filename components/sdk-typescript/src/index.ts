@@ -186,6 +186,8 @@ export interface AuditRecord {
   requestId: string
 }
 export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
+/** Application roles under the caller's application-access grant. Editing an assigned role affects its holders. */
+export interface ApplicationAccessCatalog { revision: number; roles: string[]; editableRoles?: string[]; assignedRoles?: string[] }
 
 export function auditAccess(organization: string, signal?: AbortSignal) {
   return request<{allowed: true}>('/api/v1/admin/audit/access', {
@@ -193,11 +195,48 @@ export function auditAccess(organization: string, signal?: AbortSignal) {
   })
 }
 
-export function readAudit(organization: string, after = 0, signal?: AbortSignal) {
+/** Exact-match and inclusive RFC 3339 time filters applied by the Audit authority. */
+export interface AuditFilter { actorId?: string; action?: string; since?: string; until?: string }
+export interface AuditExport { blob: Blob; nextSequence: number | null }
+
+function auditQuery(after: number, filter: AuditFilter) {
   if (!Number.isSafeInteger(after) || after < 0) throw new TypeError('Invalid audit cursor')
-  return request<AuditPage>(`/api/v1/admin/audit?after=${after}`, {
+  const query = new URLSearchParams({after: String(after)})
+  for (const name of ['actorId', 'action', 'since', 'until'] as const) {
+    const value = filter[name]
+    if (value !== undefined && value !== '') query.set(name, value)
+  }
+  return query.toString()
+}
+
+export function readAudit(organization: string, after = 0, signal?: AbortSignal, filter: AuditFilter = {}) {
+  return request<AuditPage>(`/api/v1/admin/audit?${auditQuery(after, filter)}`, {
     headers: {'X-FP-Organization': organization}, signal
   })
+}
+
+/**
+ * Download one bounded JSON Lines export. `nextSequence` is set when more records match; pass it as `after`
+ * to continue without a gap.
+ */
+export async function exportAudit(organization: string, filter: AuditFilter = {}, after = 0,
+  signal?: AbortSignal): Promise<AuditExport> {
+  const path = `/api/v1/admin/audit/export?${auditQuery(after, filter)}`
+  const response = await fetch(path, {headers: {'X-FP-Organization': organization, Accept: 'application/x-ndjson'},
+    signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
+  if (!response.ok) {
+    let fields: Record<string, unknown> = {}
+    try { const error: unknown = await response.json(); if (error && typeof error === 'object') fields = error as Record<string, unknown> }
+    catch { /* The Gateway may reply without a JSON body. */ }
+    throw new ApiError(response.status, typeof fields.code === 'string' ? fields.code : undefined,
+                       typeof fields.requestId === 'string' ? fields.requestId : undefined)
+  }
+  const next = response.headers.get('FP-Audit-Next-Sequence')
+  const nextSequence = next === null ? null : Number(next)
+  if (nextSequence !== null && (!Number.isSafeInteger(nextSequence) || nextSequence < 1)) {
+    throw new ApiError(response.status, 'INVALID_RESPONSE')
+  }
+  return {blob: await response.blob(), nextSequence}
 }
 
 /** Apply effective availability supplied by the platform authority to optional contributions. */
@@ -367,7 +406,7 @@ export const administration = {
       headers:{'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
     }),
   applicationAccess: (organization: string, signal?: AbortSignal) =>
-    request<{revision:number; roles:string[]; editableRoles?:string[]}>('/api/v1/admin/application-access', {
+    request<ApplicationAccessCatalog>('/api/v1/admin/application-access', {
       headers:{'X-FP-Organization':organization},signal
     }),
   changeApplicationAccess: (organization: string, change: ApplicationAccessChange, revision: number,

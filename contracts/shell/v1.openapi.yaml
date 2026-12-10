@@ -1461,14 +1461,21 @@ paths:
                 properties:
                   revision: {type: integer, minimum: 1}
                   roles: {type: array, items: {type: string}}
-                  editableRoles: {type: array, items: {type: string}}
+                  editableRoles:
+                    type: array
+                    description: Roles without reserved rules that the caller does not hold.
+                    items: {type: string}
+                  assignedRoles:
+                    type: array
+                    description: Editable roles currently held by at least one member. Editing one changes every holder's access.
+                    items: {type: string}
         '401': {description: Browser session required}
         '403': {description: Current organization grant required}
         '404': {description: Unavailable on this origin}
         '503': {description: Policy authority unavailable}
     put:
       operationId: changeApplicationAccess
-      description: Assigns or removes an application role or an exact allow entitlement for another organization member. Edits permission rules for unassigned application roles. Changes must preserve the administrator's access ceiling.
+      description: Assigns or removes an application role or an exact allow entitlement for another organization member. Edits permission rules of application roles the administrator does not hold. On an assigned role, a widening rule requires the administrator to hold the action and is refused if any holder would gain an entitlement neither they nor the administrator could reach before. Changes must preserve the administrator's access ceiling.
       parameters:
         - name: If-Match
           in: header
@@ -1727,9 +1734,13 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Organization'
         - {name: after, in: query, schema: {type: integer, minimum: 0, maximum: 9007199254740991}}
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
       responses:
         '200':
-          description: Authorized audit page
+          description: Authorized audit page, at most ten records in sequence order
           content:
             application/json:
               schema:
@@ -1740,8 +1751,44 @@ paths:
                     type: array
                     items: {$ref: '#/components/schemas/AuditRecord'}
                   nextSequence: {type: [integer, 'null']}
+        '400': {description: Invalid filter}
         '403': {description: Access denied}
         '503': {description: Audit or policy authority unavailable}
+  /api/v1/admin/audit/export:
+    get:
+      operationId: exportOrganizationAudit
+      description: >-
+        Downloads the caller organization's matching Audit records as JSON Lines under the platform.audit.read grant,
+        on the administrative origin only. One response holds at most 10,000 records and 8 MiB. When more records
+        match, FP-Audit-Next-Sequence names the sequence to pass as after to continue without a gap. A larger upstream
+        body fails with 503 rather than being truncated.
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: after, in: query, schema: {type: integer, minimum: 0, maximum: 9007199254740991}}
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
+      responses:
+        '200':
+          description: JSON Lines export, one AuditRecord per line
+          headers:
+            Content-Disposition:
+              schema: {type: string, pattern: '^attachment'}
+            Cache-Control:
+              schema: {const: no-store}
+            FP-Audit-Next-Sequence:
+              description: Present only when more records match; resume with after set to this value.
+              schema: {type: integer, minimum: 1, maximum: 9007199254740991}
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+        '400': {description: Invalid filter}
+        '401': {description: Browser session required}
+        '403': {description: Access denied or foreign origin}
+        '404': {description: Unavailable on this origin}
+        '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
   /api/v1/registry/contributions:
     get:
       operationId: listApplications
@@ -1805,6 +1852,20 @@ paths:
         '503': {description: Authoritative verification unavailable}
 components:
   parameters:
+    AuditActor:
+      {name: actorId, in: query, description: Exact canonical actor of the record, schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}}
+    AuditAction:
+      {name: action, in: query, description: Exact recorded action, schema: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}}
+    AuditSince:
+      name: since
+      in: query
+      description: Inclusive lower bound on the writer-supplied occurredAt. Must not be later than until.
+      schema: {type: string, format: date-time, maxLength: 64}
+    AuditUntil:
+      name: until
+      in: query
+      description: Inclusive upper bound on the writer-supplied occurredAt.
+      schema: {type: string, format: date-time, maxLength: 64}
     Organization:
       name: X-FP-Organization
       in: header

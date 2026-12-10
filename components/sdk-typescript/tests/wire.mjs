@@ -78,3 +78,30 @@ test('distinguishes undispatched and unconfirmed mutations', async () => {
     globalThis.fetch = previous
   }
 })
+
+test('audit filters and bounded export keep the tenant header and resume cursor', async () => {
+  const {exportAudit, readAudit} = await import('../src/index.ts')
+  const filter = {actorId:'00000000-0000-4000-8000-000000000001', action:'fixture.verified',
+    since:'2026-01-01T00:00:00+01:00', until:''}
+  globalThis.fetch = async (path, options) => {
+    const url = new URL(path, 'https://admin.invalid')
+    assert.equal(url.pathname, '/api/v1/admin/audit')
+    assert.deepEqual(Object.fromEntries(url.searchParams), {after:'4', actorId:filter.actorId,
+      action:'fixture.verified', since:'2026-01-01T00:00:00+01:00'})
+    assert.equal(options.headers.get('X-FP-Organization'), 'org-household')
+    return Response.json({items:[], nextSequence:null})
+  }
+  assert.deepEqual(await readAudit('org-household', 4, undefined, filter), {items:[], nextSequence:null})
+  globalThis.fetch = async (path, options) => {
+    assert.equal(new URL(path, 'https://admin.invalid').pathname, '/api/v1/admin/audit/export')
+    assert.equal(options.headers['X-FP-Organization'], 'org-household')
+    assert.equal(options.credentials, 'same-origin')
+    return new Response('{"id":"a"}\n', {headers:{'Content-Type':'application/x-ndjson','FP-Audit-Next-Sequence':'10000'}})
+  }
+  const exported = await exportAudit('org-household', filter)
+  assert.equal(exported.nextSequence, 10000)
+  assert.equal(await exported.blob.text(), '{"id":"a"}\n')
+  globalThis.fetch = async () => new Response('', {status:404})
+  await assert.rejects(exportAudit('org-household'), error => error instanceof ApiError && error.status === 404)
+  assert.throws(() => readAudit('org-household', -1), TypeError)
+})

@@ -21,6 +21,7 @@
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Groups from './Groups.svelte'
   import Accounts from './Accounts.svelte'
+  import AuditTools from './AuditTools.svelte'
   import ApplicationAccess from './ApplicationAccess.svelte'
   import AuthenticationPolicy from './AuthenticationPolicy.svelte'
   import Plugins from './Plugins.svelte'
@@ -38,7 +39,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
   import Menu from '../../design-system/src/Menu.svelte'
-  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditPage, type ApplicationModule, type ApplicationSummary, type MountHandle, type Session } from '../../sdk-typescript/src/index'
+  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditFilter, type AuditPage, type ApplicationModule, type ApplicationSummary, type MountHandle, type Session } from '../../sdk-typescript/src/index'
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
@@ -195,6 +196,7 @@
   let audit = $state<AuditPage>()
   let auditAllowed = $state(false)
   let auditCursor = $state(0)
+  let auditFilter = $state<AuditFilter>({})
   let auditError = $state(false)
   const loaded = new Map<string, string>()
   let destination = $state<WorkspaceDestination>()
@@ -296,6 +298,7 @@
     organization = next
     audit = undefined
     auditCursor = 0
+    auditFilter = {}
     try { sessionStorage.setItem('fp.organization', next) } catch { /* preference is optional */ }
     if (loaded.size) window.location.reload()
   }
@@ -419,6 +422,7 @@
   $effect(() => {
     const org = organization
     const after = auditCursor
+    const filter = auditFilter
     const active = view === 'audit'
     auditAllowed = false
     audit = undefined
@@ -429,7 +433,7 @@
     async function refreshAudit() {
       try {
         const signal = refreshSignal(controller.signal)
-        const page = active ? await readAudit(org, after, signal) : undefined
+        const page = active ? await readAudit(org, after, signal, filter) : undefined
         if (!active) await auditAccess(org, signal)
         if (controller.signal.aborted) return
         auditAllowed = true
@@ -714,7 +718,7 @@
             onclick={() => navigate()} />
         {/if}
         {#if auditAllowed}
-          <NavItem label="Audit" icon="audit" active={view === 'audit'} onclick={() => { auditCursor = 0; view = 'audit'; closeMobileNavigation() }} />
+          <NavItem label="Audit" icon="audit" active={view === 'audit'} onclick={() => { auditCursor = 0; auditFilter = {}; view = 'audit'; closeMobileNavigation() }} />
         {/if}
         <NavItem label="Account" icon="account" active={view === 'account' || view === 'components'} onclick={showAccount} />
       {/snippet}
@@ -845,12 +849,16 @@
       <Accounts enrollmentAvailable={methods.localEnrollment} roleAdministrationAvailable={methods.accountRoleAdministration} />
     {:else if view === 'audit'}
       <PageHeader title="Security audit" description="Review security activity for the selected organization." />
+      {#if auditAllowed && organization}
+        {#key organization}<AuditTools {organization} filter={auditFilter}
+          onapply={filter => { auditFilter = filter; auditCursor = 0 }} />{/key}
+      {/if}
       {#if auditError}
         <Status kind="error">Access to the audit ledger could not be verified.</Status>
       {:else if !audit}
         <Status kind="loading">Loading audit records…</Status>
       {:else if !audit.items.length}
-        <Status kind="empty">No audit records on this page.</Status>
+        <Status kind="empty">{Object.values(auditFilter).some(Boolean) ? 'No audit records match these filters.' : 'No audit records on this page.'}</Status>
       {:else}
         <Table caption="Organization security events" columns={['Time','Actor','Action','Target','Outcome']} rows={audit.items}>
           {#snippet row(item)}

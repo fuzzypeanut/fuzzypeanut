@@ -1183,4 +1183,35 @@ mod audit_tests {
         }
         assert!(serde_json::from_value::<AuditPage>(json!({"limit":5})).is_err());
     }
+
+    /// Serves one plain HTTP reply on a loopback port and returns its URL.
+    fn upstream(status: &'static str, body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        });
+        format!("http://{address}/")
+    }
+
+    #[tokio::test]
+    async fn audit_replies_over_the_limit_fail_instead_of_truncating() {
+        let client = reqwest::Client::new();
+        let exact = audit_reply(client.get(upstream("200 OK", vec![b'x'; 4096])), 4096).await.unwrap();
+        assert_eq!(exact.1.len(), 4096);
+        let over = audit_reply(client.get(upstream("200 OK", vec![b'x'; 4097])), 4096).await;
+        assert_eq!(over.unwrap_err(), UNAVAILABLE);
+        let invalid = audit_reply(client.get(upstream("400 Bad Request", b"{}".to_vec())), 4096).await;
+        assert_eq!(invalid.unwrap_err(), INVALID);
+        let denied = audit_reply(client.get(upstream("403 Forbidden", b"{}".to_vec())), 4096).await;
+        assert_eq!(denied.unwrap_err(), DENIED);
+        let failed = audit_reply(client.get(upstream("500 Internal Server Error", Vec::new())), 4096).await;
+        assert_eq!(failed.unwrap_err(), UNAVAILABLE);
+    }
 }
