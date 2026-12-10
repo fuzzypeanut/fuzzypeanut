@@ -6,7 +6,6 @@
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Table from '../../design-system/src/Table.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
-  import {readableLabel} from './labels'
 
   let {organization}: {organization: string} = $props()
   let current = $state<AdministrativeGroups>()
@@ -74,7 +73,7 @@
       if (signal.aborted) return
       input = ''
       attempt = undefined
-      info = `Created group ${readableLabel(group)}.`
+      info = `Created group ${group}.`
       await refresh(org, signal)
     } catch (failure) {
       if (signal.aborted) return
@@ -147,7 +146,7 @@
       if (signal.aborted) return
       removing = false
       removal = undefined
-      info = `Removed group ${readableLabel(command.group)}.`
+      info = `Removed group ${command.group}.`
       await refresh(org, signal)
       document.getElementById('create-group-heading')?.focus()
     } catch (failure) {
@@ -188,7 +187,7 @@
           <select aria-label="Group" bind:value={membershipGroup} required>
             <option value="" disabled>Select a group</option>
             {#each current.membershipGroups as group (group)}
-              <option value={group}>{readableLabel(group)}</option>
+              <option value={group}>{group}</option>
             {/each}
           </select>
         </label>
@@ -209,11 +208,11 @@
   {#if current.groups.length}
     <Table caption="Organization groups" columns={current.canRemove ? ['Group','Actions'] : ['Group']} rows={current.groups}>
       {#snippet row(group)}
-        <th scope="row" title={group}>{readableLabel(group)}</th>
+        <th scope="row" title={group}>{group}</th>
         {#if current?.canRemove}
           <td>
             {#if current.removable?.includes(group)}
-              <Button disabled={busy} aria-label={`Remove ${readableLabel(group)}`}
+              <Button disabled={busy} aria-label={`Remove ${group}`}
                 onclick={() => prepareRemoval(group)}>Remove</Button>
             {:else}
               <span class="fp-subtle">Contains members or permission rules</span>
@@ -231,7 +230,7 @@
 
 <Dialog bind:open={removing} title="Remove empty group">
   {#if removal}
-    <p>Remove {readableLabel(removal.group)} from this organization?</p>
+    <p>Remove {removal.group} from this organization?</p>
     {#if error}<Status kind="error">{error}</Status>{/if}
     <Button primary disabled={busy} onclick={confirmRemoval}>Confirm removal</Button>
   {/if}

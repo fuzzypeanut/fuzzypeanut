@@ -41,9 +41,10 @@
   import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditPage, type ApplicationModule, type ApplicationSummary, type MountHandle, type Session } from '../../sdk-typescript/src/index'
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
+  import Overview from './Overview.svelte'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
@@ -303,7 +304,7 @@
     try {
       methods = await localSession.methods(signal)
       session = await localSession.current(signal)
-      if (methods.administration) view = 'groups'
+      if (methods.administration) view = 'overview'
       phase = 'ready'
     } catch (reason) {
       if (signal?.aborted) return
@@ -536,7 +537,7 @@
       const authenticate = recovery ? localSession.recover : localSession.login
       session = await authenticate({login, password, code})
       recovery = false
-      view = methods?.administration ? 'groups' : 'workspace'
+      view = methods?.administration ? 'overview' : 'workspace'
     } catch (reason) {
       error = reason instanceof ApiError && reason.status === 429
         ? 'Too many attempts. Wait before trying again.'
@@ -590,7 +591,7 @@
         notice = 'Passkey enrolled.'
       } else {
         session = await signInWithPasskey()
-        view = methods?.administration ? 'groups' : 'workspace'
+        view = methods?.administration ? 'overview' : 'workspace'
       }
     } catch {
       error = event ? 'Passkey enrollment could not be completed.' : 'Passkey sign-in could not be completed.'
@@ -613,7 +614,7 @@
       organizations = []
       organizationLabels = {}
       organization = ''
-      view = methods?.administration ? 'groups' : 'workspace'
+      view = methods?.administration ? 'overview' : 'workspace'
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
     finally { busy = false }
   }
@@ -682,6 +683,7 @@
           </label>
         {/if}
         {#if methods?.administration}
+          <NavItem label="Overview" icon="applications" active={view === 'overview'} onclick={() => view = 'overview'} />
           {#if methods.accountAdministration}
             <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
           {/if}
@@ -820,6 +822,9 @@
         <summary>Developer tools</summary>
         <Button onclick={() => view = 'components'}>Component catalog</Button>
       </details>
+    {:else if view === 'overview'}
+      <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
+        open={next => view = next as View} />
     {:else if view === 'organization'}
       {#key organization}<OrganizationProfile {organization} />{/key}
     {:else if view === 'members'}
