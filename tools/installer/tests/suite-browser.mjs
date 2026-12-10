@@ -1,8 +1,10 @@
-// Complete-suite installation check through the real Shells with one synthetic administrator.
-// Phases: enroll | signin | apps | seed | verify
+// Complete-suite installation check through the real Shells with synthetic accounts.
+// Phases: enroll | signin | apps | members | seed | verify
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
+//   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
+//           application and appears in each sharing directory; removal from `members` revokes both
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 import assert from 'node:assert/strict'
@@ -51,12 +53,189 @@ try {
   const tab = await context.newPage()
   tab.setDefaultTimeout(30000)
   tab.on('pageerror', error => failures.push(error.message))
-  const api = async (method, plugin, path, data, expected = [200]) => {
+  const call = async (client, method, plugin, path, data, expected = [200], extra = {}) => {
     const headers = {'X-FP-Organization': organization, Origin: origin}
     if (method !== 'GET') headers['Idempotency-Key'] = randomUUID()
-    const response = await context.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers})
+    Object.assign(headers, extra)
+    const response = await client.request.fetch(`${origin}/api/v1/plugins/${plugin}${path}`, {method, data, headers})
     assert.ok(expected.includes(response.status()), `${method} ${plugin}${path}: ${response.status()} ${await response.text()}`)
-    return response.status() === 204 ? null : response.json()
+    return response.status() === 204 || response.status() >= 400 ? null : response.json()
+  }
+  const api = (...args) => call(context, ...args)
+  // Mount every application in the workspace Shell of this page's session and read its live API.
+  const openApps = async (client, page, label) => {
+    for (const [name, plugin, path] of apps) {
+      await call(client, 'GET', plugin, path)
+      const messages = []
+      const record = message => messages.push(`${message.type()}: ${message.text()}`)
+      const failed = request => messages.push(`request failed: ${request.url()} ${request.failure()?.errorText}`)
+      page.on('console', record)
+      page.on('requestfailed', failed)
+      try {
+        const ready = page.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
+        await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+        await ready
+        await page.locator('#content').waitFor()
+      } catch (error) {
+        await page.screenshot({path: `/evidence/${label}-${plugin}-failure.png`})
+        console.error(`${name} did not mount for the ${label}:\n${messages.join('\n')}`)
+        throw error
+      } finally {
+        page.off('console', record)
+        page.off('requestfailed', failed)
+      }
+      await page.screenshot({path: `/evidence/${label}-${plugin}.png`})
+      pass(`${name} mounted in the workspace for the ${label} and its live API answered through the Gateway`)
+    }
+  }
+
+  // One shareable resource per sharing application that needs no external service: create it as the administrator, find a recipient by name
+  // through the application's recipient search, grant that account access and confirm it as the recipient.
+  const sharing = [
+    {name: 'Calendar', plugin: 'org.example.calendar',
+      create: async () => {
+        const id = randomUUID()
+        await call(context, 'POST', 'org.example.calendar', '/calendars', {id, name: 'Shared with members', color: '#23716c'},
+          [200, 201], {'Idempotency-Key': id})
+        return id
+      },
+      search: (id, query) => call(context, 'POST', 'org.example.calendar', '/shares/recipients', {calendarId: id, query}),
+      grant: (id, account) => call(context, 'POST', 'org.example.calendar', '/shares',
+        {revision: 0, grant: {calendarId: id, granteeId: account, access: 'full'}}, [200], {'If-Match': '"0"'}),
+      seen: async (client, id) => (await call(client, 'GET', 'org.example.calendar', '/calendars')).some(item => item.id === id),
+    },
+    {name: 'Files', plugin: 'org.example.files',
+      create: async () => (await call(context, 'POST', 'org.example.files', '/folders',
+        {parent: 'root', name: 'Shared with members ' + randomUUID().slice(0, 8)}, [200, 201])).id,
+      search: (id, query) => call(context, 'POST', 'org.example.files', `/shares/recipients?id=${id}`, {query}),
+      grant: (id, account) => call(context, 'POST', 'org.example.files', `/shares?id=${id}`, {granteeId: account, role: 'viewer'}),
+      seen: async (client, id) => (await call(client, 'GET', 'org.example.files', '/shared')).items.some(item => item.id === id),
+    },
+    ...[['Documents', 'org.example.documents', id => `/sharing/${id}/recipients`,
+         (id, grant) => ['PUT', `/sharing/${id}`, grant], '/library?view=shared'],
+        ['Spreadsheets', 'org.example.spreadsheets', id => `/workbooks/${id}/recipients`,
+         (id, grant) => ['PUT', `/workbooks?id=${id}&operation=sharing`, grant], '/workbooks?view=shared'],
+        ['Presentations', 'org.example.presentations', id => `/decks/${id}/recipients`,
+         (id, grant) => ['POST', '/decks', {operation: 'share', id, requestId: randomUUID(), grant}], '/decks?view=shared'],
+    ].map(([name, plugin, recipients, share, shared]) => ({name, plugin,
+      create: async () => (await call(context, 'POST', plugin, '/resources', {title: 'Shared with members'}, [200, 201])).reference.id,
+      search: (id, query) => call(context, 'POST', plugin, recipients(id), {query}),
+      grant: (id, account) => {
+        const [method, path, body] = share(id, {recipient: account, role: 'viewer'})
+        return call(context, method, plugin, path, body)
+      },
+      seen: async (client, id) => (await call(client, 'GET', plugin, shared)).items.some(item => item.id === id),
+    })),
+    // Mail shares a connected mailbox, which needs a reachable mail server this qualification does not run.
+  ]
+
+  async function signIn(page, login, password, key) {
+    await page.getByLabel('Sign-in name').fill(login)
+    await page.getByLabel('Password', {exact: true}).fill(password)
+    await page.getByLabel('Verification code').fill(await freshCode(key))
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/login'))
+    await page.getByRole('button', {name: 'Sign in', exact: true}).click()
+    assert.equal((await pending).status(), 200)
+  }
+
+  async function members() {
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const newContext = () => browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    const shellContext = await newContext()
+    const memberContext = await newContext()
+    try {
+      const shell = await shellContext.newPage()
+      shell.setDefaultTimeout(30000)
+      shell.on('pageerror', error => failures.push(error.message))
+      await shell.goto(admin)
+      await signIn(shell, administrator.login, administrator.password, administrator.key)
+      const nav = shell.getByRole('navigation', {name: 'Workspace'})
+
+      await nav.getByRole('button', {name: 'Manage accounts'}).click()
+      const displayName = 'Second Household Member ' + randomUUID().slice(0, 8)
+      await shell.getByRole('textbox', {name: 'Account display name'}).fill(displayName)
+      const creation = shell.waitForResponse(response => response.url().endsWith('/api/v1/admin/accounts')
+        && response.request().method() === 'POST')
+      await shell.getByRole('button', {name: 'Create account', exact: true}).click()
+      const created = await creation
+      assert.equal(created.status(), 200, await created.text())
+      const {accountId} = await created.json()
+      await shell.getByText(`Created account ${accountId}. Sign-in requires enrollment.`).waitFor()
+      await shell.getByRole('button', {name: 'Look up account'}).click()
+      await shell.getByRole('button', {name: 'Issue enrollment invitation'}).click()
+      const invitation = shell.getByRole('textbox', {name: 'Enrollment invitation code'})
+      await invitation.waitFor()
+      const token = await invitation.inputValue()
+      pass('the administrator created a second account and issued its enrollment invitation in the Administrative Shell')
+
+      const member = await memberContext.newPage()
+      member.setDefaultTimeout(30000)
+      member.on('pageerror', error => failures.push(error.message))
+      const login = 'suite-member'
+      const password = 'Suite member ' + randomUUID()
+      await member.goto(origin)
+      await member.getByRole('button', {name: 'Use an enrollment invitation'}).click()
+      await member.getByLabel('Invitation code', {exact: true}).fill(token)
+      await member.getByRole('button', {name: 'Open invitation'}).click()
+      await member.getByText('Enter the setup key manually', {exact: true}).click()
+      const key = await member.getByLabel('Authenticator setup key').inputValue()
+      await member.getByLabel('Choose a sign-in name').fill(login)
+      await member.getByLabel('Choose a password').fill(password)
+      if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
+      await member.getByLabel('Authenticator verification code').fill(totp(key))
+      await member.getByRole('checkbox', {name: 'I saved the recovery codes'}).check()
+      await member.getByRole('button', {name: 'Finish enrollment'}).click()
+      await member.getByText('Enrollment complete.', {exact: false}).waitFor()
+      await member.getByRole('button', {name: 'Return to sign in'}).click()
+      await signIn(member, login, password, key)
+      pass('the second account enrolled with its invitation and signed in to the workspace Shell')
+
+      await nav.getByRole('button', {name: 'Membership', exact: true}).click()
+      await shell.getByLabel('Account ID to add').fill(accountId)
+      await shell.getByRole('button', {name: 'Add membership', exact: true}).click()
+      await shell.getByText('Membership added.', {exact: true}).waitFor()
+      for (const [, plugin, path] of apps) await call(memberContext, 'GET', plugin, path, undefined, [403])
+      const resources = []
+      for (const app of sharing) {
+        const id = await app.create()
+        resources.push(id)
+        assert.ok(!(await app.search(id, displayName)).items.some(item => item.id === accountId),
+          `${app.name} listed an account outside members`)
+      }
+      pass('an organization member outside `members` can open no application and is absent from every sharing directory')
+
+      const setMembership = async assigned => {
+        await nav.getByRole('button', {name: 'Groups', exact: true}).click()
+        await shell.getByRole('combobox', {name: 'Group', exact: true}).selectOption('members')
+        await shell.getByLabel('Organization member account ID').fill(accountId)
+        await shell.getByLabel('Membership change').selectOption({label: assigned ? 'Add to group' : 'Remove from group'})
+        await shell.getByRole('button', {name: 'Update membership'}).click()
+        await shell.getByText(assigned ? 'Added the account to the group.' : 'Removed the account from the group.').waitFor()
+      }
+      await setMembership(true)
+      pass('the administrator added the account to `members` in the Administrative Shell')
+      await openApps(memberContext, member, 'member')
+      for (const [index, app] of sharing.entries()) {
+        const id = resources[index]
+        const found = (await app.search(id, displayName)).items.filter(item => item.id === accountId)
+        assert.equal(found.length, 1, `${app.name} recipient search did not find the member`)
+        assert.equal(found[0].displayName, displayName)
+        await app.grant(id, accountId)
+        assert.ok(await app.seen(memberContext, id), `${app.name} did not show the shared resource to the member`)
+        pass(`${app.name} found the member by name in its sharing directory, and the member sees the resource the administrator shared`)
+      }
+
+      await setMembership(false)
+      for (const [, plugin, path] of apps) await call(memberContext, 'GET', plugin, path, undefined, [403])
+      for (const [index, app] of sharing.entries()) {
+        assert.ok(!(await app.search(resources[index], displayName)).items.some(item => item.id === accountId),
+          `${app.name} still lists the removed member`)
+      }
+      pass('removing the account from `members` revoked application access and sharing-directory visibility on the next request')
+    } finally {
+      await shellContext.close()
+      await memberContext.close()
+    }
   }
 
   if (phase === 'enroll') {
@@ -86,29 +265,9 @@ try {
     await writeFile(session, JSON.stringify(await context.storageState()), {mode: 0o600})
     pass('signed in to the workspace Shell with password and a fresh authenticator code')
   } else if (phase === 'apps') {
-    for (const [name, plugin, path] of apps) {
-      await api('GET', plugin, path)
-      const messages = []
-      const record = message => messages.push(`${message.type()}: ${message.text()}`)
-      const failed = request => messages.push(`request failed: ${request.url()} ${request.failure()?.errorText}`)
-      tab.on('console', record)
-      tab.on('requestfailed', failed)
-      try {
-        const ready = tab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-        await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
-        await ready
-        await tab.locator('#content').waitFor()
-      } catch (error) {
-        await tab.screenshot({path: `/evidence/app-${plugin}-failure.png`})
-        console.error(`${name} did not mount:\n${messages.join('\n')}`)
-        throw error
-      } finally {
-        tab.off('console', record)
-        tab.off('requestfailed', failed)
-      }
-      await tab.screenshot({path: `/evidence/app-${plugin}.png`})
-      pass(`${name} mounted in the workspace and its live API answered through the Gateway`)
-    }
+    await openApps(context, tab, 'administrator')
+  } else if (phase === 'members') {
+    await members()
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.example.contacts', '/contacts',

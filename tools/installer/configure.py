@@ -8,7 +8,8 @@ interruption converges on the same state. Nothing here prints a secret.
   database APP                  database role passwords and the migration URL for APP
   storage                       TLS material and root credentials for the bundled object storage provider
   broker                        Authorization recipient-directory keys and Identity's trust in its projection
-  policy ORG ACTOR GROUP        organization policy for the first administrator with every platform and app action
+  policy ORG ACTOR GROUP        organization policy: the first administrator holds every platform action, and
+                                every member of GROUP holds every application route
   workload APP PRINCIPAL HOST CANDIDATE IMAGE ORG
                                 exact-fence workload credentials, Identity and Audit trust and the Gateway route
   directory ORG GROUP PRINCIPAL=APP ...
@@ -156,12 +157,14 @@ def policy(organization, actor, group):
                                else ("fp.authorization", "platform.organization", organization))
         entitlements.append(dict(actorId=actor, action=name, effect="allow", resource=dict(
             organizationId=organization, owner=owner, type=kind, id=target, capabilityVersion="1.0.0")))
-    entitlements += [dict(actorId=actor, action=action(app), effect="allow", resource=route(organization, app))
+    # Every current member of GROUP may open each application and is listed in the sharing directory, so an
+    # account an administrator adds to GROUP in the Administrative Shell needs no further policy change.
+    entitlements += [dict(groupId=group, action=action(app), effect="allow", resource=route(organization, app))
                      for app in APPS]
     allow = platform + applications
     secure(operator / "policy.json", dict(organization={"allow": allow}, groups={group: {}},
         members={actor: {"scopes": {"allow": allow}, "groupIds": [group]}}, entitlements=entitlements,
-        sharing_directory={"visibleAccounts": [actor], "visibleGroups": {group: "Members"}}))
+        sharing_directory={"visibleMemberGroups": [group], "visibleGroups": {group: "Members"}}))
 
 
 def workload(app, principal, host, candidate, image, organization):

@@ -46,7 +46,6 @@ Open in this area:
 - `update` with rollback
 - Per-stage interruption tests
 - 4 GiB qualification (#2)
-- Members added after install get no application access (#32)
 - Release trust root for installing published packages
 
 ## Current verification

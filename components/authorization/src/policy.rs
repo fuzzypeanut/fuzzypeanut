@@ -82,10 +82,15 @@ pub enum Effect {
     Deny,
 }
 
+/// An exact resource rule for one account, or for the current members of one group. Group rules are
+/// installed only through the operator policy path and never carry `platform.` actions.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Entitlement {
-    actor_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    actor_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group_id: Option<String>,
     effect: Effect,
     action: String,
     resource: Resource,
@@ -110,6 +115,9 @@ pub(crate) struct SharingDirectory {
     pub(crate) visible_accounts: HashSet<Uuid>,
     #[serde(default)]
     pub(crate) visible_groups: HashMap<String, String>,
+    /// Groups whose current members are listed as individual accounts.
+    #[serde(default)]
+    pub(crate) visible_member_groups: HashSet<String>,
     #[serde(default)]
     pub(crate) show_email: bool,
     #[serde(default)]
@@ -120,6 +128,7 @@ impl SharingDirectory {
     fn valid(&self) -> bool {
         self.visible_accounts.len() <= 5000
             && !self.visible_accounts.contains(&Uuid::nil())
+            && self.visible_member_groups.len() <= 500
             && self.visible_groups.len() <= 500
             && self.visible_groups.iter().all(|(id, name)| {
                 bounded(id, 128) && bounded(name, 160) && name.trim() == name
@@ -129,8 +138,22 @@ impl SharingDirectory {
 
 impl Policy {
     pub(crate) fn sharing_account_visible(&self, actor: Uuid, recipient: Uuid) -> bool {
-        actor != recipient && self.members.contains_key(&recipient)
-            && self.sharing_directory.as_ref().is_some_and(|directory| directory.visible_accounts.contains(&recipient))
+        let (Some(member), Some(directory)) = (self.members.get(&recipient), &self.sharing_directory) else {
+            return false;
+        };
+        actor != recipient && (directory.visible_accounts.contains(&recipient)
+            || member.group_ids.iter().any(|group| directory.visible_member_groups.contains(group)))
+    }
+
+    pub(crate) fn sharing_accounts(&self, actor: Uuid) -> Vec<Uuid> {
+        let mut accounts: Vec<_> = self.members.keys().copied()
+            .filter(|id| self.sharing_account_visible(actor, *id)).collect();
+        accounts.sort_unstable();
+        accounts
+    }
+
+    fn entitled_groups(&self) -> HashSet<&str> {
+        self.entitlements.iter().filter_map(|rule| rule.group_id.as_deref()).collect()
     }
 
     pub(crate) fn sharing_group_name(&self, group: &str) -> Option<&str> {
@@ -166,7 +189,7 @@ impl Policy {
             AccessChange::Role {member_id,group_id,assigned} => {
                 if actor==*member_id || !self.application_roles().contains(&group_id.as_str()) { return false; }
                 let Some(current) = self.members.get(member_id).cloned() else { return false; };
-                let before: Vec<_> = self.entitlements.iter().filter(|entry| entry.actor_id==*member_id)
+                let before: Vec<_> = self.entitlements.iter().filter(|entry| entry.actor_id==Some(*member_id))
                     .map(|entry| Check {organization_id:org.into(),action:entry.action.clone(),resource:entry.resource.clone()})
                     .filter(|check| !self.permits(*member_id,check,ceiling) && !self.permits(actor,check,ceiling))
                     .collect();
@@ -196,13 +219,14 @@ impl Policy {
     }
 
     pub fn removable_groups(&self) -> Vec<&str> {
-        let assigned: HashSet<_> = self.members.values()
+        let mut assigned: HashSet<_> = self.members.values()
             .flat_map(|member| member.group_ids.iter().map(String::as_str)).collect();
+        assigned.extend(self.entitled_groups());
         self.neutral_groups().into_iter().filter(|id| !assigned.contains(id)).collect()
     }
 
     pub fn removable_members(&self, actor: Uuid) -> Vec<Uuid> {
-        let assigned: HashSet<_> = self.entitlements.iter().map(|item| item.actor_id).collect();
+        let assigned: HashSet<_> = self.entitlements.iter().filter_map(|item| item.actor_id).collect();
         let mut members: Vec<_> = self.members.iter().filter_map(|(id, member)| {
             (*id != actor && member.group_ids.is_empty() && member.scopes.allow.is_empty()
                 && member.scopes.deny.is_empty() && !assigned.contains(id)).then_some(*id)
@@ -240,7 +264,11 @@ impl Policy {
             && self.members.values().all(|member| member.scopes.valid() && member.group_ids.len() <= 128
                 && member.group_ids.iter().all(|group| self.groups.contains_key(group)))
             && self.entitlements.iter().all(|rule| permission(&rule.action) && rule.resource.valid()
-                && rule.resource.organization_id == organization && self.members.contains_key(&rule.actor_id))
+                && rule.resource.organization_id == organization && match (&rule.actor_id, &rule.group_id) {
+                    (Some(actor), None) => self.members.contains_key(actor),
+                    (None, Some(group)) => self.groups.contains_key(group) && !rule.action.starts_with("platform."),
+                    _ => false,
+                })
     }
 
     pub fn permits(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> bool {
@@ -262,18 +290,118 @@ impl Policy {
             }
             grant |= scope.allow.contains(action);
         }
-        if !grant {
-            return false;
-        }
+        // An account rule needs an action grant from the member's scopes or roles. A group rule is itself
+        // the operator's grant of that exact action and resource to the group's current members.
         let mut allowed = false;
         for rule in &self.entitlements {
-            if rule.actor_id == actor && rule.action == *action && rule.resource == check.resource {
-                if rule.effect == Effect::Deny {
-                    return false;
-                }
-                allowed = true;
+            if rule.action != *action || rule.resource != check.resource { continue; }
+            let by_group = rule.group_id.as_ref().is_some_and(|group| member.group_ids.contains(group));
+            if rule.actor_id != Some(actor) && !by_group { continue; }
+            if rule.effect == Effect::Deny {
+                return false;
             }
+            allowed |= grant || by_group;
         }
         allowed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn route(id: &str) -> Value {
+        json!({"organizationId":"home","owner":"org.example.calendar","type":"platform.route","id":id,
+               "capabilityVersion":"1.0.0"})
+    }
+
+    fn check(id: &str) -> Check {
+        serde_json::from_value(json!({"organizationId":"home","action":"org.example.calendar.personal",
+                                      "resource":route(id)})).unwrap()
+    }
+
+    fn household(member_groups: Value, extra: Value) -> Policy {
+        let mut entitlements = vec![json!({"groupId":"members","effect":"allow",
+            "action":"org.example.calendar.personal","resource":route("personal")})];
+        entitlements.extend(extra.as_array().cloned().unwrap_or_default());
+        serde_json::from_value(json!({
+            "organization":{"allow":["org.example.calendar.personal","platform.audit.read"]},
+            "groups":{"members":{},"guests":{}},
+            "members":{"8f9e3c0c-8a29-4d39-9a8e-111111111111":{"scopes":{},"groupIds":member_groups},
+                       "8f9e3c0c-8a29-4d39-9a8e-222222222222":{"scopes":{},"groupIds":["members"]}},
+            "entitlements":entitlements,
+            "sharing_directory":{"visibleMemberGroups":["members"]}
+        })).unwrap()
+    }
+
+    fn ceiling() -> Scope {
+        serde_json::from_value(json!({"allow":["org.example.calendar.personal","platform.audit.read"]})).unwrap()
+    }
+
+    const MEMBER: &str = "8f9e3c0c-8a29-4d39-9a8e-111111111111";
+    const OTHER: &str = "8f9e3c0c-8a29-4d39-9a8e-222222222222";
+
+    #[test]
+    fn group_rules_follow_current_membership() {
+        let member = Uuid::parse_str(MEMBER).unwrap();
+        let joined = household(json!(["members"]), json!([]));
+        assert!(joined.valid("home"));
+        assert!(joined.permits(member, &check("personal"), &ceiling()));
+        assert!(!joined.permits(member, &check("other"), &ceiling()));
+        let left = household(json!([]), json!([]));
+        assert!(left.valid("home"));
+        assert!(!left.permits(member, &check("personal"), &ceiling()));
+        let elsewhere = household(json!(["guests"]), json!([]));
+        assert!(!elsewhere.permits(member, &check("personal"), &ceiling()));
+    }
+
+    #[test]
+    fn group_rules_stay_inside_ceilings_and_denials() {
+        let member = Uuid::parse_str(MEMBER).unwrap();
+        let narrow: Scope = serde_json::from_value(json!({"allow":["platform.audit.read"]})).unwrap();
+        assert!(!household(json!(["members"]), json!([])).permits(member, &check("personal"), &narrow));
+        let denied = household(json!(["members"]), json!([{"actorId":MEMBER,"effect":"deny",
+            "action":"org.example.calendar.personal","resource":route("personal")}]));
+        assert!(denied.valid("home"));
+        assert!(!denied.permits(member, &check("personal"), &ceiling()));
+        let other = Uuid::parse_str(OTHER).unwrap();
+        assert!(denied.permits(other, &check("personal"), &ceiling()));
+    }
+
+    #[test]
+    fn group_rules_are_application_only_and_bound_to_existing_groups() {
+        let platform = json!([{"groupId":"members","effect":"allow","action":"platform.audit.read",
+            "resource":{"organizationId":"home","owner":"fp.audit","type":"platform.audit","id":"records",
+                        "capabilityVersion":"1.0.0"}}]);
+        assert!(!household(json!(["members"]), platform).valid("home"));
+        let missing = json!([{"groupId":"deleted","effect":"allow","action":"org.example.calendar.personal",
+            "resource":route("personal")}]);
+        assert!(!household(json!(["members"]), missing).valid("home"));
+        let both = json!([{"groupId":"members","actorId":MEMBER,"effect":"allow",
+            "action":"org.example.calendar.personal","resource":route("personal")}]);
+        assert!(!household(json!(["members"]), both).valid("home"));
+        let neither = json!([{"effect":"allow","action":"org.example.calendar.personal","resource":route("personal")}]);
+        assert!(!household(json!(["members"]), neither).valid("home"));
+    }
+
+    #[test]
+    fn entitled_groups_cannot_be_removed() {
+        let policy = household(json!([]), json!([]));
+        assert_eq!(policy.neutral_groups(), vec!["guests", "members"]);
+        assert_eq!(policy.removable_groups(), vec!["guests"]);
+    }
+
+    #[test]
+    fn member_groups_make_current_members_visible() {
+        let member = Uuid::parse_str(MEMBER).unwrap();
+        let other = Uuid::parse_str(OTHER).unwrap();
+        let joined = household(json!(["members"]), json!([]));
+        assert!(joined.sharing_account_visible(other, member));
+        assert!(!joined.sharing_account_visible(member, member));
+        assert_eq!(joined.sharing_accounts(other), vec![member]);
+        let left = household(json!([]), json!([]));
+        assert!(!left.sharing_account_visible(other, member));
+        assert!(left.sharing_accounts(other).is_empty());
     }
 }

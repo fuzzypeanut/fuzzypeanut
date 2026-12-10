@@ -8,6 +8,8 @@ The pinned issuer fixture tests proof verification and synchronous policy change
 
 The administrative application-access API requires `platform.application-access.manage` on the organization resource through the existing installation, organization and actor policy checks. It can assign existing permission-bearing application groups and change exact allow entitlements for another member. Role changes cannot introduce an effective entitlement the administrator lacks. An administrator must hold the exact permission and resource to issue that entitlement. The service checks the policy revision under lock and commits one actor-attributed journal entry and receipt per successful change.
 
+An entitlement names either one member (`actorId`) or one group (`groupId`). A group entitlement grants its exact allow or deny rule to the group's current members, so adding an account to the group grants it, and removing the account revokes it on the next check. Group entitlements are installed only through the operator policy path and cannot carry `platform.` actions. Installation and organization ceilings and every applicable deny still apply. A group named by an entitlement cannot be removed. The complete-suite installer uses one to give every member of `members` the seven applications' routes.
+
 Role-definition editing is limited to unassigned groups whose rules concern application permissions. New rules must fit both the installation and organization ceilings. Remove existing member assignments before editing a role definition. Administrative permission rules stay under the protected operator policy path.
 
 ## Scoped group membership
