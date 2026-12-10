@@ -9,9 +9,12 @@ pub fn parse(input: &[u8]) -> Result<Value, &'static str> {
     if input.len() > MAX_BYTES {
         return Err("MANIFEST_TOO_LARGE");
     }
-    serde_json::from_slice::<Strict>(input)
-        .map(|value| value.0)
-        .map_err(|_| "INVALID_JSON")
+    parse_strict(input).map_err(|_| "INVALID_JSON")
+}
+
+/// Parses without a size limit; callers enforce their own limit first.
+pub fn parse_strict(input: &[u8]) -> Result<Value, serde_json::Error> {
+    serde_json::from_slice::<Strict>(input).map(|value| value.0)
 }
 
 struct Strict(Value);
