@@ -154,20 +154,60 @@ def browsing():
     assert reverse["items"][0]["name"] == "Synthetic Person 25000"
 
     from concurrent.futures import ThreadPoolExecutor
-    def probe(index):
-        # Sign the synthetic actor proof (an openssl subprocess in this harness) before timing,
-        # so the measurement covers the request: TLS, the current Authorization check and the query.
-        started = []
-        response = request(params={"q":"member25000@example.invalid"} if index % 2 else {"sort":"name-desc"},
-                           bearer=token("org-first", actor), started=started)
-        assert response["items"]
-        return (time.monotonic() - started[0]) * 1000
+    from http.client import HTTPSConnection
+    from threading import Barrier
+    contacts_tls = ssl.create_default_context(cafile=root/"ca.crt")
+    contacts_tls.load_cert_chain(root/"tls.crt", root/"tls.key")
+    authority_tls = ssl.create_default_context(cafile=root/"ca.crt")
+    rounds, width = 5, 8
+    barrier = Barrier(width)
 
-    # Each request performs TLS plus an actual current Authorization check.
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        timings = sorted(pool.map(probe, range(40)))
-    print(f"MEASURE Contacts 25,000 records, 40 mixed requests, 8 concurrent, p95 {timings[37]:.1f} ms, max {timings[-1]:.1f} ms")
-    assert timings[37] < 2000 and timings[-1] < 4000
+    def timed(host, port, context, method, path, headers, body=None):
+        # One fresh connection per request: TCP and TLS setup, then the server's full response.
+        started = time.monotonic()
+        connection = HTTPSConnection(host, port, context=context, timeout=5)
+        connection.connect()
+        connected = time.monotonic()
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        data = response.read()
+        finished = time.monotonic()
+        connection.close()
+        assert response.status == 200, (path, response.status, data[:200])
+        return (finished - started) * 1000, (connected - started) * 1000, (finished - connected) * 1000, data
+
+    def probe(index):
+        # Sign the synthetic proof (an openssl subprocess) and wait for the whole round before timing,
+        # so no signing runs inside any timed interval and every round is exactly eight concurrent requests.
+        query = {"q":"member25000@example.invalid"} if index % 2 else {"sort":"name-desc"}
+        proof = token("org-first", actor)
+        barrier.wait()
+        total, setup, server, data = timed("client", 8080, contacts_tls, "GET",
+            "/api/v1/plugins/org.example.contacts/contacts?" + urlencode(query), {"Authorization":"Bearer " + proof})
+        assert json.loads(data)["items"]
+        return total, setup, server
+
+    def authority(index):
+        proof = token("org-first", actor)
+        body = json.dumps(dict(organizationId="org-first", action=action, resource=resource("org-first"))).encode()
+        barrier.wait()
+        return timed("fp-client", 8443, authority_tls, "POST", "/api/v1/authorization/check", body=body,
+                     headers={"Authorization":"Bearer " + proof, "Content-Type":"application/json"})[:3]
+
+    def percentile(values, index):
+        return sorted(values)[index]
+
+    with ThreadPoolExecutor(max_workers=width) as pool:
+        samples = list(pool.map(probe, range(rounds * width)))
+        checks = list(pool.map(authority, range(rounds * width)))
+    timings = sorted(total for total, _, _ in samples)
+    p95 = 37
+    print(f"MEASURE Contacts 25,000 records, 40 mixed requests, 8 concurrent, p95 {timings[p95]:.1f} ms, max {timings[-1]:.1f} ms; "
+          f"p95 TCP+TLS {percentile([s for _, s, _ in samples], p95):.1f} ms, "
+          f"p95 response {percentile([r for _, _, r in samples], p95):.1f} ms; "
+          f"direct Authorization check p95 {percentile([t for t, _, _ in checks], p95):.1f} ms "
+          f"(response {percentile([r for _, _, r in checks], p95):.1f} ms)")
+    assert timings[p95] < 2000 and timings[-1] < 4000
     print("PASS Contacts search, both sorting directions, bounded keyset pages and cursor scope")
 
 def books():
