@@ -498,7 +498,15 @@ paths:
       operationId: localLogout
       security: [{platformSession: []}]
       responses:
-        '200': {description: Revokes the current session and expires the cookie}
+        '200':
+          description: Revokes the current session and expires the cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: signed_out}
         '503': {description: Revocation could not be confirmed}
   /api/v1/session/organizations:
     get:

@@ -6,56 +6,13 @@ export function encodeEventEnvelope(envelope: EventEnvelope): string {
 export interface Session { actorId: string; expiresAt: string; displayName?: string }
 export interface LocalCredentials { login: string; password: string; code: string }
 
-export class ApiError extends Error {
-  readonly status: number
-  readonly code?: string
-  readonly requestId?: string
-
-  constructor(status: number, code?: string, requestId?: string) {
-    super(code ?? `HTTP ${status}`)
-    this.status = status
-    this.code = code
-    this.requestId = requestId
-  }
-}
-
-export function isCanonicalApiPath(path: string): boolean {
-  const rawPath = path.split('?')[0]
-  return rawPath.startsWith('/api/v1/') && !path.includes('\\') && !path.includes('#') &&
-    ![...path].some(character => character.charCodeAt(0) <= 32 || character.charCodeAt(0) === 127) &&
-    !rawPath.includes('%') && rawPath.slice(1).split('/').every(part => part && part !== '.' && part !== '..')
-}
-
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  if (!isCanonicalApiPath(path)) throw new TypeError('Expected a same-origin API path')
-  const headers = new Headers(options.headers)
-  headers.set('Accept', 'application/json')
-  if (options.body) headers.set('Content-Type', 'application/json')
-  const method = options.method?.toUpperCase() ?? 'GET'
-  const mutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-  let response: Response
-  try {
-    response = await fetch(path, {...options, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
-  } catch (error) {
-    if (mutation && !options.signal?.aborted) throw new ApiError(0, 'OPERATION_OUTCOME_UNKNOWN')
-    throw error
-  }
-  if (!response.ok) {
-    let error: unknown
-    try { error = await response.json() }
-    catch { error = null }
-    const fields = error && typeof error === 'object' ? error as Record<string, unknown> : {}
-    const code = typeof fields.code === 'string' ? fields.code : undefined
-    throw new ApiError(response.status, code ?? (mutation && response.status >= 500 ? 'OPERATION_OUTCOME_UNKNOWN' : undefined),
-                       typeof fields.requestId === 'string' ? fields.requestId : undefined)
-  }
-  try {
-    return await response.json() as T
-  } catch (error) {
-    if (mutation && !options.signal?.aborted) throw new ApiError(response.status, 'OPERATION_OUTCOME_UNKNOWN')
-    throw error
-  }
-}
+export {ApiError, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
+import {ApiError} from './transport.js'
+import * as shell from './shell.js'
+import * as appearance from './appearance.js'
+import * as configuration from './plugin-configuration.js'
+export {shell, appearance}
+export {configuration as pluginConfigurationContract}
 
 export interface AuthenticationMethods {
   local: boolean
@@ -73,63 +30,44 @@ export interface AuthenticationMethods {
   pluginUninstall?: boolean
 }
 
+const etag = (revision: number) => `"${revision}"`
+
 export const localSession = {
-  methods: (signal?: AbortSignal) => request<AuthenticationMethods>('/api/v1/auth/methods', {signal}),
-  beginFederation: () => request<{authorizationUrl: string}>('/api/v1/auth/oidc/begin', {method:'POST'}),
-  beginFederatedAccountLink: () => request<{authorizationUrl: string}>('/api/v1/auth/oidc/link', {method:'POST'}),
-  beginFederatedAccountUnlink: () => request<{authorizationUrl: string}>('/api/v1/auth/oidc/unlink', {method:'POST'}),
-  current: (signal?: AbortSignal) => request<Session>('/api/v1/session', {signal}),
-  login: (credentials: LocalCredentials) => request<Session>('/api/v1/auth/local/login',
-     {method: 'POST', body: JSON.stringify(credentials)}),
-  recover: (credentials: LocalCredentials) => request<Session>('/api/v1/auth/local/recover',
-     {method: 'POST', body: JSON.stringify(credentials)}),
+  methods: (signal?: AbortSignal): Promise<AuthenticationMethods> => shell.authenticationMethods({signal}),
+  beginFederation: () => shell.beginFederation(),
+  beginFederatedAccountLink: () => shell.beginFederatedAccountLink(),
+  beginFederatedAccountUnlink: () => shell.beginFederatedAccountUnlink(),
+  current: (signal?: AbortSignal): Promise<Session> => shell.currentSession({signal}),
+  login: (credentials: LocalCredentials): Promise<Session> => shell.localLogin({body: credentials}),
+  recover: (credentials: LocalCredentials): Promise<Session> => shell.localRecover({body: credentials}),
   rotateRecoveryCodes: (credentials: LocalCredentials, signal?: AbortSignal) =>
-    request<{codes: string[]}>('/api/v1/auth/local/recovery-codes/rotate',
-      {method: 'POST', body: JSON.stringify(credentials), signal}),
+    shell.rotateLocalRecoveryCodes({body: credentials}, {signal}),
   /** Starts a replacement ceremony. `code` is a current authenticator code or an unused recovery code. */
   replaceAuthenticator: (credentials: LocalCredentials, signal?: AbortSignal) =>
-    request<{ceremonyId: string; seed: string; expiresAt: string}>('/api/v1/auth/local/authenticator/replace',
-      {method:'POST',body:JSON.stringify(credentials),signal}),
+    shell.beginLocalAuthenticatorReplacement({body: credentials}, {signal}),
   confirmAuthenticatorReplacement: (command: {ceremonyId: string; code: string}, signal?: AbortSignal) =>
-    request<{codes: string[]}>('/api/v1/auth/local/authenticator/replace/confirm',
-      {method:'POST',body:JSON.stringify(command),signal}),
+    shell.confirmLocalAuthenticatorReplacement({body: command}, {signal}),
   cancelAuthenticatorReplacement: (ceremonyId: string, signal?: AbortSignal) =>
-    request<{status: 'cancelled'}>('/api/v1/auth/local/authenticator/replace/cancel',
-      {method:'POST',body:JSON.stringify({ceremonyId}),signal}),
+    shell.cancelLocalAuthenticatorReplacement({body: {ceremonyId}}, {signal}),
   changePassword: (credentials: LocalCredentials & {newPassword:string}, signal?: AbortSignal) =>
-    request<{status:'changed'}>('/api/v1/auth/local/password/change',
-      {method:'POST',body:JSON.stringify(credentials),signal}),
-  listPasskeys: (login:string, signal?:AbortSignal) =>
-    request<{keys:{id:string; enrolledAt:string|null}[]}>('/api/v1/auth/local/passkeys/list',{
-      method:'POST',body:JSON.stringify({login}),signal
-    }),
+    shell.changeLocalPassword({body: credentials}, {signal}),
+  listPasskeys: (login:string, signal?:AbortSignal) => shell.listLocalPasskeys({body: {login}}, {signal}),
   removePasskey: (credentials: LocalCredentials & {keyId:string}, signal?:AbortSignal) =>
-    request<{status:'removed'}>('/api/v1/auth/local/passkeys/remove',{
-      method:'POST',body:JSON.stringify(credentials),signal
-    }),
+    shell.removeLocalPasskey({body: credentials}, {signal}),
   removePasskeys: (credentials: LocalCredentials, signal?: AbortSignal) =>
-    request<{status:'removed'}>('/api/v1/auth/local/passkeys/remove-all',
-      {method:'POST',body:JSON.stringify(credentials),signal}),
-  prepareEnrollment: (token: string, signal?: AbortSignal) =>
-    request<{seed: string; setupToken: string; recoveryCodes: string[]}>('/api/v1/auth/local/enrollment/setup', {
-      method:'POST',body:JSON.stringify({token}),signal
-    }),
+    shell.removeLocalPasskeys({body: credentials}, {signal}),
+  prepareEnrollment: (token: string, signal?: AbortSignal) => shell.beginLocalEnrollment({body: {token}}, {signal}),
   finishEnrollment: (command: LocalCredentials & {token: string; setupToken: string}, signal?: AbortSignal) =>
-    request<{status: 'enrolled'}>('/api/v1/auth/local/enrollment/finish', {
-      method:'POST',body:JSON.stringify(command),signal
-    }),
-  logout: () => request<{status: 'signed_out'}>('/api/v1/auth/local/logout', {method: 'POST'})
+    shell.finishLocalEnrollment({body: command}, {signal}),
+  logout: () => shell.localLogout()
 }
 
 export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
 
 export const discovery = {
-  organizations: (signal?: AbortSignal) =>
-    request<{organizations: string[]; organizationLabels?: Record<string, string>}>('/api/v1/session/organizations', {signal}),
-  applications: (organization: string, signal?: AbortSignal) =>
-    request<{applications: ApplicationSummary[]}>('/api/v1/registry/contributions', {
-      signal, headers: {'X-FP-Organization': organization}
-    })
+  organizations: (signal?: AbortSignal) => shell.listOrganizations({signal}),
+  applications: (organization: string, signal?: AbortSignal): Promise<{applications: ApplicationSummary[]}> =>
+    shell.listApplications({organization}, {signal})
 }
 
 export type ConfigurationScalar = string | number | boolean
@@ -150,11 +88,10 @@ export interface PluginConfiguration {
 }
 export const pluginConfiguration = {
   read: (organization:string, path:string, signal?:AbortSignal) =>
-    request<PluginConfiguration>(path,{headers:{'X-FP-Organization':organization},signal}),
+    configuration.readPluginConfiguration({path}, {headers: {'X-FP-Organization': organization}, signal}) as Promise<PluginConfiguration>,
   write: (organization:string, path:string, change:{revision:number; requestId:string; values:PluginConfiguration['values']},
-    signal?:AbortSignal) => request<{revision:number}>(path,{
-      method:'PUT',headers:{'X-FP-Organization':organization},body:JSON.stringify(change),signal
-    })
+    signal?:AbortSignal) => configuration.writePluginConfiguration({path, body: change},
+      {headers: {'X-FP-Organization': organization}, signal})
 }
 
 export interface MountContext {
@@ -190,29 +127,22 @@ export interface AuditPage { items: AuditRecord[]; nextSequence: number | null }
 export interface ApplicationAccessCatalog { revision: number; roles: string[]; editableRoles?: string[]; assignedRoles?: string[] }
 
 export function auditAccess(organization: string, signal?: AbortSignal) {
-  return request<{allowed: true}>('/api/v1/admin/audit/access', {
-    headers: {'X-FP-Organization': organization}, signal
-  })
+  return shell.inspectAuditAccess({organization}, {signal})
 }
 
 /** Exact-match and inclusive RFC 3339 time filters applied by the Audit authority. */
 export interface AuditFilter { actorId?: string; action?: string; since?: string; until?: string }
 export interface AuditExport { blob: Blob; nextSequence: number | null }
 
-function auditQuery(after: number, filter: AuditFilter) {
+function auditQuery(organization: string, after: number, filter: AuditFilter) {
   if (!Number.isSafeInteger(after) || after < 0) throw new TypeError('Invalid audit cursor')
-  const query = new URLSearchParams({after: String(after)})
-  for (const name of ['actorId', 'action', 'since', 'until'] as const) {
-    const value = filter[name]
-    if (value !== undefined && value !== '') query.set(name, value)
-  }
-  return query.toString()
+  const present = (value?: string) => value === undefined || value === '' ? undefined : value
+  return {organization, after, actorId: present(filter.actorId), action: present(filter.action),
+    since: present(filter.since), until: present(filter.until)}
 }
 
-export function readAudit(organization: string, after = 0, signal?: AbortSignal, filter: AuditFilter = {}) {
-  return request<AuditPage>(`/api/v1/admin/audit?${auditQuery(after, filter)}`, {
-    headers: {'X-FP-Organization': organization}, signal
-  })
+export function readAudit(organization: string, after = 0, signal?: AbortSignal, filter: AuditFilter = {}): Promise<AuditPage> {
+  return shell.readOrganizationAudit(auditQuery(organization, after, filter), {signal})
 }
 
 /**
@@ -221,7 +151,7 @@ export function readAudit(organization: string, after = 0, signal?: AbortSignal,
  */
 export async function exportAudit(organization: string, filter: AuditFilter = {}, after = 0,
   signal?: AbortSignal): Promise<AuditExport> {
-  const path = `/api/v1/admin/audit/export?${auditQuery(after, filter)}`
+  const path = shell.exportOrganizationAuditUrl(auditQuery(organization, after, filter))
   const response = await fetch(path, {headers: {'X-FP-Organization': organization, Accept: 'application/x-ndjson'},
     signal, credentials: 'same-origin', redirect: 'error', cache: 'no-store'})
   if (!response.ok) {
@@ -251,12 +181,6 @@ export interface OrganizationMembers {removableMembers: string[]; revision: numb
 export interface OrganizationProfile {displayName: string | null; revision: number}
 
 export type AdministrativeGroups = {revision: number; groups: string[]; canRemove?: boolean; removable?: string[]; membershipGroups?: string[]}
-function changeGroup(method: 'POST' | 'PUT' | 'DELETE', organization: string, command: object, revision: number, requestId: string) {
-  return request<{groupId:string; revision:number}>('/api/v1/admin/groups', {
-    method, body:JSON.stringify(command),
-    headers:{'X-FP-Organization':organization, 'If-Match':`"${revision}"`, 'Idempotency-Key':requestId}
-  })
-}
 
 export interface AccountStatus {accountId: string; enabled: boolean; revision: number}
 export interface ManagedAccount extends AccountStatus {
@@ -333,153 +257,94 @@ export interface ConfiguredProviderProfile {
   state:'available'|'staged'|'active'|'conflict'
 }
 
+const release = {
+  install: [shell.readPluginInstallationCatalog, shell.installAdmittedPlugin],
+  upgrade: [shell.readPluginUpgradeCatalog, shell.requestPluginUpgrade],
+  rollback: [shell.readPluginRollbackCatalog, shell.requestPluginRollback],
+  enable: [shell.readPluginReenableCatalog, shell.requestPluginReenable],
+} as const
+
 export const administration = {
-  configuredProvider: (organization:string, signal?:AbortSignal) =>
-    request<ConfiguredProviderProfile>('/api/v1/admin/authentication-provider',{
-      headers:{'X-FP-Organization':organization},signal
-    }),
+  configuredProvider: (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile> =>
+    shell.readConfiguredProviderProfile({organization}, {signal}),
   changeConfiguredProvider: (organization:string, operation:'stage'|'activate', generation:number, requestId:string, signal?:AbortSignal) =>
-    request<{status:'saved'}>(`/api/v1/admin/authentication-provider${operation==='activate' ? '/activate' : ''}`,{
-      method:'PUT',headers:{'X-FP-Organization':organization,'If-Match':`"${generation}"`,'Idempotency-Key':requestId},signal
-    }),
-  retainedPurgeCatalog: (organization:string, signal?:AbortSignal) =>
-    request<RetainedPurgeCatalog>('/api/v1/admin/plugins/purge',{headers:{'X-FP-Organization':organization},signal}),
+    (operation === 'activate' ? shell.activateConfiguredProviderProfile : shell.stageConfiguredProviderProfile)(
+      {organization, ifMatch: etag(generation), idempotencyKey: requestId}, {signal}),
+  retainedPurgeCatalog: (organization:string, signal?:AbortSignal): Promise<RetainedPurgeCatalog> =>
+    shell.readRetainedPurgeCatalog({organization}, {signal}),
   prepareRetainedPurge: (organization:string, input:RetainedPurgeScope, generation:number, requestId:string, signal?:AbortSignal) =>
-    request<RetainedPurgePlan>('/api/v1/admin/plugins/purge',{
-      method:'PUT',body:JSON.stringify({operation:'prepare',...input}),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${generation}"`,'Idempotency-Key':requestId}
-    }),
+    shell.changeRetainedPurge({organization, ifMatch: etag(generation), idempotencyKey: requestId,
+      body: {operation: 'prepare', ...input}}, {signal}) as Promise<RetainedPurgePlan>,
   confirmRetainedPurge: (organization:string, input:RetainedPurgePlan, signal?:AbortSignal) =>
-    request<{state:'confirmed'}>('/api/v1/admin/plugins/purge',{
-      method:'PUT',body:JSON.stringify({operation:'confirm',...input}),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${input.plan.generation}"`,'Idempotency-Key':input.plan.request}
-    }),
-  pluginInstallations: (organization: string, signal?: AbortSignal, operation:PluginReleaseOperation='install') =>
-    request<PluginInstallationCatalog>(`/api/v1/admin/plugins/${operation}`,{headers:{'X-FP-Organization':organization},signal}),
-  installPlugin: (organization: string, input: {candidate:string; architecture:string; grants:string[]; frontend:boolean},
+    shell.changeRetainedPurge({organization, ifMatch: etag(input.plan.generation), idempotencyKey: input.plan.request,
+      body: {operation: 'confirm', ...input}}, {signal}),
+  pluginInstallations: (organization: string, signal?: AbortSignal, operation:PluginReleaseOperation='install'): Promise<PluginInstallationCatalog> =>
+    release[operation][0]({organization}, {signal}),
+  installPlugin: (organization: string, input: {candidate:string; architecture:'amd64'|'arm64'; grants:string[]; frontend:boolean},
     generation: number, requestId: string, signal?: AbortSignal, operation:PluginReleaseOperation='install') =>
-    request<{requestId:string; accepted:true}>(`/api/v1/admin/plugins/${operation}`,{
-      method:'PUT',body:JSON.stringify(input),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${generation}"`,'Idempotency-Key':requestId}
-    }),
+    release[operation][1]({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: input}, {signal}),
   admitPluginPackage: (organization: string, manifest: string, signal?: AbortSignal) =>
-    request<{candidate:string; pluginId:string; name:string; version:string; publisher:string; architecture:'amd64'|'arm64'}>(
-      '/api/v1/admin/plugins/admission',{
-        method:'POST',body:manifest,headers:{'X-FP-Organization':organization},signal
-      }),
-  retainedUninstallCatalog: (organization: string, signal?: AbortSignal) =>
-    request<RetainedUninstallCatalog>('/api/v1/admin/plugins/uninstall',{headers:{'X-FP-Organization':organization},signal}),
+    shell.admitSignedPluginPackage({organization, body: manifest}, {signal}),
+  retainedUninstallCatalog: (organization: string, signal?: AbortSignal): Promise<RetainedUninstallCatalog> =>
+    shell.readRetainedUninstallCatalog({organization}, {signal}),
   uninstallPluginRetainingData: (organization: string, pluginId: string, generation: number, requestId: string, signal?: AbortSignal) =>
-    request<{state:'cleanupPending'|'uninstalled'; data:'retained'}>('/api/v1/admin/plugins/uninstall',{
-      method:'PUT',body:JSON.stringify({pluginId}),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${generation}"`,'Idempotency-Key':requestId}
-    }),
-  pluginCatalog: (organization: string, signal?: AbortSignal) =>
-    request<PluginAdministrationCatalog>('/api/v1/admin/plugins',{headers:{'X-FP-Organization':organization},signal}),
+    shell.uninstallPluginRetainingData({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: {pluginId}}, {signal}),
+  pluginCatalog: (organization: string, signal?: AbortSignal): Promise<PluginAdministrationCatalog> =>
+    shell.readPluginAdministrationCatalog({organization}, {signal}),
   disablePlugin: (organization: string, pluginId: string, generation: number, requestId: string, signal?: AbortSignal) =>
-    request<{generation:number}>('/api/v1/admin/plugins',{
-      method:'PUT',body:JSON.stringify({pluginId}),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${generation}"`,'Idempotency-Key':requestId}
-    }),
-  authenticationPolicy: (organization: string, signal?: AbortSignal) =>
-    request<AuthenticationPolicy>('/api/v1/admin/authentication-policy',{
-      headers:{'X-FP-Organization':organization},signal
-    }),
+    shell.disablePlugin({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: {pluginId}}, {signal}),
+  authenticationPolicy: (organization: string, signal?: AbortSignal): Promise<AuthenticationPolicy> =>
+    shell.readOrganizationAuthenticationPolicy({organization}, {signal}),
   beginProviderSignInTest: (organization: string, signal?: AbortSignal) =>
-    request<{authorizationUrl:string}>('/api/v1/admin/authentication-policy/test-sign-in',{
-      method:'POST',headers:{'X-FP-Organization':organization},signal
-    }),
+    shell.beginConfiguredProviderSignInTest({organization}, {signal}),
   testProviderDiscovery: (organization: string, signal?: AbortSignal) =>
-    request<{discovery:'passed'}>('/api/v1/admin/authentication-policy/test-discovery',{
-      method:'POST',headers:{'X-FP-Organization':organization},signal
-    }),
+    shell.testConfiguredProviderDiscovery({organization}, {signal}),
   setAuthenticationPolicy: (organization: string, policy: {restricted:boolean; allowedProviders:string[]},
     revision: number, requestId: string, signal?: AbortSignal) =>
-    request<{revision:number}>('/api/v1/admin/authentication-policy',{
-      method:'PUT',body:JSON.stringify(policy),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
-    }),
+    shell.updateOrganizationAuthenticationPolicy({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: policy}, {signal}),
   changeAccountAdministrator: (target: LocalCredentials & {accountId:string; assigned:boolean}, revision: number,
     requestId: string, signal?: AbortSignal) =>
-    request<{administratorRevision:number; protected:boolean}>('/api/v1/admin/accounts/administrators', {
-      method:'POST',body:JSON.stringify(target),signal,
-      headers:{'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
-    }),
-  applicationAccess: (organization: string, signal?: AbortSignal) =>
-    request<ApplicationAccessCatalog>('/api/v1/admin/application-access', {
-      headers:{'X-FP-Organization':organization},signal
-    }),
+    shell.manageAccountAdministrator({ifMatch: etag(revision), idempotencyKey: requestId, body: target}, {signal}),
+  applicationAccess: (organization: string, signal?: AbortSignal): Promise<ApplicationAccessCatalog> =>
+    shell.readApplicationAccess({organization}, {signal}),
   changeApplicationAccess: (organization: string, change: ApplicationAccessChange, revision: number,
     requestId: string, signal?: AbortSignal) =>
-    request<{revision:number}>('/api/v1/admin/application-access', {
-      method:'PUT',body:JSON.stringify(change),signal,
-      headers:{'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
-    }),
+    shell.changeApplicationAccess({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: change}, {signal}),
   inviteAccount: (accountId: string, token: string, requestId: string, signal?: AbortSignal) =>
-    request<{expiresAt: string}>('/api/v1/admin/accounts/invitations', {
-      method:'POST',body:JSON.stringify({accountId,token}),headers:{'Idempotency-Key':requestId},signal
-    }),
+    shell.issueLocalEnrollmentInvitation({idempotencyKey: requestId, body: {accountId, token}}, {signal}),
   createAccount: (displayName: string, requestId: string, signal?: AbortSignal) =>
-    request<{accountId: string}>('/api/v1/admin/accounts', {
-      method: 'POST', body: JSON.stringify({displayName}), signal, headers: {'Idempotency-Key': requestId}
-    }),
-  account: (accountId: string, signal?: AbortSignal) =>
-    request<ManagedAccount>('/api/v1/admin/accounts/lookup', {
-      method: 'POST', body: JSON.stringify({accountId}), signal
-    }),
-  setAccountStatus: (accountId: string, enabled: boolean, revision: number, requestId: string, signal?: AbortSignal) =>
-    request<AccountStatus>('/api/v1/admin/accounts/status', {
-      method: 'PUT', body: JSON.stringify({accountId, enabled}), signal,
-      headers: {'If-Match': `"${revision}"`, 'Idempotency-Key': requestId}
-    }),
+    shell.createManagedAccount({idempotencyKey: requestId, body: {displayName}}, {signal}),
+  account: (accountId: string, signal?: AbortSignal): Promise<ManagedAccount> =>
+    shell.lookupManagedAccount({body: {accountId}}, {signal}),
+  setAccountStatus: (accountId: string, enabled: boolean, revision: number, requestId: string, signal?: AbortSignal): Promise<AccountStatus> =>
+    shell.setManagedAccountStatus({ifMatch: etag(revision), idempotencyKey: requestId, body: {accountId, enabled}}, {signal}),
   permissionGroups: (organization: string, signal?: AbortSignal) =>
-    request<{groups: string[]; revision: number}>('/api/v1/admin/group-permissions', {
-      signal, headers: {'X-FP-Organization': organization}
-    }),
+    shell.reviewGroupPermissions({organization}, {signal}) as Promise<{groups: string[]; revision: number}>,
   groupPermissions: (organization: string, groupId: string, signal?: AbortSignal) =>
-    request<{groupId: string; allow: string[]; deny: string[]; revision: number}>(
-      '/api/v1/admin/group-permissions?' + new URLSearchParams({groupId}), {
-        signal, headers: {'X-FP-Organization': organization}
-      }),
+    shell.reviewGroupPermissions({organization, groupId}, {signal}) as Promise<{groupId: string; allow: string[]; deny: string[]; revision: number}>,
   memberAddition: (organization: string, signal?: AbortSignal) =>
-    request<{revision:number}>('/api/v1/admin/organization-members/addition', {
-      signal, headers:{'X-FP-Organization':organization}
-    }),
+    shell.readOrganizationMemberAdditionRevision({organization}, {signal}),
   addOrganizationMember: (organization: string, memberId: string, revision: number,
     requestId: string, signal?: AbortSignal) =>
-    request<{memberId:string; revision:number}>('/api/v1/admin/organization-members/addition', {
-      method:'POST', signal, body:JSON.stringify({memberId}),
-      headers:{'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
-    }),
-  organizationMembers: (organization: string, signal?: AbortSignal) =>
-    request<OrganizationMembers>('/api/v1/admin/organization-members', {
-      signal, headers:{'X-FP-Organization':organization}
-    }),
+    shell.addOrganizationMember({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {memberId}}, {signal}),
+  organizationMembers: (organization: string, signal?: AbortSignal): Promise<OrganizationMembers> =>
+    shell.listRemovableOrganizationMembers({organization}, {signal}),
   removeOrganizationMember: (organization: string, memberId: string, revision: number,
     requestId: string, signal?: AbortSignal) =>
-    request<{memberId:string; revision:number}>('/api/v1/admin/organization-members', {
-      method:'DELETE', signal, body:JSON.stringify({memberId}),
-      headers:{'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
-    }),
-  organizationProfile: (organization: string, signal?: AbortSignal) =>
-    request<OrganizationProfile>('/api/v1/admin/organization-profile', {
-      signal, headers: {'X-FP-Organization':organization}
-    }),
+    shell.removeOrganizationMember({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {memberId}}, {signal}),
+  organizationProfile: (organization: string, signal?: AbortSignal): Promise<OrganizationProfile> =>
+    shell.readAdministrativeOrganizationProfile({organization}, {signal}),
   updateOrganizationProfile: (organization: string, displayName: string, revision: number,
-    requestId: string, signal?: AbortSignal) =>
-    request<OrganizationProfile>('/api/v1/admin/organization-profile', {
-      method:'PUT', signal, body:JSON.stringify({displayName}),
-      headers:{'X-FP-Organization':organization, 'If-Match':`"${revision}"`, 'Idempotency-Key':requestId}
-    }),
-  groups: (organization: string, signal?: AbortSignal) =>
-    request<AdministrativeGroups>('/api/v1/admin/groups', {
-      signal, headers: {'X-FP-Organization':organization}
-    }),
+    requestId: string, signal?: AbortSignal): Promise<OrganizationProfile> =>
+    shell.updateAdministrativeOrganizationProfile({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {displayName}}, {signal}),
+  groups: (organization: string, signal?: AbortSignal): Promise<AdministrativeGroups> =>
+    shell.administrativeGroups({organization}, {signal}),
   createGroup: (organization: string, groupId: string, revision: number, requestId: string) =>
-    changeGroup('POST', organization, {groupId}, revision, requestId),
+    shell.createAdministrativeGroup({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {groupId}}),
   removeGroup: (organization: string, groupId: string, revision: number, requestId: string) =>
-    changeGroup('DELETE', organization, {groupId}, revision, requestId),
+    shell.removeAdministrativeGroup({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {groupId}}),
   setGroupMembership: (organization: string, groupId: string, memberId: string, assigned: boolean,
     revision: number, requestId: string) =>
-    changeGroup('PUT', organization, {groupId, memberId, assigned}, revision, requestId)
+    shell.setAdministrativeGroupMembership({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {groupId, memberId, assigned}})
 }

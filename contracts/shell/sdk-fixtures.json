@@ -8,7 +8,9 @@
       "organizationId": "org-household",
       "occurredAt": "2026-12-06T00:00:00Z",
       "correlationId": "correlation-1",
-      "payload": {"displayName": null}
+      "payload": {
+        "displayName": null
+      }
     },
     {
       "eventId": "event-2",
@@ -17,11 +19,21 @@
       "producer": "org.example.contacts",
       "organizationId": "org-household",
       "actorId": "actor-1",
-      "resource": {"organizationId": "org-household", "owner": "org.example.contacts", "type": "org.example.contact", "id": "contact-1", "capabilityVersion": "1.0.0"},
+      "resource": {
+        "organizationId": "org-household",
+        "owner": "org.example.contacts",
+        "type": "org.example.contact",
+        "id": "contact-1",
+        "capabilityVersion": "1.0.0"
+      },
       "occurredAt": "2026-12-06T00:00:01Z",
       "correlationId": "correlation-1",
       "causationId": "event-1",
-      "payload": {"fields": ["label"]}
+      "payload": {
+        "fields": [
+          "label"
+        ]
+      }
     }
   ],
   "resource": {
@@ -143,5 +155,340 @@
       ],
       "allowed": false
     }
-  ]
+  ],
+  "officeResource": {
+    "reference": {
+      "provider": "org.example.documents",
+      "organization": "org-household",
+      "id": "doc-1",
+      "revision": null
+    },
+    "title": "Budget",
+    "kind": "document",
+    "updatedAt": "2026-12-01T00:00:00Z",
+    "access": "owner",
+    "open": "/documents/doc-1"
+  },
+  "errorCases": [
+    {
+      "name": "typed",
+      "method": "GET",
+      "status": 403,
+      "body": "{\"code\":\"ACCESS_DENIED\",\"message\":\"Denied\",\"requestId\":\"request-typed\"}",
+      "expected": {
+        "status": 403,
+        "code": "ACCESS_DENIED",
+        "requestId": "request-typed"
+      }
+    },
+    {
+      "name": "malformed",
+      "method": "GET",
+      "status": 502,
+      "body": "{\"code\":",
+      "expected": {
+        "status": 502,
+        "code": null,
+        "requestId": null
+      }
+    },
+    {
+      "name": "missing",
+      "method": "GET",
+      "status": 503,
+      "body": "",
+      "expected": {
+        "status": 503,
+        "code": null,
+        "requestId": null
+      }
+    },
+    {
+      "name": "non-object",
+      "method": "GET",
+      "status": 400,
+      "body": "[\"ACCESS_DENIED\"]",
+      "expected": {
+        "status": 400,
+        "code": null,
+        "requestId": null
+      }
+    },
+    {
+      "name": "wrong-types",
+      "method": "GET",
+      "status": 404,
+      "body": "{\"code\":7,\"requestId\":false}",
+      "expected": {
+        "status": 404,
+        "code": null,
+        "requestId": null
+      }
+    },
+    {
+      "name": "mutation-5xx",
+      "method": "POST",
+      "status": 503,
+      "body": "",
+      "expected": {
+        "status": 503,
+        "code": "OPERATION_OUTCOME_UNKNOWN",
+        "requestId": null
+      }
+    },
+    {
+      "name": "mutation-malformed-5xx",
+      "method": "PUT",
+      "status": 500,
+      "body": "{",
+      "expected": {
+        "status": 500,
+        "code": "OPERATION_OUTCOME_UNKNOWN",
+        "requestId": null
+      }
+    },
+    {
+      "name": "mutation-typed-5xx",
+      "method": "POST",
+      "status": 503,
+      "body": "{\"code\":\"OPERATION_NOT_DISPATCHED\",\"requestId\":\"request-dispatch\"}",
+      "expected": {
+        "status": 503,
+        "code": "OPERATION_NOT_DISPATCHED",
+        "requestId": "request-dispatch"
+      }
+    },
+    {
+      "name": "mutation-4xx",
+      "method": "DELETE",
+      "status": 409,
+      "body": "",
+      "expected": {
+        "status": 409,
+        "code": null,
+        "requestId": null
+      }
+    }
+  ],
+  "cursorCases": [
+    {
+      "name": "three-pages",
+      "pages": {
+        "": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-1",
+                "revision": null
+              },
+              "title": "One",
+              "kind": "document",
+              "updatedAt": "2026-12-01T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-1"
+            },
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-2",
+                "revision": null
+              },
+              "title": "Two",
+              "kind": "document",
+              "updatedAt": "2026-12-02T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-2"
+            }
+          ],
+          "nextCursor": "opaque+cursor/=1"
+        },
+        "opaque+cursor/=1": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-3",
+                "revision": null
+              },
+              "title": "Three",
+              "kind": "document",
+              "updatedAt": "2026-12-03T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-3"
+            }
+          ],
+          "nextCursor": "c2"
+        },
+        "c2": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-4",
+                "revision": null
+              },
+              "title": "Four",
+              "kind": "document",
+              "updatedAt": "2026-12-04T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-4"
+            }
+          ],
+          "nextCursor": null
+        }
+      },
+      "cursors": [
+        null,
+        "opaque+cursor/=1",
+        "c2"
+      ],
+      "ids": [
+        "doc-1",
+        "doc-2",
+        "doc-3",
+        "doc-4"
+      ]
+    },
+    {
+      "name": "absent-cursor",
+      "pages": {
+        "": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-5",
+                "revision": null
+              },
+              "title": "Five",
+              "kind": "document",
+              "updatedAt": "2026-12-05T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-5"
+            }
+          ]
+        }
+      },
+      "cursors": [
+        null
+      ],
+      "ids": [
+        "doc-5"
+      ]
+    },
+    {
+      "name": "empty-page-continues",
+      "pages": {
+        "": {
+          "items": [],
+          "nextCursor": "next"
+        },
+        "next": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-6",
+                "revision": null
+              },
+              "title": "Six",
+              "kind": "document",
+              "updatedAt": "2026-12-06T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-6"
+            }
+          ],
+          "nextCursor": null
+        }
+      },
+      "cursors": [
+        null,
+        "next"
+      ],
+      "ids": [
+        "doc-6"
+      ]
+    },
+    {
+      "name": "empty-cursor",
+      "pages": {
+        "": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-7",
+                "revision": null
+              },
+              "title": "Seven",
+              "kind": "document",
+              "updatedAt": "2026-12-07T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-7"
+            }
+          ],
+          "nextCursor": ""
+        }
+      },
+      "error": true
+    },
+    {
+      "name": "non-string-cursor",
+      "pages": {
+        "": {
+          "items": [
+            {
+              "reference": {
+                "provider": "org.example.documents",
+                "organization": "org-household",
+                "id": "doc-8",
+                "revision": null
+              },
+              "title": "Eight",
+              "kind": "document",
+              "updatedAt": "2026-12-08T00:00:00Z",
+              "access": "owner",
+              "open": "/documents/doc-8"
+            }
+          ],
+          "nextCursor": 7
+        }
+      },
+      "error": true
+    }
+  ],
+  "invalidLimits": [
+    0,
+    101,
+    1000
+  ],
+  "validLimits": [
+    1,
+    50,
+    100
+  ],
+  "idempotencyCases": {
+    "key": "7b0e3f1c-3d0b-4c8e-9b1a-2f6d5c4b3a21",
+    "missingKeys": [
+      "",
+      null
+    ],
+    "replayConflict": {
+      "status": 409,
+      "body": "{\"code\":\"IDEMPOTENCY_CONFLICT\",\"message\":\"Key reused with a different request\",\"requestId\":\"request-replay\"}",
+      "expected": {
+        "status": 409,
+        "code": "IDEMPOTENCY_CONFLICT",
+        "requestId": "request-replay"
+      }
+    }
+  }
 }
