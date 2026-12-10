@@ -123,6 +123,12 @@ try {
   } else {
     assert.equal(await signIn(credentials.password), 200)
   }
+  if (process.env.FP_TEST_ADMIN_SHELL !== '1') {
+    // Audit export exists only on the administrative origin.
+    assert.equal((await context.request.get(origin+'/api/v1/admin/audit/export',{
+      headers:{'X-FP-Organization':'org-household'}})).status(), 404)
+    console.log('PASS the application origin does not serve Audit export')
+  }
   await page.getByRole('navigation', {name:'Workspace'}).waitFor()
   const session = (await context.cookies(origin)).find(cookie => cookie.name === '__Host-fp_session')
   assert.ok(session?.httpOnly && session.secure && session.path === '/' && session.sameSite === 'Lax')
@@ -1419,6 +1425,9 @@ try {
     await ordinaryPage.getByLabel('Password',{exact:true}).fill(credentials.ordinary.password)
     await ordinaryPage.getByLabel('Recovery code').fill(credentials.ordinary.recovery)
     await ordinaryPage.getByRole('button',{name:'Sign in',exact:true}).click()
+    // The Administrative Shell opens on the overview; its getting-started step opens Groups.
+    await ordinaryPage.getByRole('heading',{name:'Overview'}).waitFor()
+    await ordinaryPage.locator('#content').getByRole('button',{name:'Groups',exact:true}).click()
     await ordinaryPage.getByText('You do not have permission to manage groups in this organization.').waitFor()
     const denied = await ordinaryPage.evaluate(async () => {
       const response = await fetch('/api/v1/admin/groups', {method:'POST',

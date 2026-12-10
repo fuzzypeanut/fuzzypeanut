@@ -701,8 +701,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                     events = db.execute("""SELECT r.command->>'kind',r.actor::text,j.actor
                         FROM access_change_receipt r JOIN policy_operator_journal j USING(organization_id,revision)
                         ORDER BY r.revision""").fetchall()
-                assert events == [(kind,actor,actor) for kind in ("grant","role","grant","grant","role","rule","rule")]
-                print("PASS one canonical actor-attributed receipt per application access change")
+                # PRD 0004 role and grant changes, then PRD 0018 edits of the assigned role: deny, remove, deny write.
+                assert events == [(kind,actor,actor) for kind in ("grant","role","grant","grant","role","rule","rule",
+                                                                  "role","grant","rule","rule","rule")], events
+                print("PASS one canonical actor-attributed receipt per application access change, including assigned role rule edits")
             if os.environ.get("FP_TEST_ROTATE_RECOVERY") == "1":
                 from psycopg import connect
                 with connect(Path(database("fp_auth","first","migration")).read_text()) as db:
@@ -822,17 +824,6 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                         (ordinary["actor"],)).fetchone()[0]
                     assert groups == []
                     print("PASS exact add and remove receipts and canonical actor attribution")
-            if test_access:
-                from psycopg import connect
-                with connect(Path(database("authorization","second","migration")).read_text()) as db:
-                    rows = db.execute("""SELECT r.command->>'kind',j.actor,r.actor::text FROM access_change_receipt r
-                        JOIN policy_operator_journal j USING (organization_id,revision)
-                        WHERE r.organization_id='org-household' ORDER BY r.revision""").fetchall()
-                    total = db.execute("""SELECT count(*) FROM access_change_receipt
-                        WHERE organization_id='org-household'""").fetchone()[0]
-                    assert total == len(rows) and all(journal == receipt == actor for _, journal, receipt in rows)
-                    assert [kind for kind, _, _ in rows].count("rule") == 5, rows
-                    print("PASS each role rule edit committed one receipt and one journal row naming the canonical actor",flush=True)
             return
         if test_access:
             for decision in ("allow","deny"):
