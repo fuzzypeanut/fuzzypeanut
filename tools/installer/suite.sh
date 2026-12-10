@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install and operate the complete native suite from this public source checkout on Docker Compose.
 #
-#   suite.sh install | start | stop | status | health | backup [DIRECTORY] | restore DIRECTORY --replace-data
+#   suite.sh install | update | rollback | start | stop | status | health | backup [DIRECTORY]
+#            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
 #            | remove [--delete-data]
 #
@@ -379,7 +380,9 @@ packages() {
 }
 
 activate() {
-    local app=$1 request="suite-$1" candidate image generation fence handoff principal approved host attempt
+    local app=$1 request candidate image generation fence handoff principal approved host attempt
+    # An application upgraded by update runs under a new request; the first installation uses suite-APP.
+    request=$(cat "$state/request/$app" 2>/dev/null || echo "suite-$app")
     read -r candidate image <"$state/candidate/$app"
     generation=$(cat "$state/generation")
     if ! done_stage "intent/$app"; then
@@ -558,6 +561,104 @@ restore() {
     echo 'Restore complete.'
 }
 
+# Signed release version this checkout builds for APP, and the version the installation runs.
+source_version() {
+    if [[ $1 == calendar ]]; then jq -er .version components/calendar/manifest.template.json; else echo "${release[$1]}"; fi
+}
+installed_version() { jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; }
+
+# Replace APP's workload with this checkout's signed release, keeping its data: withdraw the approval, retire the
+# running fence with data retained, migrate with the new image, approve the new candidate and activate it under a
+# new request (the same retained reinstall owner-dev uses).
+upgrade_app() {
+    local app=$1 plugin="org.example.$1" version generation fence host request retirement outcome
+    version=$(source_version "$app")
+    { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+    printf '    %s %s -> %s\n' "$app" "$(installed_version "$app")" "$version"
+    rm -f "$state/candidate/$app"
+    stage "$app"
+    generation=$(cat "$state/generation")
+    generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
+    mark generation "$generation"
+    retirement="suite-$app-retire-$version"
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" compose "$generation" >/dev/null
+    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
+    if outcome=$(controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+        fail "$app: the retired workload was still allowed to run."
+    fi
+    [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" compose "$generation" |
+        jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
+    migrate_app "$app"
+    generation=$(registry approve "$FP_ORGANIZATION" "$(cut -d' ' -f1 "$state/candidate/$app")" "$(architecture)" "$generation" \
+        "/bootstrap/$app-approval.json" | jq -er .generation)
+    mark generation "$generation"
+    mark "request/$app" "suite-$app-$version"
+    rm -f "$state/intent/$app" "$state/active/$app" "$state/workload-$app"
+}
+
+# Update to this checkout: back up, rebuild, migrate and restart the platform, upgrade every application whose signed
+# release changed, then refresh the sharing-directory admissions. Any failure restores the backup.
+update() {
+    local old new target app
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    if [[ -f "$home/update-in-progress" ]]; then
+        echo 'An earlier update did not finish; restoring the installation from before it.' >&2
+        rollback_update
+        fail 'Rolled back the interrupted update. Run update again.'
+    fi
+    old=$(cat "$home/tag")
+    new=$(git -C "$checkout" rev-parse --short=12 HEAD)
+    [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
+    target="$home/backups/before-update-$new-$(date -u +%Y%m%dT%H%M%SZ)"
+    backup "$target"
+    printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
+    say "Updating $old -> $new"
+    # errexit is ignored inside a subshell used as a condition, so the status is taken afterwards instead.
+    local status=0
+    set +e
+    ( set -e
+        export FP_SUITE_TAG=$new
+        build_images
+        stop_applications
+        dc stop identity fp-auth admin-auth authorization audit registry app admin controller activator >/dev/null
+        operator identity identity migrate >/dev/null
+        operator fp-auth fp_auth migrate >/dev/null
+        operator authorization authorization migrate >/dev/null
+        operator audit audit migrate >/dev/null
+        registry migrate >/dev/null
+        printf '%s\n' "$new" >"$home/tag"
+        start_platform
+        reconcile_applications
+        say 'Upgrading applications whose signed release changed'
+        for app in "${apps[@]}"; do
+            [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || upgrade_app "$app"
+        done
+        rm -f "$state/directory"
+        applications
+    )
+    status=$?
+    set -e
+    if [[ $status != 0 ]]; then
+        echo 'The update failed; restoring the installation from before it.' >&2
+        rollback_update
+        fail "Update to $new failed and was rolled back to $old. Nothing was lost."
+    fi
+    mv -f "$home/update-in-progress" "$home/last-update"
+    echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
+}
+
+# Restore the backup taken before the last (or an unfinished) update. Data changed since that update is lost.
+rollback_update() {
+    local record old new target
+    record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
+        fail 'There is no update to roll back.'
+    read -r old new target <<<"$record"
+    restore "$target" --replace-data
+    rm -f "$home/update-in-progress" "$home/last-update"
+    echo "Rolled back to $old."
+}
+
 case "${1:-}" in
   install)
     preflight
@@ -647,6 +748,8 @@ case "${1:-}" in
     done
     fail 'Mail did not become ready. See suite.sh status.'
     ;;
+  update) update ;;
+  rollback) rollback_update ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;
   renew-enrollment)

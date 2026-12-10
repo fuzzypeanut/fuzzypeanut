@@ -191,6 +191,23 @@ Backups contain credentials and are written with owner-only permissions. Keep th
 
 `restore` verifies the checksums and **replaces** the installation's data, which is why it requires `--replace-data`. The images it needs must be present: restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
 
+### Updating and rolling back
+
+To update, bring the checkout to the new release (for example `git pull`), then run:
+
+```bash
+bash tools/installer/suite.sh update
+```
+
+The steps:
+1. Takes a full backup under `FP_HOME/backups/before-update-REVISION-TIME`.
+2. Builds the new revision's images and migrates the platform databases, then restarts the platform.
+3. Upgrades each application whose signed release version changed. It retires the running version with its data kept, migrates, and activates the new version.
+
+Applications whose release is unchanged keep running as they are. If any step fails, `update` restores the backup automatically, so the installation returns to the earlier revision with its data. Rerunning `update` after an interruption restores that backup first.
+
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
+
 ## 11. Certificates and enrollment renewal
 
 **Certificates** are valid for 90 days. To renew them under the same CA and keys:
