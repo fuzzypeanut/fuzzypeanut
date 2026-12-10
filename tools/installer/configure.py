@@ -38,7 +38,7 @@ APPS = ("contacts", "calendar", "mail", "documents", "spreadsheets", "presentati
 ROUTE = {"contacts": "personal", "calendar": "personal", "mail": "mailbox", "documents": "personal",
          "spreadsheets": "personal", "presentations": "personal", "files": "workspace"}
 # Resource type each sharing provider registers with the recipient directory.
-SHARED = {"calendar": "calendar", "mail": "mailbox", "files": "node", "documents": "document",
+SHARED = {"contacts": "address-book", "calendar": "calendar", "mail": "mailbox", "files": "node", "documents": "document",
           "spreadsheets": "workbook", "presentations": "deck"}
 AUDITED = ("calendar", "documents", "spreadsheets", "presentations")
 

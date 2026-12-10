@@ -7,6 +7,7 @@ mod suggestions;
 mod dav;
 mod profile;
 mod gallery;
+mod sharing;
 
 use profile::Profile;
 use std::{fs, net::SocketAddr, path::Path, sync::Arc};
@@ -50,6 +51,9 @@ struct Claims {
     organization_id: String,
     device_protocol: Option<String>,
     device_books: Option<Vec<String>>,
+    /// The verified bearer proof, forwarded only to Authorization for group checks and directory requests.
+    #[serde(skip)]
+    delegation: String,
 }
 
 #[derive(Deserialize)]
@@ -150,7 +154,7 @@ async fn checked_actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> 
     let (_, claims) = token.split_once('.').and_then(|(first, tail)| tail.split_once('.').map(|(claims, _)| (first, claims)))
         .ok_or(UNAUTHORIZED)?;
     let bytes = URL_SAFE_NO_PAD.decode(claims).map_err(|_| UNAUTHORIZED)?;
-    let claims: Claims = serde_json::from_slice(&bytes).map_err(|_| UNAUTHORIZED)?;
+    let mut claims: Claims = serde_json::from_slice(&bytes).map_err(|_| UNAUTHORIZED)?;
     let resource = ResourceReference {
         organization_id: claims.organization_id.clone(),
         owner: PLUGIN.into(),
@@ -160,7 +164,10 @@ async fn checked_actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> 
     };
     // The Authorization authority validates the signature and exact claims of this same proof.
     match app.authorization.authorization(ACTION, &resource, token).await {
-        Ok(true) => Ok(claims),
+        Ok(true) => {
+            claims.delegation = token.to_owned();
+            Ok(claims)
+        }
         Ok(false) | Err(fuzzypeanut_sdk::Error::Api { status: 401 | 403, .. }) => Err(DENIED),
         Err(_) => Err(UNAVAILABLE),
     }
@@ -173,8 +180,8 @@ fn result(status: StatusCode, value: Option<Value>) -> Response {
     }
 }
 
-async fn read(db: &mut sqlx::PgConnection, who: &Claims, query: Lookup) -> Result<Response, Fault> {
-    let owner = books::contact_owner(db, who, query.book, false).await?;
+async fn read(app: &App, db: &mut sqlx::PgConnection, who: &Claims, query: Lookup) -> Result<Response, Fault> {
+    let owner = books::contact_owner(app, db, who, query.book, false).await?;
     if let Some(id) = query.id {
         if query.cursor.is_some() || query.q.is_some() || query.sort.is_some() || query.group.is_some() || query.label.is_some() || query.groups.is_some() || query.labels.is_some() { return Err(INVALID); }
         #[derive(sqlx::FromRow, Serialize)]
@@ -269,7 +276,7 @@ fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     values.next().is_none().then_some(value)
 }
 
-async fn mutate(db: &PgPool, who: &Claims, method: Method, query: Lookup, headers: &HeaderMap, body: Bytes) -> Result<Response, Fault> {
+async fn mutate(app: &App, who: &Claims, method: Method, query: Lookup, headers: &HeaderMap, body: Bytes) -> Result<Response, Fault> {
     if query.cursor.is_some() || query.q.is_some() || query.sort.is_some() || query.group.is_some() || query.label.is_some() || query.groups.is_some() || query.labels.is_some() { return Err(INVALID); }
     let request = single(headers,"idempotency-key").and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
     let (id, revision, action) = match method {
@@ -297,8 +304,8 @@ async fn mutate(db: &PgPool, who: &Claims, method: Method, query: Lookup, header
         None => serde_json::to_vec(&(action, id, revision, &fields)),
     }.map_err(|_| INVALID)?;
     let digest = Sha256::digest(payload);
-    let mut tx = db.begin().await?;
-    let owner = books::contact_owner(&mut tx, who, query.book, true).await?;
+    let mut tx = app.db.begin().await?;
+    let owner = books::contact_owner(app, &mut tx, who, query.book, true).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("{}/{}/{request}", who.organization_id, who.sub)).execute(&mut *tx).await?;
     let prior: Option<(Vec<u8>, i16, Option<sqlx::types::Json<Value>>)> = sqlx::query_as(
@@ -351,11 +358,11 @@ async fn contacts(State(app): State<Arc<App>>, method: Method, headers: HeaderMa
     let Query(query) = query.map_err(|_| INVALID)?;
     if method == Method::GET {
         let mut tx = app.db.begin().await?;
-        let result = read(&mut tx, &who, query).await?;
+        let result = read(&app, &mut tx, &who, query).await?;
         tx.commit().await?;
         Ok(result)
     } else {
-        mutate(&app.db, &who, method, query, &headers, body).await
+        mutate(&app, &who, method, query, &headers, body).await
     }
 }
 
@@ -412,6 +419,8 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route(PATH, any(contacts).layer(DefaultBodyLimit::max(320 * 1024)))
         .route(books::PATH, any(books::handle))
+        .route(sharing::PATH, axum::routing::get(sharing::list).post(sharing::change))
+        .route(sharing::SEARCH, axum::routing::post(sharing::search).layer(DefaultBodyLimit::max(4096)))
         .route(categories::PATH, axum::routing::get(categories::suggest))
         .route(bulk::PATH, axum::routing::post(bulk::handle))
         .route(exchange::IMPORT, axum::routing::post(exchange::import).layer(DefaultBodyLimit::max(1024 * 1024)))

@@ -108,6 +108,14 @@ try {
   // One shareable resource per sharing application that needs no external service: create it as the administrator, find a recipient by name
   // through the application's recipient search, grant that account access and confirm it as the recipient.
   const sharing = [
+    {name: 'Contacts', plugin: 'org.example.contacts',
+      create: async () => (await call(context, 'POST', 'org.example.contacts', '/books',
+        {name: 'Shared with members', access: 'private'}, [201])).id,
+      search: (id, query) => call(context, 'POST', 'org.example.contacts', '/books/shares/search', {bookId: id, query}),
+      grant: (id, account) => call(context, 'POST', 'org.example.contacts', '/books/shares',
+        {revision: 0, grant: {bookId: id, granteeId: account, role: 'view'}}, [200], {'If-Match': '"0"'}),
+      seen: async (client, id) => (await call(client, 'GET', 'org.example.contacts', '/books')).items.some(item => item.id === id),
+    },
     {name: 'Calendar', plugin: 'org.example.calendar',
       create: async () => {
         const id = randomUUID()

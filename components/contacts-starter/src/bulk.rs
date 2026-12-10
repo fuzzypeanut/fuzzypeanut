@@ -70,7 +70,7 @@ pub(crate) async fn handle(State(app): State<Arc<App>>, headers: HeaderMap,
     };
     let digest = Sha256::digest(serde_json::to_vec(&(scope.book,&change.selection,action,&name)).map_err(|_| INVALID)?);
     let mut tx = app.db.begin().await?;
-    let owner = books::contact_owner(&mut tx,&who,scope.book,true).await?;
+    let owner = books::contact_owner(&app,&mut tx,&who,scope.book,true).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("bulk/{}/{}/{request}", who.organization_id, who.sub)).execute(&mut *tx).await?;
     if let Some((previous, count)) = sqlx::query_as::<_,(Vec<u8>,i32)>(

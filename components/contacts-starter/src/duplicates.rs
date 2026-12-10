@@ -17,7 +17,7 @@ pub(crate) struct Scope { book: Option<Uuid> }
 pub(crate) async fn list(State(app): State<Arc<App>>, headers: HeaderMap, Query(scope): Query<Scope>) -> Result<Response, Fault> {
     let who=actor(&app,&headers).await?;
     let mut tx=app.db.begin().await?;
-    let owner=books::contact_owner(&mut tx,&who,scope.book,false).await?;
+    let owner=books::contact_owner(&app,&mut tx,&who,scope.book,false).await?;
     let pairs:Vec<(Uuid,Uuid)>=sqlx::query_as("WITH scoped AS (
         SELECT id,lower(name) AS name, nullif(lower(email),'') AS email FROM contact
         WHERE organization=$1 AND actor=$2 AND book_id IS NOT DISTINCT FROM $3
@@ -70,7 +70,7 @@ pub(crate) async fn merge(State(app): State<Arc<App>>, headers:HeaderMap, Query(
     let request=single(&headers,"idempotency-key").and_then(|v|Uuid::parse_str(v).ok()).ok_or(INVALID)?;
     let digest=Sha256::digest(serde_json::to_vec(&(scope.book,&input)).map_err(|_|INVALID)?);
     let mut tx=app.db.begin().await?;
-    let owner=books::contact_owner(&mut tx,&who,scope.book,true).await?;
+    let owner=books::contact_owner(&app,&mut tx,&who,scope.book,true).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("merge/{}/{}/{request}",who.organization_id,who.sub)).execute(&mut *tx).await?;
     if let Some((previous,revision))=sqlx::query_as::<_,(Vec<u8>,i64)>(

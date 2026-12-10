@@ -72,7 +72,7 @@ apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.21 [mail]=1.0.0-dev.7 [documents]=1.0.0-dev.19
+declare -A release=([contacts]=1.0.0-dev.22 [mail]=1.0.0-dev.7 [documents]=1.0.0-dev.19
     [spreadsheets]=1.0.0-dev.15 [presentations]=1.0.0-dev.12 [files]=1.0.0-dev.6)
 platform=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
 
@@ -488,7 +488,7 @@ applications() {
     done
     if ! done_stage directory; then
         local -a entries=()
-        for app in calendar mail files documents spreadsheets presentations; do
+        for app in contacts calendar mail files documents spreadsheets presentations; do
             entries+=("$(sed -n 4p "$state/workload-$app")=$app")
         done
         configure directory "$FP_ORGANIZATION" members "${entries[@]}"
