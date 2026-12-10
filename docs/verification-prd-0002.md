@@ -33,7 +33,7 @@ Syft 1.42.3 and Grype 0.112.0 used the unfiltered advisory database built 2026-1
 
 ## Remaining security and implementation gates
 
-Real generic OIDC code/PKCE with verified discovery egress and a separate test provider, user and provider administration, organization-scoped provider policies, gateway cookie mediation, attested issuer/delegation, loaded failure/revocation tests, trusted audit checkpoint anchoring, and cross-service Compose/Helm and browser verification remain open. Review the workload signer trust policy and deployment keys before exposing any route. Review upstream vulnerabilities and scope any disposition to exact images. See the [acceptance matrix](../prds/0002-identity-authorization-audit.md).
+Real generic OIDC code/PKCE with verified discovery egress and a separate test provider, user and provider administration, organization-scoped provider policies, gateway cookie mediation, attested issuer/delegation, loaded failure/revocation tests, trusted audit checkpoint anchoring, and cross-service Compose/Helm and browser verification remain open. Review the workload signer trust policy and deployment keys before exposing any route. Review upstream vulnerabilities and scope any disposition to exact images. See the [acceptance matrix](../prds/Done/0002-identity-authorization-audit.md).
 
 | State | High per image | Critical per image |
 |---|---:|---:|

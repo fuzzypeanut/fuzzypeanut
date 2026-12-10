@@ -14,7 +14,7 @@ Gates per PRD: implementation readiness (approved relevant decisions and testabl
 
 The [ADR 009 inventory](infrastructure-providers.md#roadmap) sequences capability interfaces with their bundled defaults. Add alternate providers through dependent PRDs and behavioral conformance without requiring every alternative for the initial release.
 
-ADR 011 reserves optional AI discovery, policy, secrets, audit and UI contracts in the foundation. Implement AI-01–04 for the bundled local inference route, then dependent management, accounting, SDK/UX and contextual application work. External providers, retrieval, tools, assistant, MCP and new modalities follow their verified prerequisites. [AI PRD sequence](../prds/ai-roadmap.md)
+ADR 011 reserves optional AI discovery, policy, secrets, audit and UI contracts in the foundation. Implement AI-01–04 for the bundled local inference route, then dependent management, accounting, SDK/UX and contextual application work. External providers, retrieval, tools, assistant, MCP and new modalities follow their verified prerequisites. [AI PRD sequence](../prds/Todo/0029-ai-roadmap.md)
 
 PRD 0001 is approved for isolated development integration. Follow-on Valkey qualification is independent of 0002 and uses the ADR 010 promotion checklist. Production image vulnerability remediation follows the priority order in the disposition register, independently of unrelated implementation.
 
@@ -40,6 +40,6 @@ Track B–D milestones support product delivery. Experiments, unqualified altern
 | Optional intelligent workspace | Approved AI capability gates with a local-first inference route and preserved offline ordinary flows |
 | Production-qualified full suite | All applicable acceptance scenarios A–L, remediation and approval of security findings, upgrades/recovery and release review |
 
-See the [foundation dependency graph](prd-dependencies.md), [first Rust slice](../prds/rust-qualification.md), [developer/install scopes](../prds/ecosystem-follow-ons.md) and [licensing evaluation](../prds/ecosystem-licensing.md). Preserve all mandatory applications across the incremental milestones. No milestone implies production readiness.
+See the [foundation dependency graph](prd-dependencies.md), [first Rust slice](../prds/Done/rust-qualification.md), [developer/install scopes](../prds/Todo/0022-ecosystem-follow-ons.md) and [licensing evaluation](../prds/Done/ecosystem-licensing.md). Preserve all mandatory applications across the incremental milestones. No milestone implies production readiness.
 
 Owner approved the milestones and Contacts Starter. Follow ADR 015 for the private service fabric and unified ingress. Proceed from Rust audit to the remaining core services and the first native app. Optional mesh, wrapper families and framework experiments remain dependency-scoped.

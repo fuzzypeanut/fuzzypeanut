@@ -20,7 +20,7 @@ The owner-dev package uses the existing private development publisher under `org
 
 Contacts rechecks the Gateway's delegated request through the official Rust Authorization SDK. PostgreSQL credentials are app-scoped. The runtime role has no platform table access and cannot alter the migration schema or delete mutation journal records. The journal records identifiers and request digests rather than contact contents. Contacts and mutation records persist independently of the workload.
 
-[API contract](contacts.openapi.json) · [Owner-dev access](../deploy/owner-dev.md) · [PRD 0005](../../prds/0005-conformance-plugin.md)
+[API contract](contacts.openapi.json) · [Owner-dev access](../deploy/owner-dev.md) · [PRD 0005](../../prds/Todo/0005-conformance-plugin.md)
 
 `bash components/contacts-starter/tests/scaffold.sh REVISION` builds backend
 and frontend in a temporary source tree containing only the committed

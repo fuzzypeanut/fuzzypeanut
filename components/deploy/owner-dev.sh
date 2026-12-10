@@ -90,6 +90,17 @@ build_image() {
     rm -f "$copy"
     return "$status"
 }
+# Identity's and fp_auth's Audit writer keys; an installation bootstrapped before they existed gains them here.
+# Audit accepts a writer only for a key admitted in its database as well as listed in its trust; admission is idempotent.
+audit_writers() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py audit-writers
+    dc up -d --wait postgres
+    local key
+    for key in owner-identity owner-auth; do
+        operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
+    done
+}
 build_images() {
     for component in identity fp-auth authorization audit gateway deployment-controller; do
         build_image "fuzzypeanut-$component:owner-dev" "components/$component/Dockerfile" "components/$component"
@@ -232,6 +243,38 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     mv -f -- "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
     echo 'A new invitation is available in credentials/enrollment-invitation. Enroll through the Administrative Shell within one hour.'
     ;;
+  recover-administrator)
+    # Operator recovery of the bootstrap administrator after an exposed or lost authenticator (owner-dev.md):
+    # contain the account, retire its native credentials and issue a one-hour, single-use recovery invitation. The
+    # account, its memberships, data and grants are kept. Verify the owner independently before running this.
+    require_install_file bootstrap-complete 'The development platform must be bootstrapped before recovery.'
+    actor=${2:-$(jq -er '.members | keys | if length == 1 then .[0] else error("bootstrap account is ambiguous; pass its account ID") end' "$FP_SECRETS_DIR/operator/policy.json")}
+    [[ "$actor" =~ ^[0-9a-f-]{36}$ ]] || { echo 'Pass the administrator account ID.' >&2; exit 2; }
+    pending=$(mktemp "$FP_SECRETS_DIR/credentials/.recovery.XXXXXXXX")
+    docker run --rm --network none \
+        -v "$pending:/invitation" "$python_image" python -c 'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
+    if ! retired=$(dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$pending:/enrollment/invitation:ro" -e FP_DATABASE_URL_FILE=/bootstrap/identity-url identity \
+        operator owner-operator recover-account "$actor" fp_auth /enrollment/invitation); then
+        rm -f -- "$pending"
+        echo 'Identity refused recovery; nothing was changed.' >&2
+        exit 1
+    fi
+    # Record the retired subjects first, so a rerun after an interruption always completes the fp_auth step.
+    for subject in $retired; do
+        [[ "$subject" =~ ^[0-9a-f-]{36}$ ]] || { echo 'Identity returned an unexpected credential subject.' >&2; exit 1; }
+        grep -qx "$subject" "$FP_SECRETS_DIR/retired-credentials" 2>/dev/null || printf '%s\n' "$subject" >>"$FP_SECRETS_DIR/retired-credentials"
+    done
+    if [[ -s "$FP_SECRETS_DIR/retired-credentials" ]]; then
+        # shellcheck disable=SC2046
+        operator fp-auth fp_auth operator retire-account $(cat "$FP_SECRETS_DIR/retired-credentials") >/dev/null || {
+            echo 'The account is contained, but its old credentials were not retired. Run recover-administrator again.' >&2
+            exit 1
+        }
+    fi
+    mv -f -- "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+    echo 'The administrator is contained: every session is revoked and the old password, authenticator, recovery codes and passkeys no longer work. A one-time recovery invitation is in credentials/enrollment-invitation; the owner enrolls through the Administrative Shell ("Use an enrollment invitation") within one hour.'
+    ;;
   conformance)
     require_install_file bootstrap-complete 'The conformance fixture requires a bootstrapped development platform.'
     if [[ -f "$FP_SECRETS_DIR/calendar-complete" ]]; then
@@ -349,6 +392,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     refresh_contacts "${2:?Supply the signed Contacts release version}"
     ;;
   start)
+    audit_writers
     dc up -d --wait "${services[@]}"
     if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
         mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
@@ -424,7 +468,8 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     migrate
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
-        python /generate.py enable-carddav
+        python /generate.py upgrade-trust
+    audit_writers
     dc up -d --wait "${services[@]}"
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'
@@ -436,5 +481,5 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ -f "$FP_SECRETS_DIR/files-complete" ]]; then source components/deploy/owner-dev-files.sh; files_storage; fi
     unified_workloads start
     ;;
-  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|reissue-certificates|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
+  *) echo "Usage: bash components/deploy/owner-dev.sh {bootstrap|renew-enrollment|recover-administrator [ACCOUNT_ID]|reissue-certificates|qr|conformance|contacts|contacts-refresh|mail|mail-test|mail-seed|files|files-resume|files-storage|files-quota|start|stop|status|health|logs|update}" >&2; exit 2;;
 esac
