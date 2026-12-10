@@ -58,6 +58,9 @@ services:
       FP_DELEGATION_KEY_FILE: /run/fp/delegate.key
       FP_DELEGATION_KEY_ID: default
       FP_ENROLLMENT_PROVIDER_ID: fp_auth
+      # Completed organization invitations are delivered to Authorization with the delegation key.
+      FP_AUTHORIZATION_ORIGIN: https://authorization:8443
+      FP_AUTHORIZATION_CA_FILE: /run/fp/ca.crt
     volumes: ["${FP_SECRETS_DIR}/identity:/run/fp:ro"]
   fp-auth:
     <<: *runtime

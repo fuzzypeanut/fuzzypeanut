@@ -3,7 +3,8 @@
 //! Configuration (all or none): FP_AUDIT_ORIGIN, FP_AUDIT_CA_FILE, FP_AUDIT_ISSUER, FP_AUDIT_KEY_FILE (Ed25519
 //! PKCS#8 PEM) and FP_AUDIT_ORGANIZATION, the organization whose ledger receives account-level events. Without it,
 //! events stay recorded and are delivered once Audit is configured. The target is the canonical account; the actor
-//! is that account for self-service changes and the installation operator for `operator_retire`.
+//! is that account for self-service changes, the installation operator for `operator_retire` and the resetting
+//! account administrator for `admin_retire`.
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -70,13 +71,14 @@ impl Delivery {
                     WHEN 'recovery_codes_rotated' THEN 'fp.auth.credential.recovery-codes.rotate'
                     WHEN 'passkey_removed' THEN 'fp.auth.credential.passkey.remove'
                     WHEN 'operator_retire' THEN 'fp.auth.credential.retire'
+                    WHEN 'admin_retire' THEN 'fp.auth.credential.retire'
                     ELSE 'fp.auth.session.revocation-incomplete' END AS action,
-                CASE WHEN e.action='operator_retire' THEN 'operator' ELSE a.canonical_actor::text END AS actor,
+                CASE WHEN e.action='operator_retire' THEN 'operator' ELSE coalesce(e.actor,a.canonical_actor::text) END AS actor,
                 a.canonical_actor AS target, e.occurred_at
             FROM credential_event e JOIN local_account a ON a.id=e.account_id
             WHERE e.audit_delivered_at IS NULL AND a.canonical_actor IS NOT NULL
               AND e.action IN ('initial_enrollment','authenticator_replaced','password_changed','recovery_codes_rotated',
-                  'passkey_removed','operator_retire','session_revocation_incomplete')
+                  'passkey_removed','operator_retire','admin_retire','session_revocation_incomplete')
             ORDER BY e.occurred_at, e.id LIMIT 16").fetch_all(db).await?;
         for event in &events {
             self.send(event).await?;

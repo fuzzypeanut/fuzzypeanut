@@ -16,7 +16,8 @@ device_scopes = {
     "fp.local.provider": ["identity:issue-device"],
 }
 # The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
-provider_scopes = {"fp.local.provider": ["identity:revoke"]}
+# It also carries out an account administrator's authenticator reset of another account (PRD 0008).
+provider_scopes = {"fp.local.provider": ["identity:revoke", "identity:reset-account-authenticator"]}
 if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"
@@ -50,10 +51,16 @@ openssl("req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", 365, "-subj",
 ca = (root/"ca/cert.crt").read_text()
 put("development-ca.crt",ca)
 
+# FP_TARGET=helm: connected workloads reach these platform services by their cluster names.
+kubernetes = os.environ.get("FP_TARGET") == "helm"
+cluster_names = ("postgres", "authorization", "audit")
 def tls(directory, hostname, purpose="serverAuth"):
     openssl("req","-new","-newkey","rsa:2048","-nodes","-subj",f"/CN={hostname}",
             "-keyout",f"{directory}/tls.key","-out","ca/request")
-    put("ca/extensions",f"subjectAltName=DNS:{hostname}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage={purpose}\n")
+    names = f"DNS:{hostname}"
+    if kubernetes and directory in cluster_names:
+        names += f",DNS:{hostname}.fuzzypeanut-system.svc.cluster.local"
+    put("ca/extensions",f"subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage={purpose}\n")
     openssl("x509","-req","-in","ca/request","-CA","ca/cert.crt","-CAkey","ca/private.key",
             "-CAcreateserial","-days",90,"-extfile","ca/extensions","-out",f"{directory}/tls.crt")
 
@@ -156,7 +163,7 @@ for role, port in ports.items():
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
             audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
-            registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="compose")
+            registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose")
     put(f"{role}/gateway.json",config)
 
 for owner_dir in (*directories,"operator","credentials","ca"):

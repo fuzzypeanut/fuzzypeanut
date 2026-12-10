@@ -26,7 +26,10 @@ before reconciling. The agent sends fixed typed container operations to the
 local engine. Keep the socket out of the registry, gateway and plugin containers.
 
 Run the Kubernetes adapter with a dedicated service account and set
-`FP_WORKLOAD_NAMESPACE` to its dedicated Restricted target namespace. Its
+`FP_WORKLOAD_NAMESPACE` to its dedicated Restricted target namespace. An
+optional `FP_INSTALLATION` (1 to 63 lowercase letters and digits) adds the label
+`fuzzypeanut.io/installation` to every object it creates, so the installer
+removes exactly its own objects from a shared namespace. Its
 Role needs get, list, create and delete on Deployments, get, list and create on
 NetworkPolicies, get on ReplicaSets and list on Pods in the target namespace. Keep admission enforcement enabled
 and exclude other controllers and policies that could inject credentials or

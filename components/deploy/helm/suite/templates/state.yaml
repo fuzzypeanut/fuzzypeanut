@@ -1,0 +1,136 @@
+{{- $class := .Values.persistence.storageClass }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: {{- include "fp.labels" "postgres" | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: 5432}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: {{- include "fp.labels" "postgres" | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: postgres}
+  template:
+    metadata:
+      labels: {{- include "fp.labels" "postgres" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "fp.podSecurity" . | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres | quote }}
+          args: [postgres, -c, config_file=/etc/fp/postgresql.conf]
+          env:
+            - {name: POSTGRES_PASSWORD_FILE, value: /run/fp/admin-password}
+            - {name: PGHOST, value: /var/run/postgresql}
+            - {name: POSTGRES_INITDB_ARGS, value: --auth=scram-sha-256}
+          ports:
+            - {name: postgres, containerPort: 5432}
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          {{- include "fp.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            {{- include "fp.mounts" . | nindent 12 }}
+            - {name: config, mountPath: /etc/fp, readOnly: true}
+            - {name: socket, mountPath: /var/run/postgresql}
+            - {name: data, mountPath: /var/lib/postgresql}
+      volumes:
+        {{- include "fp.runtime" "postgres" | nindent 8 }}
+        - name: config
+          secret: {secretName: postgres-config-runtime, defaultMode: 0440}
+        - name: socket
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $class }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ .Values.persistence.postgres }}}}
+---
+{{ include "fp.service" (dict "name" "storage" "port" 7070 "targetPort" 7070) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: storage-data
+  labels:
+    {{- include "fp.labels" "storage" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $class }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.persistence.objects }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage
+  labels: {{- include "fp.labels" "storage" | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: storage}
+  template:
+    metadata:
+      labels: {{- include "fp.labels" "storage" | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "fp.podSecurity" . | nindent 6 }}
+      containers:
+        - name: storage
+          image: {{ .Values.images.storage | quote }}
+          command: [sh, -ec, 'mkdir -p /data/fuzzypeanut-files; export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
+          ports:
+            - {name: https, containerPort: 7070}
+          readinessProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          {{- include "fp.containerSecurity" . | nindent 10 }}
+          volumeMounts:
+            - {name: runtime, mountPath: /tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: data, mountPath: /data}
+      volumes:
+        {{- include "fp.runtime" "storage" | nindent 8 }}
+        - name: data
+          persistentVolumeClaim: {claimName: storage-data}
+---
+# Signed package blobs: written by the installer, read by the Registry and the workspace Gateway.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: packages
+  labels:
+    {{- include "fp.labels" "packages" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $class }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.persistence.packages }}}}

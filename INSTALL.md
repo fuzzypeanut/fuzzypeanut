@@ -136,8 +136,9 @@ To serve a trusted private network directly, install with `FP_BIND` set to the s
 
 Use the Administrative Shell:
 
-- **Accounts.** Create an account and issue a one-hour enrollment invitation. The person enrolls as in [section 5](#5-enroll-the-first-administrator).
-- **Organizations.** Under **Membership**, add the account to the default organization. Then, under **Groups**, add it to `members`. Organization membership alone grants nothing.
+- **Accounts.** Create an account and issue a one-hour enrollment invitation. The person enrolls as in [section 5](#5-enroll-the-first-administrator). An account that signs in only through an external provider can be given an invitation too. It adds a local password and authenticator and keeps the external sign-in.
+- **Organizations.** Under **Membership**, add the account to the default organization. Then, under **Groups**, add it to `members`. Organization membership alone grants nothing. **Invite new member** does the first step in one go: it creates the account and a one-hour organization invitation. The account joins the organization, with no groups, when its holder finishes enrollment.
+- **Lost authenticator.** If someone loses their authenticator, recovery codes and passkeys, look the account up under **Accounts** and choose **Reset authenticator**. Confirm with your own password and a fresh authenticator code. The reset immediately ends the account's sessions and revokes its password, authenticator, recovery codes, passkeys and device passwords. External sign-in, memberships and data are kept. You get a one-time, one-hour invitation for the person to enroll new credentials as in [section 5](#5-enroll-the-first-administrator). Verify the request first, as for [recovery](#recovering-the-first-administrator). Any account administrator can reset another account, including another administrator. Nobody can reset their own account (use **Account → Local credentials** instead) or the first administrator's (use `recover-administrator`).
 - **Application access.** Every member of `members` can open all seven applications. Use **Application access** only for additional roles or entitlements.
 
 Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
@@ -269,9 +270,32 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 ## 14. Kubernetes and Helm
 
-The repository contains Helm charts under [components/deploy/helm](components/deploy/helm) for infrastructure (`fuzzypeanut`) and the `shell`. Each application's signed release has been qualified in disposable K3s clusters with the Restricted Pod Security Standard, using the harnesses in each component's `tests/` directory.
+`FP_TARGET=helm` installs the same complete suite on a single-node Kubernetes cluster on this host, such as K3s. The stages, configuration, signing and activation are the same as with Compose; only the runtime differs:
 
-There is **no complete-suite Helm installation yet.** It is required before production release ([PRD](prds/Todo/0007-installation-complete-suite.md)). Chart requirements are in [components/deploy/README.md](components/deploy/README.md).
+- The platform runs from the [suite chart](components/deploy/helm/suite) in the `fuzzypeanut-system` namespace. Each service reads its private files from a Secret the installer creates from `FP_HOME/runtime`.
+- The applications run in `fp-workloads` through the deployment controller's Kubernetes adapter. Both namespaces enforce the Restricted Pod Security Standard, and the controller's [admission policy](components/deployment-controller/kubernetes/connected-admission.yaml) applies to the workload namespace.
+- The controller can create and remove workloads, but it can read no Secret. Each workload gets an operator egress policy for DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage.
+
+Requirements:
+- Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. Docker still builds the images.
+- `kubectl` and `helm` on the PATH, with cluster-administrator access through the current context of `KUBECONFIG` (absolute paths), or the context named by `FP_KUBE_CONTEXT`. The installer creates two namespaces and a ValidatingAdmissionPolicy, so the cluster needs Kubernetes 1.30 or later.
+- The node's containerd client, which receives the locally built images. The default is `k3s ctr`. Set `FP_CTR`, for example `FP_CTR="sudo k3s ctr"`.
+- `FP_POD_CIDR`, the cluster's Pod address block, if it differs from the K3s default `10.42.0.0/16`. Files' object-storage egress is limited to port 7070 within it.
+
+```bash
+FP_TARGET=helm bash tools/installer/suite.sh install
+bash tools/installer/suite.sh forward    # keep running; serves both Shells on 127.0.0.1
+```
+
+With the default loopback `FP_BIND`, the Shells' Services stay private to the cluster. `suite.sh forward` serves them at the usual addresses until you stop it. With any other `FP_BIND`, they are LoadBalancer Services on `FP_APP_PORT` and `FP_ADMIN_PORT`; on K3s this needs its service load balancer. Every other command works as on Compose (start, stop, status, health, update, rollback, backup, restore, remove, renew-enrollment and recover-administrator). The target is fixed by the first install.
+
+The installation is bound to the cluster it was installed on. `install` records an installation identifier, the kubeconfig and context, and the cluster's API server and `kube-system` namespace UID in `FP_HOME/cluster`, which backups leave out. Every later command uses only that kubeconfig and context, whatever the current context is, and stops before changing anything if the context now reaches another API server or cluster. To move an installation to another cluster, restore its backup into an empty `FP_HOME` there.
+
+Everything the installation creates carries the label `fuzzypeanut.io/installation` with its identifier: the release's kept volume claims and the `fp-workloads` namespace, the installer's Secrets, egress policies and operator Pods, and the controller's workloads, Services and policies. `update`, `restore`, `rollback` and `remove` delete only objects with this label, and only after confirming that the `fuzzypeanut` release belongs to this installation. `remove --delete-data` deletes a namespace only if this installation created it and nothing else is left in it, and the admission policy only if this installation created it and no connected-workload namespace remains. It reports any namespace it kept. A namespace that already existed is used but never labelled or deleted.
+
+`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git, so the release is recreated from the definitions it was backed up with.
+
+Not yet on Helm: `mail-servers`, because a Kubernetes egress profile admits address blocks only, so private mail servers need an operator NetworkPolicy. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) are supported.
 
 ## 15. The private development deployment
 
