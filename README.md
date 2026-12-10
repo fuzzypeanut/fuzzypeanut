@@ -51,7 +51,7 @@ These seven applications are integrated on `main` and run together in the develo
 | --- | --- | --- |
 | **Contacts** (`1.0.0-dev.21`) | Personal and organization-shared address books, groups, labels, photos, bulk actions, CSV and vCard import/export with guided mapping, duplicate merge, CardDAV for connected devices, and recipient suggestions for Mail and Calendar | Direct import from Google, Microsoft and remote CardDAV servers; mobile sync client qualification |
 | **Calendar** (`1.0.0-dev.13`) | A schedule-first workspace with event creation up front, an invitations panel with pending responses, day, week, month and agenda views, multiple calendars, recurrence, search, individual and group sharing, event privacy, ICS import/export, subscriptions, CalDAV devices, and email invitations and replies sent through Mail | Room and equipment booking; broad client interoperability qualification |
-| **Mail** (`1.0.0-dev.7`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. Mail hosting for your own domain is planned as an option ([PRD](prds/integrated-mail-hosting.md)). |
+| **Mail** (`1.0.0-dev.7`) | A native client for your **existing** IMAP/SMTP provider: multiple accounts, conversations, full-text search, sanitized HTML with remote images blocked, rich compose, drafts, undo and scheduled send, rules, labels, snooze, and shared mailboxes. Attach files from Files and copies of Documents, Spreadsheets and Presentations items, and save received attachments to Files. | OAuth sign-in for public providers; public-provider interoperability testing. Mail hosting for your own domain is planned as an option ([PRD](prds/Todo/integrated-mail-hosting.md)). |
 | **Documents** (`1.0.0-dev.19`) | Rich-text editor, concurrent editing, suggesting mode with review, comments, version history, sharing, DOCX and ODT import/export within a tested subset, and PDF download. Documents can be created from and linked into Files folders. | Complete Office fidelity, advanced layout and pagination |
 | **Spreadsheets** (`1.0.0-dev.15`) | Formula engine, large-sheet loading, XLSX and CSV interchange, charts, sharing, cell and range comments, live co-editing, and recovery copies. Workbooks can be created from and linked into Files folders. | Broader formula and Office compatibility; sustained high-volume workloads |
 | **Presentations** (`1.0.0-dev.12`) | Slide editor and presenter, PPTX and ODP import/export, PDF export, sharing, comments and revision history. Decks can be created from and linked into Files folders. | Complete Office fidelity |
@@ -66,7 +66,7 @@ The platform beneath them provides:
 
 ## How the applications work together
 
-Applications cooperate only through optional capability contracts published in this repository ([Files capabilities](prds/files-capabilities.md)). Each application keeps its own data and remains usable when the others are not installed. Every request uses the signed-in member's own access, and content moves through their browser in verified chunks.
+Applications cooperate only through optional capability contracts published in this repository ([Files capabilities](prds/Done/files-capabilities.md)). Each application keeps its own data and remains usable when the others are not installed. Every request uses the signed-in member's own access, and content moves through their browser in verified chunks.
 
 | From | To | What you can do |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ These are FuzzyPeanut formats. Recipients who do not use FuzzyPeanut receive a J
 
 **Current limits:**
 
-- Install Documents, Spreadsheets and Presentations before Files and Mail. An application installed earlier does not pick up a provider added later until it is reinstalled ([requirement](prds/optional-capability-rebinding.md)).
+- Install Documents, Spreadsheets and Presentations before Files and Mail. An application installed earlier does not pick up a provider added later until it is reinstalled ([requirement](prds/Done/optional-capability-rebinding.md)).
 - A transfer interrupted by reloading the page is cancelled, not resumed.
 - Under some conditions the Gateway can report a failure after a send or save has actually succeeded. Mail checks the outcome and tells you when it cannot confirm it. Sending the same draft again never sends it twice.
 
@@ -114,7 +114,7 @@ There is no one-command public installer yet. Today you can do the following:
 2. **Run a component's test suite** against disposable PostgreSQL and fixtures, for example `bash components/files/tests/run.sh`.
 3. **Reproduce the private development workspace** on a Linux machine with Docker by following [INSTALL.md](INSTALL.md). It is a developer fixture with manual steps, not a finished installer.
 
-A reproducible one-command installation of the complete suite is the top-priority requirement ([PRD](prds/installation-complete-suite.md)). A guided household installer and an offline appliance image follow on the [roadmap](ROADMAP.md).
+A reproducible one-command installation of the complete suite is the top-priority requirement ([PRD](prds/Todo/installation-complete-suite.md)). A guided household installer and an offline appliance image follow on the [roadmap](ROADMAP.md).
 
 ## System requirements
 

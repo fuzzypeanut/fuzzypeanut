@@ -25,7 +25,7 @@ PRD 0002 is integrated for controlled AMD64 development at `dd04d71`. Its measur
 
 ### Proposed Contacts product increments
 
-[Specification §11.3](../SPECIFICATION.md#113-contacts) owns the full product scope. This sequence proposes checkpoints for the native Contacts application work. [PRD 0005](../prds/0005-conformance-plugin.md) continues to own platform conformance independently, including install, lifecycle and the deployed foundation checks.
+[Specification §11.3](../SPECIFICATION.md#113-contacts) owns the full product scope. This sequence proposes checkpoints for the native Contacts application work. [PRD 0005](../prds/Todo/0005-conformance-plugin.md) continues to own platform conformance independently, including install, lifecycle and the deployed foundation checks.
 
 | Increment | Independently usable outcome | Dependencies and verification |
 |---|---|---|
@@ -49,13 +49,13 @@ The owner approved the five increments with CSV alongside vCard, bulk selection 
 | Authorized provider migration | Google People, Microsoft Graph and generic remote CardDAV imports use explicit per-user grants and approved destinations. Validate real provider registration, scoped read-only access, pagination, field mapping, repeat import by source identity and clear failure behavior. No writes to source accounts. Keep recurring synchronization separate. |
 | Branding | Compare the live PNG bytes and computed styles with the repository originals. Validate actual header-size rendering in both themes with the unchanged root artwork. |
 
-Keep the retained [PRD 0005 integration gates](../prds/0005-conformance-plugin.md#controlled-development-qualification) separate from Contacts feature delivery. Provider qualification must preserve the existing [egress and credentials boundary](security.md).
+Keep the retained [PRD 0005 integration gates](../prds/Todo/0005-conformance-plugin.md#controlled-development-qualification) separate from Contacts feature delivery. Provider qualification must preserve the existing [egress and credentials boundary](security.md).
 
-The owner froze Contacts feature expansion for PRD 0005 at `1.0.0-dev.19`. The direct provider row follows the [Contacts migration PRD](../prds/contacts-provider-migration.md). CardDAV server qualification stays tracked in [PRD 0005](../prds/0005-conformance-plugin.md#remaining-carddav-work-by-gate).
+The owner froze Contacts feature expansion for PRD 0005 at `1.0.0-dev.19`. The direct provider row follows the [Contacts migration PRD](../prds/Todo/contacts-provider-migration.md). CardDAV server qualification stays tracked in [PRD 0005](../prds/Todo/0005-conformance-plugin.md#remaining-carddav-work-by-gate).
 
 
 ### Contacts contracts on main
 
 The private controlled-development baseline is merge commit `5783f4cc86835b0e458e0c183c5dff6abea97013` on local main. The owner approved qualification at `ac144be`. Downstream applications can use [Contacts recipient lookup 1.0.0](../components/contacts-starter/contact-suggestions.openapi.json) with current actor, organization and address-book permissions. Support manual entry when Contacts is unavailable.
 
-The [connected-device credential contract](../prds/0005-conformance-plugin.md#carddav-controlled-development-increment) is available on main. It requires fresh authentication, one-time credential presentation, individual revocation and current resource authorization. Contacts uses credentials scoped to CardDAV and selected books. Other protocols need their own purpose and resource scope. The existing CardDAV interoperability, workload provisioning, cross-adapter migration, accessibility and production security obligations remain tracked.
+The [connected-device credential contract](../prds/Todo/0005-conformance-plugin.md#carddav-controlled-development-increment) is available on main. It requires fresh authentication, one-time credential presentation, individual revocation and current resource authorization. Contacts uses credentials scoped to CardDAV and selected books. Other protocols need their own purpose and resource scope. The existing CardDAV interoperability, workload provisioning, cross-adapter migration, accessibility and production security obligations remain tracked.

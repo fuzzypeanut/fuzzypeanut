@@ -1,6 +1,6 @@
 # PRD 0004 verification
 
-PRD 0004 is in progress. Its [acceptance matrix](../prds/0004-shell-design-sdks.md#current-acceptance-matrix) records the remaining work.
+PRD 0004 is in progress. Its [acceptance matrix](../prds/Done/0004-shell-design-sdks.md#current-acceptance-matrix) records the remaining work.
 
 ## AMD64 browser fixture
 
@@ -638,7 +638,7 @@ Both browser runs exited zero. The offline CLI renderer was exercised with synth
 
 ### Current-build controlled development qualification
 
-The owner approved the [controlled-development gate and transfer map](../prds/0004-shell-design-sdks.md#controlled-development-integration). Manual screen-reader verification remains mandatory for release.
+The owner approved the [controlled-development gate and transfer map](../prds/Done/0004-shell-design-sdks.md#controlled-development-integration). Manual screen-reader verification remains mandatory for release.
 
 Built Gateway, Identity, fp_auth, Authorization, Audit, Registry, deployment controller and OIDC wrapper from `cd29c2e`, plus Shell and browser images, under the `controlled-0004` tag. The Shell build ran the TypeScript/Svelte checks. For the following commands set the applicable `FP_TEST_*_IMAGE` variables to those tags and use the previously qualified ingress and upgrade OCI fixtures described above.
 

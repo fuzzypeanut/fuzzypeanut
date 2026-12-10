@@ -1,6 +1,6 @@
 # Signed Office resources through Files
 
-The Documents and Spreadsheets providers are based on main `aaf12b9`. The Files backend and frontend were built from `3f2e9fa`. The providers advertised their application-specific resource capabilities at 1.0.0. All three packages used the byte-identical contract from `8f668ba`, SHA-256 `7c9ca42784d7119b55f0ebbc600d4048c21958f4ba14faf800125bd7b4b1ce7c`. [Authoritative requirements](../../../prds/files-capabilities.md)
+The Documents and Spreadsheets providers are based on main `aaf12b9`. The Files backend and frontend were built from `3f2e9fa`. The providers advertised their application-specific resource capabilities at 1.0.0. All three packages used the byte-identical contract from `8f668ba`, SHA-256 `7c9ca42784d7119b55f0ebbc600d4048c21958f4ba14faf800125bd7b4b1ce7c`. [Authoritative requirements](../../../prds/Done/files-capabilities.md)
 
 The providers use their editors' resource databases, effective role checks, creation primitives and audit outboxes. Files references follow the current authorized resource. Export bytes are prepared in the provider database after a current permission check. Each chunk checks the resource again. Transfers support 8 MiB native files, raw chunks of 4,128,768 bytes, 24-hour import expiry and one-hour export expiry. The Gateway request limit is unchanged.
 

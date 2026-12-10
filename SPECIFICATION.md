@@ -496,7 +496,7 @@ Treat this entire document as the authoritative product specification. Save a co
 
 ## 18. Optional AI and data sovereignty
 
-[ADR 011](docs/ai-adr.md), the [preliminary AI contract](contracts/ai/v1.md) and [AI PRDs](prds/ai-roadmap.md) establish the binding owner direction. Provide optional, independently deployable fp_ai with Bring Your Own AI, local-first conformance, provider-neutral SDKs and contextual application contributions. Keep ordinary workloads and local data independent of inference and external telemetry. Enforce least-context authorization, explicit outbound policy, credential isolation, conservative budget controls and confirmed tool operations within the platform boundary.
+[ADR 011](docs/ai-adr.md), the [preliminary AI contract](contracts/ai/v1.md) and [AI PRDs](prds/Todo/ai-roadmap.md) establish the binding owner direction. Provide optional, independently deployable fp_ai with Bring Your Own AI, local-first conformance, provider-neutral SDKs and contextual application contributions. Keep ordinary workloads and local data independent of inference and external telemetry. Enforce least-context authorization, explicit outbound policy, credential isolation, conservative budget controls and confirmed tool operations within the platform boundary.
 
 ## 19. Product delivery, ecosystems and installation
 

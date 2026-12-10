@@ -142,7 +142,7 @@ From the FuzzyPeanut root, build the backend with `docker build -f components/do
 
 Run `bash components/documents/tests/run-backend.sh` against the isolated image. For signed composition, stage the exact OCI blobs and use `package.py BLOBS IMAGE@DIGEST FRONTEND PUBLISHER_KEY OUTPUT_MANIFEST --version RELEASE`. The default fixture key ID is `org.example.documents-fixture-key`. Admit it only in the disposable Registry. Verify, approve and activate the package through the standard Registry and controller operations. The browser harness expects a synthetic account and the two disposable localhost Shell origins. Use the separate application and administration session boundaries.
 
-[Private API](documents.openapi.json) · [License inventory and distribution obligations](LICENSING.md) · [Delivery and acceptance](../../prds/documents-native.md)
+[Private API](documents.openapi.json) · [License inventory and distribution obligations](LICENSING.md) · [Delivery and acceptance](../../prds/Todo/documents-native.md)
 
 ### Native document library and review
 

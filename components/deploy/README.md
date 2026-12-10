@@ -36,7 +36,7 @@ Each deployable component owns migration files and runs them in a single operato
 
 ## Verification
 
-See the [PRD 0001 acceptance matrix](../../prds/0001-deployment-bootstrap.md) for observed results and remaining gates. Keep verification installations isolated and run the scripts in disposable containers. Treat the fixture overlay and its generated credentials as test-specific inputs.
+See the [PRD 0001 acceptance matrix](../../prds/Done/0001-deployment-bootstrap.md) for observed results and remaining gates. Keep verification installations isolated and run the scripts in disposable containers. Treat the fixture overlay and its generated credentials as test-specific inputs.
 
 Review image selections and release blockers in the [image comparison](../../docs/deployment-images.md). The Trixie PostgreSQL image stays on PostgreSQL 18.7. For a pre-existing Bookworm database, take and rehearse a verified backup, compare collation versions and rebuild affected objects where PostgreSQL requires it before refreshing their collation metadata. The disposable upgrade smoke check does not qualify every locale or extension. Do not reuse production secrets in the test fixture generator.
 

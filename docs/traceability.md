@@ -34,7 +34,7 @@ A–L remain not started. Phase 0 exit requires a reviewed complete traceability
 | K | 0004–0005 — shell accessibility and functional controls | Phase 6 across native apps |
 | L | 0001–0005 — identity, lifecycle and workload controls | Phase 2–6 egress, events, shared services and release security |
 
-Phase 0 document and structural checks are recorded in the [PRD 0000 acceptance matrix](../prds/0000-platform-architecture.md).
+Phase 0 document and structural checks are recorded in the [PRD 0000 acceptance matrix](../prds/Done/0000-platform-architecture.md).
 
 Owner approval closes the architectural direction gate. Qualification evidence remains with 0002 for supported identity flows, 0003 for manual/automated reconciliation and trust enforcement, 0004 for compatibility and generated-client conformance, and Phase 2 for loaded and degraded revocation tests on shared-service paths. See [owner conditions](decisions.md#owner-conditions).
 
@@ -42,7 +42,7 @@ ADR 002 owner amendment supersedes the earlier Keycloak-first recommendation. [I
 
 ADR 009 owns provider portability, default self-contained deployment and explicit provider admission. 0001 defines the operator trust root. 0003 verifies incompatible and privilege-escalating declarations are rejected. 0004 verifies provider-neutral SDKs and administration. Phase 2 onward verifies default and alternate provider semantics, explicit failover and canonical data preservation.
 
-ADR 011 acceptance criteria 1–24 are mapped in the [AI PRD sequence](../prds/ai-roadmap.md). PRD 0001 owns architecture and structural checks only. 0002–0005 prepare identity/policy, provider admission, SDK/UI contribution and absent-capability conformance respectively. AI-01 onward owns runtime inference, privacy, model policy, accounting and provider conformance. Product release still requires applicable end-to-end evidence.
+ADR 011 acceptance criteria 1–24 are mapped in the [AI PRD sequence](../prds/Todo/ai-roadmap.md). PRD 0001 owns architecture and structural checks only. 0002–0005 prepare identity/policy, provider admission, SDK/UI contribution and absent-capability conformance respectively. AI-01 onward owns runtime inference, privacy, model policy, accounting and provider conformance. Product release still requires applicable end-to-end evidence.
 
 ## Charter and architecture amendments
 
@@ -61,33 +61,33 @@ ADR 015 networking acceptance belongs to 0001 topology, 0002 workload proofs, 00
 
 PRD 0002 now verifies signed audit retention boundaries, independent archive, authorized expiration and purge, and retained-ledger integrity in a fresh PostgreSQL fixture. These checks are component evidence for specification sections 7 and 12 and scenarios J and L. Two processes sharing an atomically updated trust directory verified local key withdrawal. Deployment-wide independent trust distribution and complete degraded revocation remain open. [PRD 0002 evidence](verification-prd-0002.md#signed-retention-boundary)
 
-ADR 008 workload-key withdrawal maps to PRD 0002 I4 and I6. Verify live replica denial within five seconds of authoritative commit with mounted trust configuration unchanged, and verify bounded fail-closed behavior when the authority cannot be read. [Acceptance](../prds/0002-identity-authorization-audit.md#authoritative-workload-key-withdrawal-acceptance)
+ADR 008 workload-key withdrawal maps to PRD 0002 I4 and I6. Verify live replica denial within five seconds of authoritative commit with mounted trust configuration unchanged, and verify bounded fail-closed behavior when the authority cannot be read. [Acceptance](../prds/Done/0002-identity-authorization-audit.md#authoritative-workload-key-withdrawal-acceptance)
 
 The owner accepted PRD 0002 at `4660cc9` for controlled AMD64 development integration. PRD 0003 owns cross-authority withdrawal and recovery, including partial failures and denial when enforcement cannot be verified. Phase 2 owns downstream resource, search and subscription paths. Native ARM64, cross-node failover and unresolved infrastructure security findings remain release obligations.
 
-PRD 0003's first registry implementation covers strict local manifest validation, explicit package dependency ordering and offline candidate signature and byte verification. These checks contribute to specification §§6 and 12 and scenario D. They do not activate packages or qualify the catalog, gateway, reconciliation, deployment or cross-authority revocation gates. [PRD 0003 checkpoints](../prds/0003-registry-routing-lifecycle.md#implementation-checkpoints)
+PRD 0003's first registry implementation covers strict local manifest validation, explicit package dependency ordering and offline candidate signature and byte verification. These checks contribute to specification §§6 and 12 and scenario D. They do not activate packages or qualify the catalog, gateway, reconciliation, deployment or cross-authority revocation gates. [PRD 0003 checkpoints](../prds/Done/0003-registry-routing-lifecycle.md#implementation-checkpoints)
 
-PRD 0003 now stages signed candidates over TLS into a registry-owned PostgreSQL database and persists generation-bound organization approvals and pending intents. PostgreSQL conformance covered artifact replacement, grants, organization isolation, concurrent intent creation, idempotent replay and revocation. Controller consumption, traffic activation and broader product acceptance remain open. [Catalog acceptance](../prds/0003-registry-routing-lifecycle.md#durable-catalog-checkpoint)
+PRD 0003 now stages signed candidates over TLS into a registry-owned PostgreSQL database and persists generation-bound organization approvals and pending intents. PostgreSQL conformance covered artifact replacement, grants, organization isolation, concurrent intent creation, idempotent replay and revocation. Controller consumption, traffic activation and broader product acceptance remain open. [Catalog acceptance](../prds/Done/0003-registry-routing-lifecycle.md#durable-catalog-checkpoint)
 
-PRD 0003 execution fence and isolated template checks contribute to ADR 004 and scenario D. TLS PostgreSQL conformance verifies durable preparation and invalidation, while Compose validation and Restricted K3s server dry-run verify the rendered objects. Live executor, activation, routing and recovery gates require separate evidence. [Acceptance](../prds/0003-registry-routing-lifecycle.md#fencing-and-isolated-template-checkpoint)
+PRD 0003 execution fence and isolated template checks contribute to ADR 004 and scenario D. TLS PostgreSQL conformance verifies durable preparation and invalidation, while Compose validation and Restricted K3s server dry-run verify the rendered objects. Live executor, activation, routing and recovery gates require separate evidence. [Acceptance](../prds/Done/0003-registry-routing-lifecycle.md#fencing-and-isolated-template-checkpoint)
 
-The PRD 0003 manual lifecycle path executed an exact publisher-bound image digest on Compose and Restricted K3s and verified withdrawal before activation plus scoped cleanup. This is live isolated execution evidence for ADR 004 and scenario D. Active authorization, automatic reconciliation and gateway route publication are separate gates. [PRD 0003 results](../prds/0003-registry-routing-lifecycle.md#live-isolated-execution-acceptance)
+The PRD 0003 manual lifecycle path executed an exact publisher-bound image digest on Compose and Restricted K3s and verified withdrawal before activation plus scoped cleanup. This is live isolated execution evidence for ADR 004 and scenario D. Active authorization, automatic reconciliation and gateway route publication are separate gates. [PRD 0003 results](../prds/Done/0003-registry-routing-lifecycle.md#live-isolated-execution-acceptance)
 
-The registry and deployment controller now share a private HTTPS handoff contract. Registry-time proof verification and synchronous controller-key admission contribute to ADRs 004 and 008. The checkpoint covers inspecting current pending intents and fails closed on stale or unavailable authoritative state. Durable execution and active route withdrawal remain separate acceptance evidence. [PRD 0003](../prds/0003-registry-routing-lifecycle.md#private-controller-handoff-acceptance)
+The registry and deployment controller now share a private HTTPS handoff contract. Registry-time proof verification and synchronous controller-key admission contribute to ADRs 004 and 008. The checkpoint covers inspecting current pending intents and fails closed on stale or unavailable authoritative state. Durable execution and active route withdrawal remain separate acceptance evidence. [PRD 0003](../prds/Done/0003-registry-routing-lifecycle.md#private-controller-handoff-acceptance)
 
 Live PRD 0003 evidence now covers fenced controller execution, interruption
 recovery, authenticated runtime observations and terminal cleanup under ADR
 004. The approval withdrawal fixtures measured pending authorization. ADR 008
 active capability and gateway revocation, workload-issued readiness and ADR
 015 unified ingress still require separate implementation and verification.
-[Evidence](../prds/0003-registry-routing-lifecycle.md#interrupted-execution-and-terminal-cleanup)
+[Evidence](../prds/Done/0003-registry-routing-lifecycle.md#interrupted-execution-and-terminal-cleanup)
 
 Registry now has separate evidence for authenticated runtime submission,
 running and cleanup observations, execution-bound readiness proofs,
 catalog activation and logical route resolution. The current five-second
 measurement evidence covers pending fences and logical lookup. End-to-end
 gateway authorization and in-flight access withdrawal still belong to PRD 0003.
-[Current integration evidence](../prds/0003-registry-routing-lifecycle.md#integration-disposition)
+[Current integration evidence](../prds/Done/0003-registry-routing-lifecycle.md#integration-disposition)
 PRD 0003 connected workload tests exercised scoped credential projection,
 private listeners, crash recovery and approval withdrawal on AMD64 Compose
 and Restricted K3s under ADRs 004 and 015. A separate TLS fixture exercised
@@ -120,4 +120,4 @@ integration. This disposition covers the recorded deployment, ingress,
 revocation and lifecycle cases. The purge evidence covers the PostgreSQL
 data owner and active storage. Release qualification still requires the
 applicable storage-provider, stateful recovery, native ARM64 and production
-security evidence. [Owner disposition](../prds/0003-registry-routing-lifecycle.md#owner-integration-disposition)
+security evidence. [Owner disposition](../prds/Done/0003-registry-routing-lifecycle.md#owner-integration-disposition)

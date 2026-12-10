@@ -87,7 +87,7 @@ Temporary authenticated Chromium sessions independently mounted and queried Cont
 
 Both Shell authentication-method endpoints returned HTTP 200 over trusted local HTTPS. Published listeners remained `127.0.0.1:18443` and `127.0.0.1:18444`. The controller reported Documents running after verification. [Open Documents](https://fp-app.localhost:18443/apps/owner-documents/org.example.documents)
 
-The [collaboration performance follow-up](../prds/documents-native.md#collaboration-performance-follow-up) tracks latency and broader sustained-load qualification separately. Production release remains blocked.
+The [collaboration performance follow-up](../prds/Todo/documents-native.md#collaboration-performance-follow-up) tracks latency and broader sustained-load qualification separately. Production release remains blocked.
 
 ## Library visual correction
 
