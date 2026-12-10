@@ -554,17 +554,8 @@ restore_objects() {
     dc create storage >/dev/null 2>&1
     docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec 'tar xzf - -C /data'
 }
-# Removes the containers and the PostgreSQL and object-storage volumes before a restore.
-reset_data() {
-    local container
-    # Application containers hold no data, and restoring recreates the networks they were attached to; reconcile
-    # creates them again from their approved definitions.
-    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
-        docker rm -f "$container" >/dev/null
-    done
-    dc down --remove-orphans >/dev/null 2>&1 || true
-    docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true
-}
+# Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
+reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
 
 backup() {
     local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
@@ -586,6 +577,17 @@ backup() {
     echo 'It contains every private key and credential of this installation. Store it as you would a password.'
 }
 
+# Stop and remove the running installation's containers; its volumes stay. Application containers hold no data, and
+# restoring recreates the networks they were attached to; reconcile creates them again from their approved definitions.
+teardown() {
+    local container
+    stop_applications
+    for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker rm -f "$container" >/dev/null
+    done
+    dc down --remove-orphans >/dev/null 2>&1 || true
+}
+
 restore() {
     local source=${1:-}
     [[ -n "$source" && "${2:-}" == --replace-data ]] ||
@@ -593,7 +595,7 @@ restore() {
     source=$(realpath "$source")
     (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification.'
     say "Restoring $source"
-    stop_applications
+    teardown
     reset_data
     local app
     while read -r app; do
@@ -673,6 +675,8 @@ update() {
     new=$(git -C "$checkout" rev-parse --short=12 HEAD)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
     target="$home/backups/before-update-$new-$(date -u +%Y%m%dT%H%M%SZ)"
+    # An update interrupted while backing up leaves only a partial backup, which nothing can restore.
+    rm -rf -- "$home"/backups/before-update-*.partial
     backup "$target"
     printf '%s %s %s\n' "$old" "$new" "$target" >"$home/update-in-progress"
     say "Updating $old -> $new"
@@ -717,7 +721,25 @@ rollback_update() {
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
-    restore "$target" --replace-data
+    if [[ "$(git -C "$checkout" rev-parse --short=12 HEAD)" == "$old" ]]; then
+        restore "$target" --replace-data
+    else
+        # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
+        # bring it back. This checkout first takes down what it is running now.
+        local tooling status=0
+        rm -rf -- "$home"/.rollback.*
+        git -C "$checkout" worktree prune
+        tooling=$(mktemp -d "$home/.rollback.XXXXXX")
+        git -C "$checkout" worktree add -q --detach "$tooling/checkout" "$old" || {
+            rmdir "$tooling"
+            fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
+        }
+        teardown
+        env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" restore "$target" --replace-data || status=$?
+        git -C "$checkout" worktree remove --force "$tooling/checkout"
+        rmdir "$tooling"
+        [[ $status == 0 ]] || fail "Restoring the backup with revision $old failed; run rollback again."
+    fi
     rm -f "$home/update-in-progress" "$home/last-update"
     echo "Rolled back to $old."
 }

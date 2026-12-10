@@ -206,7 +206,7 @@ The steps:
 
 Applications whose release is unchanged keep running as they are. If any step fails, `update` restores the backup automatically, so the installation returns to the earlier revision with its data. Rerunning `update` after an interruption restores that backup first.
 
-To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files, checked out temporarily from this Git checkout, so that revision must still be in it. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 
 ## 11. Certificates and enrollment renewal
 
