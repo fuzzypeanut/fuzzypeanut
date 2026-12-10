@@ -11,6 +11,8 @@
 !components/registry/src/**
 !contracts/
 !contracts/plugin-manifest.schema.json
+!contracts/sources/
+!contracts/sources/v1.schema.json
 !components/registry/sdk-releases.py
 !components/sdk-typescript/
 !components/sdk-typescript/package.json

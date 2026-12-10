@@ -87,13 +87,22 @@ case "${1:-}" in
     ;;
   unit)
     # Rust unit tests of one component, in its pinned build image.
-    case "$default_app" in deployment-controller|authorization|gateway|contacts-starter) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
+    case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
     rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "components/$default_app/Dockerfile")
     [[ -n "$rust" ]]
-    mkdir -p "$work/cargo" "$work/target"
-    docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
-      -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD/components:/src/components:ro" \
-      -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
+    mkdir -p "$work/cargo" "$work/target" "$work/build"
+    build_env=()
+    if [[ "$default_app" == registry ]]; then
+      # The Registry embeds its schemas and SDK versions at build time, as its Dockerfile does.
+      docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD/components:/c:ro" -v "$work/build:/out" -w /tmp \
+        "$python" sh -ec 'cp /c/sdk-typescript/package.json typescript.json; cp /c/sdk-rust/Cargo.toml rust.toml
+          cp /c/sdk-python/pyproject.toml python.toml; python -I /c/registry/sdk-releases.py > /out/sdk-releases.json'
+      build_env=(-e FP_MANIFEST_SCHEMA=/src/contracts/plugin-manifest.schema.json
+        -e FP_SOURCES_SCHEMA=/src/contracts/sources/v1.schema.json -e FP_SDK_RELEASES=/build/sdk-releases.json)
+    fi
+    docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target "${build_env[@]}" \
+      -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$work/build:/build:ro" -v "$PWD/components:/src/components:ro" \
+      -v "$PWD/contracts:/src/contracts:ro" -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
     ;;
   sdk)
     # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures and

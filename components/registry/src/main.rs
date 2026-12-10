@@ -7,6 +7,7 @@ mod handoff;
 mod dependency;
 mod manifest;
 mod signature;
+mod source;
 mod strict_json;
 mod version;
 
@@ -21,6 +22,68 @@ fn read_json(path: &str) -> Result<serde_json::Value, &'static str> {
         .take((strict_json::MAX_BYTES + 1) as u64).read_to_end(&mut bytes)
         .map_err(|_| "MANIFEST_UNAVAILABLE")?;
     strict_json::parse(&bytes)
+}
+
+fn read_index(path: &str) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    File::open(path).map_err(|_| "INDEX_UNAVAILABLE")?
+        .take((source::MAX_BYTES + 1) as u64).read_to_end(&mut bytes)
+        .map_err(|_| "INDEX_UNAVAILABLE")?;
+    Ok(bytes)
+}
+
+/// `verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION]`.
+/// Expiry is enforced unless `--local` marks the index as read from a local directory
+/// source. `--select` also requires that version to be listed and not revoked.
+fn verify_index(path: &str, fingerprint: &str, options: &[&str]) -> Result<(), &'static str> {
+    const USAGE: &str = "USAGE: fp-registry verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION]";
+    let (mut kind, mut last_serial, mut selection) = (source::Kind::Https, None, None);
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match *option {
+            "--local" if kind == source::Kind::Https => kind = source::Kind::Local,
+            "--last-serial" if last_serial.is_none() => {
+                last_serial = Some(options.next().and_then(|value| value.parse::<u64>().ok()).ok_or(USAGE)?);
+            }
+            "--select" if selection.is_none() => {
+                selection = Some((*options.next().ok_or(USAGE)?, *options.next().ok_or(USAGE)?));
+            }
+            _ => return Err(USAGE),
+        }
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "CLOCK_UNAVAILABLE")?.as_secs();
+    let expected = source::Expected {
+        fingerprint, last_serial, kind, now: i64::try_from(now).map_err(|_| "CLOCK_UNAVAILABLE")?,
+    };
+    let verified = source::verify(&read_index(path)?, &expected)?;
+    if verified.expired {
+        eprintln!("WARNING INDEX_EXPIRED: accepted from a local directory source");
+    }
+    let mut summary = serde_json::json!({
+        "serial": verified.serial, "digest": verified.digest, "expired": verified.expired,
+    });
+    if let Some((plugin, version)) = selection {
+        summary["version"] = source::select(&verified.index, plugin, version)?.clone();
+    }
+    println!("{summary}");
+    Ok(())
+}
+
+fn sign_index(path: &str, key: &str) -> Result<(), &'static str> {
+    let mut material = Vec::new();
+    File::open(key).map_err(|_| "INVALID_SIGNING_KEY")?.take(16 * 1024).read_to_end(&mut material)
+        .map_err(|_| "INVALID_SIGNING_KEY")?;
+    let key = source::signing_key(&material)?;
+    let bytes = read_index(path)?;
+    if bytes.len() > source::MAX_BYTES {
+        return Err("INDEX_TOO_LARGE");
+    }
+    let index = strict_json::parse_strict(&bytes).map_err(|_| "INDEX_INVALID")?;
+    let signed = source::sign(index, &key)?;
+    let canonical = serde_json_canonicalizer::to_string(&signed).map_err(|_| "ENCODING_FAILED")?;
+    println!("{canonical}");
+    Ok(())
 }
 
 fn validate(validator: &jsonschema::Validator, path: &str) -> Result<serde_json::Value, &'static str> {
@@ -72,6 +135,8 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             println!("{digest}");
             Ok(())
         }
+        ["verify-index", path, fingerprint, options @ ..] => verify_index(path, fingerprint, options),
+        ["sign-index", path, key] => sign_index(path, key),
         ["version-matches", range, selected] => {
             let selected = Version::parse(selected).map_err(|_| "INVALID_VERSION")?;
             if !version::matches(range, &selected)? {
@@ -79,7 +144,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             }
             Ok(())
         }
-        _ => Err("USAGE: fp-registry validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION"),
+        _ => Err("USAGE: fp-registry validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
     }
 }
 
