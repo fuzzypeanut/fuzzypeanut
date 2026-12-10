@@ -87,7 +87,7 @@ case "${1:-}" in
     ;;
   unit)
     # Rust unit tests of one component, in its pinned build image.
-    case "$default_app" in deployment-controller|authorization) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
+    case "$default_app" in deployment-controller|authorization|gateway) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
     rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "components/$default_app/Dockerfile")
     [[ -n "$rust" ]]
     mkdir -p "$work/cargo" "$work/target"
@@ -152,6 +152,7 @@ case "${1:-}" in
     for modes in '' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1'; do

@@ -10,7 +10,7 @@ The administrative application-access API requires `platform.application-access.
 
 An entitlement names either one member (`actorId`) or one group (`groupId`). A group entitlement grants its exact allow or deny rule to the group's current members, so adding an account to the group grants it, and removing the account revokes it on the next check. Group entitlements are installed only through the operator policy path and cannot carry `platform.` actions. Installation and organization ceilings and every applicable deny still apply. A group named by an entitlement cannot be removed. The complete-suite installer uses one to give every member of `members` the seven applications' routes.
 
-Role-definition editing is limited to unassigned groups whose rules concern application permissions. New rules must fit both the installation and organization ceilings. Remove existing member assignments before editing a role definition. Administrative permission rules stay under the protected operator policy path.
+Role-definition editing covers groups whose rules concern only application permissions and that the administrator does not hold. New rules must fit both the installation and organization ceilings. For a role that members hold, adding an allow or removing a deny also requires the administrator to hold that action, and the change is refused if any holder would gain an entitlement that neither they nor the administrator could reach before. Editing an assigned role changes every holder's access at once. Administrative permission rules, group entitlements and the sharing directory stay under the protected operator policy path.
 
 ## Scoped group membership
 

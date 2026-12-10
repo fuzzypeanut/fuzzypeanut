@@ -1,13 +1,14 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
-  import {administration, ApiError, type ApplicationAccessChange} from '../../sdk-typescript/src/index'
+  import {administration, ApiError, type ApplicationAccessCatalog, type ApplicationAccessChange} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
   let {organization}: {organization: string} = $props()
-  let catalog = $state<{revision:number; roles:string[]; editableRoles?:string[]}>()
+  let catalog = $state<ApplicationAccessCatalog>()
+  let acknowledged = $state(false)
   let member = $state('')
   let role = $state('')
   let action = $state('')
@@ -53,13 +54,16 @@
         resource:{organizationId:organization,owner,type,id,capabilityVersion:version}}; break
     }
     pending = {change,revision:catalog.revision,requestId:crypto.randomUUID()}
+    acknowledged = false
     error = ''
     message = ''
     open = true
   }
 
+  const affectsHolders = $derived(pending?.change.kind === 'rule' && !!catalog?.assignedRoles?.includes(pending.change.groupId))
+
   async function save() {
-    if (!pending || busy) return
+    if (!pending || busy || (affectsHolders && !acknowledged)) return
     busy = true
     error = ''
     try {
@@ -95,7 +99,7 @@
       <label>Access type
         <select aria-label="Access type" bind:value={kind} onchange={() => { role = ''; assigned = true }}>
           <option value="role">Application role</option><option value="grant">Resource entitlement</option>
-          {#if catalog.editableRoles}<option value="rule">Role definition</option>{/if}
+          {#if catalog.editableRoles?.length}<option value="rule">Role definition</option>{/if}
         </select>
       </label>
       {#if kind !== 'rule'}
@@ -109,7 +113,7 @@
           <select aria-label="Application role" bind:value={role} required>
             <option value="">Select a role</option>
             {#each (kind === 'rule' ? catalog.editableRoles ?? [] : catalog.roles) as item (item)}
-              <option value={item}>{item}</option>
+              <option value={item}>{kind === 'rule' && catalog.assignedRoles?.includes(item) ? `${item} (assigned)` : item}</option>
             {/each}
           </select>
         </label>
@@ -156,7 +160,11 @@
     {#if pending.change.kind === 'grant'}
       <p>{pending.change.resource.owner} · {pending.change.resource.type} · {pending.change.resource.id} · {pending.change.resource.capabilityVersion}</p>
     {/if}
+    {#if affectsHolders && pending.change.kind === 'rule'}
+      <Status kind="info">{pending.change.groupId} is assigned to members. This change applies to every member who holds it as soon as it is saved.</Status>
+      <label><input type="checkbox" bind:checked={acknowledged}> I understand this changes access for every member assigned to {pending.change.groupId}</label>
+    {/if}
     {#if error}<Status kind="error">{error}</Status>{/if}
-    <Button onclick={save} primary disabled={busy}>Confirm access change</Button>
+    <Button onclick={save} primary disabled={busy || (affectsHolders && !acknowledged)}>Confirm access change</Button>
   {/if}
 </Dialog>

@@ -44,7 +44,8 @@ def main():
         public.write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
         (folder / "trust.json").write_text(json.dumps(
             {"caller":{"public_key_file":str(public),"scopes":["authorization:check"]}}))
-        (folder / "ceiling.json").write_text(json.dumps({"allow":[action]}))
+        manage, write = "platform.application-access.manage", "contacts.write"
+        (folder / "ceiling.json").write_text(json.dumps({"allow":[action, manage, write]}))
         admission = folder / "group-check.json"
         admission.write_text(json.dumps([{**body,"groupIds":["readers","unassigned"]}]))
         admin = dict(os.environ, FP_DATABASE_URL_FILE=str(folder / "migration"))
@@ -64,7 +65,7 @@ def main():
                                  *([name] if name is not None else [])], env=admin, capture_output=True).returncode
             assert (rc == 0) == allowed, rc
 
-        def check(payload=body, *, endpoint="check", **overrides):
+        def check(payload=body, *, endpoint="check", method="POST", **overrides):
             now = int(time.time())
             claims = {"iss":"caller","aud":"fp.authorization","sub":actor,"iat":now,"nbf":now,"exp":now+5,
                       "jti":str(uuid4()),"scope":"authorization:check","organization_id":org,
@@ -73,7 +74,8 @@ def main():
             data = b".".join(urlsafe_b64encode(chunk).rstrip(b"=") for chunk in
                              (b'{"alg":"EdDSA","typ":"JWT"}',json.dumps(claims).encode()))
             proof = (data+b"."+urlsafe_b64encode(key.sign(data)).rstrip(b"=")).decode()
-            req = Request(f"https://localhost:8443/api/v1/authorization/{endpoint}", data=json.dumps(payload).encode(),
+            url = endpoint if endpoint.startswith("/") else f"/api/v1/authorization/{endpoint}"
+            req = Request(f"https://localhost:8443{url}", data=json.dumps(payload).encode(), method=method,
                           headers={"Content-Type":"application/json","Authorization":f"Bearer {proof}"})
             try:
                 with urlopen(req, context=tls, timeout=5) as res:
@@ -183,6 +185,76 @@ def main():
                     assert db.execute("SELECT display_name FROM organization_policy WHERE organization_id=%s",
                                       (org,)).fetchone()[0] == "Synthetic Household"
                 print("PASS install-policy sets a validated organization display name and later installs keep it")
+                # PRD 0018: rules of an assigned application role, edited through the owning authority.
+                holder = foreign_actor
+                organization_resource = {"organizationId":org,"owner":"fp.authorization","type":"platform.organization",
+                                         "id":org,"capabilityVersion":"1.0.0"}
+                policy["organization"] = {"allow":[action, manage, write]}
+                policy["groups"] = {"readers":{}, "own":{}, "privileged":{"allow":[manage]}}
+                policy["members"] = {actor:{"groupIds":["own"],"scopes":{"allow":[action, manage]}},
+                                     holder:{"groupIds":["readers","privileged"],"scopes":{}}}
+                policy["entitlements"] = [
+                    {"actorId":actor,"action":manage,"resource":organization_resource,"effect":"allow"},
+                    {"actorId":actor,"action":action,"resource":resource,"effect":"allow"},
+                    {"actorId":holder,"action":action,"resource":resource,"effect":"allow"},
+                    {"actorId":holder,"action":action,"resource":other_route,"effect":"allow"}]
+                install(8)
+                api = "/internal/v1/authorization/application-access"
+                scope = {"action":manage,"resource_owner":"fp.authorization","resource_type":"platform.organization",
+                         "resource_id":org}
+                def change(command, revision, request=None, **overrides):
+                    payload = {"organizationId":org,"revision":revision,"requestId":request or str(uuid4()),
+                               "change":command}
+                    return check(payload, endpoint=api, method="PUT", **{**scope, **overrides})
+                def rule(group, permission, effect, assigned):
+                    return {"kind":"rule","groupId":group,"action":permission,"effect":effect,"assigned":assigned}
+                def receipts():
+                    with psycopg.connect(urls["migration"], autocommit=True) as db:
+                        return db.execute("""SELECT r.revision,j.actor,r.actor::text FROM access_change_receipt r
+                            JOIN policy_operator_journal j USING (organization_id,revision)
+                            WHERE r.organization_id=%s ORDER BY r.revision""", (org,)).fetchall()
+                def holder_decision():
+                    return check(sub=holder)[1]["decision"]
+                status, catalog = check(endpoint=api, method="GET", **scope)
+                assert status == 200 and catalog["editableRoles"] == ["readers"] and catalog["assignedRoles"] == ["readers"]
+                assert holder_decision() == "deny"
+                grant = rule("readers", action, "allow", True)
+                # The holder could also reach other_route, which the actor cannot: widening would expose it.
+                assert change(grant, 9)[0] == 403
+                policy["entitlements"].pop()
+                install(9)
+                assert holder_decision() == "deny"
+                request = str(uuid4())
+                assert change(grant, 10, request) == (200, {"revision":11})
+                assert holder_decision() == "allow"
+                assert change(grant, 10, request) == (200, {"revision":11})
+                assert change({**grant,"effect":"deny"}, 10, request)[0] == 409
+                assert change(grant, 9, request)[0] == 409
+                assert change(rule("readers", action, "deny", True), 10)[0] == 409
+                for denied in (rule("readers", write, "allow", True), rule("own", action, "deny", True),
+                               rule("privileged", action, "deny", True), rule("readers", manage, "deny", True),
+                               rule("readers", "contacts.outside", "deny", True)):
+                    assert change(denied, 11)[0] == 403, denied
+                assert check({"organizationId":"foreign","revision":11,"requestId":str(uuid4()),"change":grant},
+                             endpoint=api, method="PUT", **scope)[0] == 403
+                assert change(rule("readers", write, "deny", True), 11) == (200, {"revision":12})
+                assert change(rule("readers", write, "deny", False), 12)[0] == 403
+                deny = rule("readers", action, "deny", True)
+                assert change(deny, 12) == (200, {"revision":13})
+                assert holder_decision() == "deny"
+                assert change({**deny,"assigned":False}, 13) == (200, {"revision":14})
+                assert holder_decision() == "allow"
+                assert receipts() == [(revision, actor, actor) for revision in (11, 12, 13, 14)]
+                deadline = int(time.time()) + 30
+                with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                    direct = "SELECT change_application_access(%s,%s,%s,%s::jsonb,14,%s,14)"
+                    command = json.dumps(rule("readers", write, "allow", True))
+                    assert db.execute(direct, (org, holder, uuid4(), command, deadline)).fetchone()[0] is None
+                    command = json.dumps(rule("readers", "platform.audit.read", "allow", True))
+                    assert db.execute(direct, (org, actor, uuid4(), command, deadline)).fetchone()[0] is None
+                assert len(receipts()) == 4
+                print("PASS assigned role rules: live decision change, exact replay, changed intent, stale revision, "
+                      "escalation and exposure refusal, tenant binding and one attributed receipt per edit")
             finally:
                 restarted.terminate()
 
