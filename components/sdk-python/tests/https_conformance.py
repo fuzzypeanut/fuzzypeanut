@@ -43,3 +43,35 @@ except ApiError as error:
 else:
     raise AssertionError("Invalid scoped proof was accepted")
 print("PASS generated Python workload authorization, malformed decision and denied proof")
+
+from fuzzypeanut_sdk import GroupMembershipCheck, OfficeResources, office_resources, pages
+
+for case in fixture["errorCases"]:
+    try:
+        client.request(f"/api/v1/fixture/error/{case['name']}", method=case["method"],
+                       body={} if case["method"] != "GET" else None)
+    except ApiError as error:
+        assert {"status": error.status, "code": error.code, "requestId": error.request_id} == case["expected"], case
+    else:
+        raise AssertionError(f"{case['name']} unexpectedly succeeded")
+print(f"PASS Python HTTPS error envelope parity ({len(fixture['errorCases'])} cases)")
+
+membership = client.check_current_group_membership(GroupMembershipCheck(check, ["family", "guests"]))
+assert (membership.matchedGroupIds, membership.policyRevision) == (["family"], 7)
+office = OfficeResources(client, "/api/v1/plugins/org.example.documents")
+paged = fixture["cursorCases"][0]
+ids = [item.reference.id for item in pages(lambda cursor: office.list_office_resources(after=cursor, limit=2))]
+assert ids == paged["ids"], ids
+key = fixture["idempotencyCases"]["key"]
+created = office.create_office_resource(idempotency_key=key, body=office_resources.CreateOfficeResourceRequest("Budget"))
+assert created.to_wire() == fixture["officeResource"]
+assert office.create_office_resource(idempotency_key=key,
+                                     body=office_resources.CreateOfficeResourceRequest("Budget")) == created
+try:
+    office.create_office_resource(idempotency_key=key, body=office_resources.CreateOfficeResourceRequest("Other"))
+except ApiError as error:
+    expected = fixture["idempotencyCases"]["replayConflict"]["expected"]
+    assert {"status": error.status, "code": error.code, "requestId": error.request_id} == expected
+else:
+    raise AssertionError("A reused Idempotency-Key with another request was accepted")
+print("PASS generated Python group membership, office cursor pages and idempotent mutation replay")

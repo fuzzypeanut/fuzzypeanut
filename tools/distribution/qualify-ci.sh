@@ -2,13 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 node=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+rust=rust@sha256:c0a38f5662afdb298898da1d70b909af4bda4e0acff2dc52aea6360a9b9c6956
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 default_app=${2:-}
 build() {
     local context=$1 dockerfile=$2 tag=$3
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
-    docker build -f "$work/Dockerfile" -t "$tag" "$context"
+    docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
 case "${1:-}" in
   frontend)
@@ -67,6 +69,19 @@ case "${1:-}" in
       authorization)
         build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
         FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local bash components/authorization/tests/run.sh ;;
+      identity)
+        build components/identity components/identity/Dockerfile fp-ci-identity:local
+        build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
+        FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local \
+          bash components/identity/tests/run.sh ;;
+      oidc-wrapper)
+        build components/oidc-wrapper components/oidc-wrapper/Dockerfile fp-ci-oidc-wrapper:local
+        build components/identity components/identity/Dockerfile fp-ci-identity:local
+        FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
+          bash components/oidc-wrapper/tests/run.sh ;;
+      audit)
+        build components/audit components/audit/Dockerfile fp-ci-audit:local
+        FP_TEST_AUDIT_IMAGE=fp-ci-audit:local bash components/audit/tests/run.sh ;;
       *) echo "No platform suite for $default_app" >&2; exit 2 ;;
     esac
     ;;
@@ -80,11 +95,78 @@ case "${1:-}" in
       -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD/components:/src/components:ro" \
       -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
     ;;
+  sdk)
+    # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures and
+    # local release packaging (publication is a separate, owner-authorized release gate).
+    bash contracts/conformance/run-sdk-https.sh
+    docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/work/components/sdk-python \
+      -v "$PWD:/work:ro" -w /work "$python" python -B -m unittest discover -s components/sdk-python/tests -p test_wire.py
+    mkdir -p "${RUNNER_TEMP:?}/fp-npm" "$work/packages"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
+      -v "$PWD:/work:ro" -v "$RUNNER_TEMP/fp-npm:/cache" -v "$work/packages:/packages" "$node" sh -ec '
+        mkdir -p /tmp/w/components
+        cp -R /work/contracts /tmp/w/
+        cp -R /work/components/sdk-typescript /tmp/w/components/
+        cd /tmp/w/components/sdk-typescript
+        npm ci
+        npm run build
+        node --test tests/wire.mjs
+        npm pack --pack-destination /packages
+        tar -tzf /packages/fuzzypeanut-sdk-*.tgz | grep -qx package/LICENSE
+      '
+    mkdir -p "$work/cargo" "$work/target"
+    docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
+      -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD:/work:ro" -w /work/components/sdk-rust \
+      "$rust" sh -ec '
+        cargo test --locked -j 4
+        cargo package --locked --allow-dirty -j 4
+        tar -tzf /target/package/fuzzypeanut-sdk-*.crate | grep -q "^fuzzypeanut-sdk-[0-9.]*/LICENSE$"
+      '
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/sdk-python:/source:ro" \
+      -v "$work/packages:/packages" "$python" sh -ec '
+        cp -R /source /tmp/sdk-python
+        python -m pip wheel --disable-pip-version-check --no-cache-dir --no-deps /tmp/sdk-python -w /packages
+        python -m zipfile -l /packages/fuzzypeanut_sdk-*.whl | grep -q "dist-info/licenses/LICENSE"
+      '
+    ls -l "$work/packages" "$work/target/package"
+    ;;
+  browser)
+    # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
+    # separate fresh fixture run; K3s, plugin admission and other modes stay with their own gates.
+    # The Gateway accepts account and provider administration only on the administrative origin.
+    for component in fp-auth identity authorization gateway oidc-wrapper audit; do
+      build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
+    done
+    build . components/registry/Dockerfile fp-ci-registry:local
+    build . components/shell/Dockerfile fp-ci-shell:local --build-arg FP_GATEWAY_IMAGE=fp-ci-gateway:local
+    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+    mkdir "$work/wheels"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/fp-auth/tests:/tests:ro" -v "$work/wheels:/wheels" \
+      "$python" python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+      --require-hashes -r /tests/rust-requirements.lock --dest /wheels
+    export FP_TEST_WHEELS="$work/wheels" FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_TEST_SHELL_IMAGE=fp-ci-shell:local \
+      FP_TEST_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
+      FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
+      FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
+    failed=()
+    for modes in '' \
+        'FP_TEST_OPTIONAL_BINDINGS=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1'; do
+      echo "::group::Browser suite ${modes:-default}"
+      # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
+      if ! env $modes bash components/shell/tests/run-browser.sh; then failed+=("${modes:-default}"); fi
+      echo '::endgroup::'
+    done
+    if ((${#failed[@]})); then printf 'Browser suite failed: %s\n' "${failed[@]}" >&2; exit 1; fi
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization | unit COMPONENT | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | signed-compose' >&2; exit 2 ;;
 esac

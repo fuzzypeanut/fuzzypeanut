@@ -46,3 +46,88 @@ fn optional_capability_decisions() {
             case["allowed"].as_bool().unwrap());
     }
 }
+
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("../../../contracts/shell/sdk-fixtures.json")).unwrap()
+}
+
+#[test]
+fn error_envelope_parity() {
+    use fuzzypeanut_sdk::{Error, api_error};
+    for case in fixture()["errorCases"].as_array().unwrap() {
+        let mutation = case["method"] != "GET";
+        let status = case["status"].as_u64().unwrap() as u16;
+        let Error::Api { status: got, code, request_id } = api_error(status, case["body"].as_str().unwrap().as_bytes(), mutation)
+        else { panic!("{case}") };
+        let expected = &case["expected"];
+        assert_eq!(got as u64, expected["status"].as_u64().unwrap(), "{case}");
+        assert_eq!(code.as_deref(), expected["code"].as_str(), "{case}");
+        assert_eq!(request_id.as_deref(), expected["requestId"].as_str(), "{case}");
+    }
+    let replay = &fixture()["idempotencyCases"]["replayConflict"];
+    let Error::Api { status, code, request_id } = api_error(409, replay["body"].as_str().unwrap().as_bytes(), true)
+    else { panic!() };
+    assert_eq!((status, code.as_deref(), request_id.as_deref()), (409, Some("IDEMPOTENCY_CONFLICT"), Some("request-replay")));
+}
+
+#[test]
+fn cursor_parity() {
+    use fuzzypeanut_sdk::{collect_pages, office_resources::ListOfficeResourcesResponse};
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    for case in fixture()["cursorCases"].as_array().unwrap() {
+        let mut seen = Vec::new();
+        let result = runtime.block_on(collect_pages(|cursor: Option<String>| {
+            seen.push(cursor.clone());
+            let page = case["pages"][cursor.as_deref().unwrap_or("")].clone();
+            async move {
+                let page: ListOfficeResourcesResponse = serde_json::from_value(page)
+                    .map_err(|_| fuzzypeanut_sdk::Error::InvalidResponse)?;
+                Ok((page.items, page.next_cursor))
+            }
+        }));
+        if case["error"] == true {
+            assert!(matches!(result, Err(fuzzypeanut_sdk::Error::InvalidResponse)), "{}", case["name"]);
+            continue;
+        }
+        let ids: Vec<String> = result.unwrap().into_iter().map(|item| item.reference.id).collect();
+        assert_eq!(serde_json::to_value(ids).unwrap(), case["ids"], "{}", case["name"]);
+        assert_eq!(serde_json::to_value(seen).unwrap(), case["cursors"], "{}", case["name"]);
+    }
+    for limit in fixture()["invalidLimits"].as_array().unwrap() {
+        assert!(fuzzypeanut_sdk::page_limit(Some(limit.as_u64().unwrap())).is_err());
+    }
+    for limit in fixture()["validLimits"].as_array().unwrap() {
+        let limit = limit.as_u64().unwrap();
+        assert_eq!(fuzzypeanut_sdk::page_limit(Some(limit)).unwrap(), Some(limit));
+    }
+    assert_eq!(fuzzypeanut_sdk::page_limit(None).unwrap(), None);
+}
+
+#[test]
+fn idempotency_keys_are_required() {
+    let cases = &fixture()["idempotencyCases"];
+    assert!(fuzzypeanut_sdk::check_idempotency_key("").is_err());
+    assert!(fuzzypeanut_sdk::check_idempotency_key(cases["key"].as_str().unwrap()).is_ok());
+}
+
+#[test]
+fn capability_route_prefixes() {
+    for (prefix, expected) in [("/api/v1/plugins/org.example.documents", true), ("/api/v1/plugins/org.example.documents/", false),
+        ("/api/v1/plugins/x?y=1", false), ("//other.example/api/v1/plugins/x", false), ("/api/v1/../x", false),
+        ("https://other.example/api/v1/plugins/x", false)] {
+        assert_eq!(fuzzypeanut_sdk::is_route_prefix(prefix), expected, "{prefix}");
+    }
+}
+
+#[test]
+fn generated_contract_models() {
+    use fuzzypeanut_sdk::{office_resources::Resource, recipient_discovery::{Page, RecipientKind}};
+    let resource: Resource = serde_json::from_value(fixture()["officeResource"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&resource).unwrap(), fixture()["officeResource"]);
+    let page: Page = serde_json::from_value(serde_json::json!({"items": [
+        {"kind": "group", "id": "family", "displayName": "Family"}], "nextCursor": "c"})).unwrap();
+    assert_eq!(page.items[0].kind, RecipientKind::Group);
+    assert_eq!(fuzzypeanut_sdk::office_resources::OPERATIONS.len(), 11);
+    assert_eq!(fuzzypeanut_sdk::authorization::OPERATIONS,
+        &["checkCurrentGroupMembership", "checkAuthorization"]);
+}

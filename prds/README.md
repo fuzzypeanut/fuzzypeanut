@@ -90,5 +90,5 @@ See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust
 - [OIDC profile and binding administration](Todo/0019-oidc-profile-and-binding-administration.md)
 - [Organization and audit administration](Todo/0018-organization-and-audit-administration.md)
 - [Capability provider administration](Todo/0023-capability-provider-administration.md)
-- [SDK contract completion](Todo/0021-sdk-contract-completion.md)
+- [SDK contract completion](Done/0021-sdk-contract-completion.md) (done; publication awaits owner authorization)
 - [Foundation release qualification](Todo/0009-foundation-release-qualification.md)
