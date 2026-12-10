@@ -74,6 +74,10 @@ Sequence additional identity presets and SAML/access gateway adapters after PRD 
 
 [Self-hosted, domain-based mail infrastructure](integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
 
+## Component repositories
+
+[Application and provider components in their own repositories](component-repositories.md) moves Mail, Calendar, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin template (to be decided), consuming published SDKs. Draft, owner-directed.
+
 ## Charter follow-ons
 
 See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](rust-qualification.md), [developer/install/distribution scopes](ecosystem-follow-ons.md), and [licensing evaluation](ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
