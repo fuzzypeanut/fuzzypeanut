@@ -40,12 +40,11 @@ Container candidates for all 14 images build on AMD64 and ARM64 hosted runners. 
 
 Handoff 1.11 (PR #33, `bf86cff`, #27) lets the Docker controller run workloads signed by an OCI image index, which covers multi-architecture images and default BuildKit builds. The controller verifies the platform manifest the Registry approved. The installer builds index images again and requires Docker Engine 28. Run 48424822411 passed on AMD64 and ARM64.
 
+The complete suite installs, enrolls, operates, backs up and restores with Docker capped at 4 GiB and no swap on AMD64 and ARM64, with 0 OOM kills (PR #41, run 48503837009). An install killed while PostgreSQL starts, during database provisioning, while the platform starts, during package staging or during activation resumes and completes on both architectures (PR #45, run 48507259925). `suite.sh update` builds while the old installation serves, quiesces writers before its backup, and rolls back automatically on failure. A killed update recovers on rerun, and rollback and restore refuse a backup they can't complete before stopping anything (PR #46, run 48504903764, AMD64 and ARM64).
+
 Open in this area:
 
 - Complete-suite Helm/Restricted K3s path (PRD I-10)
-- `update` with rollback
-- Per-stage interruption tests
-- 4 GiB qualification (#2)
 - Release trust root for installing published packages
 
 ## Current verification
