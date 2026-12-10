@@ -22,7 +22,13 @@
     if (!open && dialog.open) dialog.close()
   })
 </script>
-<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} onclose={() => { restoreFocus(); open = false }}
+<dialog class="fp-dialog" bind:this={dialog} aria-labelledby={heading} onclose={() => {
+    // Restore focus only if nothing else took it meanwhile, such as a view moving focus to its result.
+    const active = dialog.ownerDocument.activeElement
+    if (!active || active === dialog.ownerDocument.body || dialog.contains(active)) restoreFocus()
+    else previousFocus = undefined
+    open = false
+  }}
   onkeydown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault()
