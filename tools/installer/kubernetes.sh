@@ -196,7 +196,9 @@ service_pod() {
             --show-only templates/platform.yaml | kubectl create --dry-run=client -o json -f - >"$rendered.partial"
         mv "$rendered.partial" "$rendered"
     fi
-    jq -ce --arg name "$1" '[.items[] | select(.kind == "Deployment" and .metadata.name == $name)][0].spec.template.spec' "$rendered"
+    # kubectl prints one List or a stream of objects, depending on its version.
+    jq -sce --arg name "$1" '[.[] | (.items? // [.])[] | select(.kind == "Deployment" and .metadata.name == $name)][0].spec.template.spec' \
+        "$rendered"
 }
 pod_security='{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":999,"runAsGroup":999,"fsGroup":999,"seccompProfile":{"type":"RuntimeDefault"}}}'
 container_security='{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}}'
