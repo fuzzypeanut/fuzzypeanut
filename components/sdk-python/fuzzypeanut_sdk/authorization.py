@@ -52,6 +52,16 @@ class EventEnvelope:
     def to_wire(self) -> dict[str, object]:
         return {key:value for key,value in asdict(self).items() if value is not None}
 
+@dataclass(frozen=True)
+class GroupMembershipCheck:
+    check: AuthorizationCheck
+    groupIds: list[str]
+
+@dataclass(frozen=True)
+class GroupMembershipDecision:
+    matchedGroupIds: list[str]
+    policyRevision: int
+
 def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecision:
     result = send('/api/v1/authorization/check', method='POST', body=asdict(check))
     if (not isinstance(result, dict) or result.get("decision") not in ("allow", "deny")
