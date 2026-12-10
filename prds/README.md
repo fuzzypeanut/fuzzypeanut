@@ -76,7 +76,7 @@ Sequence additional identity presets and SAML/access gateway adapters after PRD 
 
 ## Component repositories
 
-[Application and provider components in their own repositories](component-repositories.md) moves Mail, Calendar, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin template (to be decided), consuming published SDKs. Draft, owner-directed.
+[Application and provider components in their own repositories](Todo/0030-component-repositories.md) moves Mail, Calendar, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin template (to be decided), consuming published SDKs. Draft, owner-directed.
 
 ## Charter follow-ons
 

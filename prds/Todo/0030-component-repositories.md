@@ -9,7 +9,7 @@ The owner directed on 2026-12-10 that each first-party application and the nativ
 - **Applications:** Mail, Calendar, Documents, Files, Spreadsheets and Presentations.
 - **Provider:** the native credential provider `fp-auth` ("auth").
 
-This replaces the single-repository layout described in [docs/developer-guide.md](../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling. Contacts is an open question (D-1).
+This replaces the single-repository layout described in [docs/developer-guide.md](../../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling. Contacts is an open question (D-1).
 
 ## Problem
 
@@ -17,9 +17,9 @@ The components are already independent at runtime: separate builds, data, migrat
 
 - Application Dockerfiles build from the repository root.
 - Their Rust crates take path dependencies on `components/sdk-rust` (and `sdk-rust/office-provider` for the three office applications).
-- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../tools/installer/web.Dockerfile)).
+- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../../tools/installer/web.Dockerfile)).
 
-A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
+A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
 
 ## Goal
 
@@ -33,9 +33,9 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | R-2 | **Published platform artifacts.** Applications build only against versioned, published artifacts. Those artifacts are the Rust SDK (including `office-provider`), the TypeScript SDK, the design-system package, the manifest schema and the conformance fixtures, each published from this repository under a compatibility and deprecation policy. No path or relative-copy dependency on this repository remains. |
 | R-3 | **One repository per component.** Each in-scope component has its own repository in the `fuzzypeanut` organization, created from the template. Each contains that component's source, migrations, packaging, tests and documentation, with its Git history preserved (a subdirectory split, such as `git filter-repo`, not a fresh import). |
 | R-4 | **Independent CI on free hosted runners.** Each repository builds and tests itself on both architectures and qualifies the component against a released platform (Registry admission, controller reconcile, browser smoke test) without checking out this repository's source. The protections are the same as here: DCO sign-off, public-history checks, protected `main`, required checks and no bypass. |
-| R-5 | **Independent signed releases.** Each repository publishes signed, digest-pinned releases (package, images, SBOM, license notices) under the release trust and gates of [official container distribution](official-container-distribution.md). Version numbers stay independent; today's release map in `suite.sh` becomes a pinned list of component releases. |
-| R-6 | **Installer and suite qualification consume releases.** `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs the in-scope components from their verified signed releases instead of `components/*` source. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. |
-| R-7 | **Platform repository cleanup.** The moved directories, their workflow jobs and their per-application owner-dev scripts are removed only after R-6 passes for that component. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../docs/native-application-worktrees.md)) is retired. |
+| R-5 | **Independent signed releases.** Each repository publishes signed, digest-pinned releases (package, images, SBOM, license notices) under the release trust and gates of [official container distribution](0010-official-container-distribution.md). Version numbers stay independent; today's release map in `suite.sh` becomes a pinned list of component releases. |
+| R-6 | **Installer and suite qualification consume releases.** `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs the in-scope components (including Contacts if D-1 decides to move it) from their verified signed releases instead of `components/*` source. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. |
+| R-7 | **Platform repository cleanup.** The moved directories, their workflow jobs and their per-application owner-dev scripts are removed only after R-6 passes for that component. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
 ## Non-goals
@@ -43,7 +43,7 @@ Each in-scope component is built, tested, versioned, signed and released from it
 - Changing any public contract, data ownership, database schema or runtime behaviour of a component.
 - Splitting the core platform services into separate repositories.
 - A plugin marketplace or third-party publishing service.
-- Publishing official production releases; that stays gated by [official container distribution](official-container-distribution.md) and owner authorization.
+- Publishing official production releases; that stays gated by [official container distribution](0010-official-container-distribution.md) and owner authorization.
 
 ## Migration order
 
@@ -60,7 +60,9 @@ Each step is its own reviewable change set, and this repository stays releasable
 1. A new application created from the template passes its own CI and installs on a released platform without any edit to this repository.
 2. For each in-scope component, its repository's history contains the commits that touched its former directory, and its CI passes on AMD64 and ARM64 with DCO, public-history checks and protected `main`.
 3. No in-scope repository has a path, Git-submodule or relative-copy dependency on this repository; `cargo tree` and the npm lockfile resolve only published versions.
-4. `suite.sh install` (Compose and Helm) installs all seven applications from signed component releases. The clean-install, interruption, upgrade, small-host and Helm qualifications pass with the components no longer present under `components/`.
+4. `suite.sh install` (Compose and Helm) installs every in-scope component from its signed component release, and the clean-install, interruption, upgrade, small-host and Helm qualifications pass with those components no longer present under `components/`. The in-scope set depends on D-1:
+   - **If Contacts moves:** all seven applications and `fp-auth` install from signed component releases, and no application source remains under `components/`.
+   - **If Contacts stays:** the six moved applications and `fp-auth` install from signed component releases, Contacts is still built from `components/contacts-starter`, and the same qualifications pass with that mix.
 5. Each moved component's former directory and its jobs are gone from this repository, and a link check over all tracked Markdown reports no broken links.
 
 ## Traceability
@@ -86,6 +88,6 @@ Each step is its own reviewable change set, and this repository stays releasable
 
 ## Dependencies
 
-- [Reproducible installation of the complete suite](installation-complete-suite.md) (I-4: verify published packages; I-10: Helm path).
-- [Official container distribution](official-container-distribution.md) (release trust, signing and publication gates).
-- [SDK contract completion](sdk-contract-completion.md) (publishable, versioned SDKs).
+- [Reproducible installation of the complete suite](0007-installation-complete-suite.md) (I-4: verify published packages; I-10: Helm path).
+- [Official container distribution](0010-official-container-distribution.md) (release trust, signing and publication gates).
+- [SDK contract completion](0021-sdk-contract-completion.md) (publishable, versioned SDKs).
