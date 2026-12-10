@@ -78,8 +78,16 @@ preflight() {
     kubectl version >/dev/null 2>&1 || fail "kubectl cannot reach the cluster of context $FP_KUBE_CONTEXT."
     [[ "$(kubectl auth can-i '*' '*' --all-namespaces 2>/dev/null)" == yes ]] ||
         fail 'The installation needs cluster-administrator access: it creates namespaces and an admission policy.'
-    kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null | grep -q '^validatingadmissionpolicies' ||
-        fail 'The cluster must support ValidatingAdmissionPolicy (Kubernetes 1.30 or later).'
+    # Read whole (grep -q would end the pipe early), and retried briefly: a cluster just started may still be
+    # publishing its API groups.
+    local resources
+    for _ in $(seq 1 30); do
+        resources=$(kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null || true)
+        [[ $'\n'"$resources" == *$'\n'validatingadmissionpolicies* ]] && break
+        sleep 2
+    done
+    [[ $'\n'"$resources" == *$'\n'validatingadmissionpolicies* ]] ||
+        fail "The cluster must support ValidatingAdmissionPolicy (Kubernetes 1.30 or later)."
     node_ctr version >/dev/null 2>&1 || fail "FP_CTR ($FP_CTR) cannot reach the node's containerd, which receives the images."
 }
 
