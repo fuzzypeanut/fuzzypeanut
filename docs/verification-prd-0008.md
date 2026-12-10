@@ -29,7 +29,8 @@ The Authorization suite installs a policy revision granting `platform.organizati
 |---|---|---|
 | `platform-authorization` | `706f453` | Passed |
 | `platform-auth` | `706f453` | Failed at the exact-retry assertion: 503 instead of the saved expiry |
-| `platform-auth` | `5cdef27` | See the pull request checks |
+| `platform-auth` | `5cdef27` | Passed |
+| `platform-authorization` | `5cdef27` | Passed |
 
 The `706f453` failure was a defect in this change. In the replay branch of `reset_account_authenticator`, `administrator` named both the PL/pgSQL variable and a column of `account_invitation`, so PostgreSQL rejected the query as ambiguous. `5cdef27` returns the receipt's actor instead.
 
@@ -52,6 +53,21 @@ The complete-suite installer workflow runs `bash tools/installer/tests/qualify.s
 - re-enrollment of the same canonical account with a new passkey, with organization membership kept;
 - audit attribution;
 - an organization invitation completing into membership with its audit event.
+
+### Results
+
+On `5cdef27`, both `install-4gib` runs (AMD64 and ARM64, Docker capped at 4 GiB) resumed and completed the install after five interruptions. Peak memory was 2165 MiB, with no OOM kills. They then passed the following in Chromium:
+
+- enrollment, invalid and consumed invitations, and setup replay;
+- passkey enrollment, and the passkey surviving replacement;
+- the administrator reset with a wrong password refused;
+- refusal of the member's old session and factors.
+
+Both runs then failed one assertion in this change's test. The audit check required every reset-era event for the member to have the administrator as actor. That included `fp.identity.account.sessions.revoke-others` from the member's own earlier replacement, whose actor is correctly the member. `bc96ebc` checks attribution only for the administrator's actions, and does the same for the invitation events.
+
+On `5cdef27`, the `clean-install` runs failed before the browser phase with `ARTIFACT_MISMATCH`, on resume after a kill during package staging. That is an installer defect on main, fixed in pull request #60, not this change.
+
+The final results of the complete browser phase are on pull request #57.
 
 ## Local checks
 
