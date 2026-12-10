@@ -210,8 +210,9 @@ migrate_app() {
 }
 
 databases() {
-    say 'Creating databases and running migrations'
+    say 'Starting PostgreSQL'
     dc up -d --wait postgres >/dev/null
+    say 'Creating databases and running migrations'
     provision identity fp_auth authorization audit registry "${apps[@]}"
     operator identity identity migrate >/dev/null
     operator fp-auth fp_auth migrate >/dev/null
