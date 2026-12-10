@@ -434,7 +434,11 @@ reconcile_applications() {
     refresh_controller
     compose_reconcile_applications
 }
-workload_logs() { kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true; }
+workload_logs() {
+    kubectl -n "$workloads" get pods,services,endpoints,networkpolicies -o wide >&2 || true
+    kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true
+    ns logs deployment/activator --tail 30 >&2 || true
+}
 workload_ready() { kubectl -n "$workloads" rollout status "deployment/$1" --timeout=120s >/dev/null; }
 stop_workload() {
     local fence host request expected actual

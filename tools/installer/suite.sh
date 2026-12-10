@@ -491,13 +491,15 @@ activate() {
         done
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
+    local outcome=
     for attempt in $(seq 1 60); do
-        if activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null 2>&1; then
+        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
             mark "active/$app"
             return
         fi
         sleep 2
     done
+    printf 'Last activation attempt: %s\n' "$outcome" >&2
     workload_logs "$host"
     fail "$app did not become ready. Rerun install to retry; see suite.sh status."
 }
