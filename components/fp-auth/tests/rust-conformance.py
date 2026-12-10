@@ -287,6 +287,259 @@ def verify_account_recovery(request, admin, local_account, folder, provider, dat
           "and restores the same canonical administrator")
 
 
+def jwt(signer, claims):
+    """A compact EdDSA JWT signed by a fixture workload key (no key ID: the trust entry's single key)."""
+    def part(value):
+        return urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
+    message = part({"alg":"EdDSA","typ":"JWT"}) + "." + part(claims)
+    return message + "." + urlsafe_b64encode(signer.sign(message.encode())).rstrip(b"=").decode()
+
+
+def verify_admin_reset(request, admin, local_account, databases, fixture):
+    """PRD 0008: administrator-authorized authenticator reset, organization invitations and federation continuity."""
+    import psycopg
+    reset_url = "https://localhost:8443/api/v1/admin/accounts/authenticator-reset"
+    anchor = local_account("reset-anchor", 2)
+    deputy = local_account("reset-deputy", 2)
+    target = local_account("reset-target", 4)
+    peer = local_account("reset-peer", 2)
+    suspended = local_account("reset-suspended", 2)
+    admin("identity","operator","fixture","admit-account-administrator",anchor["actor"])
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        # Browser-appointed (non-anchor) administrators, as the administrative Shell appoints them.
+        for account in (deputy, peer):
+            db.execute("SELECT set_account_administrator(%s,true,false)", (account["actor"],))
+    admin("identity","operator","fixture","disable-user",suspended["actor"])
+    federated = "oidc-" + fixture["uid"]
+    federated_issuer = "https://idp.example/" + fixture["uid"]
+    admin("identity","operator","fixture","add-provider",federated,federated_issuer,fixture["oidc"])
+    admin("identity","operator","fixture","enable-provider",federated)
+    admin("identity","operator","fixture","link",federated,"federated-target",target["actor"])
+    secrets_seen = []
+
+    def call_identity(path, proof, raw):
+        req = Request(IDENTITY+path, data=raw, method="POST",
+                      headers={"Authorization":"Bearer "+proof,"Content-Type":"application/json"})
+        try:
+            with urlopen(req, context=fixture["tls"], timeout=4) as res:
+                return res.status, json.load(res)
+        except HTTPError as res:
+            return res.status, json.load(res)
+
+    def federated_sign_in(subject):
+        now = int(time.time())
+        proof = jwt(fixture["oidc_key"], {"iss":fixture["oidc"],"aud":"fp.identity","sub":subject,"iat":now,"nbf":now,
+            "exp":now+30,"jti":uuid4().hex,"scope":"identity:establish","provider_id":federated,
+            "upstream_issuer":federated_issuer})
+        return call_identity("/internal/v1/identity/sessions", proof, b"")
+
+    def administer(path, body):
+        """The administrative Gateway's request-bound account administration proof."""
+        raw = json.dumps(body, separators=(",", ":")).encode()
+        now = int(time.time())
+        proof = jwt(fixture["gateway_key"], {"iss":fixture["gateway"],"aud":"fp.identity","sub":fixture["gateway"],
+            "iat":now,"nbf":now,"exp":now+5,"jti":uuid4().hex,"scope":"identity:administer-accounts",
+            "account_command_digest":urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=").decode()})
+        return call_identity(path, proof, raw)
+
+    def next_step():
+        time.sleep(30 - time.time() % 30 + 0.3)
+
+    def next_minute():
+        time.sleep(60 - time.time() % 60 + 0.3)
+
+    def sign_in(account, seed=None, password=None):
+        status, headers, payload = request(AUTH+"/login",{"login":account["login"],
+            "password":password or account["password"],"code":totp(seed or account["seed"])})
+        return status, (headers["Set-Cookie"].split(";",1)[0] if status == 200 else None), payload
+
+    def session_valid(account, cookie):
+        status = request(AUTH+"/passkeys/list",{"login":account["login"]},cookie=cookie)[0]
+        assert status in (200,401), status
+        return status == 200
+
+    def reset(actor, account_id, *, cookie, key=None, invitation=None, password=None, code=None):
+        body = {"login":actor["login"],"password":password or actor["password"],"code":code or totp(actor["seed"]),
+                "accountId":account_id,"token":invitation or token()}
+        return request(reset_url, body, cookie=cookie, headers={"Idempotency-Key":key or str(uuid4())})
+
+    def lookup(cookie, account_id):
+        return administer("/internal/v1/identity/accounts/administration",
+                          {"handle":cookie.split("=",1)[1],"accountId":account_id})
+
+    # Sessions held before the reset, and fixture rows standing for a passkey and a CardDAV device of the target.
+    next_minute()
+    sessions = {}
+    for name, account in (("anchor",anchor),("deputy",deputy),("target",target),("peer",peer)):
+        status, sessions[name], _ = sign_in(account)
+        assert status == 200, (name, status)
+    with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
+        db.execute("INSERT INTO passkey_credential (id,account_id,credential) VALUES (%s,%s,'{}'::jsonb)",
+                   (secrets.token_bytes(16), target["subject"]))
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        db.execute("""INSERT INTO device_credential (id,secret_digest,account,account_generation,provider,provider_revision,
+                issuer,subject,organization,protocol,books,name)
+            SELECT %s,%s,u.id,u.session_generation,b.provider_id,p.revision,b.issuer,b.subject,'fixture','carddav',
+                ARRAY['personal'],'fixture device'
+            FROM canonical_user u JOIN identity_binding b ON b.user_id=u.id JOIN provider p ON p.id=b.provider_id
+            WHERE u.id=%s AND b.provider_id=%s""", (uuid4(), secrets.token_bytes(32), target["actor"], fixture["provider"]))
+    status, signed = federated_sign_in("federated-target")
+    assert status == 201 and signed["actorId"] == target["actor"], (status, signed)
+
+    # The administrative lookup offers a reset only for another enabled, natively bound, non-anchor account.
+    eligible = lambda cookie, account: lookup(cookie, account["actor"])[1]["resetEligible"]
+    assert eligible(sessions["anchor"], target) and eligible(sessions["deputy"], peer)
+    assert not eligible(sessions["anchor"], anchor) and not eligible(sessions["deputy"], anchor)
+    assert not eligible(sessions["anchor"], suspended)
+    assert not lookup(sessions["anchor"], target["actor"])[1]["enrollmentEligible"]
+    print("PASS the account lookup offers a reset only for another enabled, natively bound account other than the anchor")
+
+    # Denials. Each verified attempt spends that account's authenticator code, so each account acts once per step.
+    next_step()
+    assert reset(target, deputy["actor"], cookie=sessions["target"])[0] == 403, "a non-administrator reset an account"
+    assert reset(anchor, anchor["actor"], cookie=sessions["anchor"])[0] == 403, "an administrator reset themselves"
+    assert reset(deputy, anchor["actor"], cookie=sessions["deputy"])[0] == 403, "the anchor administrator was reset"
+    assert reset(peer, target["actor"], cookie=sessions["target"])[0] == 403, "another account's session was accepted"
+    assert reset(anchor, target["actor"], cookie=sessions["anchor"], password="incorrect password")[0] == 401
+    assert reset(anchor, target["actor"], cookie=None)[0] == 401
+    assert reset(anchor, target["actor"], cookie=sessions["anchor"], invitation="short")[0] == 400
+    assert request(reset_url, {"login":anchor["login"],"password":anchor["password"],"code":"000000",
+        "accountId":target["actor"],"token":token()}, cookie=sessions["anchor"])[0] == 400, "a reset without a request ID"
+    assert reset(anchor, target["actor"], cookie=sessions["anchor"], code=f"{(int(totp(anchor['seed']))+1)%1_000_000:06d}")[0] == 401
+    assert reset(anchor, target["actor"], cookie=sessions["anchor"], key="not-a-uuid")[0] == 400
+    next_step()
+    assert reset(anchor, suspended["actor"], cookie=sessions["anchor"])[0] == 403, "a suspended account was reset"
+    peer_key, peer_token = str(uuid4()), token()
+    status, _, peer_reset = reset(deputy, peer["actor"], cookie=sessions["deputy"], key=peer_key, invitation=peer_token)
+    assert status == 200 and set(peer_reset) == {"expiresAt"}, (status, peer_reset)
+    print("PASS reset is refused for a non-administrator, a self-target, the anchor administrator, another account's "
+          "session, wrong factors, a missing or invalid request ID and a suspended account; a non-anchor administrator "
+          "reset another non-anchor administrator")
+
+    next_step()
+    reset_key, reset_token = str(uuid4()), token()
+    secrets_seen.append(reset_token)
+    code = totp(anchor["seed"])
+    status, _, issued = reset(anchor, target["actor"], cookie=sessions["anchor"], key=reset_key, invitation=reset_token,
+                              code=code)
+    assert status == 200 and set(issued) == {"expiresAt"}, (status, issued)
+    assert reset(anchor, target["actor"], cookie=sessions["anchor"], key=reset_key, invitation=reset_token,
+                 code=code)[0] == 401, "a replayed authenticator code was accepted"
+    assert reset(deputy, peer["actor"], cookie=sessions["deputy"], key=peer_key)[0] == 409, \
+        "a reused request ID with a different invitation was accepted"
+    next_step()
+    status, _, retried = reset(anchor, target["actor"], cookie=sessions["anchor"], key=reset_key, invitation=reset_token)
+    assert status == 200 and retried == issued, (status, retried)
+    print("PASS an administrator reset returns only the invitation expiry; a replayed code and a changed replay are "
+          "refused and an exact retry returns the same result")
+
+    # Containment of the target: sessions, factors, passkeys and devices; the canonical account and federation remain.
+    next_minute()
+    assert not session_valid(target, sessions["target"]) and not session_valid(peer, sessions["peer"])
+    assert session_valid(anchor, sessions["anchor"]) and session_valid(deputy, sessions["deputy"])
+    assert sign_in(target)[0] == 401
+    assert request(AUTH+"/recover",{"login":target["login"],"password":target["password"],"code":target["codes"][0]})[0] == 401
+    status, signed = federated_sign_in("federated-target")
+    assert status == 201 and signed["actorId"] == target["actor"], (status, signed)
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        bindings = dict(db.execute("SELECT provider_id,enabled FROM identity_binding WHERE user_id=%s",
+                                   (target["actor"],)).fetchall())
+        assert bindings == {fixture["provider"]:False, federated:True}, bindings
+        assert db.execute("SELECT count(*) FROM device_credential WHERE account=%s AND revoked_at IS NULL",
+                          (target["actor"],)).fetchone()[0] == 0
+        assert db.execute("SELECT enabled FROM canonical_user WHERE id=%s", (target["actor"],)).fetchone()[0]
+        events = sorted(db.execute("SELECT action,actor FROM identity_audit_outbox WHERE target=%s AND action LIKE %s",
+                                   (target["actor"],"fp.identity.account.%")).fetchall())
+        assert events == sorted((f"fp.identity.account.{action}",anchor["actor"]) for action in
+            ("reset.request","reset.contain","sessions.revoke","devices.revoke")), events
+        assert db.execute("SELECT count(*) FROM identity_audit_outbox WHERE target=%s AND actor=%s AND action=%s",
+            (peer["actor"],deputy["actor"],"fp.identity.account.reset.request")).fetchone()[0] == 1
+        db.execute("UPDATE account_invitation SET expires_at=clock_timestamp()-interval '1 second' WHERE request_id=%s",
+                   (peer_key,))
+    with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
+        enabled, login = db.execute("SELECT enabled,login FROM local_account WHERE id=%s", (target["subject"],)).fetchone()
+        assert not enabled and login == "retired." + target["subject"], (enabled, login)
+        for table in ("passkey_credential","recovery_code"):
+            assert db.execute(f"SELECT count(*) FROM {table} WHERE account_id=%s", (target["subject"],)).fetchone()[0] == 0
+        assert db.execute("SELECT action,actor FROM credential_event WHERE account_id=%s AND action LIKE %s",
+            (target["subject"],"%retire")).fetchall() == [("admin_retire",anchor["actor"])]
+    print("PASS a reset revokes the target's sessions, password, authenticator, recovery codes, passkeys and devices, "
+          "keeps its canonical account and federated sign-in, and records attributed metadata-only events once")
+
+    # The expired, the unknown and the reset invitation through the shared enrollment ceremony.
+    assert request(AUTH+"/enrollment/setup",{"token":peer_token})[0] == 401, "an expired reset invitation opened"
+    assert request(AUTH+"/enrollment/setup",{"token":token()})[0] == 401, "an unknown invitation opened"
+    status, _, setup = request(AUTH+"/enrollment/setup",{"token":reset_token})
+    assert status == 200, (status, setup)
+    seed = b32decode(setup["seed"] + "=" * (-len(setup["seed"]) % 8))
+    password = token()
+    secrets_seen.extend([password, setup["seed"], *setup["recoveryCodes"]])
+    finish = {"token":reset_token,"login":target["login"],"password":password,"setupToken":setup["setupToken"]}
+    assert request(AUTH+"/enrollment/finish",{**finish,"code":f"{(int(totp(seed))+1)%1_000_000:06d}"})[0] == 401
+    if time.time() % 30 > 28:
+        time.sleep(2.1)
+    status, _, result = request(AUTH+"/enrollment/finish",{**finish,"code":totp(seed)})
+    assert status == 200, (status, result)
+    assert request(AUTH+"/enrollment/finish",{**finish,"code":totp(seed)})[0] == 409
+    assert request(AUTH+"/enrollment/setup",{"token":reset_token})[0] == 409
+    next_step()
+    status, _, signed = sign_in(target, seed=seed, password=password)
+    assert status == 200 and signed["actorId"] == target["actor"], (status, signed)
+    status, _, signed = request(AUTH+"/recover",{"login":target["login"],"password":password,"code":setup["recoveryCodes"][0]})
+    assert status == 200 and signed["actorId"] == target["actor"], (status, signed)
+    verify_passkey(request, seed, {"login":target["login"],"password":password,"code":""}, target["actor"])
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        assert db.execute("SELECT actor FROM identity_audit_outbox WHERE target=%s AND action=%s",
+            (target["actor"],"fp.identity.account.reset.complete")).fetchall() == [(target["actor"],)]
+    print("PASS the reset invitation enrolls a verified new authenticator, fresh recovery codes and a passkey for the "
+          "same canonical account; expired, unknown, consumed and replayed invitations and setups are refused")
+
+    # A federated-only account adds native credentials through an organization invitation.
+    member = admin("identity","operator","fixture","create-user","Federated member")
+    admin("identity","operator","fixture","link",federated,"federated-member",member)
+    status, current = lookup(sessions["anchor"], member)
+    assert status == 200 and current["enrollmentEligible"] and not current["resetEligible"], (status, current)
+    invite_key, invite_token = str(uuid4()), token()
+    secrets_seen.append(invite_token)
+    handle = sessions["anchor"].split("=",1)[1]
+    invitation = {"handle":handle,"accountId":member,"token":invite_token,"requestId":invite_key,
+                  "organizationId":"fixture-organization"}
+    status, issued = administer("/internal/v1/identity/accounts/invitations", invitation)
+    assert status == 200 and set(issued) == {"expiresAt"}, (status, issued)
+    assert administer("/internal/v1/identity/accounts/invitations", invitation) == (200, issued)
+    assert administer("/internal/v1/identity/accounts/invitations",
+                      {**invitation,"organizationId":"other-organization"})[0] == 409
+    assert administer("/internal/v1/identity/accounts/invitations", {"handle":handle,"accountId":target["actor"],
+        "token":token(),"requestId":str(uuid4())})[0] == 409, "an invitation was issued to a natively bound account"
+    status, _, setup = request(AUTH+"/enrollment/setup",{"token":invite_token})
+    assert status == 200, (status, setup)
+    member_seed = b32decode(setup["seed"] + "=" * (-len(setup["seed"]) % 8))
+    member_login, member_password = "federated-member-" + fixture["uid"], token()
+    secrets_seen.extend([member_password, setup["seed"]])
+    if time.time() % 30 > 28:
+        time.sleep(2.1)
+    status, _, _ = request(AUTH+"/enrollment/finish",{"token":invite_token,"login":member_login,"password":member_password,
+        "setupToken":setup["setupToken"],"code":totp(member_seed)})
+    assert status == 200, status
+    next_step()
+    status, _, signed = request(AUTH+"/login",{"login":member_login,"password":member_password,"code":totp(member_seed)})
+    assert status == 200 and signed["actorId"] == member, (status, signed)
+    status, signed = federated_sign_in("federated-member")
+    assert status == 201 and signed["actorId"] == member, (status, signed)
+    with psycopg.connect(databases["identity"], autocommit=True) as db:
+        assert db.execute("SELECT organization_id,account::text,inviter::text,delivered_at FROM membership_outbox "
+            "WHERE invitation=%s", (invite_key,)).fetchall() == [("fixture-organization",member,anchor["actor"],None)]
+        assert db.execute("SELECT actor FROM identity_audit_outbox WHERE target=%s AND action=%s",
+            (member,"fp.identity.account.invitation.issue")).fetchall() == [(anchor["actor"],)]
+        rows = [row[0] for row in db.execute("SELECT row_to_json(o)::text FROM identity_audit_outbox o")]
+        rows += [row[0] for row in db.execute("SELECT row_to_json(m)::text FROM membership_outbox m")]
+    with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
+        rows += [row[0] for row in db.execute("SELECT row_to_json(e)::text FROM credential_event e")]
+    print("PASS a federated-only account enrolled native credentials through an organization invitation, kept federated "
+          "sign-in, and owes exactly one membership of the inviting organization, attributed to the inviter")
+    return secrets_seen, rows
+
+
 def main():
     ctx = ssl.create_default_context(cafile=CERT)
     uid = uuid4().hex
@@ -298,8 +551,8 @@ def main():
     codes = [token(), token()]
     seed = secrets.token_bytes(20)
 
-    def request(url, payload=None, *, origin=ORIGIN, cookie=None):
-        headers = {"Origin":origin}
+    def request(url, payload=None, *, origin=ORIGIN, cookie=None, headers=None):
+        headers = {"Origin":origin, **(headers or {})}
         if payload is not None:
             headers["Content-Type"] = "application/json"
         if cookie:
@@ -335,9 +588,19 @@ def main():
         trust = folder/"trust.json"
         trust_entries = {workload:{"public_key_file":str(public),
                       "scopes":["identity:establish","identity:revoke"]}}
-        enrollment = any(os.environ.get(mode) == "1" for mode in ("FP_TEST_ENROLLMENT", "FP_TEST_ACCOUNT_RECOVERY"))
+        enrollment = any(os.environ.get(mode) == "1" for mode in
+                         ("FP_TEST_ENROLLMENT", "FP_TEST_ACCOUNT_RECOVERY", "FP_TEST_ADMIN_RESET"))
         if enrollment:
             trust_entries[workload]["scopes"].append("identity:enroll-local")
+        administrator_reset = os.environ.get("FP_TEST_ADMIN_RESET") == "1"
+        fixture = {"uid":uid,"provider":provider,"tls":ctx,"oidc":"fixture-oidc-"+uid,"gateway":"fixture-gateway-"+uid,
+                   "oidc_key":Ed25519PrivateKey.generate(),"gateway_key":Ed25519PrivateKey.generate()}
+        if administrator_reset:
+            trust_entries[workload]["scopes"].append("identity:reset-account-authenticator")
+            for name, scope in (("oidc","identity:establish"),("gateway","identity:administer-accounts")):
+                path = folder/f"{name}.pub"
+                path.write_bytes(fixture[name+"_key"].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+                trust_entries[fixture[name]] = {"public_key_file":str(path),"scopes":[scope]}
         if os.environ.get("FP_TEST_PROTECTED_ROLES") == "1":
             trust_entries[workload]["scopes"].append("identity:manage-account-administrators")
         browser = os.environ.get("FP_TEST_SHELL") == "1"
@@ -359,6 +622,13 @@ def main():
             base_env.update(FP_DELEGATION_ISSUER="fixture-delegate", FP_DELEGATION_KEY_FILE=str(folder/"delegate.pem"))
         if enrollment:
             base_env["FP_ENROLLMENT_PROVIDER_ID"] = provider
+        if administrator_reset and not browser:
+            # Organization invitations need membership delivery configured. No Authorization runs in this fixture, so
+            # completed memberships stay in Identity's outbox, where the test inspects them.
+            delegate = Ed25519PrivateKey.generate()
+            (folder/"delegate.pem").write_bytes(delegate.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+            base_env.update(FP_DELEGATION_ISSUER="fixture-delegate", FP_DELEGATION_KEY_FILE=str(folder/"delegate.pem"),
+                            FP_AUTHORIZATION_ORIGIN="https://localhost:9", FP_AUTHORIZATION_CA_FILE=CERT)
 
         def env(component, role):
             return dict(base_env,FP_DATABASE_URL_FILE=str(folder/f"{component}-{role}"))
@@ -373,6 +643,9 @@ def main():
         admin("identity","migrate")
         admin("fp_auth","migrate")
         admin("identity", "workload-key", "admit", "fixture", workload, str(public))
+        if administrator_reset:
+            for name in ("oidc","gateway"):
+                admin("identity", "workload-key", "admit", "fixture", fixture[name], str(folder/f"{name}.pub"))
         if browser:
             admin("identity", "workload-key", "admit", "fixture", "fixture-shell-session", str(folder/"shell.pub"))
         actor = admin("identity","operator","fixture","create-user","Local user")
@@ -389,10 +662,17 @@ def main():
             admin("fp_auth","operator",*bootstrap,success=False)
             admin("identity","operator","fixture","link",provider,subject,actor)
 
+        logs = []
         for service, component, base in (("identity","identity",IDENTITY),
                                          ("auth","fp_auth","https://localhost:8443")):
             started = time.monotonic()
-            running = stack.enter_context(subprocess.Popen(["/app/fp-"+("auth" if service == "auth" else "identity")],env=env(component,"runtime")))
+            # Service output is kept so it can be searched for secrets, and replayed afterwards.
+            log = folder/f"{service}.log"
+            logs.append(log)
+            output = stack.enter_context(open(log, "wb"))
+            stack.callback(lambda log=log: print(log.read_text(errors="replace"), end=""))
+            running = stack.enter_context(subprocess.Popen(["/app/fp-"+("auth" if service == "auth" else "identity")],
+                env=env(component,"runtime"), stdout=output, stderr=subprocess.STDOUT))
             stack.callback(running.terminate)
             wait(running,base)
             print(f"MEASURE {component} startup to TLS readiness {(time.monotonic()-started)*1000:.1f}ms")
@@ -436,6 +716,14 @@ def main():
         if os.environ.get("FP_TEST_ACCOUNT_RECOVERY") == "1":
             verify_account_recovery(request, admin, local_account, folder, provider,
                 {component: (folder/f"{component}-migration").read_text() for component in ("identity","fp_auth")})
+        if administrator_reset:
+            secrets_seen, records = verify_admin_reset(request, admin, local_account,
+                {component: (folder/f"{component}-migration").read_text() for component in ("identity","fp_auth")}, fixture)
+            output = "".join(log.read_text(errors="replace") for log in logs)
+            leaked = [value for value in secrets_seen if value in output or any(value in row for row in records)]
+            assert not leaked, "an invitation token, password, seed or recovery code reached a log or an outbox record"
+            print(f"PASS {len(secrets_seen)} invitation tokens, passwords, seeds and recovery codes appear in no service "
+                  "log and in no Audit or membership outbox record")
         replacement_login = login + "-recovered"
         replacement_password = token()
         replacement_codes = [token(), token()]

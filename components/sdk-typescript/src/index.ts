@@ -222,7 +222,10 @@ function changeGroup(method: 'POST' | 'PUT' | 'DELETE', organization: string, co
 export interface AccountStatus {accountId: string; enabled: boolean; revision: number}
 export interface ManagedAccount extends AccountStatus {
   protected: boolean
+  /** No enabled native sign-in binding: an enrollment or organization invitation can be issued. */
   enrollmentEligible?: boolean
+  /** Another enabled, natively bound account that is not the anchor administrator: its authenticator can be reset. */
+  resetEligible?: boolean
   administratorRevision?: number
   operatorManaged?: boolean
   canManageAdministrators?: boolean
@@ -376,9 +379,18 @@ export const administration = {
       method:'PUT',body:JSON.stringify(change),signal,
       headers:{'X-FP-Organization':organization,'If-Match':`"${revision}"`,'Idempotency-Key':requestId}
     }),
-  inviteAccount: (accountId: string, token: string, requestId: string, signal?: AbortSignal) =>
+  /** Issues an enrollment invitation. With an organization, completing it also makes the account a plain member. */
+  inviteAccount: (accountId: string, token: string, requestId: string, signal?: AbortSignal, organizationId?: string) =>
     request<{expiresAt: string}>('/api/v1/admin/accounts/invitations', {
-      method:'POST',body:JSON.stringify({accountId,token}),headers:{'Idempotency-Key':requestId},signal
+      method:'POST',body:JSON.stringify(organizationId ? {accountId,token,organizationId} : {accountId,token}),
+      headers:{'Idempotency-Key':requestId},signal
+    }),
+  /** Resets another account's authenticator after fresh verification of the acting administrator. Every native
+   * factor, session and device of the account is revoked and the one-time reset invitation `token` is issued. */
+  resetAccountAuthenticator: (target: LocalCredentials & {accountId:string; token:string}, requestId: string,
+    signal?: AbortSignal) =>
+    request<{expiresAt: string}>('/api/v1/admin/accounts/authenticator-reset', {
+      method:'POST',body:JSON.stringify(target),headers:{'Idempotency-Key':requestId},signal
     }),
   createAccount: (displayName: string, requestId: string, signal?: AbortSignal) =>
     request<{accountId: string}>('/api/v1/admin/accounts', {

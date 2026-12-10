@@ -61,7 +61,8 @@
 </script>
 
 <section class="fp-signin">
-  <PageHeader title="Enroll a local account" />
+  <PageHeader title="Enroll a local account"
+    description="Use the invitation code from your administrator to set up new sign-in credentials, after an account is created for you, you are invited to an organization, or your authenticator is reset." />
   <div class="fp-panel">
     {#if error}<Status kind="error">{error}</Status>{/if}
     {#if done}

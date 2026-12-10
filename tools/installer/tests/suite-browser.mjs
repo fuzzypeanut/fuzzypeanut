@@ -5,7 +5,9 @@
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
 //           application and appears in each sharing directory (Mail's when FP_TEST_MAIL_PASSWORD names a mailbox on
-//           the approved mail server); removal from `members` revokes both
+//           the approved mail server); removal from `members` revokes both. Then the administrator resets that
+//           account's authenticator and it re-enrolls as the same account, and an organization invitation enrolls a
+//           third account that joins the organization (PRD 0008)
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
@@ -159,6 +161,59 @@ try {
     assert.equal((await pending).status(), 200)
   }
 
+  // The shared enrollment interaction (Enrollment.svelte) in the Administrative Shell, for every kind of invitation.
+  async function openInvitation(page, token) {
+    await page.goto(admin)
+    await page.getByRole('button', {name: 'Use an enrollment invitation'}).click()
+    await page.getByLabel('Invitation code', {exact: true}).fill(token)
+    const opened = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/enrollment/setup'))
+    await page.getByRole('button', {name: 'Open invitation'}).click()
+    return opened
+  }
+  async function enroll(page, token, login, password) {
+    const setup = await openInvitation(page, token)
+    assert.equal(setup.status(), 200, `the invitation did not open: ${setup.status()}`)
+    const material = await setup.json()
+    await page.getByText('Enter the setup key manually', {exact: true}).click()
+    const key = await page.getByLabel('Authenticator setup key').inputValue()
+    await page.getByLabel('Choose a sign-in name').fill(login)
+    await page.getByLabel('Choose a password').fill(password)
+    if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
+    await page.getByLabel('Authenticator verification code').fill(totp(key))
+    await page.getByRole('checkbox', {name: 'I saved the recovery codes'}).check()
+    const finished = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/enrollment/finish'))
+    await page.getByRole('button', {name: 'Finish enrollment'}).click()
+    assert.equal((await finished).status(), 200, 'enrollment did not finish')
+    await page.getByText('Enrollment complete.', {exact: false}).waitFor()
+    // Setup material is never shown again: the completion screen holds no key and no recovery code.
+    const shown = await page.locator('body').innerText()
+    assert.ok(!shown.includes(key) && !material.recoveryCodes.some(code => shown.includes(code)), 'setup material is still shown')
+    return {key, material}
+  }
+  // Events Identity and fp_auth delivered to the organization's Audit ledger for one target account.
+  async function auditEvents(client, target, expected) {
+    let events = []
+    for (let attempt = 0; attempt < 30; attempt++) {
+      events = []
+      for (let after = 0; ;) {
+        const page = await client.request.get(`${admin}/api/v1/admin/audit?after=${after}`,
+          {headers: {Origin: admin, 'X-FP-Organization': organization}})
+        assert.equal(page.status(), 200, await page.text())
+        const body = await page.json()
+        events.push(...body.items.filter(item => item.target === target))
+        if (body.nextSequence == null) break
+        after = body.nextSequence
+      }
+      if (expected.every(action => events.some(event => event.action === action))) break
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+    for (const action of expected) assert.ok(events.some(event => event.action === action), `Audit has no ${action}`)
+    assert.ok(events.every(event => Object.keys(event).every(key =>
+      ['id', 'organizationId', 'actorId', 'action', 'outcome', 'target', 'occurredAt', 'requestId'].includes(key))),
+      'an Audit event carries more than metadata')
+    return events
+  }
+
   async function members() {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const newContext = () => browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
@@ -194,20 +249,21 @@ try {
       member.on('pageerror', error => failures.push(error.message))
       const login = 'suite-member'
       const password = 'Suite member ' + randomUUID()
+      // An unknown invitation is refused without revealing anything.
+      const unknown = await openInvitation(member, randomBytes(32).toString('base64url'))
+      assert.equal(unknown.status(), 401)
+      await member.getByText('The invitation could not be opened. Check the code and its expiration.').waitFor()
       // Enrollment is offered by the Administrative Shell; the member then signs in to the workspace Shell.
-      await member.goto(admin)
-      await member.getByRole('button', {name: 'Use an enrollment invitation'}).click()
-      await member.getByLabel('Invitation code', {exact: true}).fill(token)
-      await member.getByRole('button', {name: 'Open invitation'}).click()
-      await member.getByText('Enter the setup key manually', {exact: true}).click()
-      const key = await member.getByLabel('Authenticator setup key').inputValue()
-      await member.getByLabel('Choose a sign-in name').fill(login)
-      await member.getByLabel('Choose a password').fill(password)
-      if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
-      await member.getByLabel('Authenticator verification code').fill(totp(key))
-      await member.getByRole('checkbox', {name: 'I saved the recovery codes'}).check()
-      await member.getByRole('button', {name: 'Finish enrollment'}).click()
-      await member.getByText('Enrollment complete.', {exact: false}).waitFor()
+      const {key, material} = await enroll(member, token, login, password)
+      // The consumed invitation and a replayed setup are refused.
+      const consumed = await openInvitation(member, token)
+      assert.equal(consumed.status(), 409)
+      await member.getByText('This invitation has already been used.', {exact: false}).waitFor()
+      const replay = await member.request.post(admin + '/api/v1/auth/local/enrollment/finish', {headers: {Origin: admin},
+        data: {token, login: 'suite-member-replay', password: 'Replayed setup ' + randomUUID(),
+          setupToken: material.setupToken, code: totp(key)}})
+      assert.equal(replay.status(), 409, 'a replayed enrollment setup was accepted')
+      pass('unknown and consumed invitations and a replayed setup are refused in the shared enrollment interaction')
       await member.goto(origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
@@ -288,6 +344,102 @@ try {
           `${app.name} still lists the removed member`)
       }
       pass('removing the account from `members` revoked application access and sharing-directory visibility on the next request')
+
+      // PRD 0008: the administrator resets the member's authenticator in Manage accounts.
+      await nav.getByRole('button', {name: 'Manage accounts'}).click()
+      await shell.getByRole('textbox', {name: 'Account ID'}).fill(accountId)
+      await shell.getByRole('button', {name: 'Look up account'}).click()
+      await shell.getByRole('button', {name: 'Reset authenticator'}).click()
+      const resetDialog = shell.getByRole('dialog')
+      await resetDialog.getByLabel('Administrator sign-in name').fill(administrator.login)
+      await resetDialog.getByLabel('Administrator password').fill('Not the administrator password')
+      await resetDialog.getByLabel('Administrator authenticator code').fill(totp(administrator.key))
+      const refused = shell.waitForResponse(response => response.url().endsWith('/api/v1/admin/accounts/authenticator-reset'))
+      await resetDialog.getByRole('button', {name: 'Confirm authenticator reset'}).click()
+      assert.equal((await refused).status(), 401, 'a reset with a wrong administrator password was not refused')
+      await resetDialog.getByText('Your credentials could not be verified.', {exact: false}).waitFor()
+      await resetDialog.getByLabel('Administrator password').fill(administrator.password)
+      await resetDialog.getByLabel('Administrator authenticator code').fill(await freshCode(administrator.key))
+      const resetting = shell.waitForResponse(response => response.url().endsWith('/api/v1/admin/accounts/authenticator-reset'))
+      await resetDialog.getByRole('button', {name: 'Confirm authenticator reset'}).click()
+      const resetAnswer = await resetting
+      assert.equal(resetAnswer.status(), 200, await resetAnswer.text())
+      assert.deepEqual(Object.keys(await resetAnswer.json()), ['expiresAt'], 'the reset answer carries more than the expiry')
+      await shell.getByText('Authenticator reset.', {exact: false}).waitFor()
+      const resetToken = await shell.getByRole('textbox', {name: 'Enrollment invitation code'}).inputValue()
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 401,
+        'the member session from before the reset still works')
+      const oldFactors = await shellContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+        data: {login, password, code: await freshCode(replacement)}})
+      assert.equal(oldFactors.status(), 401, 'the old password and authenticator still sign in after the reset')
+      pass('the administrator reset the member\'s authenticator after fresh verification (a wrong password was refused); '
+        + 'the member\'s session and old factors are refused and the answer carries only the invitation expiry')
+
+      const resetContext = await newContext()
+      try {
+        const page = await resetContext.newPage()
+        page.setDefaultTimeout(30000)
+        page.on('pageerror', error => failures.push(error.message))
+        const newPassword = 'Suite member reset ' + randomUUID()
+        const {key: newKey} = await enroll(page, resetToken, login, newPassword)
+        const signedIn = await resetContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+          data: {login, password: newPassword, code: await freshCode(newKey)}})
+        assert.equal(signedIn.status(), 200, await signedIn.text())
+        assert.equal((await signedIn.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
+        const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {headers: {Origin: origin}})
+        assert.ok((await memberships.json()).organizations.includes(organization), 'the reset account lost its membership')
+      } finally {
+        await resetContext.close()
+      }
+      const actor = (await readFile('/state/actor', 'utf8')).trim()
+      const resetEvents = await auditEvents(shellContext, accountId, ['request', 'contain', 'complete']
+        .map(step => 'fp.identity.account.reset.' + step)
+        .concat('fp.identity.account.sessions.revoke', 'fp.identity.account.devices.revoke', 'fp.auth.credential.retire'))
+      for (const event of resetEvents.filter(event => /reset\.(request|contain)|revoke|retire/.test(event.action))) {
+        assert.equal(event.actorId, actor, `${event.action} is not attributed to the administrator`)
+      }
+      pass('the member re-enrolled with the reset invitation in the shared interaction as the same account, kept its '
+        + 'organization membership, and Audit attributes the reset to the administrator')
+
+      // PRD 0008: an organization invitation enrolls a new account that joins this organization.
+      await nav.getByRole('button', {name: 'Membership', exact: true}).click()
+      await shell.getByLabel('New member display name').fill('Invited Household Member ' + randomUUID().slice(0, 8))
+      const inviting = shell.waitForResponse(response => response.url().endsWith('/api/v1/admin/accounts/invitations'))
+      await shell.getByRole('button', {name: 'Invite new member', exact: true}).click()
+      const inviteAnswer = await inviting
+      assert.equal(inviteAnswer.status(), 200, await inviteAnswer.text())
+      assert.deepEqual(Object.keys(await inviteAnswer.json()), ['expiresAt'])
+      const invitedText = await shell.getByText(/^Invited account [0-9a-f-]{36}\.$/).innerText()
+      const invitedId = invitedText.match(/[0-9a-f-]{36}/)[0]
+      const invitationToken = await shell.getByRole('textbox', {name: 'Organization invitation code'}).inputValue()
+      const invitedContext = await newContext()
+      try {
+        const page = await invitedContext.newPage()
+        page.setDefaultTimeout(30000)
+        page.on('pageerror', error => failures.push(error.message))
+        const invitedPassword = 'Suite invited ' + randomUUID()
+        const {key: invitedKey} = await enroll(page, invitationToken, 'suite-invited', invitedPassword)
+        const signedIn = await invitedContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+          data: {login: 'suite-invited', password: invitedPassword, code: await freshCode(invitedKey)}})
+        assert.equal(signedIn.status(), 200, await signedIn.text())
+        assert.equal((await signedIn.json()).actorId, invitedId)
+        let joined = false
+        for (let attempt = 0; attempt < 30 && !joined; attempt++) {
+          const memberships = await invitedContext.request.get(origin + '/api/v1/session/organizations', {headers: {Origin: origin}})
+          joined = memberships.ok() && (await memberships.json()).organizations.includes(organization)
+          if (!joined) await new Promise(resolve => setTimeout(resolve, 2000))
+        }
+        assert.ok(joined, 'the organization invitation did not make the account a member')
+        // A plain member: no group, so no application opens.
+        for (const [, plugin, path] of apps) await call(invitedContext, 'GET', plugin, path, undefined, [403])
+      } finally {
+        await invitedContext.close()
+      }
+      const invitationEvents = await auditEvents(shellContext, invitedId,
+        ['fp.identity.account.invitation.issue', 'fp.identity.organization.membership.admitted'])
+      for (const event of invitationEvents) assert.equal(event.actorId, actor, `${event.action} is not attributed to the inviter`)
+      pass('an organization invitation from Membership enrolled a new account in the shared interaction, which joined '
+        + 'the organization as a plain member; Audit attributes the invitation and the admission to the administrator')
     } finally {
       await shellContext.close()
       await memberContext.close()

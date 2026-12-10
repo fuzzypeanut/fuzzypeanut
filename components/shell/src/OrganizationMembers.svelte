@@ -5,7 +5,12 @@
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
-  let {organization}: {organization: string} = $props()
+  let {organization, inviteAvailable = false}: {organization: string; inviteAvailable?: boolean} = $props()
+  let inviteName = $state('')
+  let inviteError = $state('')
+  let invited = $state<{accountId: string; token: string; expiresAt: string}>()
+  // One pending command per name: a retry after an unconfirmed answer repeats the same requests.
+  let pendingInvite: {displayName: string; creation: string; accountId?: string; token: string; invitation: string} | undefined
   let catalog = $state<OrganizationMembers>()
   let member = $state('')
   let newMember = $state('')
@@ -76,6 +81,44 @@
     } finally { if (!signal.aborted) busy = false }
   }
 
+  async function inviteMember(event: SubmitEvent) {
+    event.preventDefault()
+    const name = inviteName.trim()
+    if (!name || busy) return
+    const org = organization
+    const signal = scope.signal
+    if (pendingInvite?.displayName !== name) {
+      const bytes = crypto.getRandomValues(new Uint8Array(32))
+      pendingInvite = {displayName:name, creation:crypto.randomUUID(), invitation:crypto.randomUUID(),
+        token:btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
+    }
+    const command = pendingInvite
+    inviteError = ''
+    invited = undefined
+    message = ''
+    busy = true
+    try {
+      command.accountId ??= (await administration.createAccount(name, command.creation, signal)).accountId
+      const result = await administration.inviteAccount(command.accountId, command.token, command.invitation, signal, org)
+      if (signal.aborted) return
+      invited = {accountId:command.accountId, token:command.token, expiresAt:result.expiresAt}
+      pendingInvite = undefined
+      inviteName = ''
+    } catch (failure) {
+      if (signal.aborted) return
+      if (failure instanceof ApiError && [400,401,403,404,409].includes(failure.status)) {
+        pendingInvite = undefined
+        inviteError = failure.status === 403
+          ? 'You need permission to add members to this organization and to administer accounts.'
+          : failure.status === 404
+            ? 'Organization invitations are not available on this installation.'
+            : 'The invitation could not be issued.'
+      } else {
+        inviteError = 'The invitation could not be confirmed. Resubmitting the same name checks the same request.'
+      }
+    } finally { if (!signal.aborted) busy = false }
+  }
+
   $effect(() => {
     const org = organization
     const controller = new AbortController()
@@ -133,6 +176,28 @@
       </label>
       <Button type="submit" primary disabled={busy}>Add membership</Button>
     </form>
+  </section>
+{/if}
+{#if inviteAvailable && addition}
+  <section class="fp-panel">
+    <h2>Invite a new member</h2>
+    <p class="fp-hint">Creates an account and a one-time invitation. The account joins this organization, with no
+      groups or permissions, when its holder finishes enrollment.</p>
+    <form class="fp-form" onsubmit={inviteMember}>
+      <label>New member display name
+        <input bind:value={inviteName} maxlength="160" required disabled={busy}>
+      </label>
+      <Button type="submit" disabled={busy || !inviteName.trim()}>Invite new member</Button>
+    </form>
+    {#if inviteError}<Status kind="error">{inviteError}</Status>{/if}
+    {#if invited}
+      <Status kind="success">Invited account {invited.accountId}.</Status>
+      <p>Share this code privately with the new member. They enroll from <strong>Use an enrollment invitation</strong>
+        on the sign-in screen. It works once and expires at
+        <time datetime={invited.expiresAt}>{new Date(invited.expiresAt).toLocaleTimeString()}</time>.</p>
+      <label>Organization invitation code <input value={invited.token} readonly autocomplete="off"></label>
+      <Button onclick={() => invited = undefined}>Hide invitation</Button>
+    {/if}
   </section>
 {/if}
 {#if error && !opened && (!addition || !removalDenied)}<Status kind="error">{error}</Status>{/if}

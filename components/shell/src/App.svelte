@@ -828,7 +828,8 @@
     {:else if view === 'organization'}
       {#key organization}<OrganizationProfile {organization} />{/key}
     {:else if view === 'members'}
-      {#key organization}<OrganizationMembers {organization} />{/key}
+      {#key organization}<OrganizationMembers {organization}
+        inviteAvailable={!!(methods?.accountAdministration && methods?.localEnrollment)} />{/key}
     {:else if view === 'groups'}
       {#key organization}<Groups {organization} />{/key}
     {:else if view === 'permissions'}
