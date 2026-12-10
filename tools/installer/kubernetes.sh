@@ -107,7 +107,9 @@ MANIFEST
 
 chart_values() {
     local identities app
-    identities=$(for app in "${apps[@]}"; do [[ -f "$state/workload-$app" ]] && sed -n 4p "$state/workload-$app"; done | tr '\n' ' ')
+    identities=$(for app in "${apps[@]}"; do
+        if [[ -f "$state/workload-$app" ]]; then sed -n 4p "$state/workload-$app"; fi
+    done | tr '\n' ' ')
     chart_args=(--set-string "tag=$FP_SUITE_TAG" --set-string "organization=$FP_ORGANIZATION"
         --set-string "architecture=$(architecture)" --set-string "appOrigin=https://$FP_APP_HOST:$FP_APP_PORT"
         --set-string "adminOrigin=https://$FP_ADMIN_HOST:$FP_ADMIN_PORT" --set-string "expose.type=$(exposure)"
