@@ -203,6 +203,17 @@ obligations are tracked in the PRD. Production release remains blocked.
 [Owner-dev evidence](docs/verification-calendar.md#persistent-owner-dev-integration-1) ·
 [Open Calendar obligations](prds/Todo/0012-calendar-proposal.md#open-calendar-qualification-and-follow-ups)
 
+### Calendar shared-calendar CalDAV writes
+
+Calendar `1.0.0-dev.14` (unsigned source release) lets Editor and Manager
+grants, direct or through a live group, create, update and delete over CalDAV
+under the browser's privacy, attendee and reminder rules. Events stay under the
+calendar owner and Audit names the editor. The CI service suite now also runs
+the interchange, subscription and CalDAV modes, and passed
+([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)). Signing, owner-dev rollout and signed Compose and Restricted
+K3s qualification remain open; dev.13 stays the active signed release.
+[Slice acceptance](prds/Todo/0012-calendar-proposal.md#shared-calendar-caldav-writes-slice)
+
 ### Native Presentations collaboration and Office interchange
 
 Presentations `1.0.0-dev.7` is integrated at `b7e1043` and runs in the unified
