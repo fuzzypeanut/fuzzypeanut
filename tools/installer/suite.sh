@@ -14,7 +14,7 @@
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
-#   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2
+#   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
 #                    pools are exhausted; FP_MAIL_SUBNET and FP_CALENDAR_SUBNET then give the two egress
 #                    networks their subnets
@@ -122,16 +122,18 @@ preflight() {
         fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
 }
 
-# Rust build stages get CARGO_BUILD_JOBS from a disposable copy of each Dockerfile; the checkout is unchanged.
+# Builds from a disposable copy of each Dockerfile that limits Rust compiler jobs and shares the Cargo caches
+# (rust-build.awk); the checkout is unchanged.
 build() {
     local tag=$1 dockerfile=$2 context=$3 copy
     shift 3
     if docker image inspect "$tag" >/dev/null 2>&1; then return; fi
     docker buildx version >/dev/null 2>&1 || fail 'Building images requires the Docker buildx plugin (BuildKit).'
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
-    sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
+    awk -v jobs="${FP_CARGO_JOBS:-2}" -f tools/installer/rust-build.awk "$dockerfile" >"$copy" ||
+        { rm -f "$copy"; fail 'FP_CARGO_JOBS must be a positive integer.'; }
     printf '    %s\n' "$tag"
-    docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
+    DOCKER_BUILDKIT=1 docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
     rm -f "$copy"
 }
 

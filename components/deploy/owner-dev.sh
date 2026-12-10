@@ -73,13 +73,30 @@ migrate() {
     operator audit audit migrate
     operator registry registry catalog migrate
 }
+# Builds from a disposable copy of the Dockerfile that limits Rust compiler jobs to FP_CARGO_JOBS (default 2) and,
+# when the buildx plugin provides BuildKit, shares the Cargo caches between components
+# (tools/installer/rust-build.awk); the checkout is unchanged.
+build_image() {
+    local tag=$1 dockerfile=$2 context=$3 copy status=0 cache=0 buildkit=0
+    shift 3
+    if docker buildx version >/dev/null 2>&1; then cache=1 buildkit=1; fi
+    copy=$(mktemp)
+    if awk -v jobs="${FP_CARGO_JOBS:-2}" -v cache=$cache -f tools/installer/rust-build.awk "$dockerfile" >"$copy"; then
+        DOCKER_BUILDKIT=$buildkit docker build "$@" -f "$copy" -t "$tag" "$context" || status=$?
+    else
+        echo 'FP_CARGO_JOBS must be a positive integer.' >&2
+        status=2
+    fi
+    rm -f "$copy"
+    return "$status"
+}
 build_images() {
     for component in identity fp-auth authorization audit gateway deployment-controller; do
-        docker build -t "fuzzypeanut-$component:owner-dev" "components/$component"
+        build_image "fuzzypeanut-$component:owner-dev" "components/$component/Dockerfile" "components/$component"
     done
-    docker build -f components/registry/Dockerfile -t fuzzypeanut-registry:owner-dev .
-    docker build --build-arg FP_GATEWAY_IMAGE=fuzzypeanut-gateway:owner-dev \
-        -f components/shell/Dockerfile -t fuzzypeanut-shell:owner-dev .
+    build_image fuzzypeanut-registry:owner-dev components/registry/Dockerfile .
+    build_image fuzzypeanut-shell:owner-dev components/shell/Dockerfile . \
+        --build-arg FP_GATEWAY_IMAGE=fuzzypeanut-gateway:owner-dev
 }
 native_application() {
     local operation=$1 organization=$2 marker="$FP_SECRETS_DIR/$3" expected_request=$4
@@ -287,7 +304,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     require_install_file bootstrap-complete 'Mail requires a bootstrapped development platform.'
     require_install_file app/client.pem 'Mail requires a Gateway workload client identity. The public preview does not provide the development conformance fixture that creates it.'
     source components/deploy/owner-dev-mail.sh
-    docker image inspect "$mail_image" >/dev/null 2>&1 || docker build -f components/mail/Dockerfile -t "$mail_image" .
+    docker image inspect "$mail_image" >/dev/null 2>&1 || build_image "$mail_image" components/mail/Dockerfile .
     docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f components/mail/Web.Dockerfile -t "$mail_web_image" .
     install_mail
     ;;
@@ -308,7 +325,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
         require_install_file "$marker" "Files requires an existing signed $plugin workload in the unified development workspace. See INSTALL.md section 8."
     done
     if ! docker image inspect "$files_image" "$files_web_image" >/dev/null 2>&1; then
-        docker build -f components/files/Dockerfile -t "$files_image" .
+        build_image "$files_image" components/files/Dockerfile .
         docker build -f components/files/Web.Dockerfile -t "$files_web_image" .
     fi
     install_files "${2:-1.0.0-dev.2}"
