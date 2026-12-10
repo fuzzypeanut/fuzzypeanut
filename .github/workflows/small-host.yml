@@ -3,11 +3,15 @@ name: Small-host installer qualification
 # Hosted runners have 16 GiB, so the Docker daemon, containerd and every container (including image builds) run in
 # one systemd slice with MemoryMax=4G and no swap, and FP_CARGO_JOBS=1 as INSTALL.md advises for 4 GiB. The browser
 # stands in for the user's own device and runs outside the cap. Processor count is not limited.
+# Pull requests that change the installer select it, like installer.yml, so an installer change can't invalidate the
+# 4 GiB result unnoticed.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/small-host.yml'
+      - 'tools/installer/**'
+      - 'components/deploy/owner-dev-secrets.py'
 concurrency:
   group: small-host-${{ github.ref }}
   cancel-in-progress: true
