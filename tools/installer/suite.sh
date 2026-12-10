@@ -326,7 +326,7 @@ while pending and time.monotonic() < deadline:
         except OSError:
             pass
     if pending: time.sleep(2)
-sys.exit(f"not ready: {', '.join(pending)}" if pending else 0)' identity authorization >&2 ||
+sys.exit(("not ready: " + " ".join(pending)) if pending else 0)' identity authorization >&2 ||
         fail 'Identity or Authorization did not become ready. See suite.sh status.'
 }
 
