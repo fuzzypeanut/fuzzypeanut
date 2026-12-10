@@ -116,8 +116,10 @@ async fn ready(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str) -> Result<()> {
+async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str, display_name: Option<&str>) -> Result<()> {
     ensure!(identifier(actor) && policy::bounded(org, 128), "invalid operator or organization");
+    // The same rule as an administrator's profile change.
+    ensure!(display_name.is_none_or(|name| policy::bounded(name, 120) && name.trim() == name), "invalid display name");
     let mut raw = Vec::new();
     fs::File::open(path)?.take(2_000_001).read_to_end(&mut raw)?;
     ensure!(raw.len() <= 2_000_000, "policy too large");
@@ -134,6 +136,10 @@ async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str
     sqlx::query("INSERT INTO organization_policy (organization_id,revision,snapshot) VALUES ($1,$2,$3)
         ON CONFLICT (organization_id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot")
         .bind(org).bind(revision).bind(DbJson(policy)).execute(&mut *tx).await?;
+    if let Some(name) = display_name {
+        sqlx::query("UPDATE organization_policy SET display_name=$2 WHERE organization_id=$1")
+            .bind(org).bind(name).execute(&mut *tx).await?;
+    }
     sqlx::query("INSERT INTO policy_operator_journal (organization_id,revision,actor) VALUES ($1,$2,$3)")
         .bind(org).bind(revision).bind(actor).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -156,7 +162,8 @@ async fn main() -> Result<()> {
         ["migrate"] => sqlx::migrate!().run(&db).await?,
         ["workload-key", action, actor, issuer, key] =>
             trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
-        ["install-policy", actor, org, expected, path] => install(&db, actor, org, expected, path).await?,
+        ["install-policy", actor, org, expected, path] => install(&db, actor, org, expected, path, None).await?,
+        ["install-policy", actor, org, expected, path, name] => install(&db, actor, org, expected, path, Some(name)).await?,
         [] | ["serve"] => {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
@@ -183,7 +190,7 @@ async fn main() -> Result<()> {
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }
-        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy ACTOR ORG EXPECTED_REVISION FILE]"),
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }
     Ok(())
 }

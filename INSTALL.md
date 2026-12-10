@@ -80,6 +80,7 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_HOME` | `~/.local/share/fuzzypeanut` | Private installation directory: certificates, keys, credentials, packages, state |
 | `FP_PROJECT` | `fuzzypeanut` | Compose project name |
 | `FP_ORGANIZATION` | `household` | Default organization identifier |
+| `FP_ORGANIZATION_NAME` | `Household` | Organization name people see; administrators can change it under **Organization profile** |
 | `FP_ADMIN_NAME` | `Administrator` | First administrator's display name |
 | `FP_APP_HOST`, `FP_ADMIN_HOST` | `fp-app.localhost`, `fp-admin.localhost` | Browser host names, included in the server certificates |
 | `FP_APP_PORT`, `FP_ADMIN_PORT` | `8443`, `8444` | HTTPS ports |

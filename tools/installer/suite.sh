@@ -8,6 +8,7 @@
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
 #   FP_PROJECT       Compose project name                 default fuzzypeanut
 #   FP_ORGANIZATION  default organization identifier      default household
+#   FP_ORGANIZATION_NAME  organization name people see    default Household
 #   FP_ADMIN_NAME    first administrator's display name   default Administrator
 #   FP_APP_HOST / FP_ADMIN_HOST   browser host names      default fp-app.localhost / fp-admin.localhost
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
@@ -249,7 +250,8 @@ bootstrap() {
     fi
     if ! done_stage policy; then
         configure policy "$FP_ORGANIZATION" "$actor" members
-        operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 /bootstrap/policy.json >/dev/null
+        operator authorization authorization install-policy installer "$FP_ORGANIZATION" 0 /bootstrap/policy.json \
+            "${FP_ORGANIZATION_NAME:-Household}" >/dev/null
         mark policy
     fi
     if ! done_stage registry-keys; then
