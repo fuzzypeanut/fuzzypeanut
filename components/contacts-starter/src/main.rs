@@ -221,13 +221,21 @@ async fn read(db: &mut sqlx::PgConnection, who: &Claims, query: Lookup) -> Resul
     };
     let pattern = format!("%{}%", search.replace('!', "!!").replace('%', "!%").replace('_', "!_"));
     let after_clause = if after.is_some() { format!("AND ({key},id) {compare} ($7::text::{cursor_type},$8)") } else { String::new() };
-    let statement = format!("SELECT id,name,email,telephone,revision,{key}::text AS sort_key FROM contact
-        WHERE organization=$1 AND actor=$2 AND book_id IS NOT DISTINCT FROM $3
-        AND ($4='%%' OR name ILIKE $4 ESCAPE '!' OR email ILIKE $4 ESCAPE '!' OR telephone ILIKE $4 ESCAPE '!'
+    // The trigram-indexed search text holds every field tested below, so it narrows the rows first and the exact
+    // per-field predicate decides. With no search the pattern parameter is unused.
+    let search_clause = if search.is_empty() { "AND $4::text='%%'" } else {
+        "AND contact_search_text(name,email,telephone,profile) ILIKE $4 ESCAPE '!'
+        AND (name ILIKE $4 ESCAPE '!' OR email ILIKE $4 ESCAPE '!' OR telephone ILIKE $4 ESCAPE '!'
             OR profile->>'givenName' ILIKE $4 ESCAPE '!' OR profile->>'familyName' ILIKE $4 ESCAPE '!'
             OR profile->>'organization' ILIKE $4 ESCAPE '!' OR profile->>'title' ILIKE $4 ESCAPE '!'
             OR EXISTS (SELECT FROM jsonb_array_elements(coalesce(profile->'emails','[]') || coalesce(profile->'phones','[]')) AS field
-                WHERE field->>'value' ILIKE $4 ESCAPE '!'))
+                WHERE field->>'value' ILIKE $4 ESCAPE '!'))"
+    };
+    // The planner cannot estimate or index `book_id IS NOT DISTINCT FROM $3`; name the default book explicitly.
+    let book_clause = if query.book.is_none() { "book_id IS NULL AND $3::uuid IS NULL" } else { "book_id=$3" };
+    let statement = format!("SELECT id,name,email,telephone,revision,{key}::text AS sort_key FROM contact
+        WHERE organization=$1 AND actor=$2 AND {book_clause}
+        {search_clause}
         AND groups @> $5::text[] AND labels @> $6::text[]
         {after_clause} ORDER BY {key} {direction},id {direction} LIMIT 51");
     #[derive(sqlx::FromRow)]
@@ -386,7 +394,9 @@ async fn main() -> Result<()> {
     let bundle = Path::new(BUNDLE);
     let config: Config = serde_json::from_slice(&fs::read(bundle.join("application.json"))?)?;
     let ca_path = bundle.join("gateway-ca.crt");
-    let options = config.database_url.parse::<PgConnectOptions>()?.ssl_mode(PgSslMode::VerifyFull).ssl_root_cert(&ca_path);
+    // Search plans depend on how selective the pattern is, so plan each search with its actual values.
+    let options = config.database_url.parse::<PgConnectOptions>()?.ssl_mode(PgSslMode::VerifyFull).ssl_root_cert(&ca_path)
+        .options([("plan_cache_mode", "force_custom_plan")]);
     let db = PgPoolOptions::new().max_connections(8).connect_with(options).await?;
     let authorization = Client::new(&config.authorization_origin, &fs::read(&ca_path)?)
         .map_err(|_| anyhow::anyhow!("invalid Authorization configuration"))?;
