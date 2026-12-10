@@ -164,7 +164,7 @@ The CI results are recorded in the PR.
 
 - Thunderbird, Apple Contacts and DAVx5 interoperability, including the Thunderbird re-run against unconditional PUT.
 - End-to-end Gateway forwarding.
-- The complete-suite Compose and Kubernetes repeat, which depends on PR #48.
+- The complete-suite Compose and Kubernetes repeat for dev.23. Its prerequisite, PR #48, has merged, but the runs have not been performed.
 - Signed dev.23 in owner-dev.
 - ARM64 runtime.
 - Release accessibility and security.

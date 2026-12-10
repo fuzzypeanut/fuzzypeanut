@@ -89,7 +89,7 @@ These gates stay open and are not claimed:
 
 | Open gate | Depends on |
 |---|---|
-| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | PR #48 (complete-suite installation) |
+| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | PR #48 (complete-suite installation, merged to main); dev.23 runs not yet performed |
 | Thunderbird, Apple Contacts and DAVx5 interoperability | A human-run client session per client |
 | End-to-end Gateway forwarding of the new methods and headers | A complete-suite run. The forwarding rules have unit tests only. |
 | Signed dev.23 in owner-dev | Owner deployment |
