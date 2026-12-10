@@ -42,4 +42,8 @@ docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e P
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/results:/results" -v "$root/deps:/deps:ro" -v "$PWD/components/audit/tests:/tests:ro" "$python" \
     python -Bu /tests/blackbox.py
+# Controller writer-key admission (PRD 0031 increment 3).
+docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/audit/tests:/tests:ro" "$python" python -Bu /tests/workload_admission.py
 cat "$root/results/measurements.json"
