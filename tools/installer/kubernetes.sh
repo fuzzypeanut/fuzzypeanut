@@ -68,15 +68,21 @@ print(json.dumps({"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "data"
                   "metadata": {"name": name, "namespace": space, "labels": {"app.kubernetes.io/part-of": "fuzzypeanut"}}}))' \
         "$1" "$2" "$3" | kubectl apply --server-side --force-conflicts --field-manager fuzzypeanut-installer -f - >/dev/null
 }
-# Refreshes the Secret of each runtime DIRECTORY whose files changed since its last refresh.
+# Refreshes the Secret of each runtime DIRECTORY whose files changed since its last refresh. Some directories belong
+# to service accounts, so their fingerprints (names, sizes and modification times) are read in a container too.
 sync_runtime() {
     local dir print
-    for dir in "$@"; do
-        print=$(ls -la --time-style=+%s.%N "$FP_SECRETS_DIR/$dir" | sha256sum | cut -c1-64)
+    (($#)) || return 0
+    while read -r dir print; do
         [[ "$(cat "$state/.synced-$dir" 2>/dev/null)" == "$print" ]] && continue
         sync_secret "$namespace" "$dir-runtime" "$dir"
         printf '%s\n' "$print" >"$state/.synced-$dir"
-    done
+    done < <(docker run --rm --network none -v "$FP_SECRETS_DIR:/owner:ro" "$python_image" python -B -c '
+import hashlib, sys
+from pathlib import Path
+for directory in sys.argv[1:]:
+    entries = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in Path("/owner", directory).iterdir() if p.is_file())
+    print(directory, hashlib.sha256(repr(entries).encode()).hexdigest())' "$@")
 }
 sync_inputs() {
     local dir
