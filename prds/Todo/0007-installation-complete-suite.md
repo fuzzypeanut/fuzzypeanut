@@ -67,7 +67,7 @@ The Compose preview also commits image overrides and the verified plan to a loca
 | I-9 | start, stop, status, health, backup, restore, remove, reissue-certificates. **Open:** `update` with rollback. | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified |
 | I-10 | **Open.** No complete-suite Helm path. | — |
 
-Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met on Compose for AMD64 and ARM64: the installation resumes after interruption at each major stage, and a rerun on a finished installation changes nothing. The complete-suite installer starts no RabbitMQ, so there is no RabbitMQ stage to interrupt. Acceptance 4 is met for stop and start; update is open. Acceptance 5 is met for Compose; the Restricted K3s run is open.
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met on Compose for AMD64 and ARM64: the installation resumes after interruption at each major stage, and a rerun on a finished installation changes nothing. The complete-suite installer starts no RabbitMQ, so there is no RabbitMQ stage to interrupt. Acceptance 4 is met on Compose for AMD64 and ARM64: stop, start, update with automatic rollback on failure, recovery from an interrupted update, and manual rollback ([#46](https://github.com/fuzzypeanut/fuzzypeanut/pull/46)). Acceptance 5 is met for Compose; the Restricted K3s run is open.
 
 ## Customer-zero inputs
 
