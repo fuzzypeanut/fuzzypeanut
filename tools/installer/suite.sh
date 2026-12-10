@@ -379,9 +379,15 @@ stage() {
     docker cp "$container:/dist/main.js" "$artifact/main.js" >/dev/null
     chmod 600 "$artifact/main.js"
     docker rm "$container" >/dev/null
+    # Blobs are extracted beside the store and each is moved in whole, so a killed run never leaves a partial blob under
+    # its digest for a rerun to skip. Extractions a killed run left behind are removed first.
     docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
-        -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
-        --strip-components=2 --no-same-owner blobs/sha256
+        -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec '
+        rm -rf /packages/.incoming.*
+        incoming=$(mktemp -d /packages/.incoming.XXXXXX)
+        tar -xf - -C "$incoming" --strip-components=2 --no-same-owner blobs/sha256
+        for blob in "$incoming"/*; do [ -e "/packages/${blob##*/}" ] || mv "$blob" /packages/; done
+        rm -rf "$incoming"'
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" \
         -v "$checkout/components:/components:ro" "$python_image" sh -ec '
         app=$1 dir=$2 image=$3 version=$4 uid=$5
