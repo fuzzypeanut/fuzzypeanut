@@ -149,6 +149,30 @@ def workspace(route, origin):
     (STATE/"gateway-state"/"workspace.json").write_text(json.dumps(cfg))
 
 
+def enrollment_trust():
+    """PRD 0031 increment 3: the controller may admit workload readiness keys, and no workload key is projected."""
+    identity = database("identity", "migration", "third")
+    shutil.copy("/live/controller.pem", STATE / "controller.pem")
+    cli("identity", identity, "workload-key", "admit", "fixture", "controller", STATE / "controller.pem")
+    trust = json.loads((STATE / "identity-trust.json").read_text())
+    assert not any(issuer.startswith("fp.workload.") for issuer in trust), "no workload key may be preconfigured"
+    trust["controller"] = {"keys": {"key-1": "/state/controller.pem"}, "scopes": ["identity:workload-admission"]}
+    save("identity-trust.json", trust)
+
+
+def dynamic_workspace():
+    """A workspace Gateway that knows no workload: routes come from the Registry's destination host and port."""
+    cfg = json.loads((STATE/"ingress.json").read_text())
+    cfg["publicOrigin"] = "https://workspace:8446"
+    cfg["administrationOnly"] = False
+    cfg.pop("registryCatalogKey")
+    cfg["registryPackageAdmission"] = False
+    cfg["workloads"] = {}
+    cfg["workloadCaFile"] = "/state/ca.crt"
+    cfg["workloadClientIdentityFile"] = "/state/activator-client.pem"
+    (STATE/"gateway-state"/"workspace.json").write_text(json.dumps(cfg))
+
+
 def issue_session():
     from cryptography.hazmat.primitives.serialization import load_der_private_key
 

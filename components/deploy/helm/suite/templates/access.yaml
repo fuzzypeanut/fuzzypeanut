@@ -30,6 +30,9 @@ rules:
   - {apiGroups: [""], resources: [services], verbs: [get, list, create, delete]}
   - {apiGroups: [""], resources: [pods], verbs: [list]}
   - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create]}
+  # PRD 0031 increment 3, workload enrollment only: the controller writes and deletes the credential Secrets of the
+  # workloads it enrolls, but can never get or list a Secret. connected-admission.yaml limits it to its own Secrets.
+  - {apiGroups: [""], resources: [secrets], verbs: [create, patch, delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

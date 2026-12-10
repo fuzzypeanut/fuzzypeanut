@@ -296,6 +296,19 @@ with tempfile.TemporaryDirectory() as work:
         assert status == 200, (status,route)
         assert catalog("pending-native-installs",org)["installations"] == []
         workspace(route,sys.argv[2])
+    elif step == "enrollment-trust":
+        from live_ingress import enrollment_trust
+        enrollment_trust()
+    elif step == "dynamic-workspace":
+        from live_ingress import dynamic_workspace
+        assert route_lookup()[0] == 404
+        dynamic_workspace()
+    elif step == "dynamic-route":
+        status, route = route_lookup()
+        assert status == 200, (status, route)
+        destination = route["destination"]
+        assert destination["host"] == "fp-" + sys.argv[2] and destination["port"] == 8080, destination
+        print("PASS Registry resolved the workload host and port from the shared workload name")
     elif step == "seed-ingress":
         from live_ingress import seed
         status, route = route_lookup()

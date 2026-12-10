@@ -19,6 +19,9 @@ if [[ "${FP_TEST_K3S:-0}" == 1 ]]; then native_target=kubernetes; fi
 if [[ "$native_watch" == 1 ]]; then [[ "${FP_TEST_LIVE_NATIVE_INSTALL:-0}" == 1 ]]; fi
 native_releases="${FP_TEST_LIVE_NATIVE_RELEASES:-0}"
 if [[ "$native_releases" == 1 ]]; then [[ "$native_watch" == 1 ]]; fi
+# PRD 0031 increment 3: the unattended Compose controller enrolls the workload and loads its image itself.
+enrollment="${FP_TEST_LIVE_ENROLLMENT:-0}"
+if [[ "$enrollment" == 1 ]]; then [[ "$native_watch" == 1 && "$native_target" == compose && "$native_releases" == 0 ]]; fi
 root=$(mktemp -d /tmp/fp-auto-compose.XXXXXXXX)
 project="fp-auto-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
 registry="${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-executor}"
@@ -138,14 +141,19 @@ start_native_watch() {
     else
         connected_network=$(docker network create --internal "$project-connected")
         mkdir -p "$root/workload-credentials"
+        local credentials=(-v "$root/workload-credentials:$root/workload-credentials:ro")
+        if [[ "$enrollment" == 1 ]]; then
+            source components/deployment-controller/tests/live_enrollment.sh
+            prepare_enrollment
+            mapfile -t credentials < <(enrollment_options)
+        fi
         local settings=(-v "$root/state:/state:ro" -e FP_REGISTRY_ORIGIN=https://client:8443
             -e FP_REGISTRY_CA_FILE=/state/ca.crt -e FP_CONTROLLER_ISSUER=controller -e FP_CONTROLLER_KEY_ID=key-1
             -e FP_CONTROLLER_PRIVATE_KEY_FILE=/state/controller.key)
         docker run -d --name "$project-native-reconciler" "${settings[@]}" --network "${project}_postgres" \
             --group-add "$(stat -c '%g' /var/run/docker.sock)" -v /var/run/docker.sock:/run/fp/docker.sock \
             -e "FP_CONNECTED_DOCKER_NETWORK=$connected_network" -e "FP_CONNECTED_CREDENTIAL_ROOT=$root/workload-credentials" \
-            -v "$root/workload-credentials:$root/workload-credentials:ro" \
-            "$controller" watch-native-installs compose org-live3 >/dev/null
+            "${credentials[@]}" "$controller" watch-native-installs compose org-live3 >/dev/null
         docker run -d --name "$project-native-activator" "${settings[@]}" \
             --network "${project}_postgres" --network "$connected_network" \
             -e FP_IDENTITY_ORIGIN=https://identity:8444 -e FP_IDENTITY_CA_FILE=/state/ca.crt \
@@ -203,13 +211,17 @@ if [[ "$native_watch" == 1 ]]; then
             principal=$(kube -n fp-control logs "$pod" | jq -er '.workloadIdentities.api')
             mkdir -p "$root/workload-credentials/$principal"
             prepare_kube_readiness_secret "$principal"
+        elif [[ "$enrollment" == 1 ]]; then
+            principal=$(controller_run inspect-handoff | jq -er '.workloadIdentities.api')
         else
             principal=$(controller_run inspect-handoff | jq -er '.workloadIdentities.api')
             mkdir -p "$root/workload-credentials/$principal"
             make_readiness_credentials "$principal" "fp-$workload_hash"
         fi
-        fixture admit-next-readiness "$principal"
-        echo 'PASS harness projected only the bound workload credential and admitted its readiness key'
+        if [[ "$enrollment" != 1 ]]; then
+            fixture admit-next-readiness "$principal"
+            echo 'PASS harness projected only the bound workload credential and admitted its readiness key'
+        fi
         for _ in $(seq 1 90); do
             logs=$(native_watch_logs)
             count=$(grep -Fc '"state":"activated"' <<<"$logs" || true)
@@ -248,7 +260,8 @@ if [[ "$native_watch" == 1 ]]; then
     }
     activate_from_queue 1
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then native_install_browser activation; fi
-    if [[ "$native_target" == compose ]]; then verify_native_workspace; fi
+    if [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
+    elif [[ "$native_target" == compose ]]; then verify_native_workspace; fi
     if [[ "$native_releases" == 1 ]]; then
         release_from_browser upgrade 2
         release_from_browser rollback 3
@@ -259,6 +272,7 @@ if [[ "$native_watch" == 1 ]]; then
     fi
     native_install_browser disable
     wait_native_cleanup
+    if [[ "$enrollment" == 1 ]]; then verify_unenrollment "$principal"; fi
     echo "PASS unattended $native_target controller deployed, activated and cleaned a browser-requested installation"
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then
         cp "$root/screenshots/"*.png "$FP_LIFECYCLE_SCREENSHOTS_DIR/"

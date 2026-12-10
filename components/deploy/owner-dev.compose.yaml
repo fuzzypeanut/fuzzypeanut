@@ -145,10 +145,15 @@ services:
       FP_CONNECTED_CREDENTIAL_ROOT: ${FP_SECRETS_DIR}/workload-credentials
       FP_APPLICATION_INPUT_POLICY: /run/fp/application-inputs.json
       FP_APPLICATION_INPUT_ROOT: ${FP_SECRETS_DIR}/application-inputs
+      # PRD 0031 increment 3: missing workload images load from the verified package store. Enrollment of workload
+      # credentials starts only when the controller is also given the workload CA (FP_WORKLOAD_CA_KEY_FILE).
+      FP_PACKAGE_BLOBS: /packages
     volumes:
       - "${FP_SECRETS_DIR}/controller:/run/fp:ro"
       - /var/run/docker.sock:/run/fp/docker.sock
-      - "${FP_SECRETS_DIR}/workload-credentials:${FP_SECRETS_DIR}/workload-credentials:ro"
+      # Writable so the controller can enroll bundles; it already holds the Docker socket, so it gains no privilege.
+      - "${FP_SECRETS_DIR}/workload-credentials:${FP_SECRETS_DIR}/workload-credentials"
+      - "${FP_SECRETS_DIR}/packages:/packages:ro"
       - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs:ro"
   activator:
     <<: *runtime
