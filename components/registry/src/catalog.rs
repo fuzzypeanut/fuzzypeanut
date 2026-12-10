@@ -39,13 +39,10 @@ pub(crate) async fn journal(tx: &mut Transaction<'_, Postgres>, action: &str, su
     Ok(())
 }
 
-async fn change_trust(db: &PgPool, expected: i64, replacement: Value) -> Result<Value> {
-    let mut tx = db.begin().await.map_err(unavailable)?;
-    let (generation, old) = authority(&mut tx).await?;
-    if generation != expected {
-        return Err("STALE_GENERATION");
-    }
-    signature::validate_trust(&replacement)?;
+/// Trust only grows or revokes: every existing key keeps its key material, publisher and namespace, and a revoked
+/// key never changes again.
+pub(crate) fn check_trust_transition(old: &Value, replacement: &Value) -> Result<()> {
+    signature::validate_trust(replacement)?;
     let keys = old.as_object().ok_or("INVALID_TRUST_STORE")?;
     for (id, old_key) in keys {
         let new_key = &replacement[id];
@@ -56,8 +53,20 @@ async fn change_trust(db: &PgPool, expected: i64, replacement: Value) -> Result<
             return Err("INVALID_TRUST_TRANSITION");
         }
     }
+    Ok(())
+}
+
+async fn change_trust(db: &PgPool, expected: i64, replacement: Value) -> Result<Value> {
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (generation, old) = authority(&mut tx).await?;
+    if generation != expected {
+        return Err("STALE_GENERATION");
+    }
+    check_trust_transition(&old, &replacement)?;
     let next: i64 = sqlx::query_scalar("UPDATE registry_authority SET generation=generation+1,trust=$1 RETURNING generation")
-        .bind(replacement).fetch_one(&mut *tx).await.map_err(unavailable)?;
+        .bind(&replacement).fetch_one(&mut *tx).await.map_err(unavailable)?;
+    sqlx::query("SELECT registry_carry_trust_forward($1,$2,$3)").bind(generation).bind(next).bind(&replacement)
+        .execute(&mut *tx).await.map_err(unavailable)?;
     journal(&mut tx, "trust", &next.to_string()).await?;
     tx.commit().await.map_err(unavailable)?;
     Ok(json!({"trustGeneration":next}))

@@ -25,6 +25,8 @@
   import ApplicationAccess from './ApplicationAccess.svelte'
   import AuthenticationPolicy from './AuthenticationPolicy.svelte'
   import Plugins from './Plugins.svelte'
+  import Publishers from './Publishers.svelte'
+  import Sources from './Sources.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
   import Enrollment from './Enrollment.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
@@ -45,7 +47,7 @@
   import Overview from './Overview.svelte'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
@@ -717,6 +719,8 @@
           {/if}
           {#if methods.pluginAdministration}
             <NavItem label="Manage plugins" icon="applications" active={view === 'plugins'} onclick={() => view = 'plugins'} />
+            <NavItem label="Sources" icon="applications" active={view === 'sources'} onclick={() => view = 'sources'} />
+            <NavItem label="Publishers" icon="applications" active={view === 'publishers'} onclick={() => view = 'publishers'} />
           {/if}
         {:else}
           {#snippet applicationLink(application: ApplicationSummary)}
@@ -881,6 +885,10 @@
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
         uninstallAvailable={methods.pluginUninstall} />{/key}
+    {:else if view === 'sources' && methods?.pluginAdministration}
+      {#key organization}<Sources {organization} />{/key}
+    {:else if view === 'publishers' && methods?.pluginAdministration}
+      {#key organization}<Publishers {organization} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
       <Accounts enrollmentAvailable={methods.localEnrollment} roleAdministrationAvailable={methods.accountRoleAdministration} />
     {:else if view === 'audit'}

@@ -85,7 +85,7 @@ def configure_browser(folder, origin):
             trust["fixture-account-admin"]["scopes"].append("identity:administer-provider-policy")
             if test_provider_activation:
                 trust["fixture-account-admin"]["scopes"].append("identity:activate-provider")
-    if os.environ.get("FP_TEST_PLUGIN_DISABLE") == "1":
+    if os.environ.get("FP_TEST_PLUGIN_DISABLE") == "1" or os.environ.get("FP_TEST_SOURCE_TRUST") == "1":
         registry_admin = Ed25519PrivateKey.generate()
         private = folder/"registry-admin.der"
         private.write_bytes(registry_admin.private_bytes(Encoding.DER,PrivateFormat.PKCS8,NoEncryption()))
@@ -226,6 +226,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     test_membership = os.environ.get("FP_TEST_GROUP_MEMBERSHIP") == "1"
     test_access = os.environ.get("FP_TEST_APPLICATION_ACCESS") == "1"
     test_plugin_disable = os.environ.get("FP_TEST_PLUGIN_DISABLE") == "1"
+    # PRD 0031 increment 5: only org-household grants the administrator platform.sources.manage.
+    test_sources = os.environ.get("FP_TEST_SOURCE_TRUST") == "1"
+    manage_sources = "platform.sources.manage"
     disable_plugin = "platform.plugins.disable"
     manage_access = "platform.application-access.manage"
     manage_provider_policy = "platform.organizations.authentication.manage"
@@ -265,6 +268,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append("platform.plugins.uninstall")
     if test_admission:
         actions.append("platform.plugins.admit")
+    if test_sources:
+        actions.append(manage_sources)
     if test_profile:
         actions.append(manage_profile)
     if test_members:
@@ -319,6 +324,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         if test_admission and organization == "org-household":
             scopes.append("platform.plugins.admit")
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.admit",
+                "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                            "id":organization,"capabilityVersion":"1.0.0"}})
+        if test_sources and organization == "org-household":
+            scopes.append(manage_sources)
+            entitlements.append({"actorId":actor,"effect":"allow","action":manage_sources,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
         if test_provider_activation and organization == "org-household":
@@ -398,16 +408,26 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         with connect(Path(database("registry","third","migration")).read_text()) as db:
             assert db.execute("""SELECT count(*) FROM registry_eligible_activation
                 WHERE organization='org-household' AND plugin='org.example.calendar'""").fetchone()[0] == 1
+    if test_sources and not test_plugin_disable:
+        admin("registry","third","catalog","controller-key","admit-admin",
+            "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
+    # The Registry's own Audit writer key for source and publisher-trust administration events.
+    registry_writer = Ed25519PrivateKey.generate()
+    (folder/"registry-audit.pem").write_bytes(registry_writer.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
+    (folder/"registry-audit.pub").write_bytes(
+        registry_writer.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
     writer = Ed25519PrivateKey.generate()
     writer_file = folder/"audit-writer.pub"
     writer_file.write_bytes(writer.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
     audit_trust = folder/"audit-trust.json"
     audit_trust.write_text(json.dumps({"fixture-shell-session":{
         "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read"]},
-        "fixture-audit-writer":{"public_key_file":str(writer_file),"scopes":["audit:write"]}}))
+        "fixture-audit-writer":{"public_key_file":str(writer_file),"scopes":["audit:write"]},
+        "fixture-registry-audit":{"public_key_file":str(folder/"registry-audit.pub"),"scopes":["audit:write"]}}))
     admin("audit","second","migrate")
     admin("audit","second","workload-key","admit","fixture","fixture-shell-session",str(folder/"shell.pub"))
     admin("audit","second","workload-key","admit","fixture","fixture-audit-writer",str(writer_file))
+    admin("audit","second","workload-key","admit","fixture","fixture-registry-audit",str(folder/"registry-audit.pub"))
     audit = stack.enter_context(subprocess.Popen(["/app/fp-audit"], env=dict(os.environ,
         FP_AUDIT_LISTEN=f"{listen}:8450", FP_DATABASE_URL_FILE=database("audit","second","runtime"),
         FP_WORKLOAD_TRUST_FILE=str(audit_trust))))
@@ -459,7 +479,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     registry = stack.enter_context(subprocess.Popen(["/app/fp-registry", "serve-handoff"], env=dict(os.environ,
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
         FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission else "",
-        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "")))
+        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "",
+        FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
+        FP_AUDIT_ISSUER="fixture-registry-audit", FP_AUDIT_KEY_FILE=str(folder/"registry-audit.pem"))))
     stack.callback(registry.terminate)
     started = time.monotonic()
     gateway = stack.enter_context(subprocess.Popen(["/app/fp-gateway"], env=dict(os.environ,
@@ -700,6 +722,21 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 except HTTPError as failure:
                     assert failure.code==403
                 print("PASS live activation withdrawal, retained artifact, exact journal receipt and separate Registry key admission")
+            if test_sources:
+                from psycopg import connect
+                with connect(Path(database("registry","third","migration")).read_text()) as db:
+                    journal = db.execute("""SELECT action,split_part(subject,' ',1) FROM registry_journal
+                        WHERE operator=%s AND action ~ '^(source|publisher)-' ORDER BY id""",(actor,)).fetchall()
+                    assert journal == [("source-add","household-mirror"),("publisher-trust",journal[1][1]),
+                                       ("publisher-revoke",journal[2][1])], journal
+                    assert db.execute("SELECT trust->'net.example.release'->>'status' FROM registry_authority").fetchone() == ("revoked",)
+                    assert db.execute("SELECT count(*) FROM registry_audit_outbox WHERE delivered_at IS NULL").fetchone() == (0,)
+                with connect(Path(database("audit","second","migration")).read_text()) as db:
+                    delivered = db.execute("""SELECT organization,payload->>'actorId',payload->>'action' FROM audit_record
+                        WHERE issuer='fixture-registry-audit' ORDER BY sequence""").fetchall()
+                assert delivered == [("org-household",actor,action) for action in
+                    ("fp.registry.source.add","fp.registry.publisher.trust","fp.registry.publisher.revoke")], delivered
+                print("PASS each source and trust change has one actor-attributed journal row and one Registry-signed Audit record")
             if test_provider_policy:
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:

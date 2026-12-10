@@ -304,6 +304,9 @@ async fn write_observation(db: &PgPool, target: &str, headers: &HeaderMap,
 pub async fn serve() -> Result<(), &'static str> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| "TLS_UNAVAILABLE")?;
     let db = connect().await?;
+    if let Some(delivery) = crate::audit::Delivery::from_env()? {
+        tokio::spawn(delivery.run(db.clone()));
+    }
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await
         .map_err(|_| "TLS_UNAVAILABLE")?;
     let listen: SocketAddr = env::var("FP_REGISTRY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into())
@@ -318,6 +321,8 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/routes/resolve", post(crate::routing::resolve))
         .route("/internal/v1/registry/applications", post(crate::routing::applications))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
+        .route("/internal/v1/registry/sources/administration", post(crate::source_admin::sources))
+        .route("/internal/v1/registry/publishers/administration", post(crate::source_admin::publishers_admin))
         .route("/internal/v1/registry/catalog/purge", post(crate::purge::browser).layer(axum::extract::DefaultBodyLimit::max(4096)))
         .route("/internal/v1/registry/catalog/admission", post(crate::catalog_admin::admit_package)
             .layer(DefaultBodyLimit::max(6 * crate::strict_json::MAX_BYTES + 4096)))

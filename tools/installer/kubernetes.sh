@@ -339,20 +339,22 @@ start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
     if done_stage inputs; then approve_inputs; fi
-    # As in suite.sh: Identity's and fp_auth's Audit writer keys (existing keys stay) and Audit's trust in them.
+    # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
+    # trust in them.
     configure audit-writers
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"
     sync_inputs
     database_up
-    if ! done_stage audit-writers; then
+    if ! done_stage audit-writers-registry; then
         # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
+        # Admission is idempotent, so an installation that admitted the first two keys admits them again.
         local key
-        for key in owner-identity owner-auth; do
+        for key in owner-identity owner-auth owner-registry-audit; do
             operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
-        mark audit-writers
+        mark audit-writers-registry
     fi
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null
