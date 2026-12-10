@@ -201,13 +201,18 @@ try {
       await dialog.getByLabel('Local sign-in name').fill(login)
       await dialog.getByLabel('Current password').fill(password)
       await dialog.getByLabel('Authenticator code or recovery code').fill(await freshCode(key))
+      const started = member.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/authenticator/replace'))
       await dialog.getByRole('button', {name: 'Verify and set up new authenticator'}).click()
+      assert.equal((await started).status(), 200, 'starting the replacement was refused')
       await dialog.getByText('Enter the setup key manually', {exact: true}).click()
       const replacement = await dialog.getByLabel('Authenticator setup key').inputValue()
       assert.notEqual(replacement, key)
       if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
       await dialog.getByLabel('New authenticator code').fill(totp(replacement))
+      const confirmed = member.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/authenticator/replace/confirm'))
       await dialog.getByRole('button', {name: 'Verify and replace authenticator'}).click()
+      const confirmation = await confirmed
+      assert.equal(confirmation.status(), 200, `confirming the replacement answered ${confirmation.status()} ${await confirmation.text()}`)
       await dialog.getByRole('list', {name: 'New recovery codes'}).waitFor()
       const probe = await browser.newContext({ignoreHTTPSErrors: true})
       try {

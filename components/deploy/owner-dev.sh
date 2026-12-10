@@ -456,7 +456,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     migrate
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
-        python /generate.py enable-carddav
+        python /generate.py upgrade-trust
     dc up -d --wait "${services[@]}"
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'
