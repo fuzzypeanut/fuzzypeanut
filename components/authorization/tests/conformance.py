@@ -82,6 +82,10 @@ def main():
             except HTTPError as res:
                 return res.status, json.load(res)
 
+        def decision():
+            result = check()[1]
+            return result["decision"], result["policyRevision"]
+
         def wait_ready(server):
             for _ in range(80):
                 assert server.poll() is None
@@ -150,6 +154,27 @@ def main():
                 assert status == 200 and result["decision"] == "deny" and result["policyRevision"] == 3
                 assert check(exp=int(time.time())-1)[0] == 401
                 print("PASS authorization restart preserves committed policy denial and rejects expired credentials")
+                policy["groups"] = {"household":{}, "spare":{}}
+                policy["members"][actor] = {"groupIds":["household"],"scopes":{}}
+                policy["entitlements"] = [{"groupId":"household","action":action,"resource":resource,"effect":"allow"}]
+                install(3)
+                assert decision() == ("allow", 4)
+                assert check(sub=foreign_actor)[1]["decision"] == "deny"
+                policy["members"][actor]["groupIds"] = []
+                install(4)
+                assert decision() == ("deny", 5)
+                for rule in ({"groupId":"household","action":"platform.audit.read","resource":resource,"effect":"allow"},
+                             {"groupId":"missing","action":action,"resource":resource,"effect":"allow"},
+                             {"groupId":"household","actorId":actor,"action":action,"resource":resource,"effect":"allow"}):
+                    policy["entitlements"].append(rule)
+                    install(5, allowed=False)
+                    policy["entitlements"].pop()
+                deadline = int(time.time()) + 30
+                with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                    remove = "SELECT remove_empty_group(%s,%s,%s,%s,5,%s,5)"
+                    assert db.execute(remove, (org, actor, uuid4(), "household", deadline)).fetchone()[0] is None
+                    assert db.execute(remove, (org, actor, uuid4(), "spare", deadline)).fetchone()[0] == 6
+                print("PASS group entitlements follow current membership, stay application-only and keep their group")
             finally:
                 restarted.terminate()
 

@@ -135,10 +135,10 @@ To serve a trusted private network directly, install with `FP_BIND` set to the s
 Use the Administrative Shell:
 
 - **Accounts.** Create an account and issue a one-hour enrollment invitation. The person enrolls as in [section 5](#5-enroll-the-first-administrator).
-- **Organizations.** Add the account to the default organization and, under **Groups**, to `members`. Membership grants no permissions by itself.
-- **Application access.** Assign the account's application roles and entitlements for the organization.
+- **Organizations.** Under **Membership**, add the account to the default organization. Then, under **Groups**, add it to `members`. Organization membership alone grants nothing.
+- **Application access.** Every member of `members` can open all seven applications. Use **Application access** only for additional roles or entitlements.
 
-The installer grants application entitlements to the first administrator only. Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application, which offers the accounts and groups in the installation's sharing directory: the first administrator and the `members` group. The directory is written at install; access and directory entries for later accounts are not yet automated ([#32](https://github.com/fuzzypeanut/fuzzypeanut/issues/32)).
+Sharing a calendar, folder, document, workbook, deck or mailbox happens inside the application. The application offers every current member of `members`, plus the `members` group itself, as recipients. Removing an account from `members` takes away its application access and its sharing-directory entry on its next request. The applications keep their own sharing records, but the account cannot open them without application access. Installations made before this change keep the earlier policy, which granted applications to the first administrator only.
 
 ## 8. Storage and Mail
 

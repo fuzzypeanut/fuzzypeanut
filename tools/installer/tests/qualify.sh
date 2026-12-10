@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Clean-host complete-suite qualification on a disposable machine (hosted CI runner).
-# Installs from this checkout, enrolls the administrator in Chromium, opens all seven applications, then verifies
+# Installs from this checkout, enrolls the administrator in Chromium, opens all seven applications, qualifies a
+# second member added in the Administrative Shell, then verifies
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
 set -euo pipefail
@@ -48,6 +49,7 @@ pass 'the installation directory is 0700 and nothing in it is accessible to othe
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
 browser apps
+browser members
 browser seed
 browser verify
 

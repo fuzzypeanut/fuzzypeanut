@@ -50,20 +50,27 @@ case "${1:-}" in
     esac
     ;;
   platform)
-    [[ "$default_app" == fp-auth ]]
-    build components/fp-auth components/fp-auth/Dockerfile fp-ci-fp-auth:local
-    build components/identity components/identity/Dockerfile fp-ci-identity:local
-    FP_TEST_FP_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
-      bash components/fp-auth/tests/run.sh
+    case "$default_app" in
+      fp-auth)
+        build components/fp-auth components/fp-auth/Dockerfile fp-ci-fp-auth:local
+        build components/identity components/identity/Dockerfile fp-ci-identity:local
+        FP_TEST_FP_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
+          bash components/fp-auth/tests/run.sh ;;
+      authorization)
+        build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
+        FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local bash components/authorization/tests/run.sh ;;
+      *) echo "No platform suite for $default_app" >&2; exit 2 ;;
+    esac
     ;;
-  controller)
-    # Unit tests of the deployment controller, in its pinned build image.
-    rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' components/deployment-controller/Dockerfile)
+  unit)
+    # Rust unit tests of one component, in its pinned build image.
+    case "$default_app" in deployment-controller|authorization) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
+    rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "components/$default_app/Dockerfile")
     [[ -n "$rust" ]]
     mkdir -p "$work/cargo" "$work/target"
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
       -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD/components:/src/components:ro" \
-      -w /src/components/deployment-controller "$rust" cargo test --locked -j 4
+      -w "/src/components/$default_app" "$rust" cargo test --locked -j 4
     ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
@@ -71,5 +78,5 @@ case "${1:-}" in
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization | unit COMPONENT | signed-compose' >&2; exit 2 ;;
 esac

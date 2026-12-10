@@ -252,8 +252,7 @@ pub(super) async fn discover(State(app): State<Arc<App>>, headers: HeaderMap, by
                 },
                 None => 0,
             };
-            let accounts: Vec<_> = directory.visible_accounts.iter().copied()
-                .filter(|id| policy.sharing_account_visible(actor, *id)).collect();
+            let accounts = policy.sharing_accounts(actor);
             let Ok(mut items) = broker.names(&accounts, Some(&query), directory).await else { return unavailable() };
             items.extend(directory.visible_groups.keys().filter_map(|id| {
                 let name = visible_group(&policy, admission, id)?;
