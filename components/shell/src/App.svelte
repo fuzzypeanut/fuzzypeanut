@@ -197,6 +197,8 @@
   let auditAllowed = $state(false)
   let auditCursor = $state(0)
   let auditFilter = $state<AuditFilter>({})
+  // The organization whose Audit access was last verified; keeps the filter form mounted across page loads.
+  let auditVerified = $state('')
   let auditError = $state(false)
   const loaded = new Map<string, string>()
   let destination = $state<WorkspaceDestination>()
@@ -427,7 +429,7 @@
     auditAllowed = false
     audit = undefined
     auditError = false
-    if (!org || !session || !methods?.administration) return
+    if (!org || !session || !methods?.administration) { auditVerified = ''; return }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshAudit() {
@@ -437,11 +439,13 @@
         if (!active) await auditAccess(org, signal)
         if (controller.signal.aborted) return
         auditAllowed = true
+        auditVerified = org
         audit = page
         auditError = false
       } catch {
         if (controller.signal.aborted) return
         auditAllowed = false
+        auditVerified = ''
         audit = undefined
         auditError = active
       }
@@ -849,7 +853,7 @@
       <Accounts enrollmentAvailable={methods.localEnrollment} roleAdministrationAvailable={methods.accountRoleAdministration} />
     {:else if view === 'audit'}
       <PageHeader title="Security audit" description="Review security activity for the selected organization." />
-      {#if auditAllowed && organization}
+      {#if auditVerified && auditVerified === organization && !auditError}
         {#key organization}<AuditTools {organization} filter={auditFilter}
           onapply={filter => { auditFilter = filter; auditCursor = 0 }} />{/key}
       {/if}

@@ -222,6 +222,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append("platform.groups.permissions.read")
     if test_access:
         actions.append(manage_access)
+        # Inside both ceilings but not granted to the administrator: widening edits must be refused.
+        actions.append("org.example.calendar.write")
     if test_provider_policy:
         actions.append(manage_provider_policy)
     if test_provider_activation:
@@ -249,6 +251,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             "resource":{"organizationId":organization,"owner":"org.example.calendar","type":"platform.route",
                         "id":"calendar","capabilityVersion":"1.0.0"}}] if organization == "org-household" else []
         scopes = [permission]
+        organization_only = []
         if organization == "org-household":
             if test_configuration:
                 scopes.append("org.example.calendar.configure")
@@ -302,6 +305,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             scopes.append(manage_access)
             groups["calendar-reader"] = {"allow":[permission]}
             groups["platform-operators"] = {"allow":[manage_access]}
+            groups["self-managed"] = {}
+            members[actor]["groupIds"] = ["self-managed"]
+            organization_only.append("org.example.calendar.write")
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_access,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
@@ -341,7 +347,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":add_member,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
-        policy.write_text(json.dumps({"organization":{"allow":scopes},"groups":groups,"entitlements":entitlements,
+        policy.write_text(json.dumps({"organization":{"allow":scopes+organization_only},"groups":groups,"entitlements":entitlements,
                                       "members":members}))
         admin("authorization", "second", "install-policy", "fixture", organization, "0", str(policy))
     admin("registry", "third", "catalog", "migrate")
@@ -816,6 +822,17 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                         (ordinary["actor"],)).fetchone()[0]
                     assert groups == []
                     print("PASS exact add and remove receipts and canonical actor attribution")
+            if test_access:
+                from psycopg import connect
+                with connect(Path(database("authorization","second","migration")).read_text()) as db:
+                    rows = db.execute("""SELECT r.command->>'kind',j.actor,r.actor::text FROM access_change_receipt r
+                        JOIN policy_operator_journal j USING (organization_id,revision)
+                        WHERE r.organization_id='org-household' ORDER BY r.revision""").fetchall()
+                    total = db.execute("""SELECT count(*) FROM access_change_receipt
+                        WHERE organization_id='org-household'""").fetchone()[0]
+                    assert total == len(rows) and all(journal == receipt == actor for _, journal, receipt in rows)
+                    assert [kind for kind, _, _ in rows].count("rule") == 5, rows
+                    print("PASS each role rule edit committed one receipt and one journal row naming the canonical actor",flush=True)
             return
         if test_access:
             for decision in ("allow","deny"):

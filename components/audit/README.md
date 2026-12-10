@@ -1,6 +1,6 @@
 # FuzzyPeanut audit service
 
-This private Rust service owns its PostgreSQL ledger and exposes the [v1 workload API](../../contracts/identity/v1.md). It accepts metadata-only audit events and supports scoped, ordered reads. Appends serialize by organization. An identical replay by the original issuer returns the original sequence. Reuse of the event identifier with changed content returns a conflict.
+This private Rust service owns its PostgreSQL ledger and exposes the [v1 workload API](../../contracts/identity/v1.md). It accepts metadata-only audit events and supports scoped, ordered reads, optionally filtered by exact `actorId` and `action` and an inclusive RFC 3339 `since`/`until` range on the writer-supplied `occurredAt`. `GET /api/v1/audit/records/export` returns the same scoped, filtered records as JSON Lines under the same `audit:read` proof, at most 10,000 records and 8 MiB per response. When more records match, `FP-Audit-Next-Sequence` names the sequence to pass as `after` to continue. Exports are not themselves recorded as Audit events. Ordering and paging always use the ledger sequence. Appends serialize by organization. An identical replay by the original issuer returns the original sequence. Reuse of the event identifier with changed content returns a conflict.
 
 Build with `docker build -t fuzzypeanut-audit:rq01 components/audit`. The build locks crate checksums and pins the Rust builder and musl toolchain and uses a scratch runtime. Run `fp-audit migrate` as the service database migration owner before starting with the independent `fp_audit_runtime` role. The runtime role only inserts and reads ledger entries. Set `FP_DATABASE_URL_FILE` to a mounted connection URL with the PostgreSQL CA location (`sslrootcert`). The binary requires PostgreSQL TLS hostname verification. Mount HTTPS certificate and key at `/run/fp/tls.crt` and `/run/fp/tls.key`. Set `FP_WORKLOAD_TRUST_FILE` to a mounted JSON file keyed by trusted workload issuer with a `public_key_file` or a named `keys` map and a `scopes` entry. Keep issuer keys distinct and authorize only the minimum required scope. Mount the trust directory read-only and follow the [workload trust rotation procedure](../../docs/security.md#workload-trust-bundle-lifecycle). The service requires signed, scoped, short-lived proofs for audit reads and appends. It never publishes a host port itself.
 
@@ -22,11 +22,11 @@ The local destination command is `fp-audit publish-local ORG SIGNED_JWS PUBLIC_K
 
 | Administrative operation | Required authority |
 |---|---|
-| Read records | Scoped audit reader for the organization. |
+| Read, filter or download a scoped JSON Lines export | Scoped audit reader for the organization. |
 | Change retention policy | Dedicated permission to execute the retention policy function. |
 | Establish or release holds | Separate permission to execute the applicable hold function. |
 | Configure or operate checkpoint destinations | Independently controlled destination configuration and filesystem or provider permissions. |
-| Export or archive records | Separate archive operator credential with the archive journal function grant and a restricted destination. |
+| Signed archive of records | Separate archive operator credential with the archive journal function grant and a restricted destination. |
 | Approve a manual purge | Separate purge operator credential and explicit confirmation of the signed operation UUID. |
 
 Keep security audit metadata separate from application retention. Collect only what is necessary for the security event. Avoid document contents, mail bodies, prompts and credentials.

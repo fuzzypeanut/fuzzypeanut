@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
 const origin = 'https://localhost:8446'
@@ -674,6 +674,7 @@ try {
       })).status()
     const verifyDecision = async decision => {
       const marker = '/fixture-ready/application-access-'+decision
+      await rm(marker+'-verified',{force:true})
       await writeFile(marker,'')
       for (let i=0;i<30;i++) {
         try { await readFile(marker+'-verified'); return }
@@ -701,6 +702,8 @@ try {
         headers:{Origin:origin},data:{login,password,code:recovery}
       })).status(),200)
       assert.equal((await ordinary.request.get(path,{headers:{'X-FP-Organization':org}})).status(),403)
+      assert.equal((await ordinary.request.put(path,{headers:{Origin:origin,'X-FP-Organization':org,
+        'If-Match':`"${revision}"`,'Idempotency-Key':randomUUID()},data:rule})).status(),403)
     } finally { await ordinary.close() }
     assert.equal(await write({...grant,assigned:false,resource:{...resource,id:'private-calendar'}},revision),200)
     await nav.getByRole('button',{name:'Application access',exact:true}).click()
@@ -719,7 +722,7 @@ try {
     assert.equal(await write(role,originalRevision,originalKey),200)
     assert.equal(await write({...role,assigned:false},originalRevision,originalKey),409)
     assert.equal(await write(grant,revision),409)
-    assert.equal(await write(rule,await current()),403)
+    assert.equal(await write({...rule,effect:'allow',action:'org.example.calendar.write'},await current()),403)
     await page.getByLabel('Access type').selectOption('grant')
     await page.getByLabel('Permission',{exact:true}).fill(action)
     await page.getByLabel('Resource owner').fill(resource.owner)
@@ -747,6 +750,59 @@ try {
     await page.getByLabel('Change',{exact:true}).selectOption({label:'Remove rule'})
     await confirm('Role rule updated.')
     console.log('PASS native role definition, assignments and resource grants, current authorization, fencing and escalation prevention')
+    // PRD 0018: rules of a role that a member currently holds.
+    await page.getByLabel('Access type').selectOption('role')
+    await page.getByLabel('Member account ID').fill(memberId)
+    await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
+    await confirm('Role assignment updated.')
+    await page.getByLabel('Access type').selectOption('grant')
+    await page.getByLabel('Permission',{exact:true}).fill(action)
+    await page.getByLabel('Resource owner').fill(resource.owner)
+    await page.getByLabel('Resource type').fill(resource.type)
+    await page.getByLabel('Resource ID').fill(resource.id)
+    await confirm('Resource entitlement updated.')
+    await verifyDecision('allow')
+    await page.getByLabel('Access type').selectOption('rule')
+    const roles = page.getByRole('combobox',{name:'Application role',exact:true})
+    assert.deepEqual(await roles.locator('option').allTextContents(), ['Select a role','calendar-reader (assigned)'])
+    await roles.selectOption('calendar-reader')
+    await page.getByLabel('Permission',{exact:true}).fill(action)
+    await page.getByLabel('Effect',{exact:true}).selectOption('deny')
+    const reviewAssigned = async () => {
+      await page.getByRole('button',{name:'Review access change'}).click()
+      const dialog = page.getByRole('dialog',{name:'Confirm application access change'})
+      await dialog.getByText('calendar-reader is assigned to members.',{exact:false}).waitFor()
+      const confirmChange = dialog.getByRole('button',{name:'Confirm access change'})
+      assert.equal(await confirmChange.isDisabled(), true)
+      await dialog.getByLabel('I understand this changes access for every member assigned to calendar-reader').check()
+      const sent = page.waitForRequest(request=>request.url()===path && request.method()==='PUT')
+      await confirmChange.click()
+      await page.getByText('Role rule updated.',{exact:true}).waitFor()
+      return sent
+    }
+    const held = await reviewAssigned()
+    await verifyDecision('deny')
+    const heldRule = {kind:'rule',groupId:'calendar-reader',action,effect:'deny',assigned:true}
+    const heldRevision = Number(held.headers()['if-match'].replaceAll('"',''))
+    const heldKey = held.headers()['idempotency-key']
+    assert.equal(await write(heldRule,heldRevision,heldKey),200)
+    assert.equal(await write({...heldRule,assigned:false},heldRevision,heldKey),409)
+    assert.equal(await write(heldRule,heldRevision-1,heldKey),409)
+    assert.equal(await write({...heldRule,assigned:false},heldRevision),409)
+    await page.getByLabel('Change',{exact:true}).selectOption({label:'Remove rule'})
+    await reviewAssigned()
+    await verifyDecision('allow')
+    const writeAction = 'org.example.calendar.write'
+    assert.equal(await write({...heldRule,effect:'allow',action:writeAction},await current()),403)
+    assert.equal(await write({...heldRule,groupId:'self-managed'},await current()),403)
+    assert.equal(await write({...heldRule,action:'platform.audit.read'},await current()),403)
+    assert.equal(await write({...heldRule,groupId:'platform-operators'},await current()),403)
+    assert.equal(await write(heldRule,await current(),randomUUID(),'org-work'),403)
+    assert.equal(await write(heldRule,await current(),randomUUID(),org,'https://applications.invalid'),403)
+    assert.equal(await write({...heldRule,action:writeAction},await current()),200)
+    assert.equal(await write({...heldRule,action:writeAction,assigned:false},await current()),403)
+    await verifyDecision('allow')
+    console.log('PASS assigned role rule edits change live authorization with confirmation, exact replay, changed intent, stale revision, escalation, tenant and origin refusal')
   } else if (process.env.FP_TEST_CHANGE_PASSWORD === '1') {
     const path = origin+'/api/v1/auth/local/password/change'
     const ordinary = credentials.ordinary
@@ -1171,6 +1227,58 @@ try {
     assert.equal(await page.getByRole('cell', {name:'Work',exact:true}).count(), 0)
     assert.equal(await nav.getByRole('button',{name:'Audit',exact:true}).getAttribute('aria-current'), 'page')
     await captureThemes('admin-audit')
+    const recorded = page.getByRole('cell', {name:'Fixture verified'})
+    const applyFilters = async fields => {
+      for (const [label, value] of Object.entries(fields)) await page.getByLabel(label,{exact:true}).fill(value)
+      const sent = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/admin/audit?'))
+      await page.getByRole('button',{name:'Apply filters'}).click()
+      return new URL((await sent).url()).searchParams
+    }
+    let sent = await applyFilters({'Actor ID':credentials.actor,'Action':'fixture.verified'})
+    assert.equal(sent.get('actorId'), credentials.actor)
+    assert.equal(sent.get('action'), 'fixture.verified')
+    await recorded.waitFor()
+    await applyFilters({'Action':'fixture.absent'})
+    await page.getByText('No audit records match these filters.').waitFor()
+    sent = await applyFilters({'Action':'fixture.verified','From':'2099-01-01T00:00','To':''})
+    assert.ok(sent.get('since').startsWith('2099-01-01') || sent.get('since').startsWith('2098-12-31'))
+    await page.getByText('No audit records match these filters.').waitFor()
+    await applyFilters({'From':'2000-01-01T00:00','To':'2099-01-01T00:00'})
+    await recorded.waitFor()
+    const auditStatus = (query, organization = 'org-household', path = '/api/v1/admin/audit') =>
+      page.evaluate(async ([path, query, organization]) => (await fetch(`${path}?${query}`, {
+        headers:{'X-FP-Organization':organization}})).status, [path, query, organization])
+    for (const query of ['since=yesterday', 'actorId=a%20b', 'action=', 'limit=5',
+                         'since=2026-01-02T00:00:00Z&until=2026-01-01T00:00:00Z']) {
+      assert.equal(await auditStatus(query), 400, query)
+      assert.equal(await auditStatus(query, 'org-household', '/api/v1/admin/audit/export'), 400, query)
+    }
+    assert.equal(await auditStatus('action=fixture.verified', 'org-work'), 403)
+    assert.equal(await auditStatus('action=fixture.verified', 'org-work', '/api/v1/admin/audit/export'), 403)
+    const download = page.waitForEvent('download')
+    await page.getByRole('button',{name:'Export records'}).click()
+    const file = await download
+    assert.equal(file.suggestedFilename(), 'audit-org-household-1.jsonl')
+    const lines = (await readFile(await file.path(),'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.ok(lines.length >= 1 && lines.every(line => line.organizationId === 'org-household' && line.action === 'fixture.verified'))
+    await page.getByText('Export complete.').waitFor()
+    assert.equal(await page.getByRole('button',{name:'Continue export'}).count(), 0)
+    const exported = await page.evaluate(async () => {
+      const response = await fetch('/api/v1/admin/audit/export?action=fixture.verified', {headers:{'X-FP-Organization':'org-household'}})
+      return {status:response.status, type:response.headers.get('content-type'), disposition:response.headers.get('content-disposition'),
+              cache:response.headers.get('cache-control'), next:response.headers.get('fp-audit-next-sequence'), body:await response.text()}
+    })
+    assert.equal(exported.status, 200)
+    assert.equal(exported.type, 'application/x-ndjson')
+    assert.ok(exported.disposition.startsWith('attachment'))
+    assert.equal(exported.cache, 'no-store')
+    assert.equal(exported.next, null)
+    assert.ok(exported.body.endsWith('\n') && !exported.body.includes('"org-work"'))
+    assert.equal((await context.request.get(origin+'/api/v1/admin/audit/export',{
+      headers:{Origin:'https://applications.invalid','X-FP-Organization':'org-household'}})).status(), 403)
+    await page.getByRole('button',{name:'Clear filters'}).click()
+    await recorded.waitFor()
+    console.log('PASS Audit actor, action and time filters, validation, scoped JSON Lines export, tenant and foreign-origin denial')
     await page.getByRole('button', {name:'Groups',exact:true}).click()
     assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/audit', {
       headers: {'X-FP-Organization':'org-work'}
@@ -1327,6 +1435,12 @@ try {
       })).status),403)
     }
     assert.equal(await ordinaryPage.getByRole('button',{name:'Create group'}).count(),0)
+    assert.equal(await ordinaryPage.getByRole('button',{name:'Audit',exact:true}).count(),0)
+    assert.equal(await ordinaryPage.getByRole('button',{name:'Export records'}).count(),0)
+    for (const path of ['/api/v1/admin/audit?action=fixture.verified', '/api/v1/admin/audit/export?action=fixture.verified']) {
+      assert.equal(await ordinaryPage.evaluate(async path => (await fetch(path, {
+        headers:{'X-FP-Organization':'org-household'}})).status, path), 403, path)
+    }
     await ordinaryContext.close()
     console.log('PASS separately authenticated ordinary organization member denied group administration')
     process.exitCode = 0
@@ -1337,6 +1451,9 @@ try {
   })
   assert.deepEqual(await organization.locator('option').allTextContents(), ['Household','Work'])
   assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/audit', {
+    headers: {'X-FP-Organization':'org-household'}
+  })).status), 404)
+  assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/audit/export', {
     headers: {'X-FP-Organization':'org-household'}
   })).status), 404)
   assert.equal(await page.evaluate(async () => (await fetch('/api/v1/admin/groups', {
