@@ -51,7 +51,7 @@ The owner approved the five increments with CSV alongside vCard, bulk selection 
 
 Keep the retained [PRD 0005 integration gates](../prds/Todo/0005-conformance-plugin.md#controlled-development-qualification) separate from Contacts feature delivery. Provider qualification must preserve the existing [egress and credentials boundary](security.md).
 
-The owner froze Contacts feature expansion for PRD 0005 at `1.0.0-dev.19`. The direct provider row follows the [Contacts migration PRD](../prds/Todo/contacts-provider-migration.md). CardDAV server qualification stays tracked in [PRD 0005](../prds/Todo/0005-conformance-plugin.md#remaining-carddav-work-by-gate).
+The owner froze Contacts feature expansion for PRD 0005 at `1.0.0-dev.19`. The direct provider row follows the [Contacts migration PRD](../prds/Todo/0024-contacts-provider-migration.md). CardDAV server qualification stays tracked in [PRD 0005](../prds/Todo/0005-conformance-plugin.md#remaining-carddav-work-by-gate).
 
 
 ### Contacts contracts on main

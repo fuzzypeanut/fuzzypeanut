@@ -44,11 +44,11 @@ Scope covers day, week, month and agenda views, multiple calendars, timed and al
 | Specification §15 C, D and K | Independently built, signed package; install and lifecycle and safe upgrade; keyboard, accessible forms, error and empty states, responsive layout and dark/light themes. |
 | Specification §§12–13 | Compose and Helm qualification, migration and recovery, app-owned backups, representative event range/recurrence workloads and production release checks. |
 
-Record correctness fixtures for spring and fall DST, calendar-day semantics, recurrence exceptions, cross-tenant access, import conflict, absent optional capabilities and live browser usability. Measure range-query and recurrence performance in a representative populated calendar; disclose the workload and timeout bounds. Maintain production release and accessibility qualification separately from private owner-dev increments. [Product interoperability acceptance](../../SPECIFICATION.md#15-mandatory-platform-acceptance-scenarios) · [Foundation release gates](foundation-release-qualification.md)
+Record correctness fixtures for spring and fall DST, calendar-day semantics, recurrence exceptions, cross-tenant access, import conflict, absent optional capabilities and live browser usability. Measure range-query and recurrence performance in a representative populated calendar; disclose the workload and timeout bounds. Maintain production release and accessibility qualification separately from private owner-dev increments. [Product interoperability acceptance](../../SPECIFICATION.md#15-mandatory-platform-acceptance-scenarios) · [Foundation release gates](0009-foundation-release-qualification.md)
 
 ## Owner amendments and qualification conditions
 
-Use Svelte, strict TypeScript and the shared design system, a Rust backend and an application-owned PostgreSQL database. Lower-level rendering and recurrence libraries require suitable licenses. Use Docker for development and verification and qualify Compose and Helm as peers. Use unique isolated project, network, container and volume names. Keep any shared contract changes independently reviewable. Track [Google Calendar and Outlook migration](calendar-provider-migration.md) and [enterprise resource booking](calendar-resource-booking.md) separately.
+Use Svelte, strict TypeScript and the shared design system, a Rust backend and an application-owned PostgreSQL database. Lower-level rendering and recurrence libraries require suitable licenses. Use Docker for development and verification and qualify Compose and Helm as peers. Use unique isolated project, network, container and volume names. Keep any shared contract changes independently reviewable. Track [Google Calendar and Outlook migration](0025-calendar-provider-migration.md) and [enterprise resource booking](0027-calendar-resource-booking.md) separately.
 
 | Owner requirement | Acceptance evidence |
 |---|---|
@@ -128,6 +128,6 @@ Further Calendar feature development is frozen following integration.
 | CalDAV protocol qualification | Complete the mandatory interoperability scenarios and record coverage by operation and client. The current Thunderbird result covers one actual client and a defined set of operations. |
 | Shared-calendar CalDAV writes | Qualify writes for authorized shared-calendar editors and managers, including permission withdrawal, privacy, audit attribution and concurrent edits. Shared calendars currently allow only authorized CalDAV reads. |
 | Durable reminders | Use a future qualified shared notification capability. Calendar currently supports local reminders while its workspace is open. |
-| Google and Microsoft migration | [Separate provider migration PRD](calendar-provider-migration.md). |
-| Enterprise resource booking | [Separate resource booking PRD](calendar-resource-booking.md). |
+| Google and Microsoft migration | [Separate provider migration PRD](0025-calendar-provider-migration.md). |
+| Enterprise resource booking | [Separate resource booking PRD](0027-calendar-resource-booking.md). |
 | Production release | Complete production, recovery, accessibility, security and interoperability qualification before release. |

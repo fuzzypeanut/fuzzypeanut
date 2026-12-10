@@ -27,7 +27,7 @@ FuzzyPeanut is a functional development preview, and production release is block
 - Release signing identity and published trust roots, replacing the development `org.example` publisher.
 - ARM64 qualification and measured hardware requirements.
 - Mail OAuth for public providers, and interoperability testing with real IMAP, CalDAV and CardDAV clients.
-- A reproducible one-step installation of the complete suite ([PRD](prds/Todo/installation-complete-suite.md)), as a high priority.
+- A reproducible one-step installation of the complete suite ([PRD](prds/Todo/0007-installation-complete-suite.md)), as a high priority.
 
 ## Later
 
@@ -35,6 +35,6 @@ FuzzyPeanut is a functional development preview, and production release is block
 - **More native applications.** Notes, Wiki, Tasks, Projects, Chat, Photos, Forms, Whiteboard and PDF.
 - **Files.** WebDAV, desktop sync, media previews and alternative storage providers.
 - **Calendar.** Room and equipment booking.
-- **Integrated mail hosting** for your own domains, alongside external providers and never required ([PRD](prds/Todo/integrated-mail-hosting.md)). The project will dogfood the full suite, mail included, at `fuzzypeanut.org` once the production gates allow public exposure.
+- **Integrated mail hosting** for your own domains, alongside external providers and never required ([PRD](prds/Todo/0026-integrated-mail-hosting.md)). The project will dogfood the full suite, mail included, at `fuzzypeanut.org` once the production gates allow public exposure.
 - **Optional AI.** Local-first inference with explicit opt-in. Ordinary workflows never depend on it.
 - **Ecosystem.** Plugin developer tooling and independent plugin repositories, with no central marketplace requirement.

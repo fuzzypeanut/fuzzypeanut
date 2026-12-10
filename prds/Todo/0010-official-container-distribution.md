@@ -10,4 +10,4 @@ Owner authorization covers local artifacts and CI review. GHCR publication requi
 | D-4 | Sign the assembled release contract using externally established release trust. Verify the signature before deployment consumes any reference. |
 | D-5 | Publish to GHCR only through a separately reviewed release job after the owner authorizes distribution. No package write permissions are needed for the candidate workflow. |
 
-The foundation [binary qualification gates](foundation-release-qualification.md) and [complete-suite installation criteria](installation-complete-suite.md) remain applicable.
+The foundation [binary qualification gates](0009-foundation-release-qualification.md) and [complete-suite installation criteria](0007-installation-complete-suite.md) remain applicable.

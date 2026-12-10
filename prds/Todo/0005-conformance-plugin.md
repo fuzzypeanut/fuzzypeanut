@@ -2,7 +2,7 @@
 
 Contacts Starter is installed in persistent owner-dev. The owner accepted the evidence at `ac144be` and approved integration into local main for private controlled development. Production qualification remains open. [Increment verification](../../docs/verification-prd-0005.md). Verification and release are separate gates. Record exact commands, results and artifacts before review.
 
-The owner accepted `1.0.0-dev.19` as interim product delivery and froze further Contacts feature expansion for PRD 0005. Direct Google People API, Microsoft Graph and remote CardDAV imports are tracked in the [Contacts provider migration follow-up](contacts-provider-migration.md). Existing CardDAV interoperability and mandatory protocol requirements retain their recorded gates.
+The owner accepted `1.0.0-dev.19` as interim product delivery and froze further Contacts feature expansion for PRD 0005. Direct Google People API, Microsoft Graph and remote CardDAV imports are tracked in the [Contacts provider migration follow-up](0024-contacts-provider-migration.md). Existing CardDAV interoperability and mandatory protocol requirements retain their recorded gates.
 
 ## Scope and entry gate
 

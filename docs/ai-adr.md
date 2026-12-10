@@ -12,7 +12,7 @@ Disable external inference, prompt/response logging and retention, unnecessary i
 
 ## Qualification
 
-Default implementation priority is a controlled local route and generic protocol adapter, then real Ollama and a second independently deployed OpenAI-compatible target. Consider vLLM, llama.cpp, LocalAI, LM Studio, other compatible self-hosted servers and enterprise gateways, then OpenAI, Anthropic, Google Gemini, Mistral, xAI and other conforming external providers through approved adapters or presets. Protocol labels alone do not establish support. Keep a versioned provider/model matrix of tested operations, revisions, limitations, evidence and processing classifications. Ordinary CI needs no paid credentials. [Preliminary contract](../contracts/ai/v1.md) · [AI PRD sequence](../prds/Todo/ai-roadmap.md)
+Default implementation priority is a controlled local route and generic protocol adapter, then real Ollama and a second independently deployed OpenAI-compatible target. Consider vLLM, llama.cpp, LocalAI, LM Studio, other compatible self-hosted servers and enterprise gateways, then OpenAI, Anthropic, Google Gemini, Mistral, xAI and other conforming external providers through approved adapters or presets. Protocol labels alone do not establish support. Keep a versioned provider/model matrix of tested operations, revisions, limitations, evidence and processing classifications. Ordinary CI needs no paid credentials. [Preliminary contract](../contracts/ai/v1.md) · [AI PRD sequence](../prds/Todo/0029-ai-roadmap.md)
 
 ## Foundation impact and open choices
 

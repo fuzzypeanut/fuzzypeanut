@@ -39,7 +39,7 @@ An installation may combine the two models, for example hosting one domain while
 ## Dependencies
 
 - Production security qualification. Public exposure of a FuzzyPeanut installation is blocked until the production gates pass.
-- The [complete-suite installer](installation-complete-suite.md), for the default installation path.
+- The [complete-suite installer](0007-installation-complete-suite.md), for the default installation path.
 - Mail OAuth and external-provider interoperability work remain independent.
 
 ## Project addresses (reserved, not yet operational)

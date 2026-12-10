@@ -1,6 +1,6 @@
 # Unified workspace and Public Styling SDK qualification
 
-The usability branch reconciles approved main `7224be2` with the previously qualified recipient discovery branch at `22b2e0d`. Public CSS remains the source of sharing dialog, input, button, toolbar and workspace styling. Documents isolates private editor modal and control selectors from the shared CSS. Contacts named address-book grants are tracked independently in the [approved follow-up](../../../../prds/Todo/contacts-address-book-sharing.md).
+The usability branch reconciles approved main `7224be2` with the previously qualified recipient discovery branch at `22b2e0d`. Public CSS remains the source of sharing dialog, input, button, toolbar and workspace styling. Documents isolates private editor modal and control selectors from the shared CSS. Contacts named address-book grants are tracked independently in the [approved follow-up](../../../../prds/Todo/0017-contacts-address-book-sharing.md).
 
 The isolated Compose Identity database first applied the deployed appearance migration, then applied the new directory migration. Both versions remained successful in the database after upgrade. The reconciled Shell, Identity, Authorization and six application frontends built. Calendar's five backend tests passed. Compilation was serial for Rust with four Cargo jobs. Existing Shell and Spreadsheets diagnostics remain.
 

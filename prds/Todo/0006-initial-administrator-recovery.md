@@ -2,7 +2,7 @@
 
 Status **Approved requirement. Implementation and deployment verification pending. Production release blocker.**
 
-Customer-zero [issue #19](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) identified an exposed TOTP seed with no supported same-account replacement flow. This is an independent Identity and fp_auth workstream with Gateway and Shell integration. The [complete-suite installer](installation-complete-suite.md) must point operators to the qualified recovery procedure. Installation qualification under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2) can proceed independently.
+Customer-zero [issue #19](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) identified an exposed TOTP seed with no supported same-account replacement flow. This is an independent Identity and fp_auth workstream with Gateway and Shell integration. The [complete-suite installer](0007-installation-complete-suite.md) must point operators to the qualified recovery procedure. Installation qualification under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2) can proceed independently.
 
 | ID | Required behavior and acceptance evidence | Owner |
 | --- | --- | --- |

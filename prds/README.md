@@ -64,27 +64,27 @@ These are planning baselines. Each milestone must be refined into independently 
 
 Sequence additional identity presets and SAML/access gateway adapters after PRD 0002 conformance, registry admission after 0003, then reviewed shared, delivery, media, scanning and recovery providers after their bundled capability defaults. See the [ADR 009 roadmap](../docs/infrastructure-providers.md#roadmap) for dependencies and candidates.
 
-[Follow-on provider PRDs](Todo/provider-roadmap.md) define the candidate tracks and their acceptance gates.
+[Follow-on provider PRDs](Todo/0028-provider-roadmap.md) define the candidate tracks and their acceptance gates.
 
-[AI implementation PRDs](Todo/ai-roadmap.md) sequence optional fp_ai, local inference, provider and UI qualification, contextual apps, retrieval, tools, assistant and MCP under ADR 011.
+[AI implementation PRDs](Todo/0029-ai-roadmap.md) sequence optional fp_ai, local inference, provider and UI qualification, contextual apps, retrieval, tools, assistant and MCP under ADR 011.
 
 ## High priority: complete-suite installation
 
-[Reproducible installation of the complete native suite](Todo/installation-complete-suite.md) automates infrastructure, databases, signed packaging, activation and administrator enrollment for all seven first-party applications with one command. It is the first slice of ADR 014.
+[Reproducible installation of the complete native suite](Todo/0007-installation-complete-suite.md) automates infrastructure, databases, signed packaging, activation and administrator enrollment for all seven first-party applications with one command. It is the first slice of ADR 014.
 
-[Self-hosted, domain-based mail infrastructure](Todo/integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
+[Self-hosted, domain-based mail infrastructure](Todo/0026-integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
 
 ## Charter follow-ons
 
-See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](Done/rust-qualification.md), [developer/install/distribution scopes](Todo/ecosystem-follow-ons.md), and [licensing evaluation](Done/ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
+See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](Done/rust-qualification.md), [developer/install/distribution scopes](Todo/0022-ecosystem-follow-ons.md), and [licensing evaluation](Done/ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
 
 ## Controlled-development follow-ups from PRD 0004
 
 [Approved integration gate and transfer map](Done/0004-shell-design-sdks.md#controlled-development-integration)
 
-- [Universal native enrollment completion](Todo/native-enrollment-completion.md)
-- [OIDC profile and binding administration](Todo/oidc-profile-and-binding-administration.md)
-- [Organization and audit administration](Todo/organization-and-audit-administration.md)
-- [Capability provider administration](Todo/capability-provider-administration.md)
-- [SDK contract completion](Todo/sdk-contract-completion.md)
-- [Foundation release qualification](Todo/foundation-release-qualification.md)
+- [Universal native enrollment completion](Todo/0008-native-enrollment-completion.md)
+- [OIDC profile and binding administration](Todo/0019-oidc-profile-and-binding-administration.md)
+- [Organization and audit administration](Todo/0018-organization-and-audit-administration.md)
+- [Capability provider administration](Todo/0023-capability-provider-administration.md)
+- [SDK contract completion](Todo/0021-sdk-contract-completion.md)
+- [Foundation release qualification](Todo/0009-foundation-release-qualification.md)

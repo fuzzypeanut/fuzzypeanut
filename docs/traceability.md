@@ -42,7 +42,7 @@ ADR 002 owner amendment supersedes the earlier Keycloak-first recommendation. [I
 
 ADR 009 owns provider portability, default self-contained deployment and explicit provider admission. 0001 defines the operator trust root. 0003 verifies incompatible and privilege-escalating declarations are rejected. 0004 verifies provider-neutral SDKs and administration. Phase 2 onward verifies default and alternate provider semantics, explicit failover and canonical data preservation.
 
-ADR 011 acceptance criteria 1–24 are mapped in the [AI PRD sequence](../prds/Todo/ai-roadmap.md). PRD 0001 owns architecture and structural checks only. 0002–0005 prepare identity/policy, provider admission, SDK/UI contribution and absent-capability conformance respectively. AI-01 onward owns runtime inference, privacy, model policy, accounting and provider conformance. Product release still requires applicable end-to-end evidence.
+ADR 011 acceptance criteria 1–24 are mapped in the [AI PRD sequence](../prds/Todo/0029-ai-roadmap.md). PRD 0001 owns architecture and structural checks only. 0002–0005 prepare identity/policy, provider admission, SDK/UI contribution and absent-capability conformance respectively. AI-01 onward owns runtime inference, privacy, model policy, accounting and provider conformance. Product release still requires applicable end-to-end evidence.
 
 ## Charter and architecture amendments
 

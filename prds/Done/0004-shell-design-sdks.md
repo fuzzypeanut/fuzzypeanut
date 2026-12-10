@@ -153,9 +153,9 @@ The owner approved this split for private AMD64 development. The original observ
 
 | Original criterion | Follow-up owner |
 |---|---|
-| Universal enrollment beyond bootstrap and ordinary account enrollment | [Universal native enrollment completion](../Todo/native-enrollment-completion.md) |
-| Generic authentication configuration, presets and browser binding migration | [OIDC profile and binding administration](../Todo/oidc-profile-and-binding-administration.md) |
-| Broader platform administration and subsequent service-owned writes | [Organization and audit administration](../Todo/organization-and-audit-administration.md) |
-| Provider-independent capability management, replacement and optional AI interfaces | [Capability provider administration](../Todo/capability-provider-administration.md) |
-| Remaining generated coverage, SDK parity, publication and compatibility policy | [SDK contract completion](../Todo/sdk-contract-completion.md) |
-| Manual and broader accessibility, native ARM64, production deployment and security qualification | [Foundation release qualification](../Todo/foundation-release-qualification.md) |
+| Universal enrollment beyond bootstrap and ordinary account enrollment | [Universal native enrollment completion](../Todo/0008-native-enrollment-completion.md) |
+| Generic authentication configuration, presets and browser binding migration | [OIDC profile and binding administration](../Todo/0019-oidc-profile-and-binding-administration.md) |
+| Broader platform administration and subsequent service-owned writes | [Organization and audit administration](../Todo/0018-organization-and-audit-administration.md) |
+| Provider-independent capability management, replacement and optional AI interfaces | [Capability provider administration](../Todo/0023-capability-provider-administration.md) |
+| Remaining generated coverage, SDK parity, publication and compatibility policy | [SDK contract completion](../Todo/0021-sdk-contract-completion.md) |
+| Manual and broader accessibility, native ARM64, production deployment and security qualification | [Foundation release qualification](../Todo/0009-foundation-release-qualification.md) |
