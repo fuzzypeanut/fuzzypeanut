@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {checkAuthorization} from '../src/authorization.ts'
-import {ApiError, request} from '../src/index.ts'
+import {checkAuthorization} from '../dist/authorization.js'
+import {ApiError, request} from '../dist/index.js'
 
 const fixture = JSON.parse(readFileSync('/work/contracts/shell/sdk-fixtures.json'))
 const origin = process.env.FP_SDK_TEST_ORIGIN
@@ -39,3 +39,25 @@ await assert.rejects(checkAuthorization(workload('fixture-proof'),
 await assert.rejects(checkAuthorization(workload('invalid-proof'), fixture.request), error =>
   error instanceof ApiError && error.status === 403 && error.requestId === 'fixture-request')
 console.log('PASS generated TypeScript workload authorization, malformed decision and denied proof')
+
+const {pages, shell} = await import('../dist/index.js')
+globalThis.fetch = (path, options) => transport(new URL(path, origin), options)
+for (const item of fixture.errorCases) {
+  await assert.rejects(request(`/api/v1/fixture/error/${item.name}`, {method: item.method,
+    body: item.method === 'GET' ? undefined : '{}'}), error =>
+    error instanceof ApiError && error.status === item.expected.status && (error.code ?? null) === item.expected.code &&
+    (error.requestId ?? null) === item.expected.requestId, item.name)
+}
+console.log(`PASS TypeScript HTTPS error envelope parity (${fixture.errorCases.length} cases)`)
+const ids = []
+for await (const item of pages(cursor => request('/api/v1/plugins/org.example.documents/resources?' +
+  new URLSearchParams({...(cursor === undefined ? {} : {after: cursor}), limit: '2'})))) ids.push(item.reference.id)
+assert.deepEqual(ids, fixture.cursorCases[0].ids)
+const {key, replayConflict} = fixture.idempotencyCases
+const account = {accountId: '00000000-0000-4000-8000-000000000002'}
+assert.deepEqual(await shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'Fixture'}}), account)
+assert.deepEqual(await shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'Fixture'}}), account)
+await assert.rejects(shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'Other'}}), error =>
+  error instanceof ApiError && error.status === replayConflict.expected.status &&
+  error.code === replayConflict.expected.code && error.requestId === replayConflict.expected.requestId)
+console.log('PASS TypeScript HTTPS cursor pages and generated idempotent operation replay')

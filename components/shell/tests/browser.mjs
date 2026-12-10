@@ -25,6 +25,15 @@ function seedFromBase32(value) {
   return Buffer.from(bytes).toString('hex')
 }
 const browser = await chromium.launch({args:['--no-sandbox']})
+// At narrow widths the workspace Shell keeps its navigation behind the menu disclosure, and choosing
+// an item closes it again. Open it when it is closed. The administrative Shell and wide layouts
+// have no visible disclosure, so this only waits for the navigation there.
+async function showNavigation(target) {
+  await target.locator('#workspace-navigation').waitFor({state:'attached'})
+  const disclosure = target.getByRole('button', {name:'Show workspace navigation'})
+  if (await disclosure.isVisible()) await disclosure.click()
+  await target.getByRole('navigation', {name:'Workspace'}).waitFor()
+}
 async function signInWithDex(page) {
   await page.getByRole('button', {name:'Sign in with your identity provider'}).click()
   await authenticateDex(page)
@@ -123,7 +132,7 @@ try {
   } else {
     assert.equal(await signIn(credentials.password), 200)
   }
-  await page.getByRole('navigation', {name:'Workspace'}).waitFor()
+  await showNavigation(page)
   const session = (await context.cookies(origin)).find(cookie => cookie.name === '__Host-fp_session')
   assert.ok(session?.httpOnly && session.secure && session.path === '/' && session.sameSite === 'Lax')
   assert.equal(await page.evaluate(() => document.cookie.includes('__Host-fp_session')), false)
@@ -193,6 +202,7 @@ try {
         })).status(),403)
       }
     } finally { await ordinary.close() }
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Manage plugins'}).click()
     if (process.env.FP_TEST_PLUGIN_ADMISSION === '1') {
       const admissionPath = path+'/admission'
@@ -272,6 +282,7 @@ try {
         await new Promise(resolve=>setTimeout(resolve,100))
       }
       await page.reload()
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Manage plugins'}).click()
       await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
@@ -291,6 +302,7 @@ try {
       const profile = async () => await (await context.request.get(profilePath,{headers:header})).json()
       assert.equal((await profile()).state,'available')
       assert.equal((await context.request.put(profilePath,{headers:setupHeaders,data:{issuer:'https://unapproved.invalid'}})).status(),400)
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Organization sign-in'}).click()
       await page.getByRole('button',{name:'Review provider configuration'}).click()
       if (process.env.FP_TEST_OIDC_PROFILE_CATALOG === '1') {
@@ -320,6 +332,7 @@ try {
       assert.equal((await context.request.put(activationPath,{
         headers:{...setupHeaders,'If-Match':'"1"'}
       })).status(),409)
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Organization sign-in'}).click()
       await page.getByRole('button',{name:'Review provider activation'}).click()
       const submitted = page.waitForRequest(req=>req.url()===activationPath && req.method()==='PUT')
@@ -374,6 +387,7 @@ try {
         const original = (await context.cookies(origin)).find(cookie => cookie.name==='__Host-fp_session')
         const other = (await ordinary.cookies(origin)).find(cookie => cookie.name==='__Host-fp_session')
         assert.ok(original && other)
+        await showNavigation(page)
         await nav.getByRole('button',{name:'Account',exact:true}).click()
         await page.getByRole('button',{name:'Link an identity provider',exact:true}).click()
         await page.getByRole('button',{name:'Continue to identity provider'}).click()
@@ -385,6 +399,7 @@ try {
         await context.addCookies([original])
         await context.clearCookies({domain:'fp-client'})
         await page.reload()
+        await showNavigation(page)
         await nav.getByRole('button',{name:'Account',exact:true}).click()
         await page.getByRole('button',{name:'Link an identity provider',exact:true}).click()
         await page.getByRole('button',{name:'Continue to identity provider'}).click()
@@ -422,6 +437,7 @@ try {
     await providerFixture('stage-provider-test')
     await context.clearCookies({domain:'fp-client'})
     const beforeTest = (await context.cookies(origin)).find(cookie=>cookie.name==='__Host-fp_session')
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Organization sign-in'}).click()
     await page.getByRole('button',{name:'Test configured provider sign-in',exact:true}).click()
     const callback = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/auth/oidc/callback?'))
@@ -446,6 +462,7 @@ try {
     async function checkPolicy(status) {
       assert.equal((await external.request.get(path,{headers:header})).status(),status)
     }
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Organization sign-in'}).click()
     await page.getByRole('button',{name:'Test configured provider discovery'}).click()
     await page.getByText('Provider discovery passed.',{exact:true}).waitFor()
@@ -470,6 +487,7 @@ try {
     await checkPolicy(200)
     if (process.env.FP_TEST_PROVIDER_LINK === '1') {
       async function beginUnlink(currentPage) {
+        await showNavigation(currentPage)
         await currentPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Account',exact:true}).click()
         await currentPage.getByRole('button',{name:'Unlink an identity provider'}).click()
         await currentPage.getByRole('button',{name:'Continue to identity provider'}).click()
@@ -522,6 +540,7 @@ try {
       await page.getByLabel('Verification code').fill(await fresh())
       await page.getByRole('button',{name:'Verify and enroll'}).click()
     }
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Account',exact:true}).click()
     await enroll()
     await page.getByText('Passkey enrolled.',{exact:true}).waitFor()
@@ -567,6 +586,7 @@ try {
       const remaining = await assertion
       assert.equal(remaining.status(),200)
       assert.equal((await remaining.json()).actorId,credentials.actor)
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Account',exact:true}).click()
       console.log('PASS selected passkey removal preserved the other authenticator and canonical actor')
     }
@@ -636,6 +656,7 @@ try {
         headers:{Origin:'https://applications.invalid',...revision},data:protectedChange
       })).status(),403)
       assert.equal((await context.request.post(path,{headers:{Origin:origin,...revision},data:protectedChange})).status(),403)
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Manage accounts'}).click()
       await page.getByRole('textbox',{name:'Account ID',exact:true}).fill(target.actor)
       await page.getByRole('button',{name:'Look up account'}).click()
@@ -703,6 +724,7 @@ try {
       assert.equal((await ordinary.request.get(path,{headers:{'X-FP-Organization':org}})).status(),403)
     } finally { await ordinary.close() }
     assert.equal(await write({...grant,assigned:false,resource:{...resource,id:'private-calendar'}},revision),200)
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Application access',exact:true}).click()
     await page.getByLabel('Member account ID').fill(memberId)
     await page.getByRole('combobox',{name:'Application role',exact:true}).selectOption('calendar-reader')
@@ -757,6 +779,7 @@ try {
     assert.equal((await update(different,'https://applications.invalid')).status(),403)
     assert.equal((await update(different)).status(),401)
     assert.equal((await update({login:credentials.login,password:'wrong-password',code:totp(),newPassword})).status(),401)
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Account',exact:true}).click()
     await page.getByRole('button',{name:'Change password',exact:true}).click()
     const dialog = page.getByRole('dialog',{name:'Change password',exact:true})
@@ -789,6 +812,7 @@ try {
     assert.equal((await context.request.post(route, {
       headers:{Origin:origin},data:{login:credentials.login,password:'wrong-password',code:totp()}
     })).status(),401)
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Account',exact:true}).click()
     await page.getByRole('button',{name:'Replace recovery codes'}).click()
     const dialog = page.getByRole('dialog',{name:'Replace recovery codes'})
@@ -832,6 +856,7 @@ try {
       assert.equal((await recover(target.recovery)).status(),200)
       assert.equal((await lookup(ordinary.request,target.actor)).status(),403)
       assert.equal((await lookup(context.request,target.actor,'https://applications.invalid')).status(),403)
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Manage accounts'}).click()
       const createPath = origin + '/api/v1/admin/accounts'
       const creationData = {displayName:'New household account'}
@@ -983,6 +1008,7 @@ try {
       })).status(),200)
       const memberships = async () => (await (await ordinary.request.get(origin + '/api/v1/session/organizations')).json()).organizations
       assert.deepEqual(await memberships(),[])
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Membership',exact:true}).click()
       await page.getByLabel('Account ID to add').fill(actor)
       const pending = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'POST')
@@ -1017,6 +1043,7 @@ try {
       })).status(), 200)
       const memberships = async () => (await (await ordinary.request.get(origin + '/api/v1/session/organizations')).json()).organizations
       assert.deepEqual(await memberships(), [org])
+      await showNavigation(page)
       await nav.getByRole('button',{name:'Membership',exact:true}).click()
       const member = page.getByRole('combobox',{name:'Member account ID'})
       await member.selectOption(actor)
@@ -1048,6 +1075,7 @@ try {
     } finally { await ordinary.close() }
     console.log('PASS native membership removal, cancellation, active membership withdrawal, scoped replay and protected administrator rejection')
   } else if (process.env.FP_TEST_ORGANIZATION_PROFILE === '1') {
+    await showNavigation(page)
     await nav.getByRole('button', {name:'Organization profile', exact:true}).click()
     const input = page.getByLabel('Organization display name')
     await input.fill('Household Workspace')
@@ -1078,6 +1106,7 @@ try {
       })).status(), 200)
       assert.equal((await ordinary.request.put(origin + path,{data,headers})).status(), 403)
     } finally { await ordinary.close() }
+    await showNavigation(page)
     await nav.getByRole('button',{name:'Account',exact:true}).click()
     await page.getByText('Local user',{exact:true}).waitFor()
     console.log('PASS organization profile save, live label, replay, stale state, account lookup and authorization boundaries')
@@ -1311,6 +1340,9 @@ try {
     await ordinaryPage.getByLabel('Password',{exact:true}).fill(credentials.ordinary.password)
     await ordinaryPage.getByLabel('Recovery code').fill(credentials.ordinary.recovery)
     await ordinaryPage.getByRole('button',{name:'Sign in',exact:true}).click()
+    // The Administrative Shell lands every account on Overview; the Groups page reports the denial.
+    await ordinaryPage.getByRole('heading',{name:'Overview'}).waitFor()
+    await ordinaryPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Groups',exact:true}).click()
     await ordinaryPage.getByText('You do not have permission to manage groups in this organization.').waitFor()
     const denied = await ordinaryPage.evaluate(async () => {
       const response = await fetch('/api/v1/admin/groups', {method:'POST',
@@ -1346,6 +1378,7 @@ try {
   await page.getByText('No applications are available in this organization.').waitFor()
   const listed = await page.evaluate(async () => (await (await fetch('/api/v1/session/organizations')).json()).organizations)
   assert.deepEqual(listed, ['org-household','org-work'])
+  await showNavigation(page)
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
   if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
@@ -1381,13 +1414,18 @@ try {
   }
   await page.evaluate(() => sessionStorage.setItem('fixture.fail-mount', 'yes'))
   const calendar = nav.getByRole('link',{name:'Calendar',exact:true})
+  await showNavigation(page)
   await calendar.click()
   await page.getByRole('alert').filter({hasText:'The application could not be loaded.'}).waitFor()
   assert.equal(await page.getByText('Signed fixture module in org-household').count(), 0)
+  await showNavigation(page)
   await nav.getByRole('button',{name:'Applications',exact:true}).click()
+  await showNavigation(page)
   await calendar.click()
   await page.getByText('Signed fixture module in org-household').waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Following the link closed the narrow-layout menu; reopen it to inspect the current item.
+  await showNavigation(page)
   assert.equal(await calendar.getAttribute('aria-current'), 'page')
   await page.getByRole('button',{name:'View fixture agenda'}).click()
   await page.waitForURL('**/apps/org-household/org.example.calendar/agenda?day=today')
@@ -1399,6 +1437,8 @@ try {
   assert.ok(await page.evaluate(() => Number(sessionStorage.getItem('fixture.unmounts')) >= 3))
   await page.reload()
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
+  // Collapsing the sidebar is a desktop control; the narrow layout uses the menu disclosure instead.
+  await page.setViewportSize({width:1280,height:820})
   await page.getByRole('button',{name:'Collapse navigation'}).click()
   assert.equal(await calendar.getAttribute('aria-current'),'page')
   await page.reload()
@@ -1450,6 +1490,7 @@ try {
   })
   assert.deepEqual(artifacts, [200, 'same-origin', 'no-store', 404, 404])
   console.log('PASS approved module bytes are tenant-scoped and denied for an altered digest')
+  await showNavigation(page)
   await nav.getByRole('button',{name:'Applications',exact:true}).click()
   await page.getByText('Signed fixture module in org-household').waitFor({state:'detached'})
   await calendar.click()

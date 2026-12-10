@@ -15,7 +15,8 @@ docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -v "$work/cargo-
         cargo metadata --locked --format-version 1 --manifest-path "$manifest" \
             --filter-platform x86_64-unknown-linux-musl >"/out/$component.json"
     done'
-cat components/*/tests/*requirements.lock components/deploy/tests/protocol.requirements contracts/conformance/requirements.lock |
+cat components/*/tests/*requirements.lock components/deploy/tests/protocol.requirements contracts/conformance/requirements.lock \
+    contracts/conformance/generator-requirements.lock |
     grep -oE '^[A-Za-z0-9_.-]+==[^ ;\\]+' | sort -u >"$work/pins.txt"
 docker run --rm -v "$work:/w" "$python" python -I -c '
 import json, urllib.request

@@ -31,6 +31,19 @@ const apps = [
   ['Files', 'org.example.files', '/recent'],
 ]
 
+// Chromium aborts a navigation with ERR_NETWORK_CHANGED when the host's interfaces change mid-load, which happens
+// while Docker attaches containers on the test host. That says nothing about the Shell, so the load is retried.
+async function open(page, url) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.goto(url)
+    } catch (error) {
+      if (attempt >= 5 || !String(error?.message).includes('net::ERR_NETWORK_CHANGED')) throw error
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+  }
+}
+
 function totp(input) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   const bits = input.toUpperCase().replace(/[^A-Z2-7]/g, '').split('').map(c => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
@@ -76,7 +89,7 @@ try {
       page.on('requestfailed', failed)
       try {
         const ready = page.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-        await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+        await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
         await ready
         await page.locator('#content').waitFor()
       } catch (error) {
@@ -168,7 +181,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await shell.goto(admin)
+      await open(shell, admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
 
@@ -195,7 +208,7 @@ try {
       const login = 'suite-member'
       const password = 'Suite member ' + randomUUID()
       // Enrollment is offered by the Administrative Shell; the member then signs in to the workspace Shell.
-      await member.goto(admin)
+      await open(member, admin)
       await member.getByRole('button', {name: 'Use an enrollment invitation'}).click()
       await member.getByLabel('Invitation code', {exact: true}).fill(token)
       await member.getByRole('button', {name: 'Open invitation'}).click()
@@ -208,7 +221,7 @@ try {
       await member.getByRole('checkbox', {name: 'I saved the recovery codes'}).check()
       await member.getByRole('button', {name: 'Finish enrollment'}).click()
       await member.getByText('Enrollment complete.', {exact: false}).waitFor()
-      await member.goto(origin)
+      await open(member, origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
 
@@ -315,7 +328,7 @@ try {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
     if (phase === 'recover') await tab.context().clearCookies()
-    await tab.goto(admin)
+    await open(tab, admin)
     await tab.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await tab.getByLabel('Invitation code', {exact: true}).fill((await readFile('/state/enrollment-invitation', 'utf8')).trim())
     await tab.getByRole('button', {name: 'Open invitation'}).click()
