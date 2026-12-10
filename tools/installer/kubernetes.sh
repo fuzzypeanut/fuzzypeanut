@@ -312,7 +312,7 @@ stop_helper() { ns delete pod "$1" --wait=false >/dev/null 2>&1 || true; }
 secure_packages() {
     start_helper fp-packages packages false
     docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages:ro" --entrypoint sh "$postgres_image" -ec \
-        'cd /packages && find . -type f | tar -cf - -T -' |
+        'cd /packages && find . -path "./.incoming.*" -prune -o -type f -print | tar -cf - -T -' |
         ns exec -i fp-packages -- tar -xf - -C /data --skip-old-files --no-same-owner --no-same-permissions
     stop_helper fp-packages
 }
@@ -473,11 +473,14 @@ show_status() {
     done
 }
 
-# Forwards both Shells to FP_BIND until interrupted (the ClusterIP default keeps them inside the cluster).
+# Forwards both Shells to FP_BIND until interrupted. kubectl runs as the background job itself, not inside the
+# kubectl() function's subshell, so stopping the job stops the forward and frees its port. (the ClusterIP default keeps them inside the cluster).
 forward() {
     local pids=()
-    ns port-forward --address "$FP_BIND" service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
-    ns port-forward --address "$FP_BIND" service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
+    env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address "$FP_BIND" \
+        service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
+    env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address "$FP_BIND" \
+        service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
     trap 'kill "${pids[@]}" 2>/dev/null' EXIT INT TERM
     echo "Forwarding https://$FP_APP_HOST:$FP_APP_PORT and https://$FP_ADMIN_HOST:$FP_ADMIN_PORT on $FP_BIND; Ctrl-C stops."
     wait -n "${pids[@]}"
@@ -486,8 +489,10 @@ eval "compose_$(declare -f check_shells)"
 check_shells() {
     local pids=() status=0
     if [[ "$(exposure)" == ClusterIP ]] && ! curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$FP_APP_PORT/"; then
-        ns port-forward --address 127.0.0.1 service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
-        ns port-forward --address 127.0.0.1 service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
+        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
+        service/app "$FP_APP_PORT:$FP_APP_PORT" >/dev/null & pids+=($!)
+        env KUBECONFIG="$FP_KUBECONFIG" kubectl --context "$FP_KUBE_CONTEXT" -n "$namespace" port-forward --address 127.0.0.1 \
+        service/admin "$FP_ADMIN_PORT:$FP_ADMIN_PORT" >/dev/null & pids+=($!)
         sleep 3
         ( compose_check_shells 127.0.0.1 ) || status=$?
         kill "${pids[@]}" 2>/dev/null || true
