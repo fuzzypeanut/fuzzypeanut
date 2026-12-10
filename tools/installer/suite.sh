@@ -563,6 +563,8 @@ case "${1:-}" in
   install)
     preflight
     install -d -m 700 "$home"
+    # A run killed while staging leaves its temporary frontend copy behind; a resumed install removes it.
+    rm -rf -- "$home"/.artifact.*
     if [[ ! -f "$settings" ]]; then
         printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" \
