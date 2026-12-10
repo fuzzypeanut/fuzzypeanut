@@ -14,11 +14,11 @@ ADR 007, ADR 013 and published Foundation, Shell, Authorization and other applic
 
 ## Verification status
 
-Shared HTTPS transport, workload Authorization v1 generation, shared Foundation models and local independent packaging passed. Broader coverage and public release qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+Complete under the approved scope below, except registry publication. Contract-generated clients, cross-language error, cursor and idempotency parity, HTTPS conformance and local packaging with license notices passed in CI on pull request #56. Publication to crates.io, PyPI and npm awaits owner authorization (decision D-3 of [PRD 0030](../Todo/0030-component-repositories.md)). The previous-major support window applies only after a stable release. [PRD 0021 verification](../../docs/verification-prd-0021.md) · [SDK compatibility and migration](../../docs/sdk.md) [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
 ## Implementation acceptance criteria (approved plan, 2026-12-10)
 
-Scope: the TypeScript SDK is the browser/session client (Shell v1, Appearance v1, plugin-configuration v1). The Rust and Python SDKs are workload clients (Authorization v1, the office-resources capability, recipient-discovery v1 models). Publication to crates.io, PyPI and npm is deferred with decision D-3 of [PRD 0030](0030-component-repositories.md). The previous-major support-window check is not applicable until a stable release exists.
+Scope: the TypeScript SDK is the browser/session client (Shell v1, Appearance v1, plugin-configuration v1). The Rust and Python SDKs are workload clients (Authorization v1, the office-resources capability, recipient-discovery v1 models). Publication to crates.io, PyPI and npm is deferred with decision D-3 of [PRD 0030](../Todo/0030-component-repositories.md). The previous-major support-window check is not applicable until a stable release exists.
 
 | AC | Measurable criterion | Task | Verification |
 |---|---|---|---|

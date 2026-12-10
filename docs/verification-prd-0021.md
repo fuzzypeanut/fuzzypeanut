@@ -1,6 +1,6 @@
 # PRD 0021 verification: SDK contract completion
 
-[PRD](../prds/Todo/0021-sdk-contract-completion.md) · [SDK compatibility, migration and release](sdk.md) · Pull request #56, stacked on #53
+[PRD](../prds/Done/0021-sdk-contract-completion.md) · [SDK compatibility, migration and release](sdk.md) · Pull request #56, stacked on #53
 
 ## Scope verified
 
@@ -36,7 +36,11 @@ The `sdk` job runs `bash tools/distribution/qualify-ci.sh sdk`:
 
 Changes under `contracts/` select every component suite. Results for #56 are below.
 
-CI results: pending; this section is updated with the final run.
+CI results on `acd3208` ([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48519009296)): `sdk` passed ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48519009296/job/149101031721)). So did `changes`, `platform-identity`, every `service` job (contacts-starter, calendar, mail, documents, files, spreadsheets and presentations), every `frontend` job, and the container candidates on AMD64 and ARM64. `shell-browser` failed at `browser.mjs:1427`. That was a stale test expectation in the #53 commits this branch carried, which #53 fixed before it merged, not this change. The close-out push merges main, which includes that fix, and its run is the final record on #56.
+
+## Owner decisions
+
+- **Office-resources client in the workload SDKs:** kept. The office-resources contract moves import and export bytes through the browser, but the owner decided on 2026-12-10 to keep the generated Rust and Python client (11 operations).
 
 ## Remaining
 
