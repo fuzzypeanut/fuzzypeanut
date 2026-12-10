@@ -173,7 +173,8 @@ try {
       member.on('pageerror', error => failures.push(error.message))
       const login = 'suite-member'
       const password = 'Suite member ' + randomUUID()
-      await member.goto(origin)
+      // Enrollment is offered by the Administrative Shell; the member then signs in to the workspace Shell.
+      await member.goto(admin)
       await member.getByRole('button', {name: 'Use an enrollment invitation'}).click()
       await member.getByLabel('Invitation code', {exact: true}).fill(token)
       await member.getByRole('button', {name: 'Open invitation'}).click()
@@ -186,7 +187,7 @@ try {
       await member.getByRole('checkbox', {name: 'I saved the recovery codes'}).check()
       await member.getByRole('button', {name: 'Finish enrollment'}).click()
       await member.getByText('Enrollment complete.', {exact: false}).waitFor()
-      await member.getByRole('button', {name: 'Return to sign in'}).click()
+      await member.goto(origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
 
