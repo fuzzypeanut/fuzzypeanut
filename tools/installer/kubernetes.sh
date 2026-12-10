@@ -528,7 +528,7 @@ restore_objects() {
     release false
     ns scale deployment/storage --replicas=0 >/dev/null
     start_helper fp-objects storage-data false
-    ns exec -i fp-objects -- tar xzf - -C /data --no-same-owner
+    ns exec -i fp-objects -- tar xzf - -C /data --no-same-owner --no-same-permissions --no-overwrite-dir -m
     stop_helper fp-objects
     ns scale deployment/storage --replicas=1 >/dev/null
 }
