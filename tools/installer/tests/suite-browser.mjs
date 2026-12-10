@@ -214,6 +214,29 @@ try {
     return events
   }
 
+  // Chromium's virtual authenticator performs real WebAuthn registration and assertion for one page.
+  async function virtualAuthenticator(page) {
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('WebAuthn.enable')
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {options: {protocol: 'ctap2', transport: 'internal',
+      hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true}})
+  }
+  async function enrollPasskey(page, login, password, key) {
+    await page.getByRole('button', {name: 'Account', exact: true}).first().click()
+    await page.getByRole('button', {name: 'Enroll a passkey'}).click()
+    await page.getByLabel('Sign-in name', {exact: true}).fill(login)
+    await page.getByLabel('Password', {exact: true}).fill(password)
+    await page.getByLabel('Verification code').fill(await freshCode(key))
+    await page.getByRole('button', {name: 'Verify and enroll'}).click()
+    await page.getByText('Passkey enrolled.', {exact: true}).waitFor()
+  }
+  async function passkeySignIn(page) {
+    await page.goto(origin)
+    const finished = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
+    await page.getByRole('button', {name: 'Sign in with a passkey'}).click()
+    return finished
+  }
+
   async function members() {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const newContext = () => browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
@@ -267,6 +290,9 @@ try {
       await member.goto(origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
+      await virtualAuthenticator(member)
+      await enrollPasskey(member, login, password, key)
+      pass('the member enrolled a passkey in the Account screen')
 
       // Self-service authenticator replacement in the Account screen (issue #19): verify with password and a current
       // code, confirm a code from the new seed, then only the new authenticator signs in.
@@ -301,6 +327,11 @@ try {
       assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 200,
         'replacing the authenticator signed out the session that performed it')
       pass('the member replaced their authenticator in the Account screen; the old one is refused and the new one signs in')
+      assert.equal((await memberContext.request.post(origin + '/api/v1/auth/local/logout', {headers: {Origin: origin}})).status(), 200)
+      const continued = await passkeySignIn(member)
+      assert.equal(continued.status(), 200, 'the passkey stopped working after the authenticator replacement')
+      assert.equal((await continued.json()).actorId, accountId)
+      pass('the passkey enrolled before the replacement still signs the member in afterwards')
 
       await nav.getByRole('button', {name: 'Membership', exact: true}).click()
       await shell.getByLabel('Account ID to add').fill(accountId)
@@ -372,6 +403,8 @@ try {
       const oldFactors = await shellContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
         data: {login, password, code: await freshCode(replacement)}})
       assert.equal(oldFactors.status(), 401, 'the old password and authenticator still sign in after the reset')
+      assert.equal((await passkeySignIn(member)).status(), 401, 'the old passkey still signs in after the reset')
+      await member.getByText('Passkey sign-in could not be completed.', {exact: true}).waitFor()
       pass('the administrator reset the member\'s authenticator after fresh verification (a wrong password was refused); '
         + 'the member\'s session and old factors are refused and the answer carries only the invitation expiry')
 
@@ -382,10 +415,12 @@ try {
         page.on('pageerror', error => failures.push(error.message))
         const newPassword = 'Suite member reset ' + randomUUID()
         const {key: newKey} = await enroll(page, resetToken, login, newPassword)
-        const signedIn = await resetContext.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
-          data: {login, password: newPassword, code: await freshCode(newKey)}})
-        assert.equal(signedIn.status(), 200, await signedIn.text())
-        assert.equal((await signedIn.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
+        await page.goto(origin)
+        await signIn(page, login, newPassword, newKey)
+        const current = await resetContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
+        assert.equal((await current.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
+        await virtualAuthenticator(page)
+        await enrollPasskey(page, login, newPassword, newKey)
         const memberships = await resetContext.request.get(origin + '/api/v1/session/organizations', {headers: {Origin: origin}})
         assert.ok((await memberships.json()).organizations.includes(organization), 'the reset account lost its membership')
       } finally {
@@ -398,8 +433,9 @@ try {
       for (const event of resetEvents.filter(event => /reset\.(request|contain)|revoke|retire/.test(event.action))) {
         assert.equal(event.actorId, actor, `${event.action} is not attributed to the administrator`)
       }
-      pass('the member re-enrolled with the reset invitation in the shared interaction as the same account, kept its '
-        + 'organization membership, and Audit attributes the reset to the administrator')
+      pass('the member re-enrolled with the reset invitation in the shared interaction as the same account, enrolled '
+        + 'a new passkey, kept its organization membership, and Audit attributes the reset to the administrator; '
+        + 'the old passkey is refused')
 
       // PRD 0008: an organization invitation enrolls a new account that joins this organization.
       await nav.getByRole('button', {name: 'Membership', exact: true}).click()
