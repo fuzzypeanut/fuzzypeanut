@@ -52,6 +52,7 @@ docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=180
 docker exec "$node" cat /etc/rancher/k3s/k3s.yaml >"$work/kubeconfig"
 chmod 0600 "$work/kubeconfig"
 export KUBECONFIG=$work/kubeconfig FP_TARGET=helm FP_CTR="docker exec -i $node ctr"
+for _ in $(seq 1 90); do kubectl -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 2; done
 kubectl -n kube-system rollout status deployment/coredns --timeout=180s >/dev/null
 kubectl version | tee -a "$results"
 
