@@ -18,7 +18,7 @@ All commands ran in Docker on an AMD64 development host on 2026-12-10 from the w
 | OpenAPI | `openapi-spec-validator==0.7.1 contracts/shell/v1.openapi.yaml` | OK |
 | Chromium, Audit filters and export (AC5, AC6, AC9, AC10) | `FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1 bash components/shell/tests/run-browser.sh` | exit 0, 10 PASS lines |
 | Chromium, assigned role rule edits (AC1–AC5, AC7, AC8) | `FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1 bash components/shell/tests/run-browser.sh` | exit 0, 3 PASS lines |
-| Chromium, application origin (AC6) | `bash components/shell/tests/run-browser.sh` | `PASS the application origin does not serve Audit export`, then the pre-existing failure below |
+| Chromium, application origin (AC6) | `bash components/shell/tests/run-browser.sh` | `PASS the application origin does not serve Audit export`; the whole mode passed in hosted CI after the merge with main (see Hosted CI) |
 
 ## What the checks establish
 
@@ -31,12 +31,11 @@ All commands ran in Docker on an AMD64 development host on 2026-12-10 from the w
 - **AC9** The Audit suite inserted 10,005 and 9,000 padded fixture rows. Exports stopped at 10,000 records and at 8 MiB respectively, carried `FP-Audit-Next-Sequence`, and resumed from it with no gap. Headers were `application/x-ndjson`, `attachment` and `no-store`. A Gateway unit test confirms an upstream body over the relay limit returns 503, and that Audit's 400 stays a 400. Chromium downloaded the export as `audit-org-household-1.jsonl` and checked its contents and headers.
 - **AC10** Actor, action, `since` and `until` filters, alone and combined, returned exactly the scoped organization's matching records in sequence order. Paging with `nextSequence` continued correctly, a matching record in another organization never appeared, and nine kinds of malformed input returned 400. Chromium checked the filter form, the empty-result state and Gateway 400s.
 
-## Pre-existing failure outside this PRD
+## Hosted CI
 
-In the default (application origin) browser mode, the suite waits for a visible `Workspace` navigation at a 320 px viewport after sign-in. On the Shell from `origin/main` the non-administrative navigation is collapsed at that width, so the wait times out. The same failure reproduces with `origin/main`'s Shell frontend (`fp-0018-shell-main:local`). This PRD's application-origin assertion runs before that point. The ordinary-member step of the administrative mode had a similar stale expectation after the overview landing page (PR #39); this branch fixes that step because the PRD's ordinary-member checks depend on it.
+After PR #53 merged, this branch took `origin/main` (merge 9c1c8b2) and adopted its narrow-layout navigation helper, which resolves the earlier default-mode wait at 320 px. It also added the `FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1` mode to the CI browser matrix. On that commit, PR #58's hosted run passed every check, including `platform-audit`, `platform-authorization`, `unit (gateway)` and `shell-browser`, which ran all seven browser mode sets. `signed-compose` and `restricted-k3s-probe` were skipped by their workflow conditions.
 
 ## Remaining release-gate items
 
 - ARM64 and Restricted K3s runs of the new browser cases.
-- Hosted CI runs of the Audit and Shell browser suites once PR #53 adds those jobs.
 - Manual screen-reader review of the filter form, export status and assigned-role confirmation.
