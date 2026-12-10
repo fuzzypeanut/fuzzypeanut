@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved by the owner on 2026-12-10, with every recommended decision accepted.** Not started.
+Status: **Approved; implementation in progress (increment 1 of 7).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
@@ -71,20 +71,81 @@ An administrator adds a source, sees the plugins it offers, and installs, upgrad
 6. **Installer.** `suite.sh install` installs the default applications through a local fixture source in CI. The clean-install, interruption, upgrade, small-host and Helm qualifications still pass.
 7. **Offline.** Installation from a local directory source succeeds with outbound network disabled.
 
+## Increments
+
+Each increment is one pull request from its own worktree, carries its own acceptance and traceability rows, and keeps `suite.sh install` working.
+
+1. **Source index contract, signing vectors and offline verifier.** `contracts/sources/v1`, the vectors, `components/registry/src/source.rs`, and `fp-registry verify-index` and `sign-index`.
+2. **Registry sources, fetcher and atomic staging (CLI only).** A separate `fetcher` process from the Registry image, source tables, HTTPS, OCI and local-directory clients, and job-directory staging into the package store.
+3. **Workload enrollment and runtime delivery by the controller** (Q1). Per-fence credentials from a controller-held workload intermediate CA, readiness and audit key admission, dynamic Gateway routing, the `administrator-approved` ceiling mode, and image delivery on Compose and Helm.
+4. **Manifest-driven provisioning in the controller** (D-1). Databases, roles, migrations, generated secrets and egress bindings.
+5. **Source and publisher-trust administration** (D-2, D-3). `platform.sources.manage`, the admin API and Shell views, audited.
+6. **One-click Shell flow.** Available plugins, the install review, one confirmation, progress and resume, upgrades, and administrator-entered secrets.
+7. **`suite.sh` through a local source.** The installer, contributor path and CI qualify through sources.
+
+Increment 5 depends only on increment 2.
+
+## Plan decisions (2026-12-10)
+
+The owner approved the implementation plan and accepted these recommendations on 2026-12-10.
+
+- **Q1 Workload enrollment is in scope** as increment 3, under D-1's controller: a controller-held workload intermediate CA issues per-fence TLS credentials, readiness and audit keys are admitted through a pattern-restricted, scope-restricted signed API, the Gateway routes workloads dynamically, and Authorization supports an `applicationActions: administrator-approved` ceiling mode. This amends `docs/security.md`'s out-of-band rule for `fp.workload.*` keys only; it is recorded in the [decision register](../../docs/decisions.md).
+- **Q2 Two optional manifest fields**, additive in the pre-public 1.0.0 schema: `generatedSecrets` (a subset of `secretRefs`) and a service-level `audit: true`. Both are shown in the install review.
+- **Q3 Sharing directory and group-check admissions stay operator-only** (PRD 0018). The installer registers them for default applications; a sharing provider installed from the Shell says that sharing needs the operator. A follow-up handles it.
+- **Q5 Helm images** are pulled by kubelet by digest from the signed repository or an operator containerd mirror. Acceptance 7 is qualified on Compose, and on Helm through installer-imported images. A Shell-started offline install on Helm needs a mirror. A Registry-served `/v2/` endpoint was rejected.
+- **Q6 Index freshness.** A monotonic `serial` is always required. `expiresAt` is enforced for HTTPS sources. A local directory source may serve an expired index, accepted with a visible warning.
+- **Q7 No placeholder official source.** `suite.sh` configures and trusts the official source and key only once PRD 0010 supplies them. Until then it uses the local source and the `org.example` key, and the documentation says so.
+- **Q8 Upgrade qualification at the switch PR** is rebaselined at the switch commit and reported as rebaselined, not passed. Pre-0031 installations upgrade by backup and reinstall.
+- **Q9 The first administrator holds `platform.sources.manage`** at installation. Every other administrator needs an explicit grant.
+
+## Increment 1 acceptance
+
+Each item is checked by the named command; none is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I1-1 | `contracts/sources/v1.schema.json` is a valid draft 2020-12 schema, and every vector document is accepted by it exactly when its expected outcome is not `INDEX_INVALID`. | `contracts/conformance/validate.py` |
+| I1-2 | The vectors cover valid, first use, equal serial, tampered (digest, revocation flag, serial), wrong key, wrong signer, oversized, rollback, revoked, unknown version and plugin, duplicate member, unknown member, missing signature, expired HTTPS and expired local cases, and every case yields its expected code from the Rust verifier. | `cargo test` in `components/registry` (`every_vector_has_its_outcome`) |
+| I1-3 | Both vector keys are marked test-only, and their published public keys and fingerprints match their seeds. | `test_keys_match_their_published_halves`; `validate.py` |
+| I1-4 | Input over 4,194,304 bytes is refused with `INDEX_TOO_LARGE` before parsing; 2,000 plugins and 32 versions per plugin are accepted, and 2,001 plugins, 33 versions, more than 10,000 versions in total, 9 hosts or a string over 256 bytes are refused with `INDEX_TOO_LARGE`. | `oversized` vector; `entry_and_string_limits_are_index_too_large` |
+| I1-5 | The fingerprint is the SHA-256 of the raw 32-byte key, and a mismatch is refused with `INDEX_KEY_MISMATCH` before the signature is checked. | `wrong-key` vector; `test_keys_match_their_published_halves` |
+| I1-6 | A lower serial than the last accepted is refused with `INDEX_ROLLBACK`; an equal serial and first use are accepted. | `serial_may_repeat_but_not_go_back`; vectors |
+| I1-7 | An expired index is refused with `INDEX_EXPIRED` from an HTTPS source and accepted with `expired = true` from a local source (Q6). | `expired-https` and `expired-local` vectors |
+| I1-8 | `fp-registry sign-index` reproduces the valid vector byte for byte from its unsigned form with the same RFC 8785 canonicalizer the manifest verifier uses, and refuses an index that breaks the schema. | `signing_reproduces_the_valid_vector`; `signing_refuses_an_invalid_index` |
+| I1-9 | The verifier takes no trust store and returns only the verified document; nothing from an index reaches publisher trust. | `source.rs` signature (`verify(bytes, expected)`); review |
+| I1-10 | `registry` runs in the qualification `unit` matrix. | `tools/distribution/qualify-ci.sh unit registry`; the `unit (registry)` CI job |
+
+## Error codes
+
+| Code | Raised by | Increment |
+| --- | --- | --- |
+| `INDEX_INVALID` | Not strict JSON, a duplicate member, schema or structural rule broken | 1 |
+| `INDEX_TOO_LARGE` | Index over 4 MiB, or an entry-count or string limit exceeded | 1 |
+| `INDEX_KEY_MISMATCH` | The index key's fingerprint differs from the configured one | 1 |
+| `INDEX_SIGNATURE_INVALID` | The index signature does not verify | 1 |
+| `INDEX_ROLLBACK` | Serial lower than the last accepted for the source | 1 |
+| `INDEX_EXPIRED` | An HTTPS source's index is past `expiresAt` | 1 |
+| `VERSION_UNKNOWN` | The plugin version is not listed | 1 |
+| `VERSION_REVOKED` | The plugin version is revoked | 1 |
+| `SOURCE_UNAVAILABLE` | The source or an artifact cannot be fetched | 2 |
+| `SOURCE_HOST_DENIED` | A host, address or redirect outside the allowed set | 2 |
+| `ARTIFACT_TOO_LARGE` | An artifact over its declared size or the package limit | 2 |
+| `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY` | Existing admission codes, shared by staging | 2 |
+
 ## Traceability
 
-| Requirement | Implementation | Evidence |
-| --- | --- | --- |
-| S-1 | `contracts/sources/v1` schema, signing vectors | Schema and vector tests; refusal cases (acceptance 2) |
-| S-2 | Source configuration in Registry and Shell | Browser flow (acceptance 1); offline source (acceptance 7) |
-| S-3 | Publisher trust flow on existing trust metadata | Unknown-publisher refusal (acceptance 2) |
-| S-4 | Fetch, verify and atomic staging | Refusals (acceptance 2), interruption (acceptance 4) |
-| S-5 | Manifest-driven provisioning (D-1) | Provisioning and isolation (acceptance 3), interruption (acceptance 4) |
-| S-6 | Admin Shell available, install and upgrade views | Chromium flow (acceptance 1) |
-| S-7 | Fetch client without identifiers | Captured requests (acceptance 5) |
-| S-8 | Revoked flag handling | Revoked-version refusal (acceptance 2) |
-| S-9 | `suite.sh` default-app installation through sources | Complete-suite workflows (acceptance 6) |
-| S-10 | Privilege review; existing boundary checks | Security review record; CI |
+| Requirement | Increment | Implementation | Evidence |
+| --- | --- | --- | --- |
+| S-1 | 1 | `contracts/sources/v1.md` and schema, `fp-registry` `source.rs`, `verify-index`, `sign-index` | I1-1 to I1-8; refusal cases (acceptance 2) |
+| S-2 | 2, 5, 7 | Source tables and CLI; Shell source administration; local and official source configuration (Q7) | `sources-trust.mjs`; offline source (acceptance 7) |
+| S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation | Unknown-publisher and namespace refusals (acceptance 2); Chromium and Audit record |
+| S-4 | 2 | Fetch, verify, job-directory staging, resume, shared codes | `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
+| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
+| S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |
+| S-7 | 2 | Fetch client without identifiers | Captured requests (acceptance 5) |
+| S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal; installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |
+| S-9 | 7 | `suite.sh` default-app installation through a local source | `installer.yml` and `small-host.yml` (acceptance 6) |
+| S-10 | 2, 3, 4 | Fetcher without socket or administrator credential; restricted key admission and RBAC without `get`; non-superuser provisioner | Refusal tests; review record in `docs/verification-prd-0031.md` |
 
 ## Decisions
 

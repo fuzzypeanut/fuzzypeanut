@@ -1,0 +1,1628 @@
+{
+  "description": "Signing and verification vectors for contracts/sources/v1. A case's index bytes are its document serialized as JSON, its raw string, or its base case's bytes padded with spaces to padTo bytes. Settings a case leaves out come from defaults. lastSerial null means no index was accepted before. Rust: components/registry/src/source.rs. Schema: contracts/conformance/validate.py.",
+  "testOnly": true,
+  "warning": "TEST-ONLY KEYS. Both Ed25519 private seeds are published here, so anyone can sign with them. Never configure their fingerprints as a source key or trust them anywhere.",
+  "keys": {
+    "index": {
+      "seed": "d63d4d5db970ff88b1086358014e9da8aa16d54479ab0e91c54bfae6935e5746",
+      "derivation": "SHA-256 of 'FuzzyPeanut sources/v1 TEST-ONLY index key. Published; never trust.'",
+      "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ",
+      "fingerprint": "f145f03ca881d5bf0b3ded11804c0dde0e7d8fc45f0be13bff0c20b911daad5e"
+    },
+    "other": {
+      "seed": "cba643f141f7b6564d04a9b661ee27b6c08bbc346dd950f1ee3ca6497a3ec86b",
+      "derivation": "SHA-256 of 'FuzzyPeanut sources/v1 TEST-ONLY other key. Published; never trust.'",
+      "publicKey": "QYf9stPJpyT0MxlFkJLb4hp-AMk30pvzy3bAu_S58C0",
+      "fingerprint": "9b7703cd06fa6c3d4554c12db0757a069fcadc541ca3bf02281f5ef9b885a10c"
+    }
+  },
+  "defaults": {
+    "fingerprint": "f145f03ca881d5bf0b3ded11804c0dde0e7d8fc45f0be13bff0c20b911daad5e",
+    "source": "https",
+    "lastSerial": 6,
+    "now": "2026-12-10T00:00:00Z"
+  },
+  "cases": [
+    {
+      "id": "valid",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "select": {
+        "plugin": "org.example.notes",
+        "version": "1.1.0",
+        "outcome": "accept"
+      },
+      "outcome": "accept"
+    },
+    {
+      "id": "first-use",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "lastSerial": null,
+      "outcome": "accept"
+    },
+    {
+      "id": "same-serial",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "lastSerial": 7,
+      "outcome": "accept"
+    },
+    {
+      "id": "revoked",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "select": {
+        "plugin": "org.example.notes",
+        "version": "1.0.0",
+        "outcome": "VERSION_REVOKED"
+      },
+      "outcome": "accept"
+    },
+    {
+      "id": "unknown-version",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "select": {
+        "plugin": "org.example.notes",
+        "version": "2.0.0",
+        "outcome": "VERSION_UNKNOWN"
+      },
+      "outcome": "accept"
+    },
+    {
+      "id": "unknown-plugin",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "select": {
+        "plugin": "org.example.absent",
+        "version": "1.1.0",
+        "outcome": "VERSION_UNKNOWN"
+      },
+      "outcome": "accept"
+    },
+    {
+      "id": "expired-local",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "source": "local",
+      "now": "2027-03-01T00:00:00Z",
+      "expired": true,
+      "outcome": "accept"
+    },
+    {
+      "id": "tampered-digest",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_SIGNATURE_INVALID"
+    },
+    {
+      "id": "tampered-revocation",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_SIGNATURE_INVALID"
+    },
+    {
+      "id": "tampered-serial",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 8
+        }
+      },
+      "outcome": "INDEX_SIGNATURE_INVALID"
+    },
+    {
+      "id": "wrong-key",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "Z8ME6ZB2XOm2kg2ttxRQbItAz44iZIsw4J4ef6WXPBgX_lW2kR-M7tRSbksTYZt4JL-25rzY7XJtzSzGnD3eDg"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "QYf9stPJpyT0MxlFkJLb4hp-AMk30pvzy3bAu_S58C0"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_KEY_MISMATCH"
+    },
+    {
+      "id": "wrong-signer",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "Ja_Lvebxq9iSywuXjhxaKJ61MM7AnAByXhXU8af5crqNXj3-Gy6jwFN4FlRFx_9gtWJ2uH3rZfHIZuu_0ocTBA"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_SIGNATURE_INVALID"
+    },
+    {
+      "id": "rollback",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "lastSerial": 8,
+      "outcome": "INDEX_ROLLBACK"
+    },
+    {
+      "id": "expired-https",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "now": "2027-03-01T00:00:00Z",
+      "outcome": "INDEX_EXPIRED"
+    },
+    {
+      "id": "oversized",
+      "base": "valid",
+      "padTo": 4194305,
+      "outcome": "INDEX_TOO_LARGE"
+    },
+    {
+      "id": "duplicate-key",
+      "raw": "{\"schemaVersion\":\"1.0.0\",\"hosts\":[\"registry.example.org\",\"cdn.example.org\"],\"integrity\":{\"signature\":\"_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw\"},\"plugins\":[{\"id\":\"org.example.notes\",\"name\":\"Notes\",\"publisher\":\"org.example\",\"versions\":[{\"frontend\":[{\"digest\":\"sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac\",\"path\":\"/notes.js\",\"size\":2048}],\"images\":[{\"index\":{\"digest\":\"sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937\",\"size\":512},\"platforms\":{\"amd64\":\"sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53\",\"arm64\":\"sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d\"},\"repository\":\"registry.example.org/example/notes-api\",\"service\":\"api\"}],\"manifest\":{\"digest\":\"sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730\",\"size\":4096},\"revoked\":true,\"revokedReason\":\"Superseded by 1.1.0 after a data-loss defect.\",\"version\":\"1.0.0\"},{\"frontend\":[{\"digest\":\"sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e\",\"path\":\"/notes.js\",\"size\":2048}],\"images\":[{\"index\":{\"digest\":\"sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51\",\"size\":512},\"platforms\":{\"amd64\":\"sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e\",\"arm64\":\"sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d\"},\"repository\":\"registry.example.org/example/notes-api\",\"service\":\"api\"}],\"manifest\":{\"digest\":\"sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89\",\"size\":4096},\"revoked\":false,\"version\":\"1.1.0\"}]}],\"schemaVersion\":\"1.0.0\",\"signingKey\":{\"keyId\":\"org.example.index-test\",\"publicKey\":\"svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ\"},\"source\":{\"expiresAt\":\"2027-03-01T00:00:00Z\",\"generatedAt\":\"2026-12-01T00:00:00Z\",\"name\":\"example\",\"serial\":7}}",
+      "outcome": "INDEX_INVALID"
+    },
+    {
+      "id": "unknown-member",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        },
+        "mirror": "https://mirror.example.org/"
+      },
+      "outcome": "INDEX_INVALID"
+    },
+    {
+      "id": "missing-signature",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {},
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_INVALID"
+    },
+    {
+      "id": "reason-without-revocation",
+      "document": {
+        "hosts": [
+          "registry.example.org",
+          "cdn.example.org"
+        ],
+        "integrity": {
+          "signature": "_x876EBXcGBe957hgHTMlcd4gM745HjoxlOtFKg3NSYZ-vBByHrnWOefWK9Vj-R6c77U7smiKXge2KvWbggRCw"
+        },
+        "plugins": [
+          {
+            "id": "org.example.notes",
+            "name": "Notes",
+            "publisher": "org.example",
+            "versions": [
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:f1225c5a0a42194ee2d828e2f815def525b3875ac0e2609a14663ff7462da5ac",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:b55c46a295b0a380cbe6bf3b53518dcf8e75cc7a6e59ddeb717f93b39a978937",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:5ee9f42ba6f0b5d9bf037bee37b45271908b5923aadc6eb8259cb05abc8c2e53",
+                      "arm64": "sha256:b070e65650827e9be6cc76eee0ae5bfe368f2f8c56cbceb3f4877fc021f1923d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:b77f5df6cf7eba2a816986ad9375fb1527fe4075a3444942a1645540b182d730",
+                  "size": 4096
+                },
+                "revoked": true,
+                "revokedReason": "Superseded by 1.1.0 after a data-loss defect.",
+                "version": "1.0.0"
+              },
+              {
+                "frontend": [
+                  {
+                    "digest": "sha256:d1dca3d731718e054743c337d5a424043c5c002e8a4c0a7db08d48cda2a70f9e",
+                    "path": "/notes.js",
+                    "size": 2048
+                  }
+                ],
+                "images": [
+                  {
+                    "index": {
+                      "digest": "sha256:ce3397c3f4f8fa8b1b49cef3d9a22d5dda29f5a56a3a82efc8793ec85df54b51",
+                      "size": 512
+                    },
+                    "platforms": {
+                      "amd64": "sha256:4f4faeecdaf6ef18503efa4bfe2a536165d107a092cbd1b7db0ab79d91e8171e",
+                      "arm64": "sha256:13e8560918cf57b0a1e728b9accd4222a774b97971f47c41e60cffbf4f18dd2d"
+                    },
+                    "repository": "registry.example.org/example/notes-api",
+                    "service": "api"
+                  }
+                ],
+                "manifest": {
+                  "digest": "sha256:01f5c54d5dbc1ec7d37199090f76e1e760b6a816907f8c5b5be77b54455aea89",
+                  "size": 4096
+                },
+                "revoked": false,
+                "version": "1.1.0",
+                "revokedReason": "x"
+              }
+            ]
+          }
+        ],
+        "schemaVersion": "1.0.0",
+        "signingKey": {
+          "keyId": "org.example.index-test",
+          "publicKey": "svGYhil9vN7iB-g5L1Ybz4HJJVjhX88GmZbddVnUnGQ"
+        },
+        "source": {
+          "expiresAt": "2027-03-01T00:00:00Z",
+          "generatedAt": "2026-12-01T00:00:00Z",
+          "name": "example",
+          "serial": 7
+        }
+      },
+      "outcome": "INDEX_INVALID"
+    }
+  ]
+}
