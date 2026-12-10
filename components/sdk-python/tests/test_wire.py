@@ -4,9 +4,11 @@ import unittest
 from unittest.mock import patch
 
 from fuzzypeanut_sdk import (
-    CapabilityAvailability, CapabilityStatus, Client, EventEnvelope, ResourceReference,
-    allows_optional_contribution, is_canonical_api_path,
+    ApiError, AuthorizationCheck, CapabilityAvailability, CapabilityStatus, Client, EventEnvelope,
+    GroupMembershipCheck, OfficeResources, ResourceReference, allows_optional_contribution, api_error,
+    is_canonical_api_path, page_limit, pages,
 )
+from fuzzypeanut_sdk import authorization, office_resources, recipient_discovery
 
 
 FIXTURE = json.loads(
@@ -49,3 +51,102 @@ class WireContract(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(allows_optional_contribution(case["required"], statuses),
                                  case["allowed"])
+
+    def test_error_envelope_parity(self):
+        cases = FIXTURE["errorCases"] + [{**FIXTURE["idempotencyCases"]["replayConflict"], "method": "POST"}]
+        for case in cases:
+            with self.subTest(case=case.get("name", "replay")):
+                error = api_error(case["status"], case["body"].encode(), case["method"] != "GET")
+                self.assertEqual({"status": error.status, "code": error.code, "requestId": error.request_id},
+                                 case["expected"])
+
+    def test_cursor_parity(self):
+        for case in FIXTURE["cursorCases"]:
+            seen = []
+
+            def fetch(cursor, case=case, seen=seen):
+                seen.append(cursor)
+                return office_resources.ListOfficeResourcesResponse.from_wire(case["pages"][cursor or ""])
+
+            with self.subTest(case=case["name"]):
+                if case.get("error"):
+                    with self.assertRaises(ValueError):
+                        list(pages(fetch))
+                    continue
+                self.assertEqual([item.reference.id for item in pages(fetch)], case["ids"])
+                self.assertEqual(seen, case["cursors"])
+        for limit in FIXTURE["invalidLimits"] + ["50", 1.5, True]:
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                page_limit(limit)
+        for limit in FIXTURE["validLimits"]:
+            self.assertEqual(page_limit(limit), limit)
+
+    def office(self):
+        client = Client("https://platform.example", lambda: self.fail("credentials used"), cafile=None)
+        return client, OfficeResources(client, "/api/v1/plugins/org.example.documents")
+
+    def test_office_operations_send_contract_requests(self):
+        client, office = self.office()
+        key = FIXTURE["idempotencyCases"]["key"]
+        resource = FIXTURE["officeResource"]
+        with patch.object(client, "request", return_value=resource) as request:
+            created = office.create_office_resource(idempotency_key=key,
+                                                    body=office_resources.CreateOfficeResourceRequest("Budget"))
+            request.assert_called_once_with("/api/v1/plugins/org.example.documents/resources", method="POST",
+                                            idempotency_key=key, body={"title": "Budget"})
+            self.assertEqual(created.reference.id, "doc-1")
+        with patch.object(client, "request", return_value={"items": [resource], "nextCursor": None}) as request:
+            office.list_office_resources(after="opaque+cursor/=1", limit=10)
+            request.assert_called_once_with(
+                "/api/v1/plugins/org.example.documents/resources?after=opaque%2Bcursor%2F%3D1&limit=10", method="GET")
+        with patch.object(client, "request", return_value={"received": 4}) as request:
+            office.import_chunk(id="i", offset=0, sha256="a" * 64, body=b"data")
+            request.assert_called_once_with(
+                f"/api/v1/plugins/org.example.documents/import?id=i&offset=0&sha256={'a' * 64}", method="PUT",
+                data=b"data")
+
+    def test_idempotency_keys_are_required(self):
+        client, office = self.office()
+        with patch.object(client, "request") as request:
+            for key in FIXTURE["idempotencyCases"]["missingKeys"]:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    office.create_office_resource(idempotency_key=key,
+                                                  body=office_resources.CreateOfficeResourceRequest("x"))
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    office.begin_import(idempotency_key=key,
+                                        body=office_resources.BeginImportRequest("a.docx", 1, "x"))
+            request.assert_not_called()
+        replay = FIXTURE["idempotencyCases"]["replayConflict"]
+        error = api_error(replay["status"], replay["body"].encode(), True)
+        with patch.object(client, "request", side_effect=error):
+            with self.assertRaises(ApiError) as raised:
+                office.create_office_resource(idempotency_key=FIXTURE["idempotencyCases"]["key"],
+                                              body=office_resources.CreateOfficeResourceRequest("x"))
+        self.assertEqual((raised.exception.status, raised.exception.code), (409, "IDEMPOTENCY_CONFLICT"))
+
+    def test_route_prefixes(self):
+        client = Client("https://platform.example", lambda: "proof", cafile=None)
+        for prefix in ("/api/v1/plugins/x/", "/api/v1/plugins/x?y=1", "//other.example/api/v1/x", "/api/v1/../x",
+                       "https://other.example/api/v1/plugins/x"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                OfficeResources(client, prefix)
+
+    def test_group_membership_and_recipient_models(self):
+        client = Client("https://platform.example", lambda: "proof", cafile=None)
+        check = GroupMembershipCheck(AuthorizationCheck.from_wire(FIXTURE["request"]), ["family"])
+        with patch.object(client, "request", return_value={"matchedGroupIds": ["family"], "policyRevision": 3}) as request:
+            decision = client.check_current_group_membership(check)
+            request.assert_called_once_with("/api/v1/authorization/group-membership/check", method="POST",
+                                            body={"check": FIXTURE["request"], "groupIds": ["family"]})
+        self.assertEqual((decision.matchedGroupIds, decision.policyRevision), (["family"], 3))
+        with patch.object(client, "request", return_value={"matchedGroupIds": [], "policyRevision": 0}):
+            with self.assertRaises(ValueError):
+                client.check_current_group_membership(check)
+        page = recipient_discovery.Page.from_wire({"items": [{"kind": "group", "id": "family", "displayName": "Family"}]})
+        self.assertEqual((page.items[0].kind, page.nextCursor), ("group", None))
+        with self.assertRaises(ValueError):
+            recipient_discovery.Recipient.from_wire({"kind": "robot", "id": "x", "displayName": "X"})
+        self.assertEqual(office_resources.OfficeFormatsResponse.from_wire({"import": [], "export": []}).to_wire(),
+                         {"import": [], "export": []})
+        self.assertEqual(authorization.OPERATIONS, ("checkCurrentGroupMembership", "checkAuthorization"))
+        self.assertEqual(len(office_resources.OPERATIONS), 11)

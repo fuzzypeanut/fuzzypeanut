@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { ApiError, discovery, isCanonicalApiPath, request } from '../src/index.ts'
+import { ApiError, discovery, isCanonicalApiPath, request } from '../dist/index.js'
 
 const fixture = JSON.parse(readFileSync(new URL('../../../contracts/shell/sdk-fixtures.json', import.meta.url)))
 
 test('event envelopes retain optional fields and payload values', async () => {
-  const {encodeEventEnvelope} = await import('../src/index.ts')
+  const {encodeEventEnvelope} = await import('../dist/index.js')
   for (const event of fixture.eventEnvelopes) {
     assert.deepEqual(JSON.parse(encodeEventEnvelope(event)),event)
   }
@@ -34,14 +34,14 @@ test('rejects path escapes and preserves typed API errors', async () => {
 })
 
 test('optional capability decisions match the shared contract', async () => {
-  const {allowsOptionalContribution} = await import('../src/index.ts')
+  const {allowsOptionalContribution} = await import('../dist/index.js')
   for (const {required,effective,allowed} of fixture.optionalCapabilityCases) {
     assert.equal(allowsOptionalContribution(required, effective), allowed)
   }
 })
 
 test('membership addition binds the tenant, target, revision and retry key', async () => {
-  const {administration} = await import('../src/index.ts')
+  const {administration} = await import('../dist/index.js')
   globalThis.fetch = async (path, options) => {
     assert.equal(path, '/api/v1/admin/organization-members/addition')
     assert.equal(options.method, 'POST')
@@ -77,4 +77,110 @@ test('distinguishes undispatched and unconfirmed mutations', async () => {
   } finally {
     globalThis.fetch = previous
   }
+})
+
+const respond = (status, body) => new Response(body === '' ? null : body, {status, headers: {'Content-Type': 'application/json'}})
+
+test('error envelopes match the shared parity cases', async () => {
+  const {ApiError, request} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  try {
+    const replay = fixture.idempotencyCases.replayConflict
+    for (const item of [...fixture.errorCases, {...replay, name: 'replay', method: 'POST'}]) {
+      globalThis.fetch = async () => respond(item.status, item.body)
+      await assert.rejects(request('/api/v1/fixture/error', {method: item.method}), error =>
+        error instanceof ApiError && error.status === item.expected.status &&
+        (error.code ?? null) === item.expected.code && (error.requestId ?? null) === item.expected.requestId, item.name)
+    }
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
+test('cursor iteration and limits match the shared parity cases', async () => {
+  const {pages, pageLimit} = await import('../dist/index.js')
+  for (const item of fixture.cursorCases) {
+    const seen = []
+    const fetch = async cursor => { seen.push(cursor ?? null); return item.pages[cursor ?? ''] }
+    const collect = async () => { const ids = []; for await (const resource of pages(fetch)) ids.push(resource.reference.id); return ids }
+    if (item.error) { await assert.rejects(collect(), TypeError, item.name); continue }
+    assert.deepEqual(await collect(), item.ids, item.name)
+    assert.deepEqual(seen, item.cursors, item.name)
+  }
+  for (const limit of [...fixture.invalidLimits, '50', 1.5, true]) assert.throws(() => pageLimit(limit), TypeError)
+  for (const limit of fixture.validLimits) assert.equal(pageLimit(limit), limit)
+  assert.equal(pageLimit(undefined), undefined)
+})
+
+test('generated operations require and forward idempotency keys', async () => {
+  const {shell, appearance, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const {key, missingKeys, replayConflict} = fixture.idempotencyCases
+  try {
+    let calls = 0
+    globalThis.fetch = async () => { calls++; return Response.json({}) }
+    for (const missing of missingKeys) {
+      assert.throws(() => shell.createManagedAccount({idempotencyKey: missing, body: {displayName: 'A'}}), TypeError)
+      assert.throws(() => appearance.updateAdministrativeOrganizationAppearance({organization: 'org-household',
+        ifMatch: '"1"', idempotencyKey: missing, body: {branding: null, allowOverrides: true}}), TypeError)
+    }
+    assert.equal(calls, 0)
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/v1/admin/accounts')
+      assert.equal(options.method, 'POST')
+      assert.equal(options.headers.get('Idempotency-Key'), key)
+      assert.deepEqual(JSON.parse(options.body), {displayName: 'A'})
+      return Response.json({accountId: '00000000-0000-4000-8000-000000000002'})
+    }
+    assert.deepEqual(await shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}),
+      {accountId: '00000000-0000-4000-8000-000000000002'})
+    globalThis.fetch = async () => respond(replayConflict.status, replayConflict.body)
+    await assert.rejects(shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}), error =>
+      error instanceof ApiError && error.status === 409 && error.code === 'IDEMPOTENCY_CONFLICT' && error.requestId === 'request-replay')
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
+test('generated clients cover every in-scope operation', async () => {
+  const sdk = await import('../dist/index.js')
+  const counts = {shell: 64, appearance: 5, pluginConfigurationContract: 2}
+  for (const [name, count] of Object.entries(counts)) {
+    const module = sdk[name]
+    assert.equal(module.OPERATIONS.length, count, name)
+    for (const id of module.OPERATIONS) assert.equal(typeof (module[id] ?? module[`${id}Url`]), 'function', id)
+  }
+  assert.equal(sdk.shell.getApprovedModuleUrl({organization: 'org household', plugin: 'org.example.files', digest: 'a'.repeat(64)}),
+    `/api/v1/ui/org%20household/org.example.files/${'a'.repeat(64)}`)
+  assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
+  assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
+})
+
+test('facades keep their established wire requests', async () => {
+  const {administration, pluginConfiguration, readAudit} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    seen.push([path, options.method, options.headers.get('X-FP-Organization'), options.headers.get('If-Match'),
+      options.headers.get('Idempotency-Key'), options.body ?? null])
+    return Response.json({})
+  }
+  try {
+    await administration.changeConfiguredProvider('org-household', 'activate', 4, 'k1')
+    await administration.groupPermissions('org-household', 'family group')
+    await administration.installPlugin('org-household', {candidate: 'c', architecture: 'arm64', grants: [], frontend: true}, 2, 'k2', undefined, 'rollback')
+    await administration.admitPluginPackage('org-household', '{"signed":true}')
+    await pluginConfiguration.write('org-household', '/api/v1/plugins/org.example.calendar/settings', {revision: 1, requestId: 'r', values: {limit: 3}})
+    await readAudit('org-household', 7)
+  } finally {
+    globalThis.fetch = previous
+  }
+  assert.deepEqual(seen, [
+    ['/api/v1/admin/authentication-provider/activate', 'PUT', 'org-household', '"4"', 'k1', null],
+    ['/api/v1/admin/group-permissions?groupId=family+group', 'GET', 'org-household', null, null, null],
+    ['/api/v1/admin/plugins/rollback', 'PUT', 'org-household', '"2"', 'k2', '{"candidate":"c","architecture":"arm64","grants":[],"frontend":true}'],
+    ['/api/v1/admin/plugins/admission', 'POST', 'org-household', null, null, '{"signed":true}'],
+    ['/api/v1/plugins/org.example.calendar/settings', 'PUT', 'org-household', null, null, '{"revision":1,"requestId":"r","values":{"limit":3}}'],
+    ['/api/v1/admin/audit?after=7', 'GET', 'org-household', null, null, null],
+  ])
 })
