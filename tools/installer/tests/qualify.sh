@@ -10,6 +10,7 @@ export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
 suite=tools/installer/suite.sh
+python_image=$(sed -n "s/^python_image=//p" "$suite")
 mkdir -p "$evidence"
 work=$(mktemp -d)
 chmod 0755 "$work"
@@ -21,7 +22,7 @@ browser() {
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
         --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
-        -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
+        -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
@@ -49,7 +50,31 @@ pass 'the installation directory is 0700 and nothing in it is accessible to othe
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
 browser apps
-browser members
+# Mail shares a connected mailbox, so the member qualification needs a mail server: a disposable GreenMail on
+# Mail's internal egress network with a certificate authority made for this run, approved with mail-servers.
+mail_server=fp-qual-mailserver
+mkdir -m 0755 "$work/mailserver"
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/mailserver:/out" -w /out "$python_image" sh -ec '
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-mail-ca \
+        -keyout ca.key -out ca.crt 2>/dev/null
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail -keyout tls.key -out tls.csr 2>/dev/null
+    printf "subjectAltName=DNS:mail\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" >tls.ext
+    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
+    openssl pkcs12 -export -in tls.crt -inkey tls.key -name greenmail -passout pass:qualification -out mail.p12
+    chmod 0644 mail.p12'
+mail_password="mail-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+docker run -d --name "$mail_server" --network "${FP_PROJECT:-fuzzypeanut}_mail" --network-alias mail \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m \
+    -v "$work/mailserver/mail.p12:/certs/mail.p12:ro" -e JAVA_OPTS=-Xmx256m \
+    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email -Dgreenmail.users=alice:$mail_password@example.test -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=qualification" \
+    greenmail/standalone@sha256:d556b8c7df01ba04a0e0f67dacab2c5f75a61207a51774e0654c179b83a671e1 >/dev/null
+jq -n --rawfile ca "$work/mailserver/ca.crt" '{servers: [{id: "household", name: "Household mail", ca: $ca,
+    imap: {host: "mail", port: 3993, security: "tls"}, smtp: {host: "mail", port: 3465, security: "tls"},
+    domains: ["example.test"]}]}' >"$work/mail-servers.json"
+bash "$suite" mail-servers "$work/mail-servers.json"
+pass 'mail-servers approved a private mail server for Mail and restarted it'
+FP_TEST_MAIL_PASSWORD=$mail_password browser members
+docker rm -f "$mail_server" >/dev/null
 browser seed
 browser verify
 

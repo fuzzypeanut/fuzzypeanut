@@ -4,7 +4,7 @@
 
 | File | Role |
 | --- | --- |
-| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, reissue-certificates, remove |
+| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, remove |
 | `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
 | `certificates.py` | Checks and reissues certificates under the existing CA and keys |
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |

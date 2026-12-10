@@ -4,7 +4,8 @@
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
-//           application and appears in each sharing directory; removal from `members` revokes both
+//           application and appears in each sharing directory (Mail's when FP_TEST_MAIL_PASSWORD names a mailbox on
+//           the approved mail server); removal from `members` revokes both
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
@@ -128,7 +129,25 @@ try {
       },
       seen: async (client, id) => (await call(client, 'GET', plugin, shared)).items.some(item => item.id === id),
     })),
-    // Mail shares a connected mailbox, which needs a reachable mail server this qualification does not run.
+    // Mail shares a connected mailbox: qualify.sh runs a disposable mail server and approves it with mail-servers.
+    ...(process.env.FP_TEST_MAIL_PASSWORD ? [{name: 'Mail', plugin: 'org.example.mail',
+      create: async () => {
+        const settings = {displayName: 'Household mailbox', email: 'alice@example.test', provider: 'household',
+          username: 'alice@example.test', password: process.env.FP_TEST_MAIL_PASSWORD}
+        // The mail server may still be starting: retry the connection test briefly.
+        for (let attempt = 1; ; attempt++) {
+          const response = await context.request.post(`${origin}/api/v1/plugins/org.example.mail/accounts`, {data: settings,
+            headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID()}})
+          if (response.status() === 201) return (await response.json()).id
+          assert.ok(attempt < 20 && response.status() === 422, `Mail account connection: ${response.status()} ${await response.text()}`)
+          await new Promise(resolve => setTimeout(resolve, 3000))
+        }
+      },
+      search: (id, query) => call(context, 'POST', 'org.example.mail', `/accounts/access/recipients?account=${id}`, {query}),
+      grant: (id, account) => call(context, 'POST', 'org.example.mail', `/accounts/grants?account=${id}`,
+        {granteeId: account, access: 'read'}),
+      seen: async (client, id) => (await call(client, 'GET', 'org.example.mail', '/accounts')).items.some(item => item.id === id),
+    }] : []),
   ]
 
   async function signIn(page, login, password, key) {
