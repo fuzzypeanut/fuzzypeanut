@@ -1424,6 +1424,8 @@ try {
   await calendar.click()
   await page.getByText('Signed fixture module in org-household').waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  // Following the link closed the narrow-layout menu; reopen it to inspect the current item.
+  await showNavigation(page)
   assert.equal(await calendar.getAttribute('aria-current'), 'page')
   await page.getByRole('button',{name:'View fixture agenda'}).click()
   await page.waitForURL('**/apps/org-household/org.example.calendar/agenda?day=today')
