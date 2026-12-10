@@ -35,3 +35,6 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/bin:/app:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/identity/tests:/tests:ro" "$python" python -Bu /tests/conformance.py
+# Provider profile administration and browser binding migration functions (PRD 0019), rolled back afterwards.
+compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+    psql -X -q -v ON_ERROR_STOP=1 -o /dev/null -d fp_identity -f -' < components/identity/tests/provider-migration.sql

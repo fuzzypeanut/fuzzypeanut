@@ -8,6 +8,12 @@ Set `FP_IDENTITY_ORIGIN` and `FP_IDENTITY_CA_FILE` for the private identity conn
 
 The administrative Shell can stage and activate the deployment-approved OIDC profile when the administrative Gateway's federation configuration sets `providerAdministration`, the adapter sets `FP_OIDC_PROVIDER_ADMINISTRATION=1`, and Identity admits the corresponding `identity:activate-provider` and `identity:record-provider-test` signer scopes. Grant `platform.authentication.providers.configure` and `platform.authentication.providers.activate` on the administering organization. The existing sign-in policy permission governs starting the browser test.
 
+The adapter reports a stable profile ID: a name-based UUID over its provider ID, catalog profile name, issuer, endpoint and credential references and client ID. The same configuration yields the same ID across restarts; any change to those fields yields a new one, which invalidates earlier sign-in tests and shows the registration as changed until an administrator stages it again.
+
+Run one adapter per approved profile, each with its own provider ID, proof issuer and database. The Gateway lists every adapter, and the administrative Shell reviews, stages, tests and activates each profile by provider ID. Packaging: the [Compose fragment](../deploy/oidc.compose.yaml), run once per profile, and `oidcProviders` in the [suite chart](../deploy/helm/suite/values.yaml).
+
+With `FP_OIDC_ACCOUNT_LINKING=1` the adapter also serves `/internal/v1/oidc/migrate/begin`. Its callback submits the verified subject to Identity under the `identity:migrate-federated-account` scope, bound to the initiating session; see [binding migration](../../docs/identity-providers.md).
+
 Staging registers the pinned profile as disabled. The browser supplies no issuer, network address, TLS root, client ID, or secret. After successful authorization-code validation, Identity records a ten-minute result for the administrator's session, disabled provider revision, and running adapter profile. Activation requires separate confirmation and consumes the result. A restart or profile change requires a fresh test. Registered provider bindings and organization policy continue to govern normal sign-in.
 
 Alternatively, mount a deployment-approved JSON catalog and set `FP_OIDC_PROFILE_CATALOG_FILE` to its path and `FP_OIDC_PROFILE` to the selected profile name. The catalog supplies the same generic adapter configuration without vendor-specific code.

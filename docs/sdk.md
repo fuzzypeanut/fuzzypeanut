@@ -21,7 +21,7 @@ Every contract below is at version 1.0.0. The coverage column shows generated op
 | Python 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope | Not in scope |
 | Python 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
 | TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None | Hand-written (2) |
-| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 64 of 64 | 5 of 5 | 2 of 2 |
+| TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 67 of 67 | 5 of 5 | 2 of 2 |
 
 Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`).
 
@@ -68,6 +68,7 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 
 - Appearance v1: the five operations gained the operationIds `readAccountAppearance`, `writeAccountAppearance`, `readOrganizationAppearance`, `readAdministrativeOrganizationAppearance` and `updateAdministrativeOrganizationAppearance`. The wire is unchanged.
 - Shell v1: the 200 response of `localLogout` now documents the `{"status": "signed_out"}` body that the Gateway and fp_auth already return.
+- Shell v1 (PRD 0019, unreleased): provider administration is a collection. `listConfiguredProviderProfiles` replaces `readConfiguredProviderProfile`, and staging, activation, the sign-in test and the discovery test take a `providerId` path parameter under `/api/v1/admin/authentication-providers`. `beginFederation`, `beginFederatedAccountLink` and `beginFederatedAccountUnlink` take a required `{providerId}` body, and `beginFederatedAccountMigration` is new. The facades follow: `administration.configuredProviders` returns the list, `changeConfiguredProvider`, `beginProviderSignInTest` and `testProviderDiscovery` take a provider ID, the `localSession` begin functions take one, and `localSession.beginBindingMigration` is new.
 
 ## Generated-client check
 

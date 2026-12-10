@@ -153,12 +153,14 @@
   let busy = $state(false)
   let error = $state('')
   let confirmFederatedLink = $state(false)
-  let unlinkProvider = $state(false)
+  let bindingAction = $state<'link'|'unlink'|'migrate'>('link')
+  let chosenProvider = $state('')
   let login = $state('')
   let password = $state('')
   let code = $state('')
   let recovery = $state(false)
   let methods = $state<AuthenticationMethods>()
+  const signInProviders = $derived(methods?.providers ?? [])
   let enrollment = $state(false)
   let notice = $state('')
   let organizations = $state<string[]>([])
@@ -343,10 +345,13 @@
     window.addEventListener('popstate', syncDestination)
     const authResult = new URLSearchParams(window.location.search).get('auth')
     if (authResult === 'failed' || authResult === 'linked' || authResult === 'link-failed'
-      || authResult === 'unlinked' || authResult === 'unlink-failed' || authResult === 'provider-tested') {
+      || authResult === 'unlinked' || authResult === 'unlink-failed' || authResult === 'provider-tested'
+      || authResult === 'migrated' || authResult === 'migrate-failed') {
       if (authResult === 'provider-tested') notice = 'Provider sign-in test passed. Provider activation is unchanged.'
       else if (authResult === 'linked') notice = 'Identity provider linked.'
       else if (authResult === 'unlinked') notice = 'Identity provider unlinked.'
+      else if (authResult === 'migrated') notice = 'Sign-in moved to the new identity provider. Sign in with it to continue.'
+      else if (authResult === 'migrate-failed') error = 'That identity already belongs to an account. Your sign-in was not changed.'
       else if (authResult === 'unlink-failed') error = 'The identity provider could not be unlinked. Sign in with another method and try again.'
       else error = authResult === 'link-failed' ? 'The identity provider could not be linked.' : 'Federated sign-in could not be completed.'
       window.history.replaceState(null, '', '/')
@@ -558,11 +563,11 @@
       busy = false
     }
   }
-  async function useFederation() {
+  async function useFederation(providerId: string) {
     busy = true
     error = ''
     try {
-      const {authorizationUrl} = await localSession.beginFederation()
+      const {authorizationUrl} = await localSession.beginFederation(providerId)
       if (destination) {
         try { sessionStorage.setItem('fp.federation-return', workspaceAddress(destination)) } catch { /* optional */ }
       }
@@ -572,17 +577,24 @@
       busy = false
     }
   }
+  function reviewBinding(action: 'link'|'unlink'|'migrate') {
+    bindingAction = action
+    chosenProvider = signInProviders[0] ?? ''
+    confirmFederatedLink = true
+  }
   async function linkFederatedAccount() {
-    if (busy) return
+    if (busy || !chosenProvider) return
     busy = true
     error = ''
     try {
-      const begin = unlinkProvider ? localSession.beginFederatedAccountUnlink : localSession.beginFederatedAccountLink
-      const {authorizationUrl} = await begin()
+      const begin = {link: localSession.beginFederatedAccountLink, unlink: localSession.beginFederatedAccountUnlink,
+        migrate: localSession.beginBindingMigration}[bindingAction]
+      const {authorizationUrl} = await begin(chosenProvider)
       window.location.assign(authorizationUrl)
     } catch {
       confirmFederatedLink = false
-      error = unlinkProvider ? 'Account unlinking is temporarily unavailable.' : 'Account linking is temporarily unavailable.'
+      error = {link: 'Account linking is temporarily unavailable.', unlink: 'Account unlinking is temporarily unavailable.',
+        migrate: 'Moving sign-in is temporarily unavailable.'}[bindingAction]
       busy = false
     }
   }
@@ -763,10 +775,14 @@
       </form>
       {#if methods.localEnrollment}<Button onclick={() => { enrolling = true; error = '' }}>Use an enrollment invitation</Button>{/if}
       {/if}
-      {#if methods?.federated}
-        <Button disabled={busy} onclick={useFederation}>Sign in with your identity provider</Button>
+      {#if signInProviders.length === 1}
+        <Button disabled={busy} onclick={() => useFederation(signInProviders[0])}>Sign in with your identity provider</Button>
+      {:else}
+        {#each signInProviders as provider (provider)}
+          <Button disabled={busy} onclick={() => useFederation(provider)}>Sign in with {provider}</Button>
+        {/each}
       {/if}
-      {#if methods && !methods.local && !methods.federated}
+      {#if methods && !methods.local && !signInProviders.length}
         <Status kind="empty">This installation has no configured sign-in method.</Status>
       {/if}
       </div>
@@ -812,18 +828,32 @@
       {/if}
       </section>
       {#if methods?.local}<RecoveryCodes />{/if}
-      {#if methods?.federatedAccountLinking || methods?.federatedAccountUnlinking}
+      {#if signInProviders.length && (methods?.federatedAccountLinking || methods?.federatedAccountUnlinking
+        || methods?.federatedAccountMigration)}
         <section class="fp-panel">
-          {#if methods?.federatedAccountLinking}<Button onclick={() => { unlinkProvider = false; confirmFederatedLink = true }}>Link an identity provider</Button>{/if}
-          {#if methods?.federatedAccountUnlinking}<Button onclick={() => { unlinkProvider = true; confirmFederatedLink = true }}>Unlink an identity provider</Button>{/if}
+          {#if methods?.federatedAccountLinking}<Button onclick={() => reviewBinding('link')}>Link an identity provider</Button>{/if}
+          {#if methods?.federatedAccountUnlinking}<Button onclick={() => reviewBinding('unlink')}>Unlink an identity provider</Button>{/if}
+          {#if methods?.federatedAccountMigration}<Button onclick={() => reviewBinding('migrate')}>Move sign-in to another provider</Button>{/if}
         </section>
-        <Dialog bind:open={confirmFederatedLink} title={unlinkProvider ? 'Unlink an identity provider' : 'Link an identity provider'}>
-          {#if unlinkProvider}
+        <Dialog bind:open={confirmFederatedLink} title={{link: 'Link an identity provider', unlink: 'Unlink an identity provider',
+          migrate: 'Move sign-in to another provider'}[bindingAction]}>
+          {#if bindingAction === 'unlink'}
             <p>Verify the identity you want to remove. Sessions using that identity will end. Start this action from a different sign-in method.</p>
+          {:else if bindingAction === 'migrate'}
+            <p>Sign in at the selected provider with the identity that replaces your current sign-in method. Your current
+              sign-in method is then removed and its sessions, including this one, end. Your account, organizations,
+              permissions and history stay the same. An identity that already belongs to an account is refused.</p>
           {:else}
             <p>Sign in with your identity provider to add it as a sign-in method for this account.</p>
           {/if}
-          <Button primary onclick={linkFederatedAccount} disabled={busy}>Continue to identity provider</Button>
+          {#if signInProviders.length > 1}
+            <label class="fp-inline-field">Identity provider
+              <select bind:value={chosenProvider}>
+                {#each signInProviders as provider (provider)}<option value={provider}>{provider}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          <Button primary onclick={linkFederatedAccount} disabled={busy || !chosenProvider}>Continue to identity provider</Button>
         </Dialog>
       {/if}
       <details class="fp-panel fp-details">
@@ -845,8 +875,9 @@
     {:else if view === 'access'}
       {#key organization}<ApplicationAccess {organization} />{/key}
     {:else if view === 'authentication' && methods?.authenticationPolicyAdministration}
-      {#key organization}<AuthenticationPolicy {organization} discoveryAvailable={methods.federated}
-        providerAdministration={methods.providerAdministration} />{/key}
+      {#key organization}<AuthenticationPolicy {organization} testProviders={signInProviders}
+        providerAdministration={methods.providerAdministration}
+        onproviderschanged={() => { void localSession.methods().then(result => { methods = result }).catch(() => {}) }} />{/key}
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
         uninstallAvailable={methods.pluginUninstall} />{/key}

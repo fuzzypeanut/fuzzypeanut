@@ -30,8 +30,15 @@ paths:
                 properties:
                   local: {type: boolean}
                   federated: {type: boolean}
+                  providers:
+                    description: IDs of the configured OIDC adapters whose provider Identity has enabled. The sign-in page offers only these.
+                    type: array
+                    maxItems: 16
+                    items: {type: string, maxLength: 128}
                   federatedAccountLinking: {type: boolean}
                   federatedAccountUnlinking: {type: boolean}
+                  federatedAccountMigration: {type: boolean}
+                  providerAdministration: {type: boolean}
                   administration: {type: boolean}
                   accountAdministration: {type: boolean}
                   localEnrollment: {type: boolean}
@@ -43,7 +50,17 @@ paths:
   /api/v1/auth/oidc/begin:
     post:
       operationId: beginFederation
-      description: Requires exact same-origin initiation and returns a configured authorization destination.
+      description: Requires exact same-origin initiation and returns the selected configured adapter's authorization destination.
+      requestBody: &providerChoice
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [providerId]
+              properties:
+                providerId: {type: string, maxLength: 128, description: A configured adapter's provider ID. No destination or credential is accepted.}
       responses:
         '200':
           description: Authorization URL and secure flow cookie
@@ -54,13 +71,16 @@ paths:
                 required: [authorizationUrl]
                 properties:
                   authorizationUrl: {type: string, format: uri}
+        '400': {description: Invalid provider selection}
         '403': {description: Unapproved initiator}
+        '404': {description: Unknown provider}
         '503': {description: Federation unavailable}
   /api/v1/auth/oidc/link:
     post:
       operationId: beginFederatedAccountLink
       description: Starts a one-time provider authentication bound to the exact current platform session. Requires an exact same-origin initiator.
       security: [{platformSession: []}]
+      requestBody: *providerChoice
       responses:
         '200':
           description: Authorization URL and secure flow cookie
@@ -80,6 +100,7 @@ paths:
       operationId: beginFederatedAccountUnlink
       description: Starts verification of the identity to remove. The current session must use another sign-in provider when the callback retires the binding.
       security: [{platformSession: []}]
+      requestBody: *providerChoice
       responses:
         '200':
           description: Authorization URL and secure flow cookie
@@ -93,6 +114,27 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Unapproved initiator}
         '404': {description: Unlinking unavailable on this origin}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/oidc/migrate:
+    post:
+      operationId: beginFederatedAccountMigration
+      description: Starts proof of ownership of the identity that replaces the current sign-in. When the callback proves an unclaimed identity at the selected provider, Identity binds it to the same actor, retires the current session's binding and revokes that binding's sessions in one transaction. A claimed identity changes nothing.
+      security: [{platformSession: []}]
+      requestBody: *providerChoice
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '400': {description: Invalid provider selection}
+        '401': {description: Authentication required}
+        '403': {description: Unapproved initiator}
+        '404': {description: Migration or provider unavailable on this origin}
         '503': {description: Federation unavailable}
   /api/v1/auth/oidc/callback:
     get:
@@ -1310,32 +1352,47 @@ paths:
         '409': {description: 'Stale generation, replayed confirmation, or ineligible scope'}
         '428': {description: Expected catalog generation required}
         '503': {description: Catalog authority unavailable}
-  /api/v1/admin/authentication-provider:
+  /api/v1/admin/authentication-providers:
     parameters:
       - &providerOrganization {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
     get:
-      operationId: readConfiguredProviderProfile
-      summary: Review the deployment-approved OIDC profile and its registration state
+      operationId: listConfiguredProviderProfiles
+      summary: Review every deployment-approved OIDC profile and its registration state
+      description: Each configured adapter reports its approved endpoint and credential aliases and a profile ID derived from its configuration. Credentials, file paths and network addresses are never returned. State changed means the disabled registration was staged from a different profile and must be staged again.
       security: [{platformSession: []}]
       responses:
         '200':
-          description: Current profile details without credentials
+          description: Configured profiles without credentials
           content:
             application/json:
               schema:
                 type: object
-                required: [id, issuer, generation, state]
+                required: [providers]
                 properties:
-                  id: {type: string}
-                  issuer: {type: string, format: uri}
-                  endpointReference: {type: [string, 'null']}
-                  credentialReference: {type: [string, 'null']}
-                  generation: {type: integer, minimum: 0}
-                  state: {enum: [available, staged, active, conflict]}
+                  providers:
+                    type: array
+                    maxItems: 16
+                    items:
+                      type: object
+                      required: [id, issuer, profileId, generation, state]
+                      properties:
+                        id: {type: string}
+                        issuer: {type: string, format: uri}
+                        profileId: {type: string, format: uuid}
+                        endpointReference: {type: [string, 'null']}
+                        credentialReference: {type: [string, 'null']}
+                        generation: {type: integer, minimum: 0}
+                        state: {enum: [available, staged, changed, active, conflict]}
         '403': {description: Current installation and organization configuration authorization required}
+        '503': {description: Adapter or authority unavailable}
+  /api/v1/admin/authentication-providers/{providerId}:
+    parameters:
+      - *providerOrganization
+      - &providerId {name: providerId, in: path, required: true, schema: {type: string, maxLength: 128}}
     put:
       operationId: stageConfiguredProviderProfile
-      summary: Register the approved deployment profile as disabled
+      summary: Register the named adapter's approved profile as disabled, or stage a changed profile again
+      description: The request has no body. The profile is read from the configured adapter, never from the browser.
       security: [{platformSession: []}]
       parameters: &providerChangeHeaders
         - {name: If-Match, in: header, required: true, schema: {type: string}}
@@ -1353,26 +1410,25 @@ paths:
         '400': {description: Unexpected body or invalid headers}
         '401': {description: Session required}
         '403': {description: Current installation and organization grant required}
-        '404': {description: Provider administration unavailable on this origin}
-        '409': {description: 'Conflicting profile or revision, or missing valid sign-in test for activation'}
+        '404': {description: Unknown provider or administration unavailable on this origin}
+        '409': {description: 'Conflicting profile or revision, or missing valid sign-in test of this profile for activation'}
         '428': {description: Expected provider revision required}
         '503': {description: Authority unavailable}
-  /api/v1/admin/authentication-provider/activate:
-    parameters: [*providerOrganization]
+  /api/v1/admin/authentication-providers/{providerId}/activate:
+    parameters: [*providerOrganization, *providerId]
     put:
       operationId: activateConfiguredProviderProfile
-      summary: Activate the staged provider after a successful sign-in test from this session
+      summary: Activate the staged provider after a successful sign-in test of the same profile from this session
       security: [{platformSession: []}]
       parameters: *providerChangeHeaders
       responses: *providerChangeResponses
-  /api/v1/admin/authentication-policy/test-sign-in:
+  /api/v1/admin/authentication-providers/{providerId}/test-sign-in:
+    parameters: [*providerOrganization, *providerId]
     post:
       operationId: beginConfiguredProviderSignInTest
-      summary: Begin a real sign-in test of the deployment-configured OIDC adapter
+      summary: Begin a real sign-in test of the named configured OIDC adapter
       description: Requires current installation and organization administration. The authorization code flow tests the configured provider even when Identity has disabled it. It does not issue a platform session or mutate a binding.
       security: [{platformSession: []}]
-      parameters:
-        - {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}
       responses:
         '200':
           description: Approved authorization URL and an expiring browser flow cookie
@@ -1386,18 +1442,15 @@ paths:
         '400': {description: Unexpected request body}
         '401': {description: Session required}
         '403': {description: Access denied}
-        '404': {description: Provider testing unavailable}
+        '404': {description: Unknown provider or testing unavailable}
         '503': {description: Provider or authority unavailable}
-  /api/v1/admin/authentication-policy/test-discovery:
+  /api/v1/admin/authentication-providers/{providerId}/test-discovery:
+    parameters: [*providerOrganization, *providerId]
     post:
       operationId: testConfiguredProviderDiscovery
-      summary: Validate discovery for the deployment-configured OIDC adapter
+      summary: Validate discovery for the named configured OIDC adapter
       description: Requires current installation account administration and organization sign-in policy permission. The request takes no provider destination or client credentials.
-      parameters:
-        - name: X-FP-Organization
-          in: header
-          required: true
-          schema: {type: string, maxLength: 128}
+      security: [{platformSession: []}]
       responses:
         '200':
           description: Discovery validation passed
@@ -1412,7 +1465,7 @@ paths:
         '400': {description: Invalid request}
         '401': {description: Session required}
         '403': {description: Access denied}
-        '404': {description: Unavailable on this origin}
+        '404': {description: Unknown provider or unavailable on this origin}
         '503': {description: Provider discovery unavailable}
   /api/v1/admin/authentication-policy:
     parameters:

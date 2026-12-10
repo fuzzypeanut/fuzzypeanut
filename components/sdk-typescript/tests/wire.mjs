@@ -171,7 +171,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 66, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 67, appearance: 5, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -193,7 +193,7 @@ test('facades keep their established wire requests', async () => {
     return Response.json({})
   }
   try {
-    await administration.changeConfiguredProvider('org-household', 'activate', 4, 'k1')
+    await administration.changeConfiguredProvider('org-household', 'corporate-idp', 'activate', 4, 'k1')
     await administration.groupPermissions('org-household', 'family group')
     await administration.installPlugin('org-household', {candidate: 'c', architecture: 'arm64', grants: [], frontend: true}, 2, 'k2', undefined, 'rollback')
     await administration.admitPluginPackage('org-household', '{"signed":true}')
@@ -205,7 +205,7 @@ test('facades keep their established wire requests', async () => {
     globalThis.fetch = previous
   }
   assert.deepEqual(seen, [
-    ['/api/v1/admin/authentication-provider/activate', 'PUT', 'org-household', '"4"', 'k1', null],
+    ['/api/v1/admin/authentication-providers/corporate-idp/activate', 'PUT', 'org-household', '"4"', 'k1', null],
     ['/api/v1/admin/group-permissions?groupId=family+group', 'GET', 'org-household', null, null, null],
     ['/api/v1/admin/plugins/rollback', 'PUT', 'org-household', '"2"', 'k2', '{"candidate":"c","architecture":"arm64","grants":[],"frontend":true}'],
     ['/api/v1/admin/plugins/admission', 'POST', 'org-household', null, null, '{"signed":true}'],

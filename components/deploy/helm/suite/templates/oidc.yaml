@@ -1,0 +1,37 @@
+{{- /* One OIDC adapter per approved catalog profile; the browser selects it only by provider ID. */}}
+{{- range (ternary .Values.oidcProviders (list) .Values.platform) }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$" (toString .id)) }}
+{{- fail "Each oidcProviders id must be 1-40 lowercase letters, digits and hyphens" }}
+{{- end }}
+{{- if not .egress }}
+{{- fail (printf "oidcProviders %s needs the approved endpoint addresses in egress" .id) }}
+{{- end }}
+{{- $name := printf "oidc-%s" .id }}
+{{- $origin := ternary $.Values.adminOrigin $.Values.appOrigin (eq (.shell | default "app") "admin") }}
+---
+{{ include "fp.deployment" (dict "root" $ "name" $name "secret" $name
+    "image" (include "fp.image" (dict "root" $ "name" "oidc-wrapper"))
+    "env" (dict "FP_DATABASE_URL_FILE" "/run/fp/database-url" "FP_BROWSER_ORIGIN" $origin
+      "FP_IDENTITY_ORIGIN" "https://identity:8443" "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt"
+      "FP_PROOF_PRIVATE_KEY_FILE" "/run/fp/proof.key" "FP_PROOF_ISSUER" $name "FP_PROVIDER_ID" .id
+      "FP_OIDC_PROFILE_CATALOG_FILE" "/run/fp/oidc-profiles.json" "FP_OIDC_PROFILE" (required "Set each oidcProviders profile" .profile)
+      "FP_OIDC_ACCOUNT_LINKING" (ternary "1" "0" (.accountLinking | default false))
+      "FP_OIDC_PROVIDER_ADMINISTRATION" (ternary "1" "0" (.providerAdministration | default false)))) }}
+---
+{{ include "fp.service" (dict "name" $name) }}
+---
+# The adapter reaches its approved identity-provider addresses in addition to the platform egress policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-provider-egress
+  labels: {{- include "fp.labels" $name | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: {{ $name }}}}
+  policyTypes: [Egress]
+  egress:
+    {{- range .egress }}
+    - to: [{ipBlock: {cidr: {{ required "Set each egress cidr" .cidr | quote }}}}]
+      ports: [{protocol: TCP, port: {{ .port | default 443 }}}]
+    {{- end }}
+{{- end }}
