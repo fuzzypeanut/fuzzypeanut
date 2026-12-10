@@ -6,6 +6,7 @@ on:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
       - 'components/deploy/owner-dev-secrets.py'
+      - 'components/deploy/helm/suite/**'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
@@ -27,6 +28,11 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \
+            --mount "type=bind,source=$PWD/components/deploy/helm/suite,target=/chart,readonly" \
+            alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 \
+            lint --strict /chart --namespace fuzzypeanut-system --set tag=preflight
   clean-install:
     strategy:
       fail-fast: false
@@ -127,5 +133,55 @@ jobs:
         if: always()
         with:
           name: upgrade-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+  helm:
+    # The Helm path (FP_TARGET=helm) on a disposable Restricted K3s node: the same stages and browser qualification.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          kubectl version --client
+          helm version
+          df -h "$RUNNER_TEMP"
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Install with Helm on Restricted K3s, enroll, operate, back up and restore
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_CARGO_JOBS: '4'
+        run: bash tools/installer/tests/helm.sh
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          export KUBECONFIG=$(ls -d /tmp/tmp.*/kubeconfig 2>/dev/null | head -1)
+          kubectl get pods,pvc,networkpolicies -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          for namespace in fuzzypeanut-system fp-workloads; do
+            for pod in $(kubectl -n "$namespace" get pods -o name 2>/dev/null); do
+              echo "== $namespace $pod"; kubectl -n "$namespace" logs "$pod" --tail 40 --all-containers 2>&1 || true
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: helm-evidence-${{ matrix.runner }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14

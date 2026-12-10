@@ -1,0 +1,131 @@
+{{- $workloads := .Values.workloadNamespace }}
+# Connected application workloads run here under Restricted Pod Security and the controller's admission policy
+# (components/deployment-controller/kubernetes/connected-admission.yaml), which the installer applies.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $workloads }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    fuzzypeanut.io/connected-workloads: "true"
+  annotations: {helm.sh/resource-policy: keep}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: controller
+automountServiceAccountToken: false
+---
+# The controller creates and removes its workloads and reads their state; it cannot read or write Secrets or
+# change a NetworkPolicy it did not create.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fuzzypeanut-executor
+  namespace: {{ $workloads }}
+rules:
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, create, delete]}
+  - {apiGroups: [apps], resources: [replicasets], verbs: [get]}
+  - {apiGroups: [""], resources: [services], verbs: [get, list, create, delete]}
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fuzzypeanut-executor
+  namespace: {{ $workloads }}
+subjects:
+  - {kind: ServiceAccount, name: controller, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: fuzzypeanut-executor}
+---
+# Platform ingress: from this namespace, from approved workloads to the services they use, and to the two Shells.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-ingress
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workload-services
+spec:
+  podSelector:
+    matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [postgres, authorization, audit]}]
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $workloads }}}}}]
+      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 8443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workload-storage
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: storage}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $workloads }}}}
+          podSelector: {matchLabels: {egress.fuzzypeanut.io/files-object-storage: approved}}
+      ports: [{protocol: TCP, port: 7070}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shells
+spec:
+  podSelector:
+    matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [app, admin]}]
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{protocol: TCP, port: 8443}]
+---
+# Platform egress: DNS, this namespace and the connected workloads. Only the controller reaches the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-egress
+spec:
+  podSelector:
+    matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [controller]}]
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{podSelector: {}}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $workloads }}}}}]
+---
+# Operator-approved egress profiles. Files reaches only port 7070 on Pod addresses, where the single listener is the
+# bundled storage service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-files-object-storage
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/files-object-storage: approved}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: {{ .Values.podCidr }}}}]
+      ports: [{protocol: TCP, port: 7070}]
+{{- if .Values.mailPublicHosts }}
+---
+# Mail reaches public IMAP and SMTP servers only when the operator allowed it at installation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-mail-destinations
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/mail-destinations: approved}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}}]
+      ports: [{protocol: TCP, port: 25}, {protocol: TCP, port: 143}, {protocol: TCP, port: 465}, {protocol: TCP, port: 587}, {protocol: TCP, port: 993}]
+{{- end }}

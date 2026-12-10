@@ -1,0 +1,9 @@
+apiVersion: v2
+name: fuzzypeanut-suite
+description: The complete FuzzyPeanut platform for the native suite on a Restricted Kubernetes cluster
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+annotations:
+  artifacthub.io/license: Apache-2.0

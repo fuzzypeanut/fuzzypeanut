@@ -16,8 +16,9 @@ interruption converges on the same state. Nothing here prints a secret.
                                 recipient-directory and group-check admissions for these workloads
   inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
-  approvals ORG MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK
+  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK]
                                 controller approval of Mail's, Files' and Calendar's secrets and egress profiles
+                                (the Compose networks' IDs; none with FP_TARGET=helm)
 """
 import base64
 import json
@@ -39,6 +40,15 @@ ROUTE = {"contacts": "personal", "calendar": "personal", "mail": "mailbox", "doc
 SHARED = {"calendar": "calendar", "mail": "mailbox", "files": "node", "documents": "document",
           "spreadsheets": "workbook", "presentations": "deck"}
 AUDITED = ("calendar", "documents", "spreadsheets", "presentations")
+# FP_TARGET=helm: platform services run in the fuzzypeanut-system namespace and workloads in fp-workloads, so
+# workloads and the Gateway address each other by cluster name, and certificates carry those names too.
+KUBERNETES = os.environ.get("FP_TARGET") == "helm"
+PLATFORM_DOMAIN = "fuzzypeanut-system.svc.cluster.local"
+WORKLOAD_DOMAIN = "fp-workloads.svc.cluster.local"
+
+
+def platform_host(name):
+    return f"{name}.{PLATFORM_DOMAIN}" if KUBERNETES else name
 
 
 def action(app):
@@ -113,7 +123,7 @@ def storage():
     directory = root / "storage"
     directory.mkdir(exist_ok=True)
     if not (directory / "tls.crt").exists():
-        certificate("files-storage", ["storage"], directory, days=825)
+        certificate("files-storage", list(dict.fromkeys(["storage", platform_host("storage")])), directory, days=825)
     for name, size in (("access", 20), ("secret", 32)):
         if not (directory / name).exists():
             (directory / name).write_text(secrets.token_hex(size))
@@ -175,19 +185,19 @@ def workload(app, principal, host, candidate, image, organization):
     os.chown(bundle, -1, 999)
     bundle.chmod(0o750)
     if not (bundle / "readiness.pk8").exists():
-        certificate(f"{app}-workload", [host], bundle)
+        certificate(f"{app}-workload", [host, f"{host}.{WORKLOAD_DOMAIN}"] if KUBERNETES else [host], bundle)
         openssl("genpkey", "-algorithm", "ED25519", "-outform", "DER", "-out", bundle / "readiness.pk8")
     shutil.copyfile(root / "development-ca.crt", bundle / "gateway-ca.crt")
     password = (operator / f"{app}-runtime-password").read_text()
-    application = dict(databaseUrl=f"postgresql://fp_{app}_runtime:{password}@postgres/fp_{app}",
-                       authorizationOrigin="https://authorization:8443", workloadIdentity=principal)
+    application = dict(databaseUrl=f"postgresql://fp_{app}_runtime:{password}@{platform_host('postgres')}/fp_{app}",
+                       authorizationOrigin=f"https://{platform_host('authorization')}:8443", workloadIdentity=principal)
     if app in AUDITED:
         # The Audit writer key exists only inside this workload's private configuration and Audit's trust.
         private = operator / f"{principal}.audit.pk8"
         if not private.exists():
             secure(private, openssl("genpkey", "-algorithm", "ED25519", "-outform", "DER"), 0o600, 0, 0)
         audit_public = openssl("pkey", "-inform", "DER", "-in", private, "-pubout").decode()
-        application.update(organization=organization, audit=dict(origin="https://audit:8443", issuer=principal,
+        application.update(organization=organization, audit=dict(origin=f"https://{platform_host('audit')}:8443", issuer=principal,
                                                                   key=encoded(private.read_bytes())))
         secure(operator / f"{principal}.audit.pub", audit_public)
         trust("audit", principal, audit_public, "audit:write")
@@ -199,7 +209,8 @@ def workload(app, principal, host, candidate, image, organization):
     secure(operator / f"{principal}.pub", public)
     trust("identity", principal, public, "identity:workload-readiness")
     gateway = json.loads((root / "app" / "gateway.json").read_text())
-    gateway["workloads"][principal] = dict(origin=f"https://{host}:8080", caFile="/run/fp/ca.crt",
+    origin = f"https://{host}.{WORKLOAD_DOMAIN}:8080" if KUBERNETES else f"https://{host}:8080"
+    gateway["workloads"][principal] = dict(origin=origin, caFile="/run/fp/ca.crt",
         clientIdentityFile="/run/fp/client.pem", candidate=candidate, image=image)
     secure(root / "app" / "gateway.json", gateway)
 
@@ -243,7 +254,7 @@ def inputs(app, scope, uid):
     elif app == "files":
         credential = dict(accessKeyId=(root / "storage" / "access").read_text().strip(),
                           secretAccessKey=(root / "storage" / "secret").read_text().strip())
-        destination = dict(endpoint=dict(host="storage", port=7070), ca=ca, bucket="fuzzypeanut-files",
+        destination = dict(endpoint=dict(host=platform_host("storage"), port=7070), ca=ca, bucket="fuzzypeanut-files",
                            prefix="files", memberQuotaBytes=10 * 1024 ** 3)
         secure(target / "secret.files-storage-credential", json.dumps(credential), 0o440, uid)
         secure(target / "egress.files-object-storage.json", json.dumps(destination), 0o440, uid)
@@ -303,11 +314,13 @@ def mail_servers(scope, uid):
     print(f"Approved {len(providers)} private mail server(s).")
 
 
-def approvals(organization, mail_network, storage_network, calendar_network):
+def approvals(organization, mail_network="", storage_network="", calendar_network=""):
+    # On Kubernetes a profile names no network: the operator's fp-egress-profile-* policies grant its destinations.
+    networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions"),
+                        (mail_network, storage_network, calendar_network)))
     secure(root / "controller" / "application-inputs.json", {
-        "egressProfiles": {"mail-destinations": {"composeNetwork": mail_network},
-                           "files-object-storage": {"composeNetwork": storage_network},
-                           "calendar-subscriptions": {"composeNetwork": calendar_network}},
+        "egressProfiles": {profile: ({} if KUBERNETES else {"composeNetwork": network})
+                           for profile, network in networks.items()},
         "approvals": [dict(organization=organization, plugin="org.example.mail", secretRefs=["mail-credential-key"],
                            egressProfiles=["mail-destinations"]),
                       dict(organization=organization, plugin="org.example.files",
