@@ -72,9 +72,14 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
 
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
+    let authenticator_reset = parts.uri.path() == "/api/v1/admin/accounts/authenticator-reset";
     let administrator_role = parts.uri.path() == "/api/v1/admin/accounts/administrators";
     if administrator_role && !app.account_role_administration { return Err(StatusCode::NOT_FOUND); }
-    if administrator_role {
+    // A reset hands out an enrollment invitation, so it exists only where account administration and enrollment do.
+    if authenticator_reset && (app.account_administration_key.is_none() || !app.local_enrollment) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    if administrator_role || authenticator_reset {
         let host = parts.uri.authority().map(|value| value.as_str())
             .or_else(|| unique_header(&parts.headers,"host"));
         if host.and_then(|value| super::origin_url(&format!("https://{value}")).ok())
@@ -96,6 +101,10 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
         let request_id = unique_header(&parts.headers,"idempotency-key").ok_or(INVALID)?;
         outbound = outbound.header(header::COOKIE,format!("__Host-fp_session={handle}"))
             .header(header::IF_MATCH,revision).header("idempotency-key",request_id);
+    } else if authenticator_reset {
+        let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        let request_id = unique_header(&parts.headers,"idempotency-key").ok_or(INVALID)?;
+        outbound = outbound.header(header::COOKIE,format!("__Host-fp_session={handle}")).header("idempotency-key",request_id);
     } else if matches!(parts.uri.path(), "/api/v1/auth/local/devices" | "/api/v1/auth/local/recovery-codes/rotate" | "/api/v1/auth/local/password/change"
         | "/api/v1/auth/local/authenticator/replace" | "/api/v1/auth/local/authenticator/replace/confirm"
         | "/api/v1/auth/local/authenticator/replace/cancel" | "/api/v1/auth/local/passkeys/remove-all" | "/api/v1/auth/local/passkeys/list" | "/api/v1/auth/local/passkeys/remove") {
@@ -563,6 +572,24 @@ struct CreateAccount {
 struct AccountInvitation {
     account_id: String,
     token: String,
+    organization_id: Option<String>,
+}
+
+const ADD_MEMBER: &str = "platform.organizations.members.add";
+
+/// An organization invitation adds the account to the organization when enrollment completes, so only an
+/// administrator who may add members to that organization can issue one. Authorization checks it again at admission.
+async fn may_add_members(app: &App, handle: &str, organization: &str) -> Result<()> {
+    let proof = app.identity_key.proof("fp.identity", "identity:delegate", json!({"jti":Uuid::new_v4().to_string()}))?;
+    let delegated = super::json_reply(app.identity.client.post(app.identity.url("/internal/v1/identity/delegations", None))
+        .bearer_auth(proof).json(&json!({"handle":handle,"organizationId":organization,"action":ADD_MEMBER,
+            "resourceOwner":"fp.authorization","resourceType":"platform.organization","resourceId":organization,
+            "capabilityVersion":"1.0.0"}))).await?;
+    let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
+    let peer = &app.authorization;
+    super::json_reply(peer.client.get(peer.url("/internal/v1/authorization/organization-members/addition", None))
+        .bearer_auth(token)).await?;
+    Ok(())
 }
 
 pub async fn admin_account(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -584,8 +611,14 @@ pub async fn admin_account(State(app): State<Arc<App>>, request: Request) -> Res
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
             let account_id = Uuid::parse_str(&invite.account_id).map_err(|_| INVALID)?;
-            ("/internal/v1/identity/accounts/invitations", json!({"handle":handle,"accountId":account_id.to_string(),
-                "token":invite.token,"requestId":request_id.to_string()}))
+            let mut command = json!({"handle":handle,"accountId":account_id.to_string(),
+                "token":invite.token,"requestId":request_id.to_string()});
+            if let Some(organization) = invite.organization_id {
+                if !super::identifier(&organization) { return Err(INVALID); }
+                may_add_members(&app, &handle, &organization).await?;
+                command["organizationId"] = json!(organization);
+            }
+            ("/internal/v1/identity/accounts/invitations", command)
         } else if parts.uri.path() == "/api/v1/admin/accounts" {
             let input: CreateAccount = serde_json::from_slice(&input).map_err(|_| INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")

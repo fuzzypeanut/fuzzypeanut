@@ -1,4 +1,5 @@
 mod audit;
+mod membership;
 mod appearance;
 mod devices;
 mod operator;
@@ -33,6 +34,7 @@ struct App {
     capacity: tokio::sync::Semaphore,
     delegation: Option<(String, EncodingKey, Option<String>)>,
     enrollment_provider: Option<String>,
+    membership_delivery: bool,
 }
 
 pub fn identifier(value: &str) -> bool {
@@ -483,6 +485,12 @@ async fn main() -> Result<()> {
                 (Err(env::VarError::NotPresent),Err(env::VarError::NotPresent)) => None,
                 _ => bail!("invalid delegation signer configuration"),
             };
+            let membership = membership::Delivery::from_env(delegation.as_ref())?;
+            let membership_delivery = membership.is_some();
+            match membership {
+                Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
+                None => eprintln!("Organization invitations are unavailable: Authorization delivery is not configured."),
+            }
             match audit::Delivery::from_env()? {
                 Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
                 None => eprintln!("Audit delivery is not configured; account security events stay in the outbox."),
@@ -505,6 +513,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/accounts/invitations", post(accounts::invite))
                 .route("/internal/v1/identity/accounts/enrollment", post(accounts::enroll))
                 .route("/internal/v1/identity/accounts/administrators", post(accounts::manage_administrator))
+                .route("/internal/v1/identity/accounts/authenticator-reset", post(accounts::reset_authenticator))
                 .route("/internal/v1/identity/provider-administration",
                     post(accounts::provider_administration).layer(DefaultBodyLimit::max(4096)))
                 .route("/internal/v1/identity/provider-test",post(record_provider_test))
@@ -516,7 +525,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/devices/access",post(devices::access))
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, delegation, capacity: tokio::sync::Semaphore::new(64),
+                .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: tokio::sync::Semaphore::new(64),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));
             let addr: SocketAddr = env::var("FP_IDENTITY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;

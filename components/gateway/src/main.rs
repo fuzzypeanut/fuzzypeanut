@@ -659,6 +659,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/accounts", axum::routing::post(browser::admin_account))
         .route("/api/v1/admin/accounts/invitations", axum::routing::post(browser::admin_account))
         .route("/api/v1/admin/accounts/administrators", axum::routing::post(browser::local_auth))
+        .route("/api/v1/admin/accounts/authenticator-reset", axum::routing::post(browser::local_auth))
         .route("/api/v1/admin/accounts/status", axum::routing::put(browser::admin_account))
         .route("/api/v1/admin/audit/access", axum::routing::get(browser::audit_access))
         .route("/api/v1/admin/audit", axum::routing::get(browser::read_audit))

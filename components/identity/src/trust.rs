@@ -80,7 +80,8 @@ impl Trust {
                         && s == "identity:project-sharing-account-names") || matches!(s.as_str(),
                         "identity:establish" | "identity:inspect" | "identity:appearance" | "identity:revoke" | "identity:delegate"
                         | "identity:workload-readiness" | "identity:administer-accounts" | "identity:enroll-local"
-                        | "identity:manage-account-administrators" | "identity:administer-provider-policy"
+                        | "identity:manage-account-administrators" | "identity:reset-account-authenticator"
+                        | "identity:administer-provider-policy"
                         | "identity:issue-device" | "identity:manage-devices" | "identity:device-access"
                         | "identity:record-provider-test" | "identity:activate-provider"
                         | "identity:link-federated-account" | "identity:unlink-federated-account")),

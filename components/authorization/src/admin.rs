@@ -400,3 +400,45 @@ async fn change_member(app: Arc<App>, headers: HeaderMap,
         Err(_) => unavailable(),
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InvitedMember {
+    organization_id: String,
+    member_id: Uuid,
+    request_id: Uuid,
+}
+
+/// Admits the account that completed an organization invitation (PRD 0008). Identity delivers it with a delegation
+/// proof naming the administrator who issued the invitation; that administrator must still hold
+/// `platform.organizations.members.add` now. The invitation's request ID makes delivery idempotent.
+pub async fn admit_invited_member(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<InvitedMember>, JsonRejection>) -> Response
+{
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
+    // An untrusted proof is retried by the caller (401); only a policy refusal is final (403).
+    match app.trust.verify(&app.db, &headers, "authorization:check").await {
+        Ok(Some(_)) => {}
+        Ok(None) => return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED"),
+        Err(_) => return unavailable(),
+    }
+    let (claims, checked, _) = match authorized(&app, &headers, ADD_MEMBER).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    if body.organization_id != claims.organization_id || !claims.membership.as_ref().is_some_and(|proof|
+        proof.account_id == body.member_id && proof.request_id == body.request_id && proof.eligible) {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    let Ok(inviter) = Uuid::parse_str(&claims.sub) else { return unavailable(); };
+    match sqlx::query_as::<_, (String, Option<i64>)>("SELECT outcome,revision FROM admit_invited_member($1,$2,$3,$4,$5,$6)")
+        .bind(&body.organization_id).bind(inviter).bind(body.request_id).bind(body.member_id)
+        .bind(claims.exp).bind(checked).fetch_one(&app.db).await
+    {
+        Ok((outcome, Some(revision))) if outcome == "admitted" =>
+            response(StatusCode::OK, json!({"revision":revision,"memberId":body.member_id})),
+        Ok((outcome, _)) if outcome == "denied" => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        _ => unavailable(),
+    }
+}

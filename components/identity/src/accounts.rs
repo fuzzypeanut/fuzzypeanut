@@ -140,6 +140,7 @@ struct Invitation {
     account_id: Uuid,
     token: String,
     request_id: Uuid,
+    organization_id: Option<String>,
 }
 
 pub async fn invite(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
@@ -154,10 +155,15 @@ pub async fn invite(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Byte
     let Ok(body) = serde_json::from_slice::<Invitation>(&bytes) else { return invalid() };
     let (Some(handle), Some(token)) = (session_digest(&body.handle),session_digest(&body.token))
         else { return invalid() };
+    if let Some(organization) = body.organization_id.as_deref() {
+        if !identifier(organization) { return invalid(); }
+        // An organization invitation is only accepted when its membership can be delivered to Authorization.
+        if !app.membership_delivery { return failure(StatusCode::NOT_FOUND, "ORGANIZATION_INVITATION_UNAVAILABLE"); }
+    }
     let result = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
-        "SELECT outcome,expiration FROM issue_account_invitation($1,$2,$3,$4,$5,$6)")
+        "SELECT outcome,expiration FROM issue_account_invitation($1,$2,$3,$4,$5,$6,$7)")
         .bind(handle.as_slice()).bind(body.account_id).bind(provider).bind(token.as_slice())
-        .bind(body.request_id).bind(expires).fetch_one(&app.db).await;
+        .bind(body.request_id).bind(expires).bind(body.organization_id.as_deref()).fetch_one(&app.db).await;
     match result {
         Ok((outcome, Some(expiration))) if outcome == "saved" =>
             response(StatusCode::OK, json!({"expiresAt":expiration})),
@@ -237,13 +243,58 @@ pub async fn manage_administrator(State(app): State<Arc<App>>, headers: HeaderMa
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct AuthenticatorReset {
+    handle: String,
+    account_id: Uuid,
+    token: String,
+    request_id: Uuid,
+}
+
+/// Administrator-authorized authenticator reset of another account. Only the configured native provider calls this,
+/// after fresh password and authenticator verification of the administrator, with a five-second proof bound to the
+/// exact command. Identity answers with the retired native subjects so the provider can retire their credentials;
+/// the browser receives only the invitation expiry.
+pub async fn reset_authenticator(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes));
+    let claims = match app.trust.verify(&app.db,&headers,"identity:reset-account-authenticator").await {
+        Ok(Some(claims)) if claims.exp-claims.iat<=5 &&
+            claims.account_command_digest.as_deref()==Some(digest.as_str()) => claims,
+        Ok(_) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Some(selected) = app.enrollment_provider.as_deref() else {
+        return failure(StatusCode::NOT_FOUND, "ENROLLMENT_UNAVAILABLE");
+    };
+    let Ok(body) = serde_json::from_slice::<AuthenticatorReset>(&bytes) else { return invalid(); };
+    let (Some(handle),Some(token)) = (session_digest(&body.handle),session_digest(&body.token)) else { return invalid(); };
+    let (Some(provider),Some(issuer),Some(deadline)) = (claims.provider_id,claims.upstream_issuer,
+        DateTime::from_timestamp(claims.exp,0)) else { return unauthorized(); };
+    // The provider retires the returned subjects in its own store, so it must be the enrollment provider.
+    if provider != selected { return unauthorized(); }
+    let result = sqlx::query_as::<_,(String,Option<Uuid>,Option<DateTime<Utc>>,Option<Vec<String>>)>(
+        "SELECT outcome,actor,expiration,retired FROM reset_account_authenticator($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        .bind(handle.as_slice()).bind(body.account_id).bind(selected).bind(token.as_slice()).bind(body.request_id)
+        .bind(claims.sub).bind(&provider).bind(issuer).bind(claims.iss).bind(deadline).fetch_one(&app.db).await;
+    match result {
+        Ok((outcome,Some(actor),Some(expiration),Some(retired))) if outcome=="saved" =>
+            response(StatusCode::OK,json!({"actorId":actor,"expiresAt":expiration,"retiredSubjects":retired})),
+        Ok((outcome,..)) if outcome=="conflict" => failure(StatusCode::CONFLICT,"RESET_CONFLICT"),
+        Ok(_) => failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"),
+        Err(_) => unavailable(),
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct AccountDetails {
     allowed: bool,
     enabled: Option<bool>,
     revision: Option<i64>,
     protected: Option<bool>,
-    unbound: bool,
+    native_bound: bool,
+    is_self: bool,
     administrator_revision: Option<i64>,
     operator_managed: Option<bool>,
     can_manage_administrators: bool,
@@ -276,30 +327,36 @@ pub async fn administration(State(app): State<Arc<App>>, headers: HeaderMap, byt
     }
     let current = sqlx::query_as::<_, AccountDetails>("
         WITH administrator AS (
-            SELECT a.operator_managed FROM current_platform_session s JOIN account_administrator a
+            SELECT a.account_id,a.operator_managed FROM current_platform_session s JOIN account_administrator a
                 ON a.account_id=s.user_id WHERE s.digest=$1 AND clock_timestamp() < $3
         )
         SELECT EXISTS (SELECT 1 FROM administrator) AS allowed,
             u.enabled,u.session_generation*2 + u.enabled::integer AS revision,
             (target_role.account_id IS NOT NULL) AS protected,
-            NOT EXISTS (SELECT 1 FROM identity_binding WHERE user_id=u.id) AS unbound,
+            EXISTS (SELECT 1 FROM identity_binding WHERE user_id=u.id AND provider_id=$4 AND enabled) AS native_bound,
+            EXISTS (SELECT 1 FROM administrator WHERE account_id=u.id) AS is_self,
             u.administrator_revision,target_role.operator_managed,
             EXISTS (SELECT 1 FROM administrator WHERE operator_managed) AS can_manage_administrators,
             EXISTS (SELECT 1 FROM identity_binding b JOIN provider p ON p.id=b.provider_id
                 WHERE b.user_id=u.id AND b.enabled AND p.enabled) AS administrator_eligible
         FROM (SELECT $2::uuid AS target) wanted LEFT JOIN canonical_user u ON u.id=wanted.target
         LEFT JOIN account_administrator target_role ON target_role.account_id=u.id")
-        .bind(digest.as_slice()).bind(body.account_id).bind(expires).fetch_one(&app.db).await;
+        .bind(digest.as_slice()).bind(body.account_id).bind(expires).bind(app.enrollment_provider.as_deref())
+        .fetch_one(&app.db).await;
+    let enrollment = app.enrollment_provider.is_some();
     match current {
         Ok(AccountDetails {allowed:false,..}) => denied(),
         Ok(AccountDetails {enabled:Some(enabled),revision:Some(revision),protected:Some(protected),
             administrator_revision:Some(admin_revision),operator_managed,can_manage_administrators,
-            administrator_eligible,unbound,..}) =>
+            administrator_eligible,native_bound,is_self,..}) =>
             response(StatusCode::OK,json!({"accountId":body.account_id,"enabled":enabled,"revision":revision,
                 "protected":protected,"administratorRevision":admin_revision,"operatorManaged":operator_managed.unwrap_or(false),
                 "canManageAdministrators":can_manage_administrators,
                 "administratorEligible":enabled && administrator_eligible,
-                "enrollmentEligible":enabled && !protected && unbound && app.enrollment_provider.is_some()})),
+                // Federated bindings never block native enrollment; an enabled native binding does.
+                "enrollmentEligible":enabled && !protected && !native_bound && enrollment,
+                // The anchor administrator and the acting administrator are never reset targets.
+                "resetEligible":enabled && native_bound && enrollment && !is_self && !operator_managed.unwrap_or(false)})),
         Ok(_) => failure(StatusCode::NOT_FOUND, "ACCOUNT_NOT_FOUND"),
         Err(_) => unavailable(),
     }

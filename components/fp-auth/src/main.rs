@@ -119,7 +119,7 @@ async fn establish(app: &App, subject: Uuid) -> Result<Session> {
     Ok(session)
 }
 
-enum PasswordOperation { Login, Recover, RotateRecovery, ReplaceAuthenticator, ChangePassword(String), RemovePasskeys(Option<Uuid>), ManageAdministrator(AdministratorMutation), IssueDevice(DeviceIssue) }
+enum PasswordOperation { Login, Recover, RotateRecovery, ReplaceAuthenticator, ChangePassword(String), RemovePasskeys(Option<Uuid>), ManageAdministrator(AdministratorMutation), ResetAuthenticator(ResetCommand), IssueDevice(DeviceIssue) }
 
 async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
     supplied: Result<Json<CredentialRequest>,JsonRejection>, operation: PasswordOperation) -> Response {
@@ -145,7 +145,8 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
     }
     let handle = if matches!(operation, PasswordOperation::RotateRecovery | PasswordOperation::ReplaceAuthenticator
         | PasswordOperation::ChangePassword(_)
-        | PasswordOperation::RemovePasskeys(_) | PasswordOperation::ManageAdministrator(_) | PasswordOperation::IssueDevice(_)) {
+        | PasswordOperation::RemovePasskeys(_) | PasswordOperation::ManageAdministrator(_)
+        | PasswordOperation::ResetAuthenticator(_) | PasswordOperation::IssueDevice(_)) {
         match (handles.next(), handles.next()) {
             (Some(handle), None) if credentials::valid_recovery(handle) => Some(handle),
             _ => return failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
@@ -164,7 +165,9 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
     let factors = Factors { login:body.login,password:body.password,code:body.code,recovery };
     match credentials::verify_factors(&app.db,&app.key,&app.dummy,factors).await {
         Ok(Some((subject,previous,generation))) => {
-            if let Some(handle) = handle && !matches!(operation,PasswordOperation::ManageAdministrator(_)) {
+            // Identity itself binds administrator commands to the session's exact verified subject.
+            if let Some(handle) = handle && !matches!(operation,
+                PasswordOperation::ManageAdministrator(_) | PasswordOperation::ResetAuthenticator(_)) {
                 if let Err(response) = verify_credential_session(&app,subject,handle).await { return response; }
             }
             match operation {
@@ -190,6 +193,10 @@ async fn password_flow(app: Arc<App>, peer: SocketAddr, headers: HeaderMap,
                     },
                 PasswordOperation::ManageAdministrator(change) => match handle {
                     Some(handle) => change_administrator(&app,subject,handle,change).await,
+                    None => failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
+                },
+                PasswordOperation::ResetAuthenticator(command) => match handle {
+                    Some(handle) => reset_authenticator(&app,subject,handle,command).await,
                     None => failure(StatusCode::UNAUTHORIZED,"AUTHENTICATION_REQUIRED"),
                 },
                 PasswordOperation::IssueDevice(input) => match handle {
@@ -280,6 +287,49 @@ async fn change_administrator(app: &App, subject: Uuid, handle: &str, change: Ad
         },
         StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::CONFLICT =>
             failure(status,"ADMINISTRATOR_CHANGE_REJECTED"),
+        _ => unavailable(),
+    }
+}
+
+struct ResetCommand {
+    account_id: Uuid,
+    token: String,
+    request_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+struct ResetResult {
+    actor_id: Uuid,
+    expires_at: DateTime<Utc>,
+    retired_subjects: Vec<Uuid>,
+}
+
+/// Resets another account's authenticator (PRD 0008). Identity contains the account and issues the reset invitation
+/// in one transaction and returns the retired native subjects; this provider then retires their credentials. An exact
+/// retry returns the same subjects, so a retirement interrupted after Identity committed completes on retry. Only the
+/// invitation expiry reaches the browser.
+async fn reset_authenticator(app: &App, subject: Uuid, handle: &str, command: ResetCommand) -> Response {
+    let Ok(url) = app.identity.join("/internal/v1/identity/accounts/authenticator-reset") else { return unavailable() };
+    let body = json!({"handle":handle,"accountId":command.account_id,"token":command.token,"requestId":command.request_id});
+    let Ok(bytes) = serde_json::to_vec(&body) else { return unavailable(); };
+    let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&bytes));
+    let Ok(proof) = app.bound_proof(&subject.to_string(),"identity:reset-account-authenticator",Some(&digest))
+        else { return unavailable(); };
+    let Ok(result) = app.client.post(url).bearer_auth(proof).header(header::CONTENT_TYPE,"application/json")
+        .body(bytes).send().await else { return unavailable(); };
+    let status = result.status();
+    match status {
+        StatusCode::OK => {
+            let Ok(reset) = result.json::<ResetResult>().await else { return unavailable(); };
+            if reset.retired_subjects.is_empty() || reset.retired_subjects.len() > 16 { return unavailable(); }
+            match credentials::retire_subjects(&app.db,&reset.retired_subjects,Some(reset.actor_id)).await {
+                Ok(()) => response(StatusCode::OK,json!({"expiresAt":reset.expires_at})),
+                Err(_) => unavailable(),
+            }
+        }
+        StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::CONFLICT
+            | StatusCode::NOT_FOUND => failure(status,"AUTHENTICATOR_RESET_REJECTED"),
         _ => unavailable(),
     }
 }
@@ -428,6 +478,31 @@ async fn administer_role(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectI
         AdministratorMutation {account_id:body.account_id,assigned:body.assigned,revision,request_id})).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct ResetRequest {
+    login: String,
+    password: String,
+    code: String,
+    account_id: Uuid,
+    token: String,
+}
+
+async fn administer_reset(State(app): State<Arc<App>>,ConnectInfo(peer): ConnectInfo<SocketAddr>,headers: HeaderMap,
+    supplied: Result<Json<ResetRequest>,JsonRejection>) -> Response {
+    if !app.origin_matches(&headers) { return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED"); }
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST"); };
+    let Some(request_id) = headers.get("idempotency-key").and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST"); };
+    if headers.get_all("idempotency-key").iter().count()!=1 || !credentials::valid_recovery(&body.token) {
+        return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST");
+    }
+    let credentials = CredentialRequest {login:body.login,password:body.password,code:body.code};
+    password_flow(app,peer,headers,Ok(Json(credentials)),PasswordOperation::ResetAuthenticator(
+        ResetCommand {account_id:body.account_id,token:body.token,request_id})).await
+}
+
 fn session_handles(headers: &HeaderMap) -> impl Iterator<Item = &str> + '_ {
     headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';')).filter_map(|part| part.trim().split_once('='))
@@ -521,6 +596,7 @@ async fn main() -> Result<()> {
                 .route("/api/v1/auth/local/devices",post(create_device))
                 .route("/api/v1/auth/local/password/change",post(change_password))
                 .route("/api/v1/admin/accounts/administrators",post(administer_role))
+                .route("/api/v1/admin/accounts/authenticator-reset",post(administer_reset))
                 .route("/api/v1/auth/local/enrollment/setup",post(enrollment::setup))
                 .route("/api/v1/auth/local/enrollment/finish",post(enrollment::finish))
                 .route("/api/v1/auth/local/logout",post(logout))
