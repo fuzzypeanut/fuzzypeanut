@@ -341,7 +341,7 @@ try {
         data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
       assert.equal(adminLogin.status(), 200, await adminLogin.text())
       const expected = ['request', 'contain', 'complete'].map(step => 'fp.identity.account.recovery.' + step)
-        .concat('fp.identity.account.sessions.revoke')
+        .concat('fp.identity.account.sessions.revoke', 'fp.auth.credential.retire', 'fp.auth.credential.enroll')
       let events = []
       for (let attempt = 0; attempt < 30; attempt++) {
         events = []
@@ -358,12 +358,14 @@ try {
         await new Promise(resolve => setTimeout(resolve, 2000))
       }
       for (const action of expected) assert.ok(events.some(event => event.action === action), `Audit has no ${action}`)
-      assert.ok(events.filter(event => event.action !== expected[2]).every(event => event.actorId === 'installer'),
-        'operator recovery events are not attributed to the installation operator')
+      const actor = action => events.find(event => event.action === action).actorId
+      for (const action of expected.slice(0, 2).concat(expected[3])) assert.equal(actor(action), 'installer', action)
+      assert.equal(actor('fp.auth.credential.retire'), 'operator')
+      for (const action of [expected[2], 'fp.auth.credential.enroll']) assert.equal(actor(action), actorId, action)
       assert.ok(events.every(event => Object.keys(event).every(key =>
         ['id', 'organizationId', 'actorId', 'action', 'outcome', 'target', 'occurredAt', 'requestId'].includes(key))),
         'an Audit event carries more than metadata')
-      pass('Audit holds metadata-only events for the recovery request, containment, session revocation and completion')
+      pass('Audit holds attributed, metadata-only events for the recovery request, containment, session revocation, credential retirement, re-enrollment and completion')
     }
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')

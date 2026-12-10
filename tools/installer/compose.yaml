@@ -1,5 +1,12 @@
 # Complete-suite installation. Layered on components/deploy/compose.yaml, owner-dev.compose.yaml and
 # owner-dev-sharing.compose.yaml by tools/installer/suite.sh, which sets every variable below.
+# Credential changes go to the installation organization's Audit ledger with fp_auth's own writer key.
+x-audit-credentials: &audit-credentials
+  FP_AUDIT_ORIGIN: https://audit:8443
+  FP_AUDIT_CA_FILE: /run/fp/ca.crt
+  FP_AUDIT_ISSUER: owner-auth
+  FP_AUDIT_KEY_FILE: /run/fp/audit.key
+  FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
 services:
   postgres:
     restart: unless-stopped
@@ -17,11 +24,15 @@ services:
   fp-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
-    environment: {FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"}
+    environment:
+      FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"
+      <<: *audit-credentials
   admin-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
-    environment: {FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"}
+    environment:
+      FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"
+      <<: *audit-credentials
   authorization:
     image: "fuzzypeanut-authorization:${FP_SUITE_TAG}"
     restart: unless-stopped

@@ -277,6 +277,12 @@ def verify_account_recovery(request, admin, local_account, folder, provider, dat
     with psycopg.connect(databases["fp_auth"], autocommit=True) as db:
         assert db.execute("SELECT action FROM credential_event WHERE account_id=%s AND action='operator_retire'",
                           (owner["subject"],)).fetchall() == [("operator_retire",)]
+        # AR-5: fp_auth learned both credentials' canonical account at sign-in, so the retirement and the new
+        # enrollment target that account in Audit; with no Audit configured they wait undelivered.
+        targets = db.execute("SELECT a.canonical_actor::text, e.action, e.audit_delivered_at IS NULL FROM credential_event e "
+                             "JOIN local_account a ON a.id=e.account_id WHERE a.canonical_actor=%s "
+                             "AND e.action IN ('operator_retire','initial_enrollment')", (owner["actor"],)).fetchall()
+        assert {row[1] for row in targets} == {"operator_retire","initial_enrollment"} and all(row[2] for row in targets), targets
     print("PASS recovery enrollment verifies the new authenticator, issues fresh recovery codes, is single-use "
           "and restores the same canonical administrator")
 

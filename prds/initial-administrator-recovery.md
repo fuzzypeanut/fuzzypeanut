@@ -36,4 +36,4 @@ Audit events (AR-5, Identity part): Identity records metadata-only account secur
 - recovery completion;
 - self-service revocation of other sessions.
 
-Audit accepts identical replays, so retries and replicas are safe. The fp-auth conformance checks the outbox rows; the installer qualification reads the events back through the administrative Audit API after recovery. Still open: fp_auth credential-change events, and wiring for owner-dev and Helm. Existing installations need the new writer key first.
+Audit accepts identical replays, so retries and replicas are safe. The fp-auth conformance checks the outbox rows; the installer qualification reads the events back through the administrative Audit API after recovery. fp_auth delivers its credential changes the same way, with its own writer key (`owner-auth`): enrollment, authenticator replacement, password change, recovery-code rotation, passkey removal, operator retirement, and incomplete session revocation. They target the canonical account, which fp_auth learns from Identity when it establishes a session. Still open: owner-dev and Helm wiring. Existing installations need the new writer keys first.
