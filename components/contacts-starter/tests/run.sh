@@ -96,6 +96,15 @@ fixture guided_import
 fixture merge
 fixture suggestions
 fixture carddav
+# PRD 0005 CardDAV protocol conformance.
+for case in options properties conditions preconditions vcard query copy_move expand acl adversarial; do
+    fixture "carddav_$case" || logs
+done
+compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_migration PGPASSWORD="$(cat /fixture/second-migration)"
+    psql -X -Atq -v ON_ERROR_STOP=1 -d fp_contacts' <<'SQL' | grep -qx 3
+SELECT count(DISTINCT operation) FROM dav_mutation WHERE operation IN ('copy','move-from','move-to');
+SQL
+echo 'PASS CardDAV COPY and MOVE are journaled in each affected book'
 
 # PRD 0017 named address-book sharing.
 fixture sharing_manage || logs

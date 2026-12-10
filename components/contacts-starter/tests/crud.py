@@ -27,6 +27,12 @@ team = "contacts-team"
 first_org = (actor, other, editor, viewer, member, twin_one, twin_two, suspended)
 url = "https://client:8080/api/v1/plugins/org.example.contacts/contacts"
 
+PRIVILEGES = ('<propfind xmlns="DAV:"><prop><current-user-privilege-set/></prop></propfind>')
+
+def props(inner):
+    return ('<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav" xmlns:A="http://calendarserver.org/ns/">'
+            f'<prop>{inner}</prop></propfind>')
+
 def resource(org):
     return dict(organizationId=org, owner="org.example.contacts", type="platform.route", id="personal",
                 capabilityVersion="1.0.0")
@@ -437,6 +443,8 @@ def carddav():
     def dav(method, path, data=None, expected=207, who=actor, books=("personal",), **headers):
         headers["Authorization"] = "Bearer " + token("org-first", who,
             device_protocol="carddav", device_books=books)
+        if method == "PUT" and data is not None:
+            headers.setdefault("Content-Type", "text/vcard; charset=utf-8")
         suffix = path if path == "/contacts" else "/dav/" + path
         try:
             response = urlopen(Request(url.rsplit("/",1)[0] + suffix, method=method,
@@ -448,13 +456,13 @@ def carddav():
             return response.headers, response.read()
 
     assert public_book.encode() in dav("PROPFIND", "books/", Depth="1")[1]
-    principal = ET.fromstring(dav("PROPFIND", "principal/", Depth="0")[1])
+    principal = ET.fromstring(dav("PROPFIND", "principal/", props("<resourcetype/><principal-URL/>"), Depth="0")[1])
     assert principal.find(".//{DAV:}resourcetype/{DAV:}principal") is not None
     assert principal.findtext(".//{DAV:}principal-URL/{DAV:}href") == "/dav/carddav/principal/"
     shared = request("POST", fields={"name":"DAV sharing probe","access":"view"}, path="books", expected=201)
     shared_path = f"books/{shared['id']}/"
     def can_write(who):
-        _, body = dav("PROPFIND", shared_path, who=who, books=[shared["id"]], Depth="0")
+        _, body = dav("PROPFIND", shared_path, PRIVILEGES, who=who, books=[shared["id"]], Depth="0")
         return ET.fromstring(body).find(".//{DAV:}current-user-privilege-set/{DAV:}privilege/{DAV:}write-content") is not None
     assert can_write(actor) and not can_write(other)
     dav("PUT", shared_path+"denied.vcf", expected=403, who=other, books=[shared["id"]])
@@ -477,16 +485,19 @@ def carddav():
     next_cursor, second = sync_page(cursor)
     assert cursor != next_cursor and first.isdisjoint(second)
     dav("REPORT", book, limited.replace(">2<", ">0<").format(""), expected=400)
-    _, properties = dav("PROPFIND", book, Depth="0")
+    _, properties = dav("PROPFIND", book, props("<sync-token/>"), Depth="0")
     token_before = ET.fromstring(properties).findtext(".//{DAV:}sync-token")
     file = f"{uuid4()}.vcf"
     card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:fixture-sync-uid\r\nFN:Fixture Sync\r\nN:Sync;Fixture;;;\r\nEND:VCARD\r\n"
     head, _ = dav("PUT", book + file, card, expected=201, **{"If-None-Match":"*"})
-    tag = head["ETag"]
+    tag = head["ETag"] or dav("HEAD", book + file, expected=200)[0]["ETag"]
+    assert head["ETag"], "an octet-equal stored card returns its ETag"
     assert b"UID:fixture-sync-uid" in dav("GET", book + file, expected=200)[1]
     dav("GET", book + file, expected=304, **{"If-None-Match":tag})
     dav("PUT", book + file, card, expected=412, **{"If-Match":'"stale"'})
     dav("PUT", book + file, card.replace("Fixture Sync", "Fixture Edited"), expected=204, **{"If-Match":tag})
+    # Decision 1: a write without If-Match replaces the current card.
+    dav("PUT", book + file, card.replace("Fixture Sync", "Fixture Edited"), expected=204)
     _, changed = dav("REPORT", book, query.format(token_before))
     tree = ET.fromstring(changed)
     assert [r.findtext("{DAV:}href") for r in tree.findall("{DAV:}response")] == [public_book + file]
@@ -499,22 +510,27 @@ def carddav():
     _, removed = dav("REPORT", book, query.format(tree.findtext("{DAV:}sync-token")))
     assert public_book.encode() + file.encode() in removed and b"404 Not Found" in removed
     replacement, _ = dav("PUT", book + file, card, expected=201, **{"If-None-Match":"*"})
-    assert replacement["ETag"] != tag
+    replaced = replacement["ETag"] or dav("HEAD", book + file, expected=200)[0]["ETag"]
+    assert replaced != tag
     dav("PUT", book + file, card, expected=412, **{"If-Match":tag})
-    dav("DELETE", book + file, expected=204, **{"If-Match":replacement["ETag"]})
+    dav("DELETE", book + file, expected=204, **{"If-Match":replaced})
     print("PASS CardDAV scoped discovery, XML rejection, conditional writes, incremental updates and deletion tombstones")
 
 
 # ---- PRD 0017 named address-book sharing ----
 
-def device(method, path, data=None, expected=207, who=actor, books=("personal",), org="org-first", **headers):
+def device(method, path, data=None, expected=207, who=actor, books=("personal",), org="org-first", timeout=5, **headers):
     """One CardDAV request with a connected-device credential limited to `books`."""
     tls = ssl.create_default_context(cafile=root/"ca.crt")
     tls.load_cert_chain(root/"tls.crt", root/"tls.key")
     headers["Authorization"] = "Bearer " + token(org, who, device_protocol="carddav", device_books=list(books))
+    if method == "PUT" and data is not None:
+        headers.setdefault("Content-Type", "text/vcard; charset=utf-8")
+    if isinstance(data, str):
+        data = data.encode()
     try:
         response = urlopen(Request(url.rsplit("/",1)[0] + "/dav/" + path, method=method,
-            data=data.encode() if data is not None else None, headers=headers), context=tls, timeout=5)
+            data=data, headers=headers), context=tls, timeout=timeout)
     except HTTPError as error:
         response = error
     with response:
@@ -524,7 +540,7 @@ def device(method, path, data=None, expected=207, who=actor, books=("personal",)
 
 def can_write(book, who):
     from xml.etree import ElementTree as ET
-    _, body = device("PROPFIND", f"books/{book}/", who=who, books=[book], Depth="0")
+    _, body = device("PROPFIND", f"books/{book}/", PRIVILEGES, who=who, books=[book], Depth="0")
     return ET.fromstring(body).find(".//{DAV:}current-user-privilege-set/{DAV:}privilege/{DAV:}write-content") is not None
 
 def card(uid, name):
@@ -563,11 +579,14 @@ def legacy_books():
         assert can_write_org(book, other, "org-legacy") == writable
         assert can_write_org(book, actor, "org-legacy")
     device("PROPFIND", f"books/{private}/", who=other, books=[private], org="org-legacy", expected=404, Depth="0")
-    print("PASS retained private and organization-wide books, roles, DAV privileges and data after migration 0013")
+    _, retained = device("GET", f"books/{readers}/20000000-0000-4000-8000-000000000002.vcf", who=other, books=[readers],
+                         org="org-legacy", expected=200)
+    assert b"FN:Legacy Reader Card\r\n" in retained and b"VERSION:3.0\r\n" in retained
+    print("PASS retained private and organization-wide books, roles, DAV privileges and data after migrations 0013 and 0014")
 
 def can_write_org(book, who, org):
     from xml.etree import ElementTree as ET
-    _, body = device("PROPFIND", f"books/{book}/", who=who, books=[book], org=org, Depth="0")
+    _, body = device("PROPFIND", f"books/{book}/", PRIVILEGES, who=who, books=[book], org=org, Depth="0")
     return ET.fromstring(body).find(".//{DAV:}current-user-privilege-set/{DAV:}privilege/{DAV:}write-content") is not None
 
 def sharing_manage():
@@ -721,7 +740,8 @@ def sharing_before():
     head, _ = device("PUT", path + "editor.vcf", card("editor-card", "Editor Card"), who=editor, books=[book],
                      expected=201, **{"If-None-Match":"*"})
     assert request(params={"book":book,"q":"Editor Card"})["items"]
-    device("DELETE", path + "editor.vcf", who=editor, books=[book], expected=204, **{"If-Match":head["ETag"]})
+    tag = head["ETag"] or device("HEAD", path + "editor.vcf", who=editor, books=[book], expected=200)[0]["ETag"]
+    device("DELETE", path + "editor.vcf", who=editor, books=[book], expected=204, **{"If-Match":tag})
     for who in (viewer, member):
         device("PUT", path + "viewer.vcf", card("viewer-card", "Viewer Card"), who=who, books=[book], expected=403)
         device("DELETE", item, who=who, books=[book], expected=403, **{"If-Match":"*"})
@@ -765,6 +785,429 @@ def sharing_after():
     assert suspended not in [g.get("granteeId") for g in shares(book)["grants"]]
     print("PASS group withdrawal and suspension remove access on the next request; stale grants stay removable")
 
+# ---- PRD 0005 CardDAV protocol conformance (RFC 4918 Class 1 and 3, RFC 3744, RFC 6352, RFC 6578) ----
+
+DAV_HEADER = "1, 3, access-control, addressbook, sync-collection"
+FIXED_ALLOW = "OPTIONS, PROPFIND, REPORT"
+BOOK_ALLOW = "OPTIONS, PROPFIND, REPORT, PROPPATCH, ACL"
+CARD_ALLOW = "OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, PUT, DELETE, COPY, MOVE, REPORT, ACL"
+CARD_NS = "{urn:ietf:params:xml:ns:carddav}"
+
+def tree(body):
+    from xml.etree import ElementTree as ET
+    return ET.fromstring(body)
+
+def new_book(name, access="private"):
+    return request("POST", fields={"name":name, "access":access}, path="books", expected=201)["id"]
+
+def put_card(book, file, text, expected=201, who=actor, **headers):
+    head, body = device("PUT", f"books/{book}/{file}", text, books=[book], who=who, expected=expected, **headers)
+    return head, body
+
+def etag_now(book, file, who=actor):
+    return device("HEAD", f"books/{book}/{file}", books=[book], who=who, expected=200)[0]["ETag"]
+
+def responses(body):
+    """href -> {"status": response status or None, "ok": [prop tags], "missing": [...], "forbidden": [...]}"""
+    result = {}
+    for reply in tree(body).findall("{DAV:}response"):
+        entry = {"status": reply.findtext("{DAV:}status"), "ok": [], "missing": [], "forbidden": [], "node": reply}
+        for stat in reply.findall("{DAV:}propstat"):
+            code = stat.findtext("{DAV:}status").split()[1]
+            key = {"200":"ok", "404":"missing", "403":"forbidden"}[code]
+            entry[key] += [child.tag for child in stat.find("{DAV:}prop")]
+        result[reply.findtext("{DAV:}href")] = entry
+    return result
+
+def query(filter_body, prop="<getetag/>", attrs="", limit=""):
+    return ('<C:addressbook-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">'
+            f'<prop>{prop}</prop><C:filter{attrs}>{filter_body}</C:filter>{limit}</C:addressbook-query>')
+
+def text_filter(prop, text, **attrs):
+    extra = "".join(f' {key.replace("_", "-")}="{value}"' for key, value in attrs.items())
+    return f'<C:prop-filter name="{prop}"><C:text-match{extra}>{text}</C:text-match></C:prop-filter>'
+
+def vcard(uid, name, *lines, version="3.0"):
+    body = "".join(line + "\r\n" for line in lines)
+    return f"BEGIN:VCARD\r\nVERSION:{version}\r\nUID:{uid}\r\nFN:{name}\r\n{body}END:VCARD\r\n"
+
+def matched(book, body, depth="1", who=actor):
+    _, reply = device("REPORT", f"books/{book}/", body, books=[book], who=who, Depth=depth)
+    return {href.rsplit("/", 1)[1] for href, entry in responses(reply).items() if entry["ok"]}
+
+def carddav_options():
+    book = new_book("DAV options")
+    for path in ("", "principal/", "books/"):
+        head, _ = device("OPTIONS", path, books=[book], expected=204)
+        assert head["DAV"] == DAV_HEADER and head["Allow"] == FIXED_ALLOW, (path, head["DAV"], head["Allow"])
+    head, _ = device("OPTIONS", f"books/{book}/", books=[book], expected=204)
+    assert head["Allow"] == BOOK_ALLOW and head["DAV"] == DAV_HEADER
+    put_card(book, "card.vcf", vcard("options-card", "Options Card"))
+    assert device("OPTIONS", f"books/{book}/card.vcf", books=[book], expected=204)[0]["Allow"] == CARD_ALLOW
+    assert device("OPTIONS", f"books/{book}/missing.vcf", books=[book], expected=204)[0]["Allow"] == "OPTIONS, PUT"
+    # The read decision controls OPTIONS: an invisible or unselected book is absent.
+    device("OPTIONS", f"books/{book}/", books=[book], who=other, expected=404)
+    device("OPTIONS", f"books/{uuid4()}/", books=[book], expected=404)
+    device("OPTIONS", f"books/{book}/", books=["personal"], expected=404)
+    # Class 3 without Class 2: no locking and no collection creation.
+    for method in ("LOCK", "UNLOCK", "MKCOL"):
+        head, _ = device(method, f"books/{book}/card.vcf", books=[book], expected=405)
+        assert head["Allow"] == CARD_ALLOW and head["DAV"] == DAV_HEADER
+        assert device(method, f"books/{book}/", books=[book], expected=405)[0]["Allow"] == BOOK_ALLOW
+        assert device(method, f"books/{book}/new.vcf", books=[book], expected=405)[0]["Allow"] == "OPTIONS, PUT"
+        assert device(method, "books/", books=[book], expected=405)[0]["Allow"] == FIXED_ALLOW
+    device("GET", f"books/{book}/", books=[book], expected=405)
+    print("PASS CardDAV DAV and per-resource Allow headers, read-controlled OPTIONS and 405 for LOCK, UNLOCK and MKCOL")
+
+def carddav_properties():
+    book = new_book("DAV properties")
+    put_card(book, "card.vcf", vcard("properties-card", "Properties Card"))
+    path = f"books/{book}/"
+    _, body = device("PROPFIND", path, props("<displayname/><supported-report-set/><C:supported-address-data/>"
+        "<C:supported-collation-set/><C:max-resource-size/><owner/><A:getctag/>"), books=[book], Depth="0")
+    entry = responses(body)["/dav/carddav/" + path]
+    node = entry["node"]
+    reports = {report[0].tag for report in node.iter("{DAV:}report")}
+    assert reports == {CARD_NS + "addressbook-query", CARD_NS + "addressbook-multiget", "{DAV:}sync-collection",
+        "{DAV:}expand-property", "{DAV:}principal-match", "{DAV:}principal-property-search",
+        "{DAV:}acl-principal-prop-set"}, reports
+    assert {item.get("version") for item in node.iter(CARD_NS + "address-data-type")} == {"3.0", "4.0"}
+    assert {item.text for item in node.iter(CARD_NS + "supported-collation")} == {"i;ascii-casemap", "i;unicode-casemap"}
+    assert node.findtext(f".//{CARD_NS}max-resource-size") == "204800"
+    assert node.findtext(".//{DAV:}displayname") == "DAV properties"
+    assert node.findtext(".//{DAV:}owner/{DAV:}href") == "/dav/carddav/principal/"
+    assert entry["missing"] == ["{http://calendarserver.org/ns/}getctag"]
+    # Address objects advertise their reports too.
+    _, body = device("PROPFIND", path + "card.vcf", props("<supported-report-set/>"), books=[book], Depth="0")
+    assert tree(body).find(f".//{{DAV:}}report/{CARD_NS}addressbook-query") is not None
+    # allprop returns the RFC 4918 live properties; propname lists every defined name.
+    _, body = device("PROPFIND", path + "card.vcf", books=[book], Depth="0")
+    card = responses(body)[f"/dav/carddav/{path}card.vcf"]
+    assert "{DAV:}getetag" in card["ok"] and "{DAV:}getcontentlength" in card["ok"] and not card["missing"]
+    _, body = device("PROPFIND", path, '<propfind xmlns="DAV:"><propname/></propfind>', books=[book], Depth="0")
+    assert "{DAV:}sync-token" in responses(body)["/dav/carddav/" + path]["ok"]
+    # Finite depth only.
+    assert b"propfind-finite-depth" in device("PROPFIND", path, books=[book], expected=403)[1]
+    assert b"propfind-finite-depth" in device("PROPFIND", path, books=[book], expected=403, Depth="infinity")[1]
+    device("PROPFIND", path, books=[book], expected=400, Depth="2")
+    # Principal and principal collection.
+    _, body = device("PROPFIND", "principal/", props("<principal-URL/><alternate-URI-set/><group-membership/>"
+        "<C:addressbook-home-set/><current-user-principal/>"), books=[book], Depth="0")
+    principal = responses(body)["/dav/carddav/principal/"]
+    assert not principal["missing"] and principal["node"].findtext(f".//{CARD_NS}addressbook-home-set/{{DAV:}}href") == "/dav/carddav/books/"
+    _, body = device("PROPFIND", "", props("<resourcetype/>"), books=[book], Depth="1")
+    assert set(responses(body)) == {"/dav/carddav/", "/dav/carddav/principal/", "/dav/carddav/books/"}
+    head, body = device("REPORT", "", '<principal-search-property-set xmlns="DAV:"/>', books=[book], expected=200, Depth="0")
+    assert tree(body).find(".//{DAV:}principal-search-property/{DAV:}prop/{DAV:}displayname") is not None
+    # PROPPATCH changes nothing: live properties are protected and dead properties are not stored.
+    update = ('<propertyupdate xmlns="DAV:" xmlns:X="urn:example:dead"><set><prop><displayname>Renamed</displayname>'
+              '<X:color>blue</X:color></prop></set></propertyupdate>')
+    _, body = device("PROPPATCH", path, update, books=[book])
+    patched = responses(body)["/dav/carddav/" + path]
+    assert set(patched["forbidden"]) == {"{DAV:}displayname", "{urn:example:dead}color"} and not patched["ok"]
+    assert patched["node"].find(".//{DAV:}cannot-modify-protected-property") is not None
+    assert visible(actor)[book]["name"] == "DAV properties"
+    readers = new_book("DAV read-only properties", access="view")
+    assert b"need-privileges" in device("PROPPATCH", f"books/{readers}/", update, books=[readers], who=other, expected=403)[1]
+    print("PASS CardDAV named, allprop and propname PROPFIND, required collection and object properties, finite depth and PROPPATCH refusal")
+
+def carddav_conditions():
+    book = new_book("DAV conditions")
+    file = "conditional.vcf"
+    path = f"books/{book}/{file}"
+    text = vcard("conditional-card", "Conditional Card")
+    head, _ = put_card(book, file, text, **{"If-None-Match":"*"})
+    tag = head["ETag"]
+    assert tag and tag == etag_now(book, file)
+    put_card(book, file, text, expected=412, **{"If-None-Match":"*"})
+    put_card(book, file, text, expected=412, **{"If-Match":'"stale"'})
+    put_card(book, file, text, expected=412, **{"If-Match":"W/" + tag})
+    head, _ = put_card(book, file, text, expected=204)
+    assert head["ETag"] and head["ETag"] != tag
+    tag = head["ETag"]
+    # RFC 4918 If header. No locks exist, so a state token is false and Not a state token is true.
+    put_card(book, file, text, expected=412, If='(["stale"])')
+    put_card(book, file, text, expected=412, If="(<urn:uuid:181d4fae-7d8c-11d0-a765-00a0c91e6bf2>)")
+    tag = put_card(book, file, text, expected=204, If="(Not <DAV:no-lock>)")[0]["ETag"]
+    tag = put_card(book, file, text, expected=204, If=f'<https://client:8080/dav/carddav/{path}> ([{tag}])')[0]["ETag"]
+    put_card(book, file, text, expected=400, If="garbage")
+    device("GET", path, books=[book], expected=412, **{"If-Match":'"stale"'})
+    device("GET", path, books=[book], expected=304, **{"If-None-Match":tag})
+    # The ETag is returned only when the stored card is octet-equal to the request.
+    head, _ = put_card(book, file, text.replace("\r\n", "\n"), expected=204)
+    assert head["ETag"] is None
+    head, _ = put_card(book, "lf.vcf", vcard("lf-card", "LF Card").replace("\r\n", "\n"))
+    assert head["ETag"] is None and etag_now(book, "lf.vcf")
+    # Decision Q1: DELETE without If-Match is unconditional; a mismatched If-Match still fails.
+    device("DELETE", f"books/{book}/lf.vcf", books=[book], expected=412, **{"If-Match":'"stale"'})
+    device("DELETE", f"books/{book}/lf.vcf", books=[book], expected=204)
+    device("DELETE", path, books=[book], expected=204)
+    device("GET", path, books=[book], expected=404)
+    print("PASS CardDAV unconditional and conditional writes, strong If-Match, If-None-Match, If header evaluation and octet-equal ETags")
+
+def carddav_preconditions():
+    book = new_book("DAV preconditions")
+    def refused(text, condition, expected=403, **headers):
+        _, body = put_card(book, "refused.vcf", text, expected=expected, **headers)
+        assert condition.encode() in body, (condition, body[:300])
+    note = "NOTE:" + "x" * 70
+    refused(vcard("big", "Big", *[note] * 2900), "max-resource-size")
+    put_card(book, "huge.vcf", vcard("huge", "Huge", *[note] * 4100), expected=413)
+    refused(b"BEGIN:VCARD\r\nVERSION:3.0\r\nUID:bytes\r\nFN:\xff\xfe\r\nEND:VCARD\r\n", "valid-address-data")
+    refused(vcard("one", "One") + vcard("two", "Two"), "valid-address-data")
+    refused(vcard("open", "Open").replace("END:VCARD\r\n", ""), "valid-address-data")
+    refused("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:No UID\r\nEND:VCARD\r\n", "valid-address-data")
+    refused(vcard("long", "Long", *["NOTE:x"] * 997), "valid-address-data")
+    refused(vcard("json", "Json"), "supported-address-data", **{"Content-Type":"application/json"})
+    refused(vcard("old", "Old", version="2.1"), "supported-address-data")
+    refused(vcard("mismatch", "Mismatch"), "supported-address-data", **{"Content-Type":"text/vcard; version=4.0"})
+    # Every refusal left the book unchanged.
+    device("GET", f"books/{book}/refused.vcf", books=[book], expected=404)
+    put_card(book, "first.vcf", vcard("shared-uid", "First"))
+    _, body = put_card(book, "second.vcf", vcard("shared-uid", "Second"), expected=409)
+    assert tree(body).findtext(f"{CARD_NS}no-uid-conflict/{{DAV:}}href") == f"/dav/carddav/books/{book}/first.vcf"
+    _, body = put_card(book, "first.vcf", vcard("changed-uid", "First"), expected=409)
+    assert tree(body).findtext(f"{CARD_NS}no-uid-conflict/{{DAV:}}href") == f"/dav/carddav/books/{book}/first.vcf"
+    # Client UIDs are not limited to a narrow character set.
+    put_card(book, "urn.vcf", vcard("urn:uuid:9f2a7c1e-0d4b-4c55-8a3e-2b6f1d0e9c77", "Urn"))
+    put_card(book, "apple.vcf", vcard("ABCD 1234/x+y:ABPerson", "Apple"))
+    print("PASS CardDAV PUT preconditions: size, media type, version, well-formed single card with UID, UID conflicts and relaxed UIDs")
+
+APPLE_CARD = ("BEGIN:VCARD\r\nVERSION:3.0\r\nPRODID:-//Apple Inc.//iOS 18.0//EN\r\nN:Roundtrip;Jane;Q.;Dr.;PhD\r\n"
+    "FN:Jane Roundtrip\r\nUID:apple-roundtrip\r\nitem1.EMAIL;type=INTERNET;type=pref:jane@example.invalid\r\n"
+    "item1.X-ABLabel:_$!<Other>!$_\r\nTEL;type=CELL;type=VOICE:+1 555 0100\r\n"
+    "item2.ADR;type=HOME:;;1 Main St;Springfield;IL;62701;USA\r\nX-CUSTOM;X-PARAM=\"a:b\",c:keep\\, me\r\n"
+    "CATEGORIES:Friends,Family\r\nEND:VCARD\r\n")
+
+def carddav_vcard():
+    book = new_book("DAV vCard round trip")
+    head, _ = put_card(book, "apple.vcf", APPLE_CARD)
+    assert head["ETag"], "the stored card is octet-equal to the submitted card"
+    _, body = device("GET", f"books/{book}/apple.vcf", books=[book], expected=200)
+    assert body.decode() == APPLE_CARD
+    # A native edit replaces only the edited value; unrelated lines survive.
+    contact = request(params={"book":book, "q":"Jane Roundtrip"})["items"][0]
+    request("PUT", id=contact["id"], revision=contact["revision"], params={"book":book},
+            fields=dict(name="Janet Roundtrip", email="jane@example.invalid", telephone=""))
+    edited = device("GET", f"books/{book}/apple.vcf", books=[book], expected=200)[1].decode()
+    assert "FN:Janet Roundtrip\r\n" in edited and "FN:Jane Roundtrip" not in edited
+    for line in ("PRODID:-//Apple Inc.//iOS 18.0//EN", "N:Roundtrip;Jane;Q.;Dr.;PhD", "item1.X-ABLabel:_$!<Other>!$_",
+                 "item1.EMAIL;type=INTERNET;type=pref:jane@example.invalid", "X-CUSTOM;X-PARAM=\"a:b\",c:keep\\, me",
+                 "item2.ADR;type=HOME:;;1 Main St;Springfield;IL;62701;USA"):
+        assert line + "\r\n" in edited, (line, edited)
+    exported = request(path="export", params={"book":book, "format":"vcard"})["text"]
+    assert "X-CUSTOM;X-PARAM=\"a:b\",c:keep\\, me\r\n" in exported and "UID:apple-roundtrip\r\n" in exported
+    # vCard 4.0 is stored and returned as 4.0; conversion to 3.0 is refused.
+    four = vcard("four-card", "Four Card", "KIND:individual", "N:Card;Four;;;", version="4.0")
+    head, _ = put_card(book, "four.vcf", four, **{"Content-Type":"text/vcard; charset=utf-8; version=4.0"})
+    assert head["ETag"]
+    assert device("GET", f"books/{book}/four.vcf", books=[book], expected=200, Accept="text/vcard; version=4.0")[1].decode() == four
+    assert b"supported-address-data-conversion" in device("GET", f"books/{book}/four.vcf", books=[book], expected=403,
+        Accept="text/vcard; version=3.0")[1]
+    multiget = ('<C:addressbook-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/>'
+                '<C:address-data content-type="text/vcard" version="3.0"/></prop>'
+                f'<href>/dav/carddav/books/{book}/four.vcf</href><href>/dav/carddav/books/{book}/apple.vcf</href>'
+                '<href>/dav/carddav/books/personal/elsewhere.vcf</href></C:addressbook-multiget>')
+    _, body = device("REPORT", f"books/{book}/", multiget, books=[book])
+    replies = responses(body)
+    assert replies[f"/dav/carddav/books/{book}/four.vcf"]["forbidden"] == [CARD_NS + "address-data"]
+    assert replies[f"/dav/carddav/books/{book}/four.vcf"]["node"].find(f"{{DAV:}}error/{CARD_NS}supported-address-data-conversion") is not None
+    assert CARD_NS + "address-data" in replies[f"/dav/carddav/books/{book}/apple.vcf"]["ok"]
+    assert "404" in replies["/dav/carddav/books/personal/elsewhere.vcf"]["status"]
+    print("PASS CardDAV byte-for-byte vCard preservation, native edits keep unrelated lines, export, and stored vCard 3.0 and 4.0")
+
+def carddav_query():
+    book = new_book("DAV query")
+    put_card(book, "alice.vcf", vcard("q-alice", "Alice Archer", "item1.EMAIL;TYPE=work:alice@example.invalid",
+        "NICKNAME:Ali", "X-FOO:bar"))
+    put_card(book, "bob.vcf", vcard("q-bob", "Bob Baker", "TEL;TYPE=cell:+1 555 0101"))
+    put_card(book, "emile.vcf", vcard("q-emile", "Émile Zola"))
+    put_card(book, "tom.vcf", vcard("q-tom", "Tom \\, Jerry & Co"))
+    everyone = {"alice.vcf", "bob.vcf", "emile.vcf", "tom.vcf"}
+    q = lambda *parts, **kw: matched(book, query("".join(parts), **kw))
+    assert q(text_filter("FN", "ali")) == {"alice.vcf"}
+    assert q(text_filter("FN", "ALICE ARCHER", match_type="equals")) == {"alice.vcf"}
+    assert q(text_filter("FN", "bob", match_type="starts-with")) == {"bob.vcf"}
+    assert q(text_filter("FN", "zola", match_type="ends-with")) == {"emile.vcf"}
+    assert q(text_filter("FN", "ali", negate_condition="yes")) == everyone - {"alice.vcf"}
+    assert q(text_filter("NICKNAME", "ali")) == {"alice.vcf"}
+    assert q('<C:prop-filter name="X-FOO"/>') == {"alice.vcf"}
+    assert q(text_filter("EMAIL", "example")) == {"alice.vcf"}
+    assert q('<C:prop-filter name="EMAIL"><C:param-filter name="TYPE"><C:text-match match-type="equals">WORK'
+             '</C:text-match></C:param-filter></C:prop-filter>') == {"alice.vcf"}
+    assert q('<C:prop-filter name="TEL"><C:is-not-defined/></C:prop-filter>') == everyone - {"bob.vcf"}
+    assert q(text_filter("FN", "ali"), text_filter("FN", "bob")) == {"alice.vcf", "bob.vcf"}
+    assert q(text_filter("FN", "ali"), text_filter("FN", "bob"), attrs=' test="allof"') == set()
+    assert q('<C:prop-filter name="FN" test="allof"><C:text-match>alice</C:text-match><C:text-match>archer</C:text-match>'
+             '</C:prop-filter>') == {"alice.vcf"}
+    # i;unicode-casemap is the default; i;ascii-casemap folds only ASCII.
+    assert q(text_filter("FN", "émile")) == {"emile.vcf"}
+    assert q(text_filter("FN", "émile", collation="i;ascii-casemap")) == set()
+    assert q(text_filter("FN", "ÉMILE", collation="i;ascii-casemap")) == {"emile.vcf"}
+    # Entity references and CDATA are text.
+    assert q(text_filter("FN", "jerry &amp; co")) == {"tom.vcf"}
+    assert q(text_filter("FN", "<![CDATA[, Jerry & ]]>")) == {"tom.vcf"}
+    _, body = device("REPORT", f"books/{book}/", query(text_filter("FN", "a", collation="i;octet")), books=[book],
+                     expected=403, Depth="1")
+    assert b"supported-collation" in body
+    # Client limit: one result and a 507 entry for the collection.
+    _, body = device("REPORT", f"books/{book}/", query("", limit="<C:limit><C:nresults>1</C:nresults></C:limit>"),
+                     books=[book], Depth="1")
+    replies = responses(body)
+    assert len([r for r in replies.values() if r["ok"]]) == 1
+    assert "507" in replies[f"/dav/carddav/books/{book}/"]["status"]
+    # address-data property subset.
+    subset = '<C:address-data><C:prop name="FN"/><C:prop name="EMAIL" novalue="yes"/></C:address-data>'
+    _, body = device("REPORT", f"books/{book}/", query(text_filter("FN", "alice"), prop=subset), books=[book], Depth="1")
+    data = tree(body).findtext(f".//{CARD_NS}address-data")
+    assert data.replace("\r\n", "\n") == "BEGIN:VCARD\nVERSION:3.0\nFN:Alice Archer\nitem1.EMAIL;TYPE=work:\nEND:VCARD\n", data
+    # Depth 0 examines only the request-URI; no Depth means Depth 0.
+    assert matched(book, query(text_filter("FN", "alice")), depth="0") == set()
+    _, body = device("REPORT", f"books/{book}/", query(text_filter("FN", "alice")), books=[book])
+    assert not responses(body)
+    _, body = device("REPORT", f"books/{book}/alice.vcf", query(text_filter("FN", "alice")), books=[book], Depth="0")
+    assert list(responses(body)) == [f"/dav/carddav/books/{book}/alice.vcf"]
+    print("PASS CardDAV addressbook-query: any property, match types, negation, anyof/allof, param-filter, is-not-defined, collations, limit and address-data subsets")
+
+def carddav_copy_move():
+    first, second, unselected = new_book("DAV move source"), new_book("DAV move target"), new_book("DAV move unselected")
+    readers = new_book("DAV move readers", access="view")
+    both = [first, second]
+    put_card(first, "x.vcf", vcard("move-card", "Move Card"))
+    put_card(readers, "r.vcf", vcard("reader-card", "Reader Card"))
+    original = request(params={"book":first, "q":"Move Card"})["items"][0]["id"]
+    def transfer(method, source, target, expected, books=both, who=actor, **headers):
+        return device(method, source, books=books, who=who, expected=expected, Destination=target, **headers)
+    token = tree(device("PROPFIND", f"books/{first}/", props("<sync-token/>"), books=both, Depth="0")[1]).findtext(".//{DAV:}sync-token")
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 201)
+    assert b"UID:move-card\r\n" in device("GET", f"books/{second}/y.vcf", books=both, expected=200)[1]
+    device("GET", f"books/{first}/x.vcf", books=both, expected=200)
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 412, Overwrite="F")
+    transfer("COPY", f"books/{first}/x.vcf", f"https://client:8080/dav/carddav/books/{second}/y.vcf", 204, Overwrite="T")
+    _, body = transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{first}/z.vcf", 409)
+    assert tree(body).findtext(f"{CARD_NS}no-uid-conflict/{{DAV:}}href") == f"/dav/carddav/books/{first}/x.vcf"
+    # MOVE replaces the same-UID copy, keeps the contact identity and leaves a sync tombstone.
+    transfer("MOVE", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 204)
+    device("GET", f"books/{first}/x.vcf", books=both, expected=404)
+    assert [c["id"] for c in request(params={"book":second, "q":"Move Card"})["items"]] == [original]
+    sync = ('<sync-collection xmlns="DAV:"><sync-token>{}</sync-token><sync-level>1</sync-level>'
+            '<prop><getetag/></prop></sync-collection>').format(token)
+    replies = responses(device("REPORT", f"books/{first}/", sync, books=both)[1])
+    assert "404" in replies[f"/dav/carddav/books/{first}/x.vcf"]["status"]
+    transfer("MOVE", f"books/{second}/y.vcf", f"/dav/carddav/books/{first}/x.vcf", 201, If="(Not <DAV:no-lock>)")
+    transfer("MOVE", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 412, If='(["stale"])')
+    # Destination rules.
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{unselected}/y.vcf", 404)
+    transfer("COPY", f"books/{first}/x.vcf", "/dav/carddav/principal/y.vcf", 502)
+    transfer("COPY", f"books/{first}/x.vcf", "/api/v1/plugins/org.example.contacts/contacts", 502)
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{first}/x.vcf", 403)
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/", 403)
+    transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 400, Overwrite="maybe")
+    device("COPY", f"books/{first}/x.vcf", books=both, expected=400)
+    # Privileges: a reader may copy out of nothing it cannot write into, and may not move out.
+    _, body = transfer("COPY", f"books/{readers}/r.vcf", f"/dav/carddav/books/{readers}/s.vcf", 403, books=[readers], who=other)
+    assert b"need-privileges" in body and b"bind" in body
+    _, body = transfer("MOVE", f"books/{readers}/r.vcf", f"/dav/carddav/books/{readers}/s.vcf", 403, books=[readers], who=other)
+    assert b"unbind" in body
+    _, body = device("DELETE", f"books/{first}/", books=both, expected=403)
+    assert b"need-privileges" in body
+    print("PASS CardDAV COPY and MOVE across selected books: Destination, Overwrite, If, UID conflicts, identity, tombstones and privileges")
+
+def carddav_expand():
+    book = new_book("DAV expand")
+    report = ('<expand-property xmlns="DAV:"><property name="current-user-principal">'
+              '<property name="addressbook-home-set" namespace="urn:ietf:params:xml:ns:carddav">'
+              '<property name="resourcetype"/></property></property><property name="owner"/></expand-property>')
+    _, body = device("REPORT", f"books/{book}/", report, books=[book], Depth="0")
+    node = tree(body)
+    principal = node.find(".//{DAV:}current-user-principal/{DAV:}response")
+    assert principal.findtext("{DAV:}href") == "/dav/carddav/principal/"
+    home = principal.find(f".//{CARD_NS}addressbook-home-set/{{DAV:}}response")
+    assert home.findtext("{DAV:}href") == "/dav/carddav/books/"
+    assert home.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
+    assert node.findtext(".//{DAV:}owner/{DAV:}href") == "/dav/carddav/principal/"
+    _, body = device("REPORT", "principal/", report, books=[book], Depth="0")
+    assert tree(body).find(f".//{CARD_NS}addressbook-home-set/{{DAV:}}response") is not None
+    print("PASS CardDAV expand-property across principal, home and collection properties")
+
+def carddav_acl():
+    mine = new_book("DAV ACL owned")
+    readers = new_book("DAV ACL readers", access="view")
+    put_card(mine, "card.vcf", vcard("acl-card", "ACL Card"))
+    acl = props("<owner/><group/><supported-privilege-set/><current-user-privilege-set/><acl/><acl-restrictions/>"
+                "<inherited-acl-set/><principal-collection-set/>")
+    for path in (f"books/{mine}/", f"books/{mine}/card.vcf", "principal/", "books/", ""):
+        _, body = device("PROPFIND", path, acl, books=[mine], Depth="0")
+        entry = list(responses(body).values())[0]
+        assert entry["forbidden"] == ["{DAV:}acl"] and not entry["missing"], (path, entry)
+        assert entry["node"].findtext(".//{DAV:}principal-collection-set/{DAV:}href") == "/dav/carddav/"
+        assert entry["node"].find(".//{DAV:}supported-privilege/{DAV:}privilege/{DAV:}all") is not None
+        assert entry["node"].find(".//{DAV:}current-user-privilege-set//{DAV:}read-acl") is None
+        assert entry["node"].find(".//{DAV:}current-user-privilege-set//{DAV:}write-acl") is None
+    # Another owner's identity is never disclosed.
+    _, body = device("PROPFIND", f"books/{readers}/", acl, books=[readers], who=other, Depth="0")
+    node = tree(body)
+    assert node.find(".//{DAV:}owner") is not None and node.find(".//{DAV:}owner/{DAV:}href") is None
+    assert node.find(".//{DAV:}current-user-privilege-set//{DAV:}write-content") is None
+    _, body = device("REPORT", f"books/{mine}/", '<acl-principal-prop-set xmlns="DAV:"><prop><displayname/></prop>'
+                     '</acl-principal-prop-set>', books=[mine], expected=403, Depth="0")
+    assert b"need-privileges" in body and b"read-acl" in body
+    _, body = device("REPORT", "", '<principal-match xmlns="DAV:"><self/><prop><resourcetype/></prop></principal-match>',
+                     books=[mine], Depth="0")
+    assert list(responses(body)) == ["/dav/carddav/principal/"]
+    owned = ('<principal-match xmlns="DAV:"><principal-property><owner/></principal-property>'
+             '<prop><getetag/></prop></principal-match>')
+    assert list(responses(device("REPORT", f"books/{mine}/", owned, books=[mine], Depth="0")[1])) == [f"/dav/carddav/books/{mine}/card.vcf"]
+    assert not responses(device("REPORT", f"books/{readers}/", owned, books=[readers], who=other, Depth="0")[1])
+    search = ('<principal-property-search xmlns="DAV:"><property-search><prop><displayname/></prop><match>someone</match>'
+              '</property-search><prop><displayname/></prop></principal-property-search>')
+    assert not responses(device("REPORT", "", search, books=[mine], Depth="0")[1])
+    for path in (f"books/{mine}/", f"books/{mine}/card.vcf"):
+        _, body = device("ACL", path, '<acl xmlns="DAV:"/>', books=[mine], expected=403)
+        assert b"write-acl" in body
+    _, body = put_card(readers, "denied.vcf", vcard("denied", "Denied"), who=other, expected=403)
+    assert b"need-privileges" in body and b"bind" in body
+    _, body = device("REPORT", f"books/{mine}/", '<C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav"/>',
+                     books=[mine], expected=403)
+    assert b"supported-report" in body
+    print("PASS CardDAV ACL properties, undisclosed owners, ACL reports, refused ACL method and need-privileges on every authorization 403")
+
+def carddav_adversarial():
+    import time as clock
+    book = new_book("DAV adversarial")
+    path = f"books/{book}/"
+    def report(body, expected, **headers):
+        return device("REPORT", path, body, books=[book], expected=expected, Depth="1", **headers)[1]
+    report(" " * (256 * 1024 + 1), 413)
+    report("<x>" * 16 + "</x>" * 16, 400)
+    report("<x>" + "<y/>" * 4001 + "</x>", 400)
+    report(f"<x>{'t' * 1025}</x>", 400)
+    report('<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]><x>&b;</x>', 400)
+    report('<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]><x>&a;</x>', 400)
+    report("<x>&undefined;</x>", 400)
+    report("<x><y></x>", 400)
+    report("<x/><y/>", 400)
+    report(f'<x a="{"v" * 257}"/>', 400)
+    device("PROPFIND", path, '<propfind xmlns="urn:example:not-dav"><prop/></propfind>', books=[book], expected=400, Depth="0")
+    assert b"supported-report" in report('<x:unknown xmlns:x="urn:example"/>', 403)
+    multiget = ('<C:addressbook-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/></prop>'
+                '{}</C:addressbook-multiget>')
+    report(multiget.format(f"<href>/dav/carddav/{path}a.vcf</href>" * 101), 507)
+    report(multiget.format(f"<href>/dav/carddav/{path}a.vcf</href>" * 1001), 400)
+    assert b"supported-filter" in report(query('<C:prop-filter name="FN"/>' * 33), 403)
+    assert b"supported-collation" in report(query(text_filter("FN", "a", collation="i;octet")), 403)
+    report(query(text_filter("FN", "a", negate_condition="maybe")), 400)
+    report(query(""), 400, If="(not a list")
+    # The 25,000-contact personal book: the unfiltered query is truncated with a 507 entry, and an unindexed text
+    # match over every card finishes within the budget.
+    _, body = device("REPORT", "books/personal/", query(""), Depth="1", timeout=30)
+    assert "507" in responses(body)["/dav/carddav/books/personal/"]["status"]
+    started = clock.monotonic()
+    _, body = device("REPORT", "books/personal/", query(text_filter("NOTE", "no-such-note-anywhere")), Depth="1", timeout=30)
+    elapsed = clock.monotonic() - started
+    assert not responses(body) and elapsed < 10, elapsed
+    print(f"PASS CardDAV adversarial parser, report and filter budgets; unindexed text-match over 25,000 contacts took {elapsed:.2f}s")
+
 if sys.argv[1] == "prepare":
     prepare()
 elif sys.argv[1] == "crud":
@@ -787,7 +1230,9 @@ elif sys.argv[1] == "gallery":
     gallery()
 elif sys.argv[1] == "guided_import":
     guided_import()
-elif sys.argv[1] in ("legacy_books", "sharing_manage", "sharing_roles", "book_delete", "sharing_before", "sharing_after"):
+elif sys.argv[1] in ("legacy_books", "sharing_manage", "sharing_roles", "book_delete", "sharing_before", "sharing_after",
+        "carddav_options", "carddav_properties", "carddav_conditions", "carddav_preconditions", "carddav_vcard",
+        "carddav_query", "carddav_copy_move", "carddav_expand", "carddav_acl", "carddav_adversarial"):
     globals()[sys.argv[1]]()
 else:
     assert wait_for_contacts()["items"][0]["id"] == (root/"persistent-id").read_text()
