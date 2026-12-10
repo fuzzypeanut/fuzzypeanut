@@ -240,8 +240,9 @@ migrate_app() {
 }
 
 databases() {
-    say 'Creating databases and running migrations'
+    say 'Starting PostgreSQL'
     database_up
+    say 'Creating databases and running migrations'
     provision identity fp_auth authorization audit registry "${apps[@]}"
     operator identity identity migrate >/dev/null
     operator fp-auth fp_auth migrate >/dev/null
@@ -374,6 +375,7 @@ stage() {
     artifact=$(mktemp -d "$home/.artifact.XXXXXX")
     container=$(docker create --network none "fuzzypeanut-$app-web:$FP_SUITE_TAG" /unused)
     docker cp "$container:/dist/main.js" "$artifact/main.js" >/dev/null
+    chmod 600 "$artifact/main.js"
     docker rm "$container" >/dev/null
     docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
@@ -914,6 +916,8 @@ case "${1:-}" in
         echo 'FuzzyPeanut is already installed. Use start, stop, status or health.'
         exit 0
     fi
+    # Scratch files an interrupted run left behind.
+    rm -rf "$home"/.artifact.* "$home"/.Dockerfile.*
     build_images
     import_images
     done_stage initialized || { initialize; mark initialized; }
