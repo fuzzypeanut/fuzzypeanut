@@ -219,7 +219,7 @@ def main():
         assert bindings(mover) == sorted([(old_provider, "old-subject-2", False), (provider, destination, True)])
         assert not session_valid(handle, "old-subject-2")
         after = journal(mover)
-        assert set(history) <= set(after) and sorted(action for row, action in after if row not in history) \
+        assert set(history) <= set(after) and sorted(action for row, action in after if (row, action) not in history) \
             == ["migrate-federated-identity", "retire-migrated-binding"], after
         code, payload = status(Request(begin, method="POST", headers={"Origin": ORIGIN}))
         assert code == 200, (code, payload)
