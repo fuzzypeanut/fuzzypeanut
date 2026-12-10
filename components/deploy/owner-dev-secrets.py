@@ -15,10 +15,13 @@ device_scopes = {
     "owner-app": ["identity:manage-devices", "identity:device-access"],
     "fp.local.provider": ["identity:issue-device"],
 }
-if sys.argv[1:] == ["enable-carddav"]:
+# The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
+provider_scopes = {"fp.local.provider": ["identity:revoke"]}
+if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
+    # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"
     config = json.loads(path.read_text())
-    for principal, scopes in device_scopes.items():
+    for principal, scopes in (*device_scopes.items(), *provider_scopes.items()):
         config[principal]["scopes"] = list(dict.fromkeys(config[principal]["scopes"] + scopes))
     metadata = path.stat()
     temporary = path.with_name("trust.carddav.tmp")
@@ -123,7 +126,7 @@ def trust(service, entries):
 session_scopes=["identity:inspect","identity:appearance","identity:revoke","identity:delegate"]
 trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-admin":session_scopes,
     "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy"],
-    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]})
+    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
 trust("audit",{"owner-admin":["audit:read"]})

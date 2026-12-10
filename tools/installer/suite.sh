@@ -288,6 +288,9 @@ start_platform() {
         [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
         docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
     done
+    # An installation made by an earlier release receives the Identity scopes this release grants.
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
     # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
