@@ -423,7 +423,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     audit_trust.write_text(json.dumps({"fixture-shell-session":{
         "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read"]},
         "fixture-audit-writer":{"public_key_file":str(writer_file),"scopes":["audit:write"]},
-        "fixture-registry-audit":{"public_key_file":str(folder/"registry-audit.pub"),"scopes":["audit:write"]}}))
+        "fixture-registry-audit":{"keys":{"default":str(folder/"registry-audit.pub")},"scopes":["audit:write"]}}))
     admin("audit","second","migrate")
     admin("audit","second","workload-key","admit","fixture","fixture-shell-session",str(folder/"shell.pub"))
     admin("audit","second","workload-key","admit","fixture","fixture-audit-writer",str(writer_file))
