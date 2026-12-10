@@ -43,6 +43,7 @@ case "${1:-}" in
         build components/audit components/audit/Dockerfile fp-ci-audit:local
         CALENDAR_IMAGE=fp-ci-app:local CALENDAR_AUTHORIZATION_IMAGE=fp-ci-authorization:local CALENDAR_AUDIT_IMAGE=fp-ci-audit:local \
           CALENDAR_INCREMENT_TWO=1 CALENDAR_GROUP_TEST=1 CALENDAR_INCREMENT_THREE=1 CALENDAR_MAIL_TEST=1 \
+          CALENDAR_INTERCHANGE_TEST=1 CALENDAR_SUBSCRIPTION_TEST=1 CALENDAR_DAV_TEST=1 \
           bash components/calendar/tests/run-service.sh ;;
       documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash components/documents/tests/run-backend.sh ;;
       files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash components/files/tests/run.sh ;;
