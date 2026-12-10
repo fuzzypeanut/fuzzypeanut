@@ -528,7 +528,12 @@ restore_objects() {
     release false
     ns scale deployment/storage --replicas=0 >/dev/null
     start_helper fp-objects storage-data false
-    ns exec -i fp-objects -- tar xzf - -C /data --no-same-owner --no-same-permissions --no-overwrite-dir -m
+    # The helper may not change the claim's root, whose mode and time the archive's ./ entry carries, so the archive
+    # is extracted into a directory the helper creates and its entries are then moved to the root.
+    ns exec -i fp-objects -- sh -ec 'rm -rf /data/.restore; mkdir /data/.restore
+        tar xzf - -C /data/.restore --no-same-owner --no-same-permissions -m
+        find /data/.restore -mindepth 1 -maxdepth 1 -exec mv -t /data {} +
+        rmdir /data/.restore'
     stop_helper fp-objects
     ns scale deployment/storage --replicas=1 >/dev/null
 }
