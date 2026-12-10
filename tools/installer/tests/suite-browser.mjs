@@ -193,6 +193,35 @@ try {
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
 
+      // Self-service authenticator replacement in the Account screen (issue #19): verify with password and a current
+      // code, confirm a code from the new seed, then only the new authenticator signs in.
+      await member.getByRole('button', {name: 'Account', exact: true}).first().click()
+      await member.getByRole('button', {name: 'Replace authenticator', exact: true}).click()
+      const dialog = member.getByRole('dialog')
+      await dialog.getByLabel('Local sign-in name').fill(login)
+      await dialog.getByLabel('Current password').fill(password)
+      await dialog.getByLabel('Authenticator code or recovery code').fill(await freshCode(key))
+      await dialog.getByRole('button', {name: 'Verify and set up new authenticator'}).click()
+      await dialog.getByText('Enter the setup key manually', {exact: true}).click()
+      const replacement = await dialog.getByLabel('Authenticator setup key').inputValue()
+      assert.notEqual(replacement, key)
+      if (Date.now() % 30000 > 27000) await new Promise(resolve => setTimeout(resolve, 3500))
+      await dialog.getByLabel('New authenticator code').fill(totp(replacement))
+      await dialog.getByRole('button', {name: 'Verify and replace authenticator'}).click()
+      await dialog.getByRole('list', {name: 'New recovery codes'}).waitFor()
+      const probe = await browser.newContext({ignoreHTTPSErrors: true})
+      try {
+        const attempt = async seed => (await probe.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+          data: {login, password, code: await freshCode(seed)}})).status()
+        assert.equal(await attempt(key), 401, 'the replaced authenticator still signs in')
+        assert.equal(await attempt(replacement), 200, 'the new authenticator does not sign in')
+      } finally {
+        await probe.close()
+      }
+      assert.equal((await memberContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).status(), 200,
+        'replacing the authenticator signed out the session that performed it')
+      pass('the member replaced their authenticator in the Account screen; the old one is refused and the new one signs in')
+
       await nav.getByRole('button', {name: 'Membership', exact: true}).click()
       await shell.getByLabel('Account ID to add').fill(accountId)
       await shell.getByRole('button', {name: 'Add membership', exact: true}).click()
