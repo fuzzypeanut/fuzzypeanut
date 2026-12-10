@@ -271,6 +271,16 @@ bootstrap() {
 }
 
 start_platform() {
+    # Installations created before Identity and fp_auth wrote to Audit gain their writer keys here; existing keys stay.
+    configure audit-writers
+    if ! done_stage audit-writers; then
+        # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
+        dc up -d --wait postgres >/dev/null
+        for key in owner-identity owner-auth; do
+            operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
+        done
+        mark audit-writers
+    fi
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.
         dc create storage >/dev/null 2>&1
@@ -289,12 +299,36 @@ start_platform() {
         [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
         docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
     done
+    # An installation made by an earlier release receives the Identity scopes this release grants.
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
     # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
     # from the current networks on every start; the controller also needs the connected network's ID.
     if done_stage inputs; then approve_inputs; fi
     dc up -d --wait --no-deps --force-recreate controller >/dev/null
+    platform_ready
+}
+
+platform_ready() {
+    # A restarted Identity or Authorization accepts connections before it can serve. Wait until both answer
+    # /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
+    docker run --rm --network "${project}_postgres" -v "$FP_SECRETS_DIR/operator/ca.crt:/ca.crt:ro" "$python_image" \
+        python -B -c '
+import ssl, sys, time, urllib.request
+context = ssl.create_default_context(cafile="/ca.crt")
+pending, deadline = sys.argv[1:], time.monotonic() + 180
+while pending and time.monotonic() < deadline:
+    for name in list(pending):
+        try:
+            with urllib.request.urlopen(f"https://{name}:8443/health/ready", context=context, timeout=5) as reply:
+                if reply.status == 200: pending.remove(name)
+        except OSError:
+            pass
+    if pending: time.sleep(2)
+sys.exit(("not ready: " + " ".join(pending)) if pending else 0)' identity authorization >&2 ||
+        fail 'Identity or Authorization did not become ready. See suite.sh status.'
 }
 
 approve_inputs() {
@@ -407,6 +441,7 @@ activate() {
     printf '%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" >"$state/workload-$app.partial"
     mv "$state/workload-$app.partial" "$state/workload-$app"
     dc restart identity authorization audit app >/dev/null
+    platform_ready
     if ! controller reconcile-connected compose "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
         # Show what the controller compares: the approved reference against the engine's digests and volumes.
         printf 'Workload image: %s\n' "$image" >&2
@@ -454,6 +489,7 @@ applications() {
             mark "directory-admitted/${entry%%=*}"
         done
         dc restart identity authorization >/dev/null
+        platform_ready
         mark directory
     fi
 }
@@ -626,6 +662,7 @@ case "${1:-}" in
     [[ -f "$state/initialized" ]] || fail 'There is no installation to reissue certificates for.'
     certificates reissue 30
     dc restart >/dev/null
+    platform_ready
     stop_applications
     reconcile_applications
     certificates check 30 >/dev/null && echo 'Every certificate is valid for at least 30 more days.'

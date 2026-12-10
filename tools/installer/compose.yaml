@@ -6,14 +6,20 @@ services:
   identity:
     image: "fuzzypeanut-identity:${FP_SUITE_TAG}"
     restart: unless-stopped
+    # Account security events and credential changes go to the installation organization's Audit ledger.
+    environment: {FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"}
   fp-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
-    environment: {FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"}
+    environment:
+      FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"
+      FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
   admin-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
-    environment: {FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"}
+    environment:
+      FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"
+      FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
   authorization:
     image: "fuzzypeanut-authorization:${FP_SUITE_TAG}"
     restart: unless-stopped

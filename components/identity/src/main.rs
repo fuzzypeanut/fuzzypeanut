@@ -1,3 +1,4 @@
+mod audit;
 mod appearance;
 mod devices;
 mod operator;
@@ -284,7 +285,10 @@ async fn revoke_other_sessions(State(app): State<Arc<App>>, headers: HeaderMap,
               AND p.asserting_workload=$5 AND clock_timestamp() < $6),
         revoked AS (
             UPDATE platform_session SET revoked_at=clock_timestamp()
-            WHERE user_id=(SELECT user_id FROM caller) AND digest<>$1 AND revoked_at IS NULL)
+            WHERE user_id=(SELECT user_id FROM caller) AND digest<>$1 AND revoked_at IS NULL),
+        audited AS (
+            INSERT INTO identity_audit_outbox(id,action,actor,target)
+            SELECT gen_random_uuid(),'fp.identity.account.sessions.revoke-others',user_id::text,user_id FROM caller)
         SELECT EXISTS (SELECT 1 FROM caller)")
         .bind(digest.as_slice()).bind(&claims.sub).bind(provider).bind(issuer).bind(&claims.iss)
         .bind(DateTime::from_timestamp(claims.exp, 0)).fetch_one(&app.db).await;
@@ -479,6 +483,10 @@ async fn main() -> Result<()> {
                 (Err(env::VarError::NotPresent),Err(env::VarError::NotPresent)) => None,
                 _ => bail!("invalid delegation signer configuration"),
             };
+            match audit::Delivery::from_env()? {
+                Some(delivery) => { tokio::spawn(delivery.run(db.clone())); }
+                None => eprintln!("Audit delivery is not configured; account security events stay in the outbox."),
+            }
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))

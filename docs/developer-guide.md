@@ -114,11 +114,16 @@ Each component's README and VERIFICATION document list its exact commands.
 
 ## Git worktree development
 
-Work on one feature branch per PRD, ideally in its own worktree, so parallel work never collides:
+Do every task in its own worktree on its own branch, so parallel work never collides. Leave the primary checkout on `main`, because several people or agents may share it:
 
 ```bash
-git worktree add -b prd/my-feature ../fuzzypeanut-my-feature main
+git fetch origin
+git worktree add -b prd/my-feature ../fuzzypeanut-my-feature origin/main
+# ... work, commit, push, open a pull request ...
+git worktree remove ../fuzzypeanut-my-feature   # after the branch is merged
 ```
+
+To continue an existing branch, add a worktree for it (`git worktree add ../fuzzypeanut-topic topic`) and compare its log with `origin` before editing.
 
 - Keep commits component-local. Put a change to a shared contract, the Shell or a common engine in its own small, reviewable commit.
 - Never commit secrets, generated credentials, database dumps or private deployment state. `.gitignore` covers the standard locations, but always check `git status` before committing.
