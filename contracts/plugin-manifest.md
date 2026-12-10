@@ -6,6 +6,21 @@ Versions use full SemVer 2.0.0. Ranges consist of one to eight space-separated c
 
 A package has one or more services, a frontend bundle, or both. Connectors and platform services require services. UI extensions require a frontend. The services array describes independent workload identities within one plugin version. The controller selects all deployment templates, volumes, namespaces, credentials, policies and service endpoints. It derives the OCI reference from repository and digest and rejects tags, implicit registries and any unapproved repository or resolved platform image. Liveness indicates process health; readiness gates activation. Database-owning services declare migration targets, with controller-owned migration invocation and separate credentials. Object allocations use the storage API. Secret and egress entries name administrator-approved profiles, never values or destinations. The deployment controller delivers an approved connected service's inputs read-only: each secret reference at `/run/fp/application/secrets/<name>` and each egress profile's operator-written destination document at `/run/fp/application/egress/<name>.json`. A name the operator has not approved for that organization and plugin, or an input that is not provisioned, stops execution. Declaring a profile grants no network access by itself.
 
+## Provisioning and migration invocation
+
+When an administrator installs a plugin from a source (PRD 0031), the deployment controller provisions what the manifest declares before the installation can reconcile. It acts as `fp_provisioner`, a PostgreSQL role with CREATEDB and CREATEROLE that is not a superuser, so it cannot reach platform databases or roles. A plugin whose service declares `database` gets one database `fp_a<16 hex>` (the first 64 bits of the SHA-256 of the plugin ID), owned by the login role `<database>_m`, with the runtime role `<database>_r`. Only these roles and the provisioner may connect. Each step is idempotent under an advisory lock, so an interrupted run converges when it repeats.
+
+Each service with a `migration` target is migrated once per installation fence, before the runtime starts:
+
+- The controller runs the service's approved image digest with argument vector `["migrate"]` and one environment variable, `FP_DATABASE_URL_FILE`. That variable names a read-only file holding a `postgresql://` URL for the migration role, with a fresh password and an `sslrootcert` parameter naming the PostgreSQL CA beside it. Connect with full certificate verification.
+- The run uses the workload's hardened profile: non-root, a read-only root filesystem, no capabilities and its declared CPU and memory limits. Its network reaches PostgreSQL and nothing else, and no other credential is mounted.
+- Exit status 0 means success. Any other status, or a run longer than 15 minutes, fails the installation with `MIGRATION_FAILED`. The migration must be idempotent: the controller repeats it after an interruption, and it may already have been applied.
+- After the run, the controller disables the migration role's password, whatever the outcome.
+
+After the migrations, the controller sets a fresh runtime password for the fence and delivers `databaseUrl` in the workload's `application.json`.
+
+The optional `generatedSecrets` array names entries of the same service's `secretRefs` whose values the platform generates: 32 random bytes each, written only when absent, so a reinstall keeps the value. The install review shows them. Every other secret reference needs a value from the administrator or the operator. An egress profile the plugin requests must be bound to an operator profile at approval, or provisioning stops with `EGRESS_BINDING_REQUIRED`. A missing input stops it with `INPUT_REQUIRED`, and a database step failure with `DATABASE_PROVISIONING_FAILED`.
+
 ## Admission and runtime semantics
 
 Apply all admission checks before changing the active catalog. Report stable error codes and safe diagnostics. Validate trusted metadata and graph state in the same catalog generation used for activation, or revalidate before commit.

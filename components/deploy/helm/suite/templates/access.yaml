@@ -30,6 +30,9 @@ rules:
   - {apiGroups: [""], resources: [services], verbs: [get, list, create, delete]}
   - {apiGroups: [""], resources: [pods], verbs: [list]}
   - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create]}
+  # Migration Pods (PRD 0031): the controller runs a plugin's one-time `migrate` invocation as a bare Pod, awaits it
+  # by name and deletes it. The fp-migration-pods admission policy fixes the Pod's shape.
+  - {apiGroups: [""], resources: [pods], verbs: [create, get, delete]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -115,6 +118,19 @@ spec:
   egress:
     - to: [{ipBlock: {cidr: {{ .Values.podCidr }}}}]
       ports: [{protocol: TCP, port: 7070}]
+---
+# A migration Pod reaches only port 5432 on Pod addresses, where the single listener is the bundled PostgreSQL.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-migration-database
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/migration-database: approved}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: {{ .Values.podCidr }}}}]
+      ports: [{protocol: TCP, port: 5432}]
 {{- if .Values.mailPublicHosts }}
 ---
 # Mail reaches public IMAP and SMTP servers only when the operator allowed it at installation.

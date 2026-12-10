@@ -164,11 +164,14 @@ metadata:
   labels: {pod-security.kubernetes.io/enforce: restricted, $owned: "$FP_INSTALLATION"}
 MANIFEST
     fi
-    local existed=0
+    local existed=0 migration=0
     owner_of validatingadmissionpolicy/fp-connected-workloads >/dev/null && existed=1
+    owner_of validatingadmissionpolicy/fp-migration-pods >/dev/null && migration=1
     kubectl apply -f "$admission" >/dev/null
     ((existed)) || kubectl label validatingadmissionpolicy/fp-connected-workloads \
         validatingadmissionpolicybinding/fp-connected-workloads "$owned=$FP_INSTALLATION" >/dev/null
+    ((migration)) || kubectl label validatingadmissionpolicy/fp-migration-pods \
+        validatingadmissionpolicybinding/fp-migration-pods "$owned=$FP_INSTALLATION" >/dev/null
     sync_runtime postgres postgres-config storage
 }
 

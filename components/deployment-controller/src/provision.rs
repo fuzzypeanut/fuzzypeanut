@@ -1,0 +1,1134 @@
+//! Manifest-driven provisioning (PRD 0031 increment 4, decision D-1).
+//!
+//! Before the controller reconciles a fence whose handoff carries `provisioning`, it creates what the signed
+//! manifest declares: one database per plugin with a migration role and a runtime role, migrations run by the
+//! service image in a hardened one-shot container or Pod, generated secrets, and the egress bindings recorded in
+//! the Registry approval. It connects as `fp_provisioner`, a PostgreSQL role that can create databases and roles
+//! but is not the administrator. Since PostgreSQL 16 such a role administers only roles it created, so platform
+//! roles and databases are out of its reach.
+//!
+//! Every step converges: state is the database catalog plus the Registry's step rows, steps run under a
+//! per-database advisory lock, and passwords are generated fresh, sent to PostgreSQL only as SCRAM verifiers,
+//! delivered once and never stored or read back.
+
+use crate::executor::{Adapter, Target, application, fingerprint, identifier};
+use crate::{handoff, migration};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use reqwest::{Method, StatusCode, Url};
+use ring::{
+    digest::{SHA256, digest},
+    hmac, pbkdf2,
+    rand::{SecureRandom, SystemRandom},
+};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sqlx::{
+    ConnectOptions, Connection, PgConnection, Row,
+    postgres::{PgConnectOptions, PgSslMode},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    io::{Read, Write},
+    num::NonZeroU32,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    str::FromStr,
+};
+
+pub(crate) type Result<T> = std::result::Result<T, &'static str>;
+
+pub(crate) const DATABASE_FAILED: &str = "DATABASE_PROVISIONING_FAILED";
+pub(crate) const MIGRATION_FAILED: &str = "MIGRATION_FAILED";
+pub(crate) const INPUT_REQUIRED: &str = "INPUT_REQUIRED";
+pub(crate) const EGRESS_REQUIRED: &str = "EGRESS_BINDING_REQUIRED";
+const SCRAM_ITERATIONS: u32 = 4096;
+const MAX_DOCUMENT_BYTES: u64 = 256 * 1024;
+
+/// The database and roles of one plugin. The database name is `fp_a` and 16 hex digits of the SHA-256 of the
+/// plugin ID, inside PostgreSQL's 63-byte limit and the `fp_*` host-based access rule.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Names {
+    pub(crate) database: String,
+    pub(crate) migration: String,
+    pub(crate) runtime: String,
+}
+
+pub(crate) fn names(plugin: &str) -> Names {
+    let hash: String = digest(&SHA256, plugin.as_bytes())
+        .as_ref()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let database = format!("fp_a{hash}");
+    Names {
+        migration: format!("{database}_m"),
+        runtime: format!("{database}_r"),
+        database,
+    }
+}
+
+/// A role or database name the controller derived itself, quoted. Anything else is refused.
+fn ident(name: &str) -> Result<String> {
+    let derived = name.strip_prefix("fp_a").is_some_and(|rest| {
+        let (hash, suffix) = rest.split_at(rest.len().min(16));
+        hash.len() == 16
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && matches!(suffix, "" | "_m" | "_r")
+    });
+    let role = (1..=63).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if derived || role {
+        Ok(format!("\"{name}\""))
+    } else {
+        Err(DATABASE_FAILED)
+    }
+}
+
+/// The statements of each step, built only from derived names and generated verifiers.
+pub(crate) mod sql {
+    use super::{Names, Result, ident};
+
+    pub(crate) fn create_role(role: &str) -> Result<String> {
+        Ok(format!("CREATE ROLE {} LOGIN NOINHERIT", ident(role)?))
+    }
+
+    pub(crate) fn create_database(names: &Names) -> Result<String> {
+        Ok(format!(
+            "CREATE DATABASE {} OWNER {} CONNECTION LIMIT 0",
+            ident(&names.database)?,
+            ident(&names.migration)?
+        ))
+    }
+
+    /// Run as the migration role, which owns the database.
+    pub(crate) fn database_grants(names: &Names, provisioner: &str) -> Result<Vec<String>> {
+        let database = ident(&names.database)?;
+        Ok(vec![
+            format!("REVOKE ALL ON DATABASE {database} FROM PUBLIC"),
+            format!(
+                "GRANT CONNECT ON DATABASE {database} TO {}, {}, {}",
+                ident(&names.migration)?,
+                ident(&names.runtime)?,
+                ident(provisioner)?
+            ),
+            format!("ALTER DATABASE {database} CONNECTION LIMIT -1"),
+        ])
+    }
+
+    /// Run as the migration role inside the new database: the grants `provision-db.sh` makes.
+    pub(crate) fn schema_grants(names: &Names) -> Result<Vec<String>> {
+        let (migration, runtime) = (ident(&names.migration)?, ident(&names.runtime)?);
+        Ok(vec![
+            "REVOKE ALL ON SCHEMA public FROM PUBLIC".into(),
+            format!("GRANT USAGE ON SCHEMA public TO {runtime}"),
+            format!(
+                "ALTER DEFAULT PRIVILEGES FOR ROLE {migration} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {runtime}"
+            ),
+            format!(
+                "ALTER DEFAULT PRIVILEGES FOR ROLE {migration} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO {runtime}"
+            ),
+        ])
+    }
+
+    /// A verifier holds only base64, digits, `$` and `:`, so it needs no escaping.
+    pub(crate) fn set_password(role: &str, verifier: &str) -> Result<String> {
+        if !verifier.starts_with("SCRAM-SHA-256$")
+            || !verifier
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=$:-".contains(&b))
+        {
+            return Err(super::DATABASE_FAILED);
+        }
+        Ok(format!("ALTER ROLE {} PASSWORD '{verifier}'", ident(role)?))
+    }
+
+    pub(crate) fn disable_password(role: &str) -> Result<String> {
+        Ok(format!("ALTER ROLE {} PASSWORD NULL", ident(role)?))
+    }
+
+    pub(crate) fn set_role(role: &str) -> Result<String> {
+        Ok(format!("SET ROLE {}", ident(role)?))
+    }
+
+    pub(crate) fn drop(names: &Names) -> Result<Vec<String>> {
+        Ok(vec![
+            format!("DROP DATABASE IF EXISTS {}", ident(&names.database)?),
+            "RESET ROLE".into(),
+            format!("DROP ROLE IF EXISTS {}", ident(&names.migration)?),
+            format!("DROP ROLE IF EXISTS {}", ident(&names.runtime)?),
+        ])
+    }
+}
+
+/// A SCRAM-SHA-256 verifier (RFC 7677) as PostgreSQL stores it, so the password never reaches the server.
+pub(crate) fn scram_verifier(password: &str, salt: &[u8; 16]) -> String {
+    let mut salted = [0u8; 32];
+    let iterations = NonZeroU32::new(SCRAM_ITERATIONS).unwrap_or(NonZeroU32::MIN);
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        iterations,
+        salt,
+        password.as_bytes(),
+        &mut salted,
+    );
+    let key = hmac::Key::new(hmac::HMAC_SHA256, &salted);
+    let stored = digest(&SHA256, hmac::sign(&key, b"Client Key").as_ref());
+    let server = hmac::sign(&key, b"Server Key");
+    format!(
+        "SCRAM-SHA-256${SCRAM_ITERATIONS}:{}${}:{}",
+        STANDARD.encode(salt),
+        STANDARD.encode(stored.as_ref()),
+        STANDARD.encode(server.as_ref())
+    )
+}
+
+pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| DATABASE_FAILED)?;
+    Ok(bytes)
+}
+
+/// A fresh 64-hex-digit password and its verifier.
+fn credential() -> Result<(String, String)> {
+    let password: String = random::<32>()?.iter().map(|b| format!("{b:02x}")).collect();
+    let verifier = scram_verifier(&password, &random::<16>()?);
+    Ok((password, verifier))
+}
+
+/// One service's provisioning declaration, as the handoff carries it.
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Service {
+    pub(crate) database: bool,
+    pub(crate) migration: Option<Value>,
+    #[serde(default)]
+    pub(crate) generated_secrets: Vec<String>,
+}
+
+/// The provisioning work of one fence.
+pub(crate) struct Plan {
+    pub(crate) organization: String,
+    pub(crate) request: String,
+    pub(crate) fence: String,
+    pub(crate) plugin: String,
+    pub(crate) services: BTreeMap<String, Service>,
+    pub(crate) bindings: application::Bindings,
+    pub(crate) images: BTreeMap<String, String>,
+    pub(crate) indexes: BTreeMap<String, String>,
+    pub(crate) limits: BTreeMap<String, (u32, u32)>,
+    pub(crate) identities: BTreeMap<String, String>,
+}
+
+impl Plan {
+    pub(crate) fn from_snapshot(snapshot: &Value) -> Result<Self> {
+        let invalid = |_| "HANDOFF_RESPONSE_INVALID";
+        let text = |field: &str| {
+            snapshot[field]
+                .as_str()
+                .filter(|v| identifier(v))
+                .map(str::to_owned)
+                .ok_or("HANDOFF_RESPONSE_INVALID")
+        };
+        let services: BTreeMap<String, Service> =
+            serde_json::from_value(snapshot["provisioning"].clone()).map_err(invalid)?;
+        let bindings: application::Bindings =
+            serde_json::from_value(snapshot["inputs"].clone()).map_err(invalid)?;
+        let images: BTreeMap<String, String> =
+            serde_json::from_value(snapshot["workloads"].clone()).map_err(invalid)?;
+        let indexes: BTreeMap<String, String> = serde_json::from_value(
+            snapshot
+                .get("workloadIndexes")
+                .cloned()
+                .unwrap_or(json!({})),
+        )
+        .map_err(invalid)?;
+        let identities: BTreeMap<String, String> = serde_json::from_value(
+            snapshot
+                .get("workloadIdentities")
+                .cloned()
+                .unwrap_or(json!({})),
+        )
+        .map_err(invalid)?;
+        let mut limits = BTreeMap::new();
+        for (service, plan) in snapshot["executionPlans"]
+            .as_object()
+            .ok_or("HANDOFF_RESPONSE_INVALID")?
+        {
+            let cpu = plan["cpuMillis"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or("HANDOFF_RESPONSE_INVALID")?;
+            let memory = plan["memoryMiB"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or("HANDOFF_RESPONSE_INVALID")?;
+            limits.insert(service.clone(), (cpu, memory));
+        }
+        let names_ok = services
+            .keys()
+            .all(|s| application::key(s) && images.contains_key(s) && limits.contains_key(s))
+            && services.values().all(|s| {
+                s.generated_secrets.iter().all(|k| application::key(k))
+                    && (s.migration.is_none() || s.database)
+            })
+            && bindings
+                .egress
+                .iter()
+                .all(|(p, op)| application::key(p) && application::key(op))
+            && bindings.secrets.iter().all(|(k, source)| {
+                application::key(k)
+                    && matches!(source.as_str(), "generated" | "administrator" | "operator")
+            });
+        if !names_ok {
+            return Err("HANDOFF_RESPONSE_INVALID");
+        }
+        Ok(Self {
+            organization: text("organization")?,
+            request: text("requestId")?,
+            fence: String::new(),
+            plugin: text("plugin")?,
+            services,
+            bindings,
+            images,
+            indexes,
+            limits,
+            identities,
+        })
+    }
+
+    pub(crate) fn database(&self) -> bool {
+        self.services.values().any(|s| s.database)
+    }
+
+    pub(crate) fn generated(&self) -> BTreeSet<&str> {
+        self.services
+            .values()
+            .flat_map(|s| s.generated_secrets.iter().map(String::as_str))
+            .collect()
+    }
+
+    /// The deterministic name of a service's migration container or Pod, and of its Secret or directory.
+    pub(crate) fn migration_name(&self, service: &str) -> String {
+        let owner = fingerprint(&[&self.organization, &self.request, &self.fence]);
+        format!(
+            "fp-migrate-{}",
+            fingerprint(&[&owner, "migration", service])
+        )
+    }
+
+    /// The steps in order. A step already recorded done is skipped only where repeating it would change state
+    /// another fence relies on: the runtime credential is rotated once per fence.
+    pub(crate) fn steps(&self, completed: &BTreeSet<String>) -> Vec<String> {
+        let mut steps = Vec::new();
+        if self.database() {
+            steps.extend(["roles", "database", "grants"].map(String::from));
+            steps.extend(
+                self.services
+                    .iter()
+                    .filter(|(_, s)| s.migration.is_some())
+                    .map(|(id, _)| format!("migration:{id}")),
+            );
+        }
+        steps.extend(["generated-secrets", "egress"].map(String::from));
+        if self.database() && !completed.contains("runtime-credential") {
+            steps.push("runtime-credential".into());
+        }
+        steps.push("done".into());
+        steps
+    }
+}
+
+/// Where provisioning reports its steps: the Registry, or standard output for an operator run.
+pub(crate) enum Report<'a> {
+    Registry { target: &'a str },
+    Output,
+}
+
+impl Report<'_> {
+    async fn send(&self, plan: &Plan, step: &str, state: &str, code: Option<&str>) -> Result<()> {
+        match self {
+            Report::Registry { target } => {
+                handoff::record_provisioning(
+                    &plan.organization,
+                    &plan.request,
+                    &plan.fence,
+                    target,
+                    step,
+                    state,
+                    code,
+                )
+                .await
+            }
+            Report::Output => {
+                println!("{}", json!({"step":step,"state":state,"code":code}));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The provisioner's connection settings. The URL file names the `fp_provisioner` database and the CA in
+/// `sslrootcert`; certificate verification is always full.
+pub(crate) struct Provisioner {
+    options: PgConnectOptions,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) ca: Vec<u8>,
+}
+
+impl Provisioner {
+    pub(crate) fn load() -> Result<Self> {
+        let path = env::var("FP_PROVISIONER_URL_FILE").map_err(|_| DATABASE_FAILED)?;
+        let mut url = String::new();
+        fs::File::open(path)
+            .map_err(|_| DATABASE_FAILED)?
+            .take(4096)
+            .read_to_string(&mut url)
+            .map_err(|_| DATABASE_FAILED)?;
+        let url = url.trim();
+        let parsed = Url::parse(url).map_err(|_| DATABASE_FAILED)?;
+        let ca_path = parsed
+            .query_pairs()
+            .find(|(key, _)| key == "sslrootcert")
+            .map(|(_, v)| v.into_owned())
+            .ok_or(DATABASE_FAILED)?;
+        let ca = fs::read(ca_path).map_err(|_| DATABASE_FAILED)?;
+        let options = PgConnectOptions::from_str(url)
+            .map_err(|_| DATABASE_FAILED)?
+            .ssl_mode(PgSslMode::VerifyFull)
+            .options([("statement_timeout", "15000"), ("lock_timeout", "5000")])
+            .disable_statement_logging();
+        let host = options.get_host().to_owned();
+        let port = options.get_port();
+        let valid_host = !host.is_empty()
+            && host.len() <= 253
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b));
+        if !valid_host || options.get_database() != Some("fp_provisioner") || ca.len() > 64 * 1024 {
+            return Err(DATABASE_FAILED);
+        }
+        Ok(Self {
+            options,
+            host,
+            port,
+            ca,
+        })
+    }
+
+    async fn connect(&self, database: Option<&str>) -> Result<PgConnection> {
+        let options = match database {
+            Some(name) => self.options.clone().database(name),
+            None => self.options.clone(),
+        };
+        PgConnection::connect_with(&options).await.map_err(|error| {
+            eprintln!(
+                "provisioner connection failed: {}",
+                error
+                    .as_database_error()
+                    .map_or("transport", |e| e.message())
+            );
+            DATABASE_FAILED
+        })
+    }
+
+    /// A connection URL for a plugin role, at the provisioner's host. `ca` adds the given CA path.
+    pub(crate) fn url(
+        &self,
+        role: &str,
+        password: &str,
+        database: &str,
+        ca: Option<&str>,
+    ) -> String {
+        let query = ca
+            .map(|path| format!("?sslrootcert={path}"))
+            .unwrap_or_default();
+        format!(
+            "postgresql://{role}:{password}@{}:{}/{database}{query}",
+            self.host, self.port
+        )
+    }
+}
+
+async fn execute(connection: &mut PgConnection, statement: &str) -> Result<()> {
+    sqlx::raw_sql(statement)
+        .execute(&mut *connection)
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            // The message names roles or objects, never a password: passwords are sent only as verifiers.
+            eprintln!(
+                "provisioning statement failed: {}",
+                error
+                    .as_database_error()
+                    .map_or("transport", |e| e.message())
+            );
+            DATABASE_FAILED
+        })
+}
+
+async fn query_bool(connection: &mut PgConnection, statement: &str, value: &str) -> Result<bool> {
+    sqlx::query(statement)
+        .bind(value)
+        .fetch_one(&mut *connection)
+        .await
+        .and_then(|row| row.try_get::<bool, _>(0))
+        .map_err(|_| DATABASE_FAILED)
+}
+
+/// The advisory lock serializing every provisioning of one database, held for the session.
+async fn lock(connection: &mut PgConnection, database: &str) -> Result<()> {
+    if query_bool(
+        connection,
+        "SELECT pg_try_advisory_lock(hashtextextended($1, 0))",
+        database,
+    )
+    .await?
+    {
+        Ok(())
+    } else {
+        Err("PROVISIONING_BUSY")
+    }
+}
+
+/// Fails unless the database is absent or owned by its migration role, and each role is absent or one this
+/// provisioner may administer. The provisioner never adopts another owner's objects.
+async fn check_ownership(connection: &mut PgConnection, names: &Names) -> Result<()> {
+    let owner: Option<String> = sqlx::query_scalar(
+        "SELECT pg_get_userbyid(datdba)::text FROM pg_database WHERE datname = $1",
+    )
+    .bind(&names.database)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(|_| DATABASE_FAILED)?;
+    if owner.is_some_and(|owner| owner != names.migration) {
+        eprintln!("refusing to adopt a database owned by a different role");
+        return Err(DATABASE_FAILED);
+    }
+    for role in [&names.migration, &names.runtime] {
+        let foreign = query_bool(connection,
+            "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1) AND NOT pg_has_role($1, 'SET')", role).await?;
+        if foreign {
+            eprintln!("refusing to adopt a role this provisioner did not create");
+            return Err(DATABASE_FAILED);
+        }
+    }
+    Ok(())
+}
+
+async fn create_roles(connection: &mut PgConnection, names: &Names) -> Result<()> {
+    for role in [&names.migration, &names.runtime] {
+        if !query_bool(
+            connection,
+            "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)",
+            role,
+        )
+        .await?
+        {
+            execute(connection, &sql::create_role(role)?).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn create_database(connection: &mut PgConnection, names: &Names) -> Result<()> {
+    if !query_bool(
+        connection,
+        "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)",
+        &names.database,
+    )
+    .await?
+    {
+        execute(connection, &sql::create_database(names)?).await?;
+    }
+    Ok(())
+}
+
+async fn grant(
+    provisioner: &Provisioner,
+    connection: &mut PgConnection,
+    names: &Names,
+) -> Result<()> {
+    let user: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|_| DATABASE_FAILED)?;
+    execute(connection, &sql::set_role(&names.migration)?).await?;
+    for statement in sql::database_grants(names, &user)? {
+        execute(connection, &statement).await?;
+    }
+    execute(connection, "RESET ROLE").await?;
+    let mut database = provisioner.connect(Some(&names.database)).await?;
+    execute(&mut database, &sql::set_role(&names.migration)?).await?;
+    for statement in sql::schema_grants(names)? {
+        execute(&mut database, &statement).await?;
+    }
+    database.close().await.map_err(|_| DATABASE_FAILED)
+}
+
+/// Provisions one fence. Each step is reported before and after it runs; a failure records its stable code.
+pub(crate) async fn run(
+    adapter: &Adapter,
+    plan: &Plan,
+    completed: &BTreeSet<String>,
+    report: &Report<'_>,
+) -> Result<()> {
+    let provisioner = if plan.database() {
+        Some(Provisioner::load()?)
+    } else {
+        None
+    };
+    let names = names(&plan.plugin);
+    let mut connection = None;
+    if let Some(provisioner) = &provisioner {
+        let mut session = provisioner.connect(None).await?;
+        lock(&mut session, &names.database).await?;
+        connection = Some(session);
+    }
+    for step in plan.steps(completed) {
+        report.send(plan, &step, "running", None).await?;
+        let outcome = match (step.as_str(), &provisioner, connection.as_mut()) {
+            ("roles", Some(_), Some(session)) => match check_ownership(session, &names).await {
+                Ok(()) => create_roles(session, &names).await,
+                Err(error) => Err(error),
+            },
+            ("database", Some(_), Some(session)) => create_database(session, &names).await,
+            ("grants", Some(provisioner), Some(session)) => {
+                grant(provisioner, session, &names).await
+            }
+            ("runtime-credential", Some(provisioner), Some(session)) => {
+                runtime_credential(adapter, provisioner, session, plan, &names).await
+            }
+            ("generated-secrets", _, _) => generated_secrets(adapter, plan).await,
+            ("egress", _, _) => egress(adapter, plan),
+            ("done", _, _) => Ok(()),
+            (migration, Some(provisioner), Some(session))
+                if migration.starts_with("migration:") =>
+            {
+                let service = &migration["migration:".len()..];
+                migrate(adapter, provisioner, session, plan, &names, service).await
+            }
+            _ => Err(DATABASE_FAILED),
+        };
+        match outcome {
+            Ok(()) => report.send(plan, &step, "done", None).await?,
+            Err(code)
+                if [
+                    DATABASE_FAILED,
+                    MIGRATION_FAILED,
+                    INPUT_REQUIRED,
+                    EGRESS_REQUIRED,
+                ]
+                .contains(&code) =>
+            {
+                report.send(plan, &step, "failed", Some(code)).await?;
+                return Err(code);
+            }
+            // Transient: unavailable adapters or a busy lock are retried on the next pass without a failure record.
+            Err(code) => return Err(code),
+        }
+    }
+    Ok(())
+}
+
+async fn migrate(
+    adapter: &Adapter,
+    provisioner: &Provisioner,
+    session: &mut PgConnection,
+    plan: &Plan,
+    names: &Names,
+    service: &str,
+) -> Result<()> {
+    let name = plan.migration_name(service);
+    let job = migration::Job::new(adapter, plan, service, &name)?;
+    // A migration started by an earlier pass is awaited with the credential it was given.
+    let outcome = match migration::state(adapter, &job).await? {
+        migration::State::Absent => {
+            let (password, verifier) = credential()?;
+            execute(session, &sql::set_password(&names.migration, &verifier)?).await?;
+            let url = provisioner.url(
+                &names.migration,
+                &password,
+                &names.database,
+                Some(migration::CA_PATH),
+            );
+            migration::start(adapter, &job, &url, &provisioner.ca, provisioner).await?;
+            migration::wait(adapter, &job).await
+        }
+        migration::State::Running => migration::wait(adapter, &job).await,
+        migration::State::Succeeded => Ok(true),
+        migration::State::Failed => Ok(false),
+    };
+    // The migration login is disabled between runs, whatever the outcome.
+    execute(session, &sql::disable_password(&names.migration)?).await?;
+    match outcome? {
+        true => {
+            migration::remove(adapter, &job, true).await?;
+            Ok(())
+        }
+        false => {
+            // The failed container or Pod stays as the record until the administrator retries; its credential is gone.
+            migration::remove(adapter, &job, false).await?;
+            Err(MIGRATION_FAILED)
+        }
+    }
+}
+
+/// Sets a fresh runtime password and delivers the runtime URL to every database service of the fence.
+async fn runtime_credential(
+    adapter: &Adapter,
+    provisioner: &Provisioner,
+    session: &mut PgConnection,
+    plan: &Plan,
+    names: &Names,
+) -> Result<()> {
+    let (password, verifier) = credential()?;
+    execute(session, &sql::set_password(&names.runtime, &verifier)?).await?;
+    let url = provisioner.url(&names.runtime, &password, &names.database, None);
+    for (service, _) in plan.services.iter().filter(|(_, s)| s.database) {
+        let identity = plan
+            .identities
+            .get(service)
+            .ok_or("HANDOFF_RESPONSE_INVALID")?;
+        deliver_database_url(adapter, identity, &url).await?;
+    }
+    Ok(())
+}
+
+/// Writes `databaseUrl` into the fence's `application.json`.
+///
+/// Compose: the bundle file is replaced atomically, keeping every other field. Kubernetes: the controller cannot
+/// read the workload Secret, so the complete `application.json` is written by workload enrollment, which takes
+/// this URL; until enrollment runs in the controller, Kubernetes provisioning stops here.
+pub(crate) async fn deliver_database_url(
+    adapter: &Adapter,
+    identity: &str,
+    url: &str,
+) -> Result<()> {
+    let Target::Compose = adapter.target else {
+        eprintln!(
+            "runtime credential delivery on Kubernetes requires controller workload enrollment"
+        );
+        return Err(DATABASE_FAILED);
+    };
+    let hash = identity
+        .strip_prefix("fp.workload.")
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("HANDOFF_RESPONSE_INVALID")?;
+    let root = env::var("FP_CONNECTED_CREDENTIAL_ROOT")
+        .unwrap_or_else(|_| "/run/fp/workload-credentials".into());
+    let root = Path::new(&root);
+    if !root.is_absolute() || hash.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err(DATABASE_FAILED);
+    }
+    let bundle = root.join(identity);
+    ensure_directory(&bundle)?;
+    let file = bundle.join("application.json");
+    let mut config = match fs::symlink_metadata(&file) {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_DOCUMENT_BYTES => {
+            serde_json::from_slice::<Map<String, Value>>(
+                &fs::read(&file).map_err(|_| DATABASE_FAILED)?,
+            )
+            .map_err(|_| DATABASE_FAILED)?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        _ => return Err(DATABASE_FAILED),
+    };
+    config.insert("databaseUrl".into(), json!(url));
+    replace(
+        &file,
+        &serde_json::to_vec(&Value::Object(config)).map_err(|_| DATABASE_FAILED)?,
+        DATABASE_FAILED,
+    )
+}
+
+/// A directory the controller owns, created if absent. Symbolic links are refused.
+fn ensure_directory(path: &Path) -> Result<()> {
+    match fs::DirBuilder::new().mode(0o750).create(path) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) =>
+        {
+            Ok(())
+        }
+        Err(_) => Err(DATABASE_FAILED),
+    }
+}
+
+/// Atomically replaces `path` with `bytes`, readable by the controller's group only.
+fn replace(path: &Path, bytes: &[u8], code: &'static str) -> Result<()> {
+    let partial = partial(path)?;
+    write_new(&partial, bytes, code)?;
+    fs::rename(&partial, path).map_err(|_| code)
+}
+
+fn partial(path: &Path) -> Result<PathBuf> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(DATABASE_FAILED)?;
+    Ok(path.with_file_name(format!(".{name}.partial")))
+}
+
+fn write_new(path: &Path, bytes: &[u8], code: &'static str) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(code),
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o440)
+        .open(path)
+        .map_err(|_| code)?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|_| code)
+}
+
+/// The Compose input directory of the plugin within the organization, created if absent.
+fn input_directory(plan: &Plan) -> Result<PathBuf> {
+    let root = env::var("FP_APPLICATION_INPUT_ROOT")
+        .unwrap_or_else(|_| "/run/fp/application-inputs".into());
+    let root = Path::new(&root);
+    if !root.is_absolute() {
+        return Err(INPUT_REQUIRED);
+    }
+    let directory = root.join(application::scope(&plan.organization, &plan.plugin));
+    ensure_directory(&directory).map_err(|_| INPUT_REQUIRED)?;
+    Ok(directory)
+}
+
+/// The Kubernetes Secret holding a plugin's generated secrets within an organization.
+pub(crate) fn generated_secret_name(organization: &str, plugin: &str) -> String {
+    application::scope(organization, plugin).replacen("fp-application-", "fp-generated-", 1)
+}
+
+/// Generates each declared secret as 32 random bytes, only where none exists, so sealing keys survive
+/// reinstallation and upgrade. Secrets an administrator or the operator supplies must already be present.
+async fn generated_secrets(adapter: &Adapter, plan: &Plan) -> Result<()> {
+    let generated = plan.generated();
+    match &adapter.target {
+        Target::Compose => {
+            if plan.bindings.secrets.is_empty() {
+                return Ok(());
+            }
+            let directory = input_directory(plan)?;
+            for (name, source) in &plan.bindings.secrets {
+                let path = directory.join(format!("secret.{name}"));
+                let present = fs::symlink_metadata(&path).map(|m| m.is_file());
+                match (present, source.as_str()) {
+                    (Ok(true), _) => {}
+                    (Ok(false), _) => return Err(INPUT_REQUIRED),
+                    (Err(_), "generated") if generated.contains(name.as_str()) => {
+                        let partial = partial(&path)?;
+                        write_new(&partial, &random::<32>()?, INPUT_REQUIRED)?;
+                        // A hard link never replaces a value another pass wrote first.
+                        let linked = fs::hard_link(&partial, &path);
+                        fs::remove_file(&partial).map_err(|_| INPUT_REQUIRED)?;
+                        match linked {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                            Err(_) => return Err(INPUT_REQUIRED),
+                        }
+                    }
+                    (Err(_), _) => return Err(INPUT_REQUIRED),
+                }
+            }
+            Ok(())
+        }
+        Target::Kubernetes {
+            namespace,
+            installation,
+            ..
+        } => {
+            // Without read access the controller creates the Secret once; a conflict means it exists and is kept.
+            // Administrator and operator secrets are checked by kubelet, which refuses to start a Pod without them.
+            if generated.is_empty() {
+                return Ok(());
+            }
+            let mut data = Map::new();
+            for name in &generated {
+                data.insert(
+                    format!("secret.{name}"),
+                    json!(STANDARD.encode(random::<32>()?)),
+                );
+            }
+            let mut labels = Map::new();
+            if let Some(id) = installation {
+                labels.insert("fuzzypeanut.io/installation".into(), json!(id));
+            }
+            let body = json!({"apiVersion":"v1","kind":"Secret","type":"Opaque","immutable":true,
+                "metadata":{"name":generated_secret_name(&plan.organization, &plan.plugin),"labels":labels},
+                "data":data});
+            let (status, _) = adapter
+                .call(
+                    Method::POST,
+                    &format!("/api/v1/namespaces/{namespace}/secrets"),
+                    &[],
+                    Some(&body),
+                )
+                .await?;
+            match status {
+                StatusCode::CREATED | StatusCode::CONFLICT => Ok(()),
+                _ => Err(INPUT_REQUIRED),
+            }
+        }
+    }
+}
+
+/// Resolves each recorded egress binding against the operator's profiles. On Compose each bound profile's
+/// destination document is delivered as the requested profile's `egress.<name>.json`.
+fn egress(adapter: &Adapter, plan: &Plan) -> Result<()> {
+    if plan.bindings.egress.is_empty() {
+        return Ok(());
+    }
+    let policy = application::policy().map_err(|_| EGRESS_REQUIRED)?;
+    let compose = matches!(adapter.target, Target::Compose);
+    let directory = if compose {
+        Some(input_directory(plan).map_err(|_| EGRESS_REQUIRED)?)
+    } else {
+        None
+    };
+    for (requested, profile) in &plan.bindings.egress {
+        let definition = policy.egress_profiles.get(profile).ok_or(EGRESS_REQUIRED)?;
+        if let Some(directory) = &directory {
+            let source = definition
+                .destination_file
+                .as_deref()
+                .ok_or(EGRESS_REQUIRED)?;
+            if definition.compose_network.is_none() {
+                return Err(EGRESS_REQUIRED);
+            }
+            let mut document = Vec::new();
+            fs::File::open(source)
+                .map_err(|_| EGRESS_REQUIRED)?
+                .take(MAX_DOCUMENT_BYTES + 1)
+                .read_to_end(&mut document)
+                .map_err(|_| EGRESS_REQUIRED)?;
+            if document.len() as u64 > MAX_DOCUMENT_BYTES
+                || serde_json::from_slice::<Value>(&document).is_err()
+            {
+                return Err(EGRESS_REQUIRED);
+            }
+            replace(
+                &directory.join(format!("egress.{requested}.json")),
+                &document,
+                EGRESS_REQUIRED,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Drops a plugin's provisioned database and both roles (retained-data purge). `confirm` must repeat the
+/// database name. Refuses a database another role owns; succeeds when nothing remains.
+pub(crate) async fn drop_database(plugin: &str, confirm: &str) -> Result<()> {
+    let names = names(plugin);
+    if !identifier(plugin) || confirm != names.database {
+        return Err("INVALID_REQUEST");
+    }
+    let provisioner = Provisioner::load()?;
+    let mut session = provisioner.connect(None).await?;
+    lock(&mut session, &names.database).await?;
+    check_ownership(&mut session, &names).await?;
+    let database = query_bool(
+        &mut session,
+        "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)",
+        &names.database,
+    )
+    .await?;
+    let role = query_bool(
+        &mut session,
+        "SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)",
+        &names.migration,
+    )
+    .await?;
+    if database || role {
+        if role {
+            execute(&mut session, &sql::set_role(&names.migration)?).await?;
+        }
+        for statement in sql::drop(&names)? {
+            execute(&mut session, &statement).await?;
+        }
+    }
+    println!("{}", json!({"database":names.database,"state":"dropped"}));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot() -> Value {
+        json!({"organization":"org-a","requestId":"req-1","plugin":"org.example.mail",
+            "workloads":{"api":"registry.example/mail@sha256:".to_owned() + &"a".repeat(64)},
+            "executionPlans":{"api":{"cpuMillis":250,"memoryMiB":128}},
+            "workloadIdentities":{"api":"fp.workload.".to_owned() + &"b".repeat(64)},
+            "provisioning":{"api":{"database":true,"migration":{"targetRevision":"3","mode":"expand"},
+                "generatedSecrets":["sealing-key"]}},
+            "inputs":{"egress":{"destinations":"mail-out"},"secrets":{"sealing-key":"generated"}}})
+    }
+
+    #[test]
+    fn names_are_derived_from_the_plugin_within_postgres_limits() {
+        let derived = names("org.example.mail");
+        assert_eq!(
+            derived,
+            Names {
+                database: "fp_afb49b463f8cf1326".into(),
+                migration: "fp_afb49b463f8cf1326_m".into(),
+                runtime: "fp_afb49b463f8cf1326_r".into()
+            }
+        );
+        assert!(derived.migration.len() <= 63);
+        assert_ne!(names("org.example.other").database, derived.database);
+    }
+
+    #[test]
+    fn only_derived_and_plain_role_names_are_quoted() {
+        assert_eq!(
+            ident("fp_afb49b463f8cf1326_m"),
+            Ok("\"fp_afb49b463f8cf1326_m\"".into())
+        );
+        assert_eq!(ident("fp_provisioner"), Ok("\"fp_provisioner\"".into()));
+        for invalid in ["", "Fp", "a\"b", "fp_a12; DROP", "x y", &"a".repeat(64)] {
+            assert!(ident(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn statements_create_owned_isolated_objects() {
+        let n = names("org.example.mail");
+        assert_eq!(
+            sql::create_role(&n.runtime).unwrap(),
+            "CREATE ROLE \"fp_afb49b463f8cf1326_r\" LOGIN NOINHERIT"
+        );
+        assert_eq!(
+            sql::create_database(&n).unwrap(),
+            "CREATE DATABASE \"fp_afb49b463f8cf1326\" OWNER \"fp_afb49b463f8cf1326_m\" CONNECTION LIMIT 0"
+        );
+        let grants = sql::database_grants(&n, "fp_provisioner").unwrap();
+        assert_eq!(
+            grants[0],
+            "REVOKE ALL ON DATABASE \"fp_afb49b463f8cf1326\" FROM PUBLIC"
+        );
+        assert!(grants[1].starts_with(
+            "GRANT CONNECT ON DATABASE \"fp_afb49b463f8cf1326\" TO \"fp_afb49b463f8cf1326_m\""
+        ));
+        assert_eq!(
+            grants[2],
+            "ALTER DATABASE \"fp_afb49b463f8cf1326\" CONNECTION LIMIT -1"
+        );
+        let schema = sql::schema_grants(&n).unwrap();
+        assert_eq!(schema[0], "REVOKE ALL ON SCHEMA public FROM PUBLIC");
+        assert!(
+            schema[2].contains("FOR ROLE \"fp_afb49b463f8cf1326_m\"")
+                && schema[2].ends_with("TO \"fp_afb49b463f8cf1326_r\"")
+        );
+        assert_eq!(
+            sql::drop(&n).unwrap()[0],
+            "DROP DATABASE IF EXISTS \"fp_afb49b463f8cf1326\""
+        );
+    }
+
+    #[test]
+    fn passwords_reach_postgres_only_as_scram_verifiers() {
+        let salt: [u8; 16] = std::array::from_fn(|i| i as u8);
+        // Computed independently with Python's hashlib and hmac.
+        assert_eq!(
+            scram_verifier(&"0123456789abcdef".repeat(4), &salt),
+            "SCRAM-SHA-256$4096:AAECAwQFBgcICQoLDA0ODw==$TX7+UsrUBzwTduL9bIMwpuJPwYfRDYpqrxHg2uTRAgE=:aYgdktib+LCYPSZ1/ognnmdY1b6RltHVRA6R52w9gcg="
+        );
+        let n = names("org.example.mail");
+        assert!(sql::set_password(&n.runtime, "plaintext").is_err());
+        assert!(sql::set_password(&n.runtime, "SCRAM-SHA-256$4096:a'b").is_err());
+        assert_eq!(
+            sql::disable_password(&n.migration).unwrap(),
+            "ALTER ROLE \"fp_afb49b463f8cf1326_m\" PASSWORD NULL"
+        );
+    }
+
+    #[test]
+    fn the_plan_orders_steps_and_rotates_the_runtime_credential_once() {
+        let mut plan = Plan::from_snapshot(&snapshot()).unwrap();
+        plan.fence = "fence-1".into();
+        let none = BTreeSet::new();
+        assert_eq!(
+            plan.steps(&none),
+            [
+                "roles",
+                "database",
+                "grants",
+                "migration:api",
+                "generated-secrets",
+                "egress",
+                "runtime-credential",
+                "done"
+            ]
+        );
+        let delivered = BTreeSet::from(["roles".to_owned(), "runtime-credential".to_owned()]);
+        assert!(
+            !plan
+                .steps(&delivered)
+                .contains(&"runtime-credential".to_owned())
+        );
+        assert!(plan.steps(&delivered).contains(&"roles".to_owned()));
+        let name = plan.migration_name("api");
+        assert!(name.starts_with("fp-migrate-") && name.len() == "fp-migrate-".len() + 32);
+        plan.fence = "fence-2".into();
+        assert_ne!(plan.migration_name("api"), name);
+    }
+
+    #[test]
+    fn a_plan_without_a_database_only_resolves_inputs() {
+        let mut value = snapshot();
+        value["provisioning"]["api"] =
+            json!({"database":false,"migration":null,"generatedSecrets":[]});
+        let plan = Plan::from_snapshot(&value).unwrap();
+        assert_eq!(
+            plan.steps(&BTreeSet::new()),
+            ["generated-secrets", "egress", "done"]
+        );
+    }
+
+    #[test]
+    fn malformed_plans_are_refused() {
+        let cases = [
+            (
+                "provisioning",
+                json!({"api":{"database":false,"migration":{"targetRevision":"1","mode":"expand"}}}),
+            ),
+            ("provisioning", json!({"Api":{"database":true}})),
+            ("provisioning", json!({"api":{"database":true,"extra":1}})),
+            ("inputs", json!({"egress":{"destinations":"Bad Name"}})),
+            ("inputs", json!({"secrets":{"sealing-key":"somewhere"}})),
+            ("plugin", json!("org/example")),
+        ];
+        for (field, value) in cases {
+            let mut snapshot = snapshot();
+            snapshot[field] = value;
+            assert!(Plan::from_snapshot(&snapshot).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn generated_secrets_live_beside_but_apart_from_operator_inputs() {
+        let generated = generated_secret_name("org-a", "org.example.mail");
+        assert_eq!(
+            generated.trim_start_matches("fp-generated-"),
+            application::scope("org-a", "org.example.mail").trim_start_matches("fp-application-")
+        );
+    }
+}

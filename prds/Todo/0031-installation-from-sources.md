@@ -143,6 +143,33 @@ Increment 2 notes:
 - Documents the manifest references but the index does not size (contracts) are fetched with the 256 KiB manifest limit as their maximum.
 - Where the store refuses a hard link to an existing blob, the fetcher copies it into the job directory; the copy is verified like a download.
 
+## Increment 4 acceptance
+
+Manifest-driven provisioning in the deployment controller (D-1). The live checks run in the `provisioning` CI job (`tools/distribution/qualify-ci.sh provisioning`, which runs `components/deployment-controller/tests/live_provisioning.sh` on Compose with a real Docker Engine). None is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I4-1 | `provision-provisioner.sh` creates `fp_provisioner` with LOGIN, CREATEDB and CREATEROLE, and without SUPERUSER, REPLICATION, BYPASSRLS or INHERIT. A rerun converges. It refuses PostgreSQL before 16 and a foreign owner of the provisioner database. | `live_provisioning.sh` ("fp_provisioner is not a superuser") |
+| I4-2 | The provisioner cannot alter, grant, assume or drop platform roles or databases, and cannot connect to platform databases. | `live_provisioning.sh` ("the provisioner cannot alter, grant, assume or drop") |
+| I4-3 | Names are `fp_a<16 hex>`, `_m` and `_r`, from the plugin ID. SQL builders quote only validated identifiers and set passwords only as SCRAM-SHA-256 verifiers computed in the controller. | `cargo test` in `components/deployment-controller` (`names_are_derived_from_the_plugin_within_postgres_limits`, `only_derived_and_plain_role_names_are_quoted`, `statements_create_owned_isolated_objects`, `passwords_reach_postgres_only_as_scram_verifiers`, `the_plan_orders_steps_and_rotates_the_runtime_credential_once`); the migration container and Pod shape tests |
+| I4-4 | Acceptance 3: the database, owned by `_m`, and its two roles exist; the migration ran under the hardened profile with argv `["migrate"]` and `FP_DATABASE_URL_FILE`; the migration login is disabled afterwards; the runtime credential is refused by `fp_identity`, `fp_registry`, `fp_provisioner`, `postgres` and another plugin's database. | `live_provisioning.sh` ("acceptance 3") |
+| I4-5 | A generated secret is 32 random bytes, written once with mode 0440 and kept on rerun. An egress binding resolves to the operator profile and delivers its destination document. | `live_provisioning.sh` ("generated secret written once") |
+| I4-6 | A failing migration records `MIGRATION_FAILED`, keeps its container for inspection and disables the migration login. | `live_provisioning.sh` ("a failing migration") |
+| I4-7 | Acceptance 4, provisioning half: provisioning is interrupted after the roles, after the database and with SIGKILL mid-migration. Each retry completes with exactly 2 roles, 1 database, one migration run and no stray migration container. | `live_provisioning.sh` ("acceptance 4") |
+| I4-8 | `drop-provisioned` removes the database and roles, is idempotent, requires the derived database name as confirmation and never adopts foreign objects. | `live_provisioning.sh` ("drop-provisioned") |
+| I4-9 | Registry migration `0029_provisioning.sql` stores approval `inputs`, adds the `provisioning` snapshot, and records steps only for the controller key with scope `registry:record-provisioning:{target}`. It journals non-running changes once. The reconcile queue releases a provisioned fence only when `done` is recorded. | `live_provisioning.sh` ("Registry records provisioning steps"); `cargo test` in `components/registry` (`provisioning_reports_name_known_steps_and_codes`) |
+| I4-10 | Approval refuses a missing egress binding (`EGRESS_BINDING_REQUIRED`) or secret source (`INPUT_REQUIRED`), a `generated` source for an undeclared name and `generatedSecrets` outside `secretRefs`. | `cargo test` in `components/registry` (`inputs_bind_every_egress_profile_and_name_every_secret_source`, `only_declared_generated_secrets_are_generated`, `inputs_refuse_undeclared_names_and_malformed_profiles`, `generated_secrets_are_a_subset_of_the_service_references`) |
+| I4-11 | Helm grants the controller Pod create, get and delete in the workload namespace as a separate rule, and renders the `fp-egress-profile-migration-database` policy. `fp-migration-pods` admits only the migration Pod shape. | `helm lint --strict` and `helm template` with sources off and on; review of `connected-admission.yaml` |
+| I4-12 | Installer-provisioned fences, which have no `inputs`, keep the operator-file approval path and are not provisioned. | Review of `executor/application.rs` (`Inputs::resolve`); the existing installer CI |
+
+Increment 4 notes:
+
+- Kubernetes provisioning is written but not run live here. Delivering the runtime credential needs increment 3's controller enrollment and fails closed with `DATABASE_PROVISIONING_FAILED` until then. Creating the migration and generated Secrets needs increment 3's Secret RBAC. The K3s variant of `live_provisioning.sh` follows increment 3.
+- On Compose, the runtime credential is merged into the fence's `application.json` in the workload credential directory. That directory must be mounted read-write into the controller, which increment 3 does.
+- A retry uses a new fence and so a new migration name. A failed migration container stays until the administrator removes it.
+- `drop-provisioned` is an operator command. The Registry purge does not call it yet.
+- The database and roles are per plugin. Each fence sets a new runtime password, so two organizations installing the same plugin share its database. Multi-organization installations need a per-organization name before Shell installation is offered to more than one organization.
+
 ## Error codes
 
 | Code | Raised by | Increment |
@@ -162,6 +189,10 @@ Increment 2 notes:
 | `INVALID_SOURCE` | A source location that is not an HTTPS host URL or a directory directly under the sources root | 2 |
 | `SOURCE_UNKNOWN`, `SOURCE_CONFLICT`, `SOURCE_DISABLED`, `SOURCE_BUSY` | No such source; a different source with that name or URL exists; the source is disabled; a fetch from it is queued or running | 2 |
 | `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY`, `VERSION_CONFLICT` | Existing admission codes, shared by staging | 2 |
+| `DATABASE_PROVISIONING_FAILED` | A database, role, grant or runtime-credential step failed, or a database or role exists that the provisioner did not create | 4 |
+| `MIGRATION_FAILED` | The migration exited non-zero, ran past 15 minutes or could not start | 4 |
+| `INPUT_REQUIRED` | A secret reference has no source, or a provisioned input is missing | 4 |
+| `EGRESS_BINDING_REQUIRED` | A requested egress profile has no operator profile bound to it | 4 |
 
 ## Traceability
 
@@ -171,7 +202,7 @@ Increment 2 notes:
 | S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration; local and official source configuration (Q7) | I2-1 to I2-3; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
 | S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation | Unknown-publisher and namespace refusals (acceptance 2); Chromium and Audit record |
 | S-4 | 2 | `fetch.rs` (HTTPS, OCI, local), `staging.rs` (verify, job-directory staging, resume, shared codes), `watch-fetches` | I2-4 to I2-9; `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
-| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
+| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1: `provision.rs`, `migration.rs`, `0029_provisioning.sql`, `provision-provisioner.sh`); administrator-entered secrets | I4-1 to I4-12; `live_provisioning.sh` (acceptance 3, 4) |
 | S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |
 | S-7 | 2 | `fetch.rs` client without identifiers, cookies or proxy | I2-10; captured requests (acceptance 5) |
 | S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal (I2-4); installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |

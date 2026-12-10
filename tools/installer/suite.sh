@@ -74,9 +74,11 @@ done
 export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_TARGET
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || git -C "$checkout" rev-parse --short=12 HEAD)}
-export FP_CONNECTED_ID FP_DOCKER_GROUP
+export FP_CONNECTED_ID FP_POSTGRES_ID FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)
 FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
+# The controller runs controller-owned migrations on the PostgreSQL network (PRD 0031).
+FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 
 # Install order: capability providers before their consumers.
 apps=(contacts documents spreadsheets presentations files mail calendar)
@@ -335,6 +337,7 @@ start_platform() {
         -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
+    FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}')
     # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
     # from the current networks on every start; the controller also needs the connected network's ID.
     if done_stage inputs; then approve_inputs; fi

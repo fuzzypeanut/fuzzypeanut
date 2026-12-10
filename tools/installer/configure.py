@@ -18,6 +18,9 @@ interruption converges on the same state. Nothing here prints a secret.
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
   audit-writers                 Identity's and fp_auth's Audit writer keys and Audit's trust in them, for installations
                                 created before those services wrote to Audit; keeps keys that exist
+  provisioner                   the fp_provisioner password (operator/provisioner-password, for
+                                provision-provisioner.sh) and the controller's provisioner URL; makes the
+                                application input root writable by the controller (PRD 0031)
   approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK]
                                 controller approval of Mail's, Files' and Calendar's secrets and egress profiles
                                 (the Compose networks' IDs; none with FP_TARGET=helm)
@@ -119,6 +122,19 @@ def database(app):
         keep(operator / f"{app}-{role}-password", lambda: secrets.token_urlsafe(32))
     password = (operator / f"{app}-migration-password").read_text()
     secure(operator / f"{app}-url", f"postgresql://fp_{app}_migration:{password}@postgres/fp_{app}?sslrootcert=/bootstrap/ca.crt")
+
+
+def provisioner():
+    """The controller provisions plugin databases as fp_provisioner, never with the administrator password."""
+    password = keep(operator / "provisioner-password", lambda: secrets.token_urlsafe(32)).decode()
+    # The controller reads its own CA as /run/fp/ca.crt; PostgreSQL's certificate is issued by the same CA.
+    secure(root / "controller" / "provisioner-url",
+           f"postgresql://fp_provisioner:{password}@{platform_host('postgres')}/fp_provisioner?sslrootcert=/run/fp/ca.crt")
+    # Provisioning writes generated secrets, egress destination documents and migration credentials here.
+    parent = root / "application-inputs"
+    parent.mkdir(exist_ok=True)
+    os.chown(parent, -1, 999)
+    parent.chmod(0o770)
 
 
 def storage():
@@ -235,9 +251,10 @@ def directory(organization, group, *entries):
 def inputs(app, scope, uid):
     uid = int(uid)
     parent = root / "application-inputs"
-    # The controller (group 999) traverses the input root to inspect metadata; nothing else can.
+    # The controller (group 999) inspects metadata in the input root and provisions inputs there (PRD 0031);
+    # nothing else can.
     os.chown(parent, uid, 999)
-    parent.chmod(0o750)
+    parent.chmod(0o770)
     target = parent / scope
     target.mkdir(exist_ok=True)
     os.chown(target, uid, 999)
@@ -348,7 +365,7 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
                            egressProfiles=["calendar-subscriptions"])]})
 
 
-COMMANDS = dict(publisher=publisher, database=database, storage=storage, broker=broker, policy=policy,
+COMMANDS = dict(publisher=publisher, database=database, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 workload=workload, directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "audit-writers": audit_writers})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

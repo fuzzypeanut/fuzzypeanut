@@ -111,6 +111,57 @@ async fn candidate(tx: &mut Transaction<'_, Postgres>, digest: &str, arch: &str)
 pub(crate) struct Approval {
     pub(crate) grants: BTreeSet<String>,
     pub(crate) frontend: bool,
+    /// How the platform supplies each declared input (handoff 1.12). Present only for platform-provisioned
+    /// installations; operator-provisioned approvals omit it.
+    #[serde(default)]
+    pub(crate) inputs: Option<Value>,
+}
+
+/// A manifest key: lowercase words separated by single hyphens, at most 63 bytes.
+fn key(value: &str) -> bool {
+    (1..=63).contains(&value.len()) && value.as_bytes()[0].is_ascii_lowercase()
+        && !value.ends_with('-') && !value.contains("--")
+        && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn declared<'a>(manifest: &'a Value, field: &str) -> BTreeSet<&'a str> {
+    items(&manifest["services"]).flat_map(|service| items(&service[field])).filter_map(Value::as_str).collect()
+}
+
+/// Checks recorded installation inputs against the signed declarations: every requested egress profile is bound to
+/// an operator profile, and every secret reference names its source. Only a declared `generatedSecrets` entry may
+/// be generated, and it must be.
+pub(crate) fn check_inputs(manifest: &Value, inputs: &Value) -> Result<()> {
+    let object = inputs.as_object().ok_or("INVALID_INPUTS")?;
+    if object.keys().any(|field| !matches!(field.as_str(), "egress" | "secrets")) {
+        return Err("INVALID_INPUTS");
+    }
+    let map = |field: &str| match &inputs[field] {
+        Value::Null => Ok(serde_json::Map::new()),
+        Value::Object(entries) => Ok(entries.clone()),
+        _ => Err("INVALID_INPUTS"),
+    };
+    let (egress, secrets) = (map("egress")?, map("secrets")?);
+    let (profiles, references, generated) =
+        (declared(manifest, "egressProfiles"), declared(manifest, "secretRefs"), declared(manifest, "generatedSecrets"));
+    if egress.keys().any(|name| !profiles.contains(name.as_str()))
+        || secrets.keys().any(|name| !references.contains(name.as_str()))
+        || egress.values().any(|profile| profile.as_str().is_none_or(|profile| !key(profile)))
+    {
+        return Err("INVALID_INPUTS");
+    }
+    if profiles.iter().any(|name| !egress.contains_key(*name)) {
+        return Err("EGRESS_BINDING_REQUIRED");
+    }
+    for name in &references {
+        let source = secrets.get(*name).and_then(Value::as_str).ok_or("INPUT_REQUIRED")?;
+        let valid = if generated.contains(name) { source == "generated" }
+            else { matches!(source, "administrator" | "operator") };
+        if !valid {
+            return Err("INVALID_INPUTS");
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn check_grants(manifest: &Value, approval: &Approval) -> Result<()> {
@@ -123,6 +174,9 @@ pub(crate) fn check_grants(manifest: &Value, approval: &Approval) -> Result<()> 
     }
     if !manifest["frontend"].is_null() && !approval.frontend {
         return Err("FRONTEND_UNAPPROVED");
+    }
+    if let Some(inputs) = &approval.inputs {
+        check_inputs(manifest, inputs)?;
     }
     Ok(())
 }
@@ -208,11 +262,13 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
             .bind(org).bind(&plugin).execute(&mut *tx).await.map_err(unavailable)?;
     }
 
-    sqlx::query("INSERT INTO registry_approval VALUES ($1,$2,$3,$4,$5,$6,$7)
+    sqlx::query("INSERT INTO registry_approval (organization,plugin,candidate,architecture,trust_generation,grants,
+        frontend,inputs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT (organization,plugin) DO UPDATE SET candidate=excluded.candidate,architecture=excluded.architecture,
-        trust_generation=excluded.trust_generation,grants=excluded.grants,frontend=excluded.frontend")
+        trust_generation=excluded.trust_generation,grants=excluded.grants,frontend=excluded.frontend,inputs=excluded.inputs")
         .bind(org).bind(&plugin).bind(digest).bind(arch).bind(trust_generation)
-        .bind(json!(approval.grants)).bind(approval.frontend).execute(&mut *tx).await.map_err(unavailable)?;
+        .bind(json!(approval.grants)).bind(approval.frontend).bind(&approval.inputs)
+        .execute(&mut *tx).await.map_err(unavailable)?;
     let generation: i64 = sqlx::query_scalar("UPDATE registry_organization SET generation=generation+1 WHERE organization=$1 RETURNING generation")
         .bind(org).fetch_one(&mut *tx).await.map_err(unavailable)?;
     let action = match operation {
@@ -278,7 +334,7 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
     if signature::verify(manifest.clone(), trust.clone())? != digest {
         return Err("ARTIFACT_MISMATCH");
     }
-    let approval: (Value,bool,i64) = sqlx::query_as("SELECT grants,frontend,trust_generation FROM registry_approval
+    let approval: (Value,bool,i64,Option<Value>) = sqlx::query_as("SELECT grants,frontend,trust_generation,inputs FROM registry_approval
         WHERE organization=$1 AND plugin=$2 AND candidate=$3 AND architecture=$4")
         .bind(org).bind(&plugin).bind(digest).bind(arch).fetch_optional(&mut *tx).await.map_err(unavailable)?
         .ok_or("GRANT_REQUIRED")?;
@@ -286,7 +342,7 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
         return Err("STALE_GENERATION");
     }
     let grants = serde_json::from_value(approval.0).map_err(|_| "CATALOG_UNAVAILABLE")?;
-    let approval = Approval { grants, frontend: approval.1 };
+    let approval = Approval { grants, frontend: approval.1, inputs: approval.3 };
     check_grants(&manifest, &approval)?;
     let active = sqlx::query_as::<_,(String, Value)>("SELECT c.digest,c.manifest FROM registry_eligible_activation a JOIN registry_candidate c
         ON c.digest=a.candidate AND c.architecture=a.architecture WHERE a.organization=$1 AND a.plugin<>$2 AND a.architecture=$3")
@@ -341,12 +397,30 @@ pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str,
         })
         .collect();
     let route_plan = crate::manifest::approved_routes(&manifest, &approval.grants);
+    let provisioning = approval.inputs.is_some().then(|| provisioning_plan(&manifest));
     graph.push(manifest);
     dependency::resolve(&graph)?;
-    Ok(json!({"organization":org,"requestId":request,"plugin":plugin,"candidate":digest,
+    let mut snapshot = json!({"organization":org,"requestId":request,"plugin":plugin,"candidate":digest,
         "architecture":arch,"generation":generation,"trustGeneration":trust_generation,
         "workloads":workloads,"executionPlans":execution_plans,"workloadPorts":workload_ports,
-        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"workloadIndexes":workload_indexes,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"}))
+        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"workloadIndexes":workload_indexes,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"});
+    if let (Some(inputs), Some(provisioning)) = (approval.inputs, provisioning) {
+        snapshot["inputs"] = inputs;
+        snapshot["provisioning"] = provisioning;
+    }
+    Ok(snapshot)
+}
+
+/// What the deployment controller provisions for each service before it reconciles the fence (handoff 1.12).
+pub(crate) fn provisioning_plan(manifest: &Value) -> Value {
+    let services: serde_json::Map<_, _> = items(&manifest["services"]).map(|service| {
+        (service["id"].as_str().unwrap_or_default().to_owned(), json!({
+            "database": service["storage"]["database"] == true,
+            "migration": service["migration"],
+            "generatedSecrets": service.get("generatedSecrets").cloned().unwrap_or_else(|| json!([])),
+        }))
+    }).collect();
+    Value::Object(services)
 }
 
 async fn revoke_approval(db: &PgPool, org: &str, plugin: &str, expected: i64) -> Result<Value> {
@@ -556,5 +630,60 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
         _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_inputs, provisioning_plan};
+    use serde_json::json;
+
+    fn manifest() -> serde_json::Value {
+        json!({"services":[
+            {"id":"api","storage":{"database":true},"migration":{"targetRevision":"3","mode":"expand"},
+             "secretRefs":["sealing-key","storage-credential"],"generatedSecrets":["sealing-key"],
+             "egressProfiles":["destinations"]},
+            {"id":"worker","storage":{"database":false}}
+        ]})
+    }
+
+    #[test]
+    fn inputs_bind_every_egress_profile_and_name_every_secret_source() {
+        let inputs = json!({"egress":{"destinations":"mail-out"},
+            "secrets":{"sealing-key":"generated","storage-credential":"operator"}});
+        assert_eq!(check_inputs(&manifest(), &inputs), Ok(()));
+        let unbound = json!({"secrets":{"sealing-key":"generated","storage-credential":"operator"}});
+        assert_eq!(check_inputs(&manifest(), &unbound), Err("EGRESS_BINDING_REQUIRED"));
+        let missing = json!({"egress":{"destinations":"mail-out"},"secrets":{"sealing-key":"generated"}});
+        assert_eq!(check_inputs(&manifest(), &missing), Err("INPUT_REQUIRED"));
+    }
+
+    #[test]
+    fn only_declared_generated_secrets_are_generated() {
+        for (sealing, storage) in [("administrator", "operator"), ("generated", "generated")] {
+            let inputs = json!({"egress":{"destinations":"mail-out"},
+                "secrets":{"sealing-key":sealing,"storage-credential":storage}});
+            assert_eq!(check_inputs(&manifest(), &inputs), Err("INVALID_INPUTS"), "{sealing} {storage}");
+        }
+    }
+
+    #[test]
+    fn inputs_refuse_undeclared_names_and_malformed_profiles() {
+        let secrets = json!({"sealing-key":"generated","storage-credential":"operator"});
+        for egress in [json!({"destinations":"mail-out","other":"x"}), json!({"destinations":"Mail Out"}),
+            json!({"destinations":7})] {
+            assert_eq!(check_inputs(&manifest(), &json!({"egress":egress,"secrets":secrets})), Err("INVALID_INPUTS"));
+        }
+        assert_eq!(check_inputs(&manifest(), &json!({"egress":{"destinations":"x"},"secrets":secrets,"extra":1})),
+            Err("INVALID_INPUTS"));
+        assert_eq!(check_inputs(&manifest(), &json!([])), Err("INVALID_INPUTS"));
+    }
+
+    #[test]
+    fn the_provisioning_plan_follows_each_service_declaration() {
+        assert_eq!(provisioning_plan(&manifest()), json!({
+            "api":{"database":true,"migration":{"targetRevision":"3","mode":"expand"},"generatedSecrets":["sealing-key"]},
+            "worker":{"database":false,"migration":null,"generatedSecrets":[]}
+        }));
     }
 }

@@ -184,11 +184,19 @@ case "${1:-}" in
     build . components/registry/Dockerfile fp-ci-registry:local
     FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local bash components/registry/tests/run-sources.sh
     ;;
+  provisioning)
+    # PRD 0031 increment 4: controller provisioning against PostgreSQL and the Docker Engine, and the Registry's
+    # provisioning records. Requires Docker's containerd image store.
+    build components/deployment-controller components/deployment-controller/Dockerfile fp-ci-deployment-controller:local
+    build . components/registry/Dockerfile fp-ci-registry:local
+    FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
+      bash components/deployment-controller/tests/live_provisioning.sh
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | signed-compose' >&2; exit 2 ;;
 esac

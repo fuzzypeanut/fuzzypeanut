@@ -101,6 +101,11 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
         if !service["migration"].is_null() && service["storage"]["database"].as_bool() != Some(true) {
             return Err("MIGRATION_POLICY");
         }
+        // The platform may generate only secrets the service also references.
+        let references: BTreeSet<_> = items(&service["secretRefs"]).filter_map(Value::as_str).collect();
+        if items(&service["generatedSecrets"]).any(|name| name.as_str().is_none_or(|name| !references.contains(name))) {
+            return Err("REFERENCE_UNKNOWN");
+        }
     }
     if let Some(entry) = value["frontend"]["entrypoint"].as_str()
         && !unique(&value["frontend"]["assets"], "path")?.contains(entry)
@@ -154,4 +159,18 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+    use serde_json::json;
+
+    #[test]
+    fn generated_secrets_are_a_subset_of_the_service_references() {
+        let manifest = |generated: serde_json::Value| json!({"id":"org.example.app","services":[
+            {"id":"api","storage":{"database":false},"secretRefs":["sealing-key"],"generatedSecrets":generated}]});
+        assert_eq!(validate(&manifest(json!(["sealing-key"]))), Ok(()));
+        assert_eq!(validate(&manifest(json!(["other-key"]))), Err("REFERENCE_UNKNOWN"));
+    }
 }

@@ -159,3 +159,73 @@ spec:
     namespaceSelector:
       matchLabels:
         fuzzypeanut.io/connected-workloads: "true"
+---
+# Migration Pods (PRD 0031 increment 4). The controller creates Pods directly only to run a plugin's one-time
+# `migrate` invocation; Deployment Pods come from the ReplicaSet controller and are unaffected. The Pod runs the
+# approved image digest with argument `migrate`, one environment variable naming its URL file, one read-only Secret
+# holding that URL and the PostgreSQL CA, a fixed address for PostgreSQL and a 15-minute deadline. Its only egress is
+# the operator's `migration-database` profile.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fp-migration-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    - name: controller
+      expression: request.userInfo.username == 'system:serviceaccount:fuzzypeanut-system:controller'
+  validations:
+    - expression: >-
+        object.metadata.name.matches('^fp-migrate-[a-f0-9]{32}$') &&
+        has(object.metadata.labels) &&
+        object.metadata.labels.all(k, k in ['fuzzypeanut.io/migration', 'fuzzypeanut.io/installation',
+          'egress.fuzzypeanut.io/migration-database']) &&
+        object.metadata.labels['fuzzypeanut.io/migration'].matches('^[a-f0-9]{32}$') &&
+        object.metadata.labels['egress.fuzzypeanut.io/migration-database'] == 'approved'
+      message: A migration Pod requires a controller migration name and labels.
+    - expression: >-
+        object.spec.restartPolicy == 'Never' &&
+        has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 900 &&
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default') &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
+        (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) &&
+        has(object.spec.hostAliases) && size(object.spec.hostAliases) == 1 &&
+        object.spec.hostAliases.all(a, size(a.hostnames) == 1) &&
+        size(object.spec.volumes) == 1 && object.spec.volumes.all(v,
+          v.name == 'migration' && has(v.secret) &&
+          v.secret.secretName == object.metadata.name.replace('fp-migrate-', 'fp-migration-') &&
+          (!has(v.secret.items) || size(v.secret.items) == 0)) &&
+        size(object.spec.containers) == 1 && object.spec.containers.all(c,
+          c.image.matches('^[a-z0-9._/-]+@sha256:[a-f0-9]{64}$') &&
+          c.args == ['migrate'] && (!has(c.command) || size(c.command) == 0) &&
+          size(c.env) == 1 && c.env.all(e, e.name == 'FP_DATABASE_URL_FILE' &&
+            has(e.value) && e.value == '/run/fp/migration/url') &&
+          (!has(c.envFrom) || size(c.envFrom) == 0) &&
+          (!has(c.ports) || size(c.ports) == 0) && !has(c.lifecycle) &&
+          has(c.resources.limits) && 'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
+          has(c.securityContext) &&
+          has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+          size(c.volumeMounts) == 1 && c.volumeMounts.all(m, m.name == 'migration' &&
+            m.mountPath == '/run/fp/migration' && has(m.readOnly) && m.readOnly &&
+            !has(m.subPath) && !has(m.subPathExpr)))
+      message: A migration Pod runs only the approved image's migrate command with its read-only URL Secret.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fp-migration-pods
+spec:
+  policyName: fp-migration-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        fuzzypeanut.io/connected-workloads: "true"

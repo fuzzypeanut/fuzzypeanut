@@ -104,9 +104,32 @@ is exactly the approved one. Route destinations keep publishing the
 `workloads` entry, so a Gateway's workload configuration must name that
 approved platform manifest reference, not the signed index reference.
 
+Version 1.12 adds provisioning (PRD 0031). An approval made through Shell
+installation carries `inputs`: `egress` maps each requested egress profile to
+the operator profile bound to it, and `secrets` maps each secret reference to
+its source, `generated`, `administrator` or `operator`. Approval fails with
+`EGRESS_BINDING_REQUIRED` or `INPUT_REQUIRED` when a binding or source is
+missing. A pending intent prepared from such an approval includes `inputs`
+and `provisioning`, which maps each manifest service to `database`,
+`migration` and `generatedSecrets`. Intents without `inputs` keep the
+operator-file approvals of earlier versions and are not provisioned.
+
+`POST /internal/v1/registry/execution/provisioned/{target}` records one
+provisioning step. The request has the exact fence fields plus `step`
+(`roles`, `database`, `grants`, `migration:<service>`, `generated-secrets`,
+`egress`, `runtime-credential` or `done`), `state` (`running`, `done` or
+`failed`) and, only when failed, `code`: `DATABASE_PROVISIONING_FAILED`,
+`MIGRATION_FAILED`, `INPUT_REQUIRED` or `EGRESS_BINDING_REQUIRED`. It requires
+the admitted controller key with scope `registry:record-provisioning:{target}`.
+Activator, route and catalog keys cannot record. The fence must be current,
+its snapshot must include `provisioning`, and no terminal observation may
+exist. A replay returns the same result. Registry journals each change to
+`done` or `failed`. The `reconcile` queue holds a provisioned fence back until
+its `done` step is recorded.
+
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.
 ## Native installation queue
 
-The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup.
+The private endpoint `POST /internal/v1/registry/execution/native-queue/{target}/{phase}` uses the existing signed handoff envelope with request `native-install` and fence `queue`. A `reconcile` request requires an admitted controller key and scope `registry:list-native-installs:{target}`. An `activate` request requires the separate activator key and scope `registry:activate-execution:{target}`. The response binds the organization and adapter and returns request IDs and fences for that queue. Registry queues only installations recorded for the deployment-configured adapter. Activation sees current running observations and still requires the normal proof-based activation operation. Reconciliation can also find withdrawn work for exact cleanup. A `provision` request (1.12) uses the controller key and scope `registry:list-native-installs:{target}`. It returns the current fences whose snapshot includes `provisioning` and whose `done` step has not been recorded, each with `completed`, the steps already done.
