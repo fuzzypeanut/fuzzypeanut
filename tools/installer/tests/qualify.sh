@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Clean-host complete-suite qualification on a disposable machine (hosted CI runner).
-# Installs from this checkout, enrolls the administrator in Chromium, opens all seven applications, qualifies a
-# second member added in the Administrative Shell, then verifies
+# Installs from this checkout, killing the install three times on the way, enrolls the administrator in Chromium,
+# opens all seven applications, qualifies a second member added in the Administrative Shell, then verifies
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
 set -euo pipefail
@@ -31,15 +31,32 @@ memory() { free -m | awk '/^Mem:/ {print $3}'; }
 peak=0
 ( while sleep 5; do memory; done ) >"$work/memory" &
 sampler=$!
+# Interruption recovery: SIGKILL the whole install process group a few seconds into the stage after each of these
+# recorded stages (during bootstrap, package staging and application activation), then rerun. Every rerun resumes;
+# the final one must finish the installation as if nothing happened.
+interrupt_install() {
+    local stage=$1 pid
+    setsid bash "$suite" install >"$work/interrupted.out" 2>&1 &
+    pid=$!
+    until [[ -e "$FP_HOME/state/$stage" ]]; do
+        kill -0 "$pid" 2>/dev/null || { cat "$work/interrupted.out"; echo "install ended before stage $stage" >&2; exit 1; }
+        sleep 1
+    done
+    sleep 4
+    kill -KILL -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    pass "install was killed 4 s after recording stage $stage"
+}
 started=$(date +%s)
+for stage in enrollment candidate/documents active/spreadsheets; do interrupt_install "$stage"; done
 bash "$suite" install | tee "$work/install.out"
-measure "install from a clean host: $(( $(date +%s) - started )) s"
+measure "install from a clean host, including three interrupted runs: $(( $(date +%s) - started )) s"
 kill "$sampler"
 peak=$(sort -n "$work/memory" | tail -1)
 measure "peak used memory during install: ${peak:-unknown} MiB; idle after install: $(memory) MiB"
 measure "Docker disk: $(docker system df --format '{{.Type}} {{.Size}}' | tr '\n' ';')"
 grep -q 'installed with all seven applications' "$work/install.out"
-pass 'install completed without manual steps and printed the enrollment invitation'
+pass 'after three interruptions, install resumed and completed without manual steps and printed the enrollment invitation'
 bash "$suite" health
 bash "$suite" status | tee -a "$results"
 [[ $(stat -c %a "$FP_HOME") == 700 ]]
