@@ -91,9 +91,15 @@ build_image() {
     return "$status"
 }
 # Identity's and fp_auth's Audit writer keys; an installation bootstrapped before they existed gains them here.
+# Audit accepts a writer only for a key admitted in its database as well as listed in its trust; admission is idempotent.
 audit_writers() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py audit-writers
+    dc up -d --wait postgres
+    local key
+    for key in owner-identity owner-auth; do
+        operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
+    done
 }
 build_images() {
     for component in identity fp-auth authorization audit gateway deployment-controller; do

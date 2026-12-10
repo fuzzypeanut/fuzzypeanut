@@ -272,6 +272,14 @@ bootstrap() {
 start_platform() {
     # Installations created before Identity and fp_auth wrote to Audit gain their writer keys here; existing keys stay.
     configure audit-writers
+    if ! done_stage audit-writers; then
+        # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
+        dc up -d --wait postgres >/dev/null
+        for key in owner-identity owner-auth; do
+            operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
+        done
+        mark audit-writers
+    fi
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.
         dc create storage >/dev/null 2>&1
