@@ -15,3 +15,23 @@ ADR 007, ADR 013 and published Foundation, Shell, Authorization and other applic
 ## Verification status
 
 Shared HTTPS transport, workload Authorization v1 generation, shared Foundation models and local independent packaging passed. Broader coverage and public release qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+
+## Implementation acceptance criteria (approved plan, 2026-12-10)
+
+Scope: the TypeScript SDK is the browser/session client (Shell v1, Appearance v1, plugin-configuration v1). The Rust and Python SDKs are workload clients (Authorization v1, the office-resources capability, recipient-discovery v1 models). Publication to crates.io, PyPI and npm is deferred with PR #49 D-3. The previous-major support-window check is not applicable until a stable release exists.
+
+| AC | Measurable criterion | Task | Verification |
+|---|---|---|---|
+| 1 | `python -B contracts/conformance/generate_sdk.py --check` regenerates every in-scope model and operation for all three SDKs and exits non-zero on any drift | Generator | CI `sdk` job |
+| 2 | The same command fails if any in-scope operationId is missing from an SDK's emitted `OPERATIONS` list or from the specs. TS: Shell 64, Appearance 5, plugin-configuration 2. Rust and Python: Authorization 2, office-resources 11 | Generator | CI `sdk` job |
+| 3 | All 5 Appearance operations carry explicit operationIds; no wire change | Appearance contract | Coverage check |
+| 4 | Rust and Python expose typed `check_authorization`, `check_current_group_membership` and an office-resources client whose route prefix is validated as a canonical `/api/v1/` path on the configured origin | Rust, Python | `tests/wire.rs`, `tests/test_wire.py`, HTTPS run |
+| 5 | Rust and Python expose recipient-discovery v1 models generated from the schema | Rust, Python | Wire tests, `--check` |
+| 6 | TS exposes generated models and functions for its in-scope operations; `localSession`, `discovery`, `pluginConfiguration` and `administration` remain as facades over them; `components/shell` type-checks and builds with no import changes | TS | `tests/wire.mjs`, Shell `npm run check` and build |
+| 7 | For every `errorCases` fixture all three SDKs return the same status, `code` and `requestId`; mutation outcome-unknown maps to `OPERATION_OUTCOME_UNKNOWN` in all three | Transports, fixtures | Wire tests in three languages |
+| 8 | For every `cursorCases` fixture all three SDKs iterate the same pages, stop when `nextCursor` is absent or null, pass cursors unchanged, and reject non-string or empty cursors and limits outside 1..100 | Transports, fixtures | Wire tests in three languages |
+| 9 | Every operation whose spec requires `Idempotency-Key` cannot be called without a non-empty key, sends it unchanged, and surfaces a 409 replay conflict as a typed error (`idempotencyCases`) | Generator, fixtures | Wire tests in three languages |
+| 10 | `contracts/conformance/run-sdk-https.sh` also exercises a paged endpoint and an idempotent mutation through the generated office-resources client for Rust and Python and a generated idempotent Shell operation for TS | HTTPS fixture | CI `sdk` job |
+| 11 | `cargo package --locked`, `pip wheel --no-deps` and `npm pack` succeed in CI and each artifact contains the license notice | Packaging | CI `sdk` job |
+| 12 | `docs/sdk.md` gives the compatibility matrix, pre-1.0 migration notes, release process and support-window status | Docs | Review against specs |
+| 13 | `STATUS.md` and `docs/verification-prd-0021.md` list the exact CI commands and results | Docs | CI log references |
