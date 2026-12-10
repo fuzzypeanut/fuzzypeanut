@@ -83,4 +83,15 @@ browser signin
 browser apps
 browser verify
 pass 'restore from the backup recovered the account and data on an empty installation'
+
+# Operator recovery of the first administrator after losing every browser-held factor (AR-3).
+bash "$suite" recover-administrator | tee "$work/recover.out"
+grep -q 'The first administrator is contained' "$work/recover.out"
+install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+browser recover
+browser apps
+browser verify
+bash "$suite" recover-administrator >/dev/null
+bash "$suite" recover-administrator >/dev/null
+pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
 echo 'PASS complete-suite installation qualification' | tee -a "$results"

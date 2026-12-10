@@ -27,6 +27,19 @@ pub async fn run(db: &PgPool, arguments: &[&str]) -> Result<()> {
             tx.commit().await?;
             return Ok(());
         }
+        ("recover-account", [target, provider, credential_file]) => {
+            // Contains the account and issues a single-use recovery invitation; prints the retired credential subjects.
+            ensure!(identifier(provider), "invalid enrollment provider");
+            let target = Uuid::parse_str(target)?;
+            let token = std::fs::read_to_string(credential_file)?;
+            let digest = crate::session_digest(token.trim())
+                .ok_or_else(|| anyhow::anyhow!("invalid recovery invitation"))?;
+            let retired: Vec<String> = sqlx::query_scalar("SELECT issue_recovery_invitation($1,$2,$3,$4)")
+                .bind(actor).bind(target).bind(provider).bind(digest.as_slice()).fetch_all(&mut *tx).await?;
+            tx.commit().await?;
+            for subject in retired { println!("{subject}"); }
+            return Ok(());
+        }
         ("create-user", [name]) => {
             ensure!(bounded(name, 160), "invalid display name");
             let id = Uuid::new_v4();

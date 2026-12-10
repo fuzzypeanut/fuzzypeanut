@@ -237,6 +237,26 @@ pub async fn operator(db: &PgPool, key: &LessSafeKey, args: &[&str]) -> Result<(
             tx.commit().await?;
             println!("{subject}");
         }
+        ["retire-account", subjects @ ..] if !subjects.is_empty() => {
+            // Recovery containment: the credential can never authenticate again and its sign-in name is freed.
+            // Subjects this provider never held, or already retired, are skipped so a retry is safe.
+            let subjects = subjects.iter().map(|subject| Uuid::parse_str(subject)).collect::<Result<Vec<_>,_>>()?;
+            let mut tx = db.begin().await?;
+            for subject in subjects {
+                let enabled: Option<bool> = sqlx::query_scalar("SELECT enabled FROM local_account WHERE id=$1 FOR UPDATE")
+                    .bind(subject).fetch_optional(&mut *tx).await?;
+                let Some(enabled) = enabled else { continue };
+                for table in ["recovery_code", "passkey_credential", "passkey_challenge", "authenticator_replacement"] {
+                    sqlx::query(&format!("DELETE FROM {table} WHERE account_id=$1")).bind(subject).execute(&mut *tx).await?;
+                }
+                if enabled {
+                    sqlx::query("UPDATE local_account SET enabled=false,login='retired.'||id::text,password_hash='',
+                        encrypted_totp=''::bytea WHERE id=$1").bind(subject).execute(&mut *tx).await?;
+                    record(&mut tx, "operator_retire", Some(subject)).await?;
+                }
+            }
+            tx.commit().await?;
+        }
         _ => bail!("invalid credential operator command"),
     }
     Ok(())

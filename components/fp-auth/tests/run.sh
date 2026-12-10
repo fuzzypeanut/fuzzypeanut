@@ -57,7 +57,7 @@ compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/f
     sh /etc/fp/provision-db.sh identity /fixture/first-migration /fixture/first-runtime >/dev/null
     sh /etc/fp/provision-db.sh fp_auth /fixture/first-migration /fixture/first-runtime >/dev/null'
 docker run --rm --name "$project-conformance" --network "${project}_postgres" --user 999:999 -e HOME=/tmp \
-    -e FP_TEST_PASSKEYS=1 -e FP_TEST_REPLACE_AUTHENTICATOR=1 \
+    -e FP_TEST_PASSKEYS=1 -e FP_TEST_REPLACE_AUTHENTICATOR=1 -e FP_TEST_ACCOUNT_RECOVERY=1 \
     -v "$root/bin:/app:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro" \
     -v "$PWD/components/fp-auth/tests:/tests:ro" -v "$wheels:/wheels:ro" "$python" sh -ec '
       python -m pip install --disable-pip-version-check --no-cache-dir --no-index --find-links /wheels \
