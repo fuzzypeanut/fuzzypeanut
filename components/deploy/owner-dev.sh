@@ -90,6 +90,11 @@ build_image() {
     rm -f "$copy"
     return "$status"
 }
+# Identity's and fp_auth's Audit writer keys; an installation bootstrapped before they existed gains them here.
+audit_writers() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py audit-writers
+}
 build_images() {
     for component in identity fp-auth authorization audit gateway deployment-controller; do
         build_image "fuzzypeanut-$component:owner-dev" "components/$component/Dockerfile" "components/$component"
@@ -381,6 +386,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     refresh_contacts "${2:?Supply the signed Contacts release version}"
     ;;
   start)
+    audit_writers
     dc up -d --wait "${services[@]}"
     if [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]; then
         mapfile -t contacts <"$FP_SECRETS_DIR/contacts-workload"
@@ -457,6 +463,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
         python /generate.py upgrade-trust
+    audit_writers
     dc up -d --wait "${services[@]}"
     native_application start owner-calendar calendar-native-workload 'calendar-native-dev[23]'
     native_application start owner-documents documents-native-workload 'documents-native-dev[0-9]*'

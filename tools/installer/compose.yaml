@@ -1,38 +1,25 @@
 # Complete-suite installation. Layered on components/deploy/compose.yaml, owner-dev.compose.yaml and
 # owner-dev-sharing.compose.yaml by tools/installer/suite.sh, which sets every variable below.
-# Credential changes go to the installation organization's Audit ledger with fp_auth's own writer key.
-x-audit-credentials: &audit-credentials
-  FP_AUDIT_ORIGIN: https://audit:8443
-  FP_AUDIT_CA_FILE: /run/fp/ca.crt
-  FP_AUDIT_ISSUER: owner-auth
-  FP_AUDIT_KEY_FILE: /run/fp/audit.key
-  FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
 services:
   postgres:
     restart: unless-stopped
   identity:
     image: "fuzzypeanut-identity:${FP_SUITE_TAG}"
     restart: unless-stopped
-    # Account security events (recovery, containment, session revocation) go to the installation organization's
-    # Audit ledger, signed with Identity's own writer key.
-    environment:
-      FP_AUDIT_ORIGIN: https://audit:8443
-      FP_AUDIT_CA_FILE: /run/fp/ca.crt
-      FP_AUDIT_ISSUER: owner-identity
-      FP_AUDIT_KEY_FILE: /run/fp/audit.key
-      FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
+    # Account security events and credential changes go to the installation organization's Audit ledger.
+    environment: {FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"}
   fp-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
     environment:
       FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"
-      <<: *audit-credentials
+      FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
   admin-auth:
     image: "fuzzypeanut-fp-auth:${FP_SUITE_TAG}"
     restart: unless-stopped
     environment:
       FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"
-      <<: *audit-credentials
+      FP_AUDIT_ORGANIZATION: "${FP_ORGANIZATION}"
   authorization:
     image: "fuzzypeanut-authorization:${FP_SUITE_TAG}"
     restart: unless-stopped
