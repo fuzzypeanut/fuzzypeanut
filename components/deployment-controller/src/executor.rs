@@ -28,6 +28,42 @@ struct Snapshot {
     secrets: BTreeMap<String, Vec<String>>,
     #[serde(default, rename = "workloadEgress")]
     egress: BTreeMap<String, Vec<String>>,
+    #[serde(default, rename = "workloadIndexes")]
+    indexes: BTreeMap<String, String>,
+}
+
+/// The node architecture as OCI platforms name it.
+fn node_architecture() -> Result<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("amd64"),
+        "aarch64" => Ok("arm64"),
+        _ => Err("INVALID_ARCHITECTURE"),
+    }
+}
+
+/// Whether the engine's image record is exactly the approved workload image.
+///
+/// `image` is the Engine API inspection of `reference`. For a single-manifest image the engine must list
+/// `reference` among its repository digests. For an image addressed through its signed index, the engine must also
+/// list exactly one locally available image manifest for this node's platform, and that manifest must be the
+/// approved one. Images that declare volumes are never approved.
+fn engine_image_approved(image: &Value, reference: &str, platform: Option<&str>, architecture: &str) -> bool {
+    // Docker reports Docker Hub references without its default registry prefix.
+    let short = reference.strip_prefix("docker.io/").unwrap_or(reference);
+    let listed = image["RepoDigests"].as_array()
+        .is_some_and(|digests| digests.iter().any(|digest| digest == reference || digest == short));
+    let no_volumes = image["Config"]["Volumes"].is_null() || image["Config"]["Volumes"] == json!({});
+    let platform_matches = platform.is_none_or(|approved| {
+        let mut candidates = image["Manifests"].as_array().into_iter().flatten().filter(|manifest| {
+            manifest["Kind"] == "image" && manifest["Descriptor"]["platform"]["os"] == "linux"
+                && manifest["Descriptor"]["platform"]["architecture"] == architecture
+        });
+        match (candidates.next(), candidates.next()) {
+            (Some(only), None) => only["Descriptor"]["digest"] == approved && only["Available"] == true,
+            _ => false,
+        }
+    });
+    listed && no_volumes && platform_matches
 }
 
 #[derive(Deserialize)]
@@ -223,13 +259,13 @@ impl Adapter {
     }
 
     async fn docker_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
-        let (status, image) = self.call(Method::GET, &format!("/images/{}/json", workload.image), &[], None).await?;
-        // Docker reports Docker Hub references without its default registry prefix.
-        let engine_reference = workload.image.strip_prefix("docker.io/").unwrap_or(&workload.image);
-        if !status.is_success() || !image["RepoDigests"].as_array()
-            .is_some_and(|digests| digests.iter().any(|digest| digest == &workload.image || digest == engine_reference))
-            || !(image["Config"]["Volumes"].is_null() || image["Config"]["Volumes"] == json!({}))
-        {
+        let architecture = node_architecture()?;
+        let reference = workload.engine_image();
+        let platform = workload.index.as_ref().map(|_| workload.platform_digest());
+        // Child manifests are listed only on request (Engine API 1.48 and later); older engines fail closed.
+        let manifests: &[(&str, &str)] = if platform.is_some() { &[("manifests", "true")] } else { &[] };
+        let (status, image) = self.call(Method::GET, &format!("/images/{reference}/json"), manifests, None).await?;
+        if !status.is_success() || !engine_image_approved(&image, &reference, platform, architecture) {
             return Err("ADAPTER_IMAGE_UNAVAILABLE");
         }
         let mode = if let Some(connected) = &workload.connected {
@@ -256,7 +292,7 @@ impl Adapter {
         if status == StatusCode::NOT_FOUND {
             fence.current().await?;
             let mut body = json!({
-                "Image":workload.image,"User":"999:999","Labels":{(OWNER):owner},
+                "Image":reference,"User":"999:999","Labels":{(OWNER):owner},
                 "HostConfig":{
                     "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                     "NanoCpus":u64::from(workload.cpu_millis)*1_000_000,
@@ -274,7 +310,12 @@ impl Adapter {
                     (mode):{"Aliases":[workload.name]}
                 }});
             }
-            let (status, _) = self.call(Method::POST, "/containers/create", &[("name", &workload.name)], Some(&body)).await?;
+            let selected = format!("linux/{architecture}");
+            let mut query = vec![("name", workload.name.as_str())];
+            if platform.is_some() {
+                query.push(("platform", selected.as_str()));
+            }
+            let (status, _) = self.call(Method::POST, "/containers/create", &query, Some(&body)).await?;
             if !matches!(status, StatusCode::CREATED | StatusCode::CONFLICT) {
                 return Err("ADAPTER_CREATE_FAILED");
             }
@@ -294,18 +335,27 @@ impl Adapter {
         } else if !status.is_success() {
             return Err("ADAPTER_OBSERVATION_FAILED");
         }
-        if container["Config"]["Labels"][OWNER] != owner || container["Config"]["Image"] != workload.image
-            || container["Image"] != image["Id"]
-            || container["Config"]["User"] != "999:999" || !docker_connection_matches(&container, workload)
-            || container["HostConfig"]["Privileged"] != false || container["HostConfig"]["ReadonlyRootfs"] != true
-            || container["HostConfig"]["CapDrop"] != json!(["ALL"])
-            || container["HostConfig"]["SecurityOpt"] != json!(["no-new-privileges:true"])
-            || container["HostConfig"]["NanoCpus"] != u64::from(workload.cpu_millis)*1_000_000
-            || container["HostConfig"]["Memory"] != u64::from(workload.memory_mib)*1_048_576
-            || container["HostConfig"]["PidsLimit"] != 128
-            || !container["HostConfig"]["PortBindings"].is_null()
-                && container["HostConfig"]["PortBindings"] != json!({})
-        {
+        let checks = [
+            ("owner", container["Config"]["Labels"][OWNER] == owner),
+            ("image reference", container["Config"]["Image"] == reference),
+            ("image", container["Image"] == image["Id"]),
+            ("platform manifest", platform.is_none_or(|approved| container["ImageManifestDescriptor"]["digest"] == approved)),
+            ("user", container["Config"]["User"] == "999:999"),
+            ("connection", docker_connection_matches(&container, workload)),
+            ("privileged", container["HostConfig"]["Privileged"] == false),
+            ("read-only root", container["HostConfig"]["ReadonlyRootfs"] == true),
+            ("capabilities", container["HostConfig"]["CapDrop"] == json!(["ALL"])),
+            ("security options", container["HostConfig"]["SecurityOpt"] == json!(["no-new-privileges:true"])),
+            ("cpu", container["HostConfig"]["NanoCpus"] == u64::from(workload.cpu_millis)*1_000_000),
+            ("memory", container["HostConfig"]["Memory"] == u64::from(workload.memory_mib)*1_048_576),
+            ("pids", container["HostConfig"]["PidsLimit"] == 128),
+            ("ports", container["HostConfig"]["PortBindings"].is_null()
+                || container["HostConfig"]["PortBindings"] == json!({})),
+        ];
+        let mismatched: Vec<_> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+        if !mismatched.is_empty() {
+            // Field names only: the observed values can include host paths and identifiers.
+            eprintln!("workload container differs from the approved definition: {}", mismatched.join(", "));
             return Err("ADAPTER_WORKLOAD_MISMATCH");
         }
         let id = container["Id"].as_str().filter(|id| docker_id(id)).ok_or("ADAPTER_RESPONSE_INVALID")?;
@@ -596,16 +646,13 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
 
 async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: bool) -> Result<()> {
     let snapshot = fence.current().await?;
-    let architecture = match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        _ => return Err("INVALID_ARCHITECTURE"),
-    };
-    if snapshot["architecture"] != architecture {
+    if snapshot["architecture"] != node_architecture()? {
         return Err("INVALID_ARCHITECTURE");
     }
     let snapshot: Snapshot = serde_json::from_value(snapshot).map_err(|_| "HANDOFF_RESPONSE_INVALID")?;
-    if snapshot.workloads.keys().ne(snapshot.plans.keys()) {
+    if snapshot.workloads.keys().ne(snapshot.plans.keys())
+        || !snapshot.indexes.keys().all(|service| snapshot.workloads.contains_key(service))
+    {
         return Err("HANDOFF_RESPONSE_INVALID");
     }
     let mut running = !snapshot.workloads.is_empty();
@@ -621,6 +668,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
         let workload = Workload {
             namespace: namespace.into(),
             name: workload_name(fence.organization, fence.request, fence.nonce, &service),
+            index: snapshot.indexes.get(&service).cloned(),
             image,
             cpu_millis: limits.cpu_millis,
             memory_mib: limits.memory_mib,
@@ -654,4 +702,69 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
     handoff::observe(fence.organization, fence.request, fence.nonce, fence.target, state).await?;
     println!("{}", json!({"state":state,"execution":owner}));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::engine_image_approved;
+    use serde_json::{Value, json};
+
+    const INDEX: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
+    const AMD64: &str = "sha256:81db34b9582d1915398680a246fbe6c9f9c6dcb6ddc362cefe43f9f1ccafb5e2";
+    const ARM64: &str = "sha256:0358cdf23d2e91b6e83347ca07b8e181633b10b17fc8ba04f9f2d6b355b82bb8";
+    const ATTESTATION: &str = "sha256:696b9235754daf555955dbe60689b07a492794bfe1856a865800c0853962df00";
+
+    fn manifest(kind: &str, digest: &str, architecture: &str, available: bool) -> Value {
+        json!({"Kind":kind,"Available":available,
+            "Descriptor":{"digest":digest,"platform":{"os":"linux","architecture":architecture}}})
+    }
+
+    // Shape of Engine API 1.48 `GET /images/{index reference}/json?manifests=true` with the containerd image store.
+    fn indexed(manifests: Vec<Value>) -> Value {
+        json!({"RepoDigests":[format!("probe@{INDEX}")],"Config":{"Volumes":null},"Manifests":manifests})
+    }
+
+    fn reference() -> String { format!("docker.io/probe@{INDEX}") }
+
+    #[test]
+    fn single_manifest_image_is_approved_by_its_repository_digest() {
+        let image = json!({"RepoDigests":[format!("probe@{AMD64}")],"Config":{"Volumes":{}}});
+        assert!(engine_image_approved(&image, &format!("docker.io/probe@{AMD64}"), None, "amd64"));
+        assert!(!engine_image_approved(&image, &format!("docker.io/other@{AMD64}"), None, "amd64"));
+    }
+
+    #[test]
+    fn index_image_is_approved_when_its_platform_child_is_the_approved_manifest() {
+        let image = indexed(vec![manifest("image", AMD64, "amd64", true), manifest("attestation", ATTESTATION, "unknown", true)]);
+        assert!(engine_image_approved(&image, &reference(), Some(AMD64), "amd64"));
+    }
+
+    #[test]
+    fn index_image_is_refused_when_the_child_differs_or_is_absent() {
+        let image = indexed(vec![manifest("image", AMD64, "amd64", true)]);
+        assert!(!engine_image_approved(&image, &reference(), Some(ARM64), "amd64"));
+        // The approved manifest exists in the index, but not for this node's platform.
+        assert!(!engine_image_approved(&image, &reference(), Some(AMD64), "arm64"));
+        // Engines older than API 1.48 omit the child list.
+        let mut legacy = image.clone();
+        legacy.as_object_mut().unwrap().remove("Manifests");
+        assert!(!engine_image_approved(&legacy, &reference(), Some(AMD64), "amd64"));
+    }
+
+    #[test]
+    fn index_image_is_refused_when_the_child_is_not_local_or_ambiguous() {
+        let missing = indexed(vec![manifest("image", AMD64, "amd64", false)]);
+        assert!(!engine_image_approved(&missing, &reference(), Some(AMD64), "amd64"));
+        let ambiguous = indexed(vec![manifest("image", AMD64, "amd64", true), manifest("image", ARM64, "amd64", true)]);
+        assert!(!engine_image_approved(&ambiguous, &reference(), Some(AMD64), "amd64"));
+    }
+
+    #[test]
+    fn index_image_is_refused_when_the_index_is_not_listed_or_declares_volumes() {
+        let image = indexed(vec![manifest("image", AMD64, "amd64", true)]);
+        assert!(!engine_image_approved(&image, &format!("docker.io/probe@{ARM64}"), Some(AMD64), "amd64"));
+        let mut volumes = image.clone();
+        volumes["Config"]["Volumes"] = json!({"/data":{}});
+        assert!(!engine_image_approved(&volumes, &reference(), Some(AMD64), "amd64"));
+    }
 }

@@ -40,7 +40,7 @@ bash tools/installer/suite.sh install
 
 ## 2. Prerequisites
 
-- **Linux with Docker Engine**, the Docker Compose plugin and the Docker buildx plugin ([install Docker Engine](https://docs.docker.com/engine/install/)). Docker daemon access is root-equivalent.
+- **Linux with Docker Engine 28 or later**, the Docker Compose plugin and the Docker buildx plugin ([install Docker Engine](https://docs.docker.com/engine/install/)). Docker daemon access is root-equivalent.
 - **Docker's containerd image store.** Signed application packages name images by digest, and only this store keeps those digests for locally built images. Enable it in `/etc/docker/daemon.json`, then restart Docker:
 
   ```json

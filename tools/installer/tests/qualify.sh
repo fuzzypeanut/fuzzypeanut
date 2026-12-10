@@ -16,7 +16,9 @@ results="$evidence/qualification.txt"
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 browser() {
+    # Fixed host entries: *.localhost resolution through the runner's resolver is not reliable on every image.
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \

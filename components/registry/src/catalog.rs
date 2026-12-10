@@ -330,13 +330,23 @@ pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str,
             .collect()
     };
     let (workload_secrets, workload_egress) = (declared("secretRefs"), declared("egressProfiles"));
+    // A service signed by an OCI index digest runs the platform manifest approved from it. Engines that store the
+    // index address the image only through the index, so the executor also receives the signed index digest.
+    let workload_indexes: BTreeMap<_, _> = items(&manifest["services"])
+        .filter_map(|service| {
+            let id = service["id"].as_str()?;
+            let signed = service["image"]["digest"].as_str()?;
+            let approved = workloads[id].as_str()?.rsplit_once('@')?.1;
+            (signed != approved).then(|| (id.to_owned(), json!(signed)))
+        })
+        .collect();
     let route_plan = crate::manifest::approved_routes(&manifest, &approval.grants);
     graph.push(manifest);
     dependency::resolve(&graph)?;
     Ok(json!({"organization":org,"requestId":request,"plugin":plugin,"candidate":digest,
         "architecture":arch,"generation":generation,"trustGeneration":trust_generation,
         "workloads":workloads,"executionPlans":execution_plans,"workloadPorts":workload_ports,
-        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"}))
+        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"workloadIndexes":workload_indexes,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"}))
 }
 
 async fn revoke_approval(db: &PgPool, org: &str, plugin: &str, expected: i64) -> Result<Value> {

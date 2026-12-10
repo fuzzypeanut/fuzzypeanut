@@ -56,6 +56,15 @@ case "${1:-}" in
     FP_TEST_FP_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
       bash components/fp-auth/tests/run.sh
     ;;
+  controller)
+    # Unit tests of the deployment controller, in its pinned build image.
+    rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' components/deployment-controller/Dockerfile)
+    [[ -n "$rust" ]]
+    mkdir -p "$work/cargo" "$work/target"
+    docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
+      -v "$work/cargo:/cargo" -v "$work/target:/target" -v "$PWD/components:/src/components:ro" \
+      -w /src/components/deployment-controller "$rust" cargo test --locked -j 4
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell

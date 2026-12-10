@@ -112,6 +112,9 @@ preflight() {
     docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
     for tool in git jq sha256sum stat; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
     docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon.'
+    # Images built by BuildKit are OCI indexes; verifying their platform manifest needs Engine API 1.48 (Docker 28).
+    [[ "$(docker version --format '{{.Server.Version}}' | cut -d. -f1)" -ge 28 ]] 2>/dev/null ||
+        fail 'Docker Engine 28 or later is required.'
     [[ "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" =~ ^linux/(amd64|arm64)$ ]] ||
         fail 'This installer supports Linux AMD64 and ARM64 hosts.'
     docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
@@ -127,10 +130,7 @@ build() {
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
     sed -E "s/^(FROM .* AS [A-Za-z0-9_-]+)\$/\1\nENV CARGO_BUILD_JOBS=${FP_CARGO_JOBS:-2}/" "$dockerfile" >"$copy"
     printf '    %s\n' "$tag"
-    # Without attestations BuildKit stores a single image manifest. With them it stores an index, whose digest is
-    # the only one the engine reports, while the Registry approves the platform manifest inside it.
-    docker build -q --provenance=false --sbom=false "$@" -f "$copy" -t "$tag" "$context" >/dev/null ||
-        { rm -f "$copy"; fail "Building $tag failed."; }
+    docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
     rm -f "$copy"
 }
 
@@ -374,7 +374,7 @@ packages() {
 }
 
 activate() {
-    local app=$1 request="suite-$1" candidate image generation fence principal host attempt
+    local app=$1 request="suite-$1" candidate image generation fence handoff principal approved host attempt
     read -r candidate image <"$state/candidate/$app"
     generation=$(cat "$state/generation")
     if ! done_stage "intent/$app"; then
@@ -382,9 +382,13 @@ activate() {
         mark "intent/$app"
     fi
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    principal=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence" | jq -er .workloadIdentities.api)
+    handoff=$(controller inspect-handoff compose "$FP_ORGANIZATION" "$request" "$fence")
+    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
+    # The Gateway accepts a route only for the workload image the Registry approved: for an image signed by its
+    # index, that is the platform manifest, not the signed index reference.
+    approved=$(jq -er .workloads.api <<<"$handoff")
     host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    configure workload "$app" "$principal" "$host" "$candidate" "$image" "$FP_ORGANIZATION"
+    configure workload "$app" "$principal" "$host" "$candidate" "$approved" "$FP_ORGANIZATION"
     # Admission is recorded per fence: a rerun after an interruption never admits the same key twice.
     if ! done_stage "admitted/$principal"; then
         operator identity identity workload-key admit installer "$principal" "/bootstrap/$principal.pub" >/dev/null
@@ -405,6 +409,10 @@ activate() {
         curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
             jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
         docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
+        # The fields the controller compares on a created workload container.
+        for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            docker inspect "$container" --format '{{.Name}} Image={{.Image}} ConfigImage={{.Config.Image}} User={{.Config.User}} Network={{.HostConfig.NetworkMode}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{json .HostConfig.CapDrop}} SecurityOpt={{json .HostConfig.SecurityOpt}} NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} Pids={{.HostConfig.PidsLimit}} Ports={{json .HostConfig.PortBindings}} Mounts={{json .Mounts}} Networks={{json .NetworkSettings.Networks}} Manifest={{json .ImageManifestDescriptor}}' >&2 || true
+        done
         fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
     fi
     for attempt in $(seq 1 60); do
