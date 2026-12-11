@@ -169,6 +169,7 @@ bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 docker rm -f "$mail_server" >/dev/null
+browser carddav
 browser seed
 browser verify
 

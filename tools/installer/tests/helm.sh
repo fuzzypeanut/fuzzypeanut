@@ -82,6 +82,7 @@ install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enro
 browser enroll
 browser apps
 browser members
+browser carddav
 browser seed
 browser verify
 

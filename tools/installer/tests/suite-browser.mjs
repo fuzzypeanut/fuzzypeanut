@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | seed | verify | recover
+// Phases: enroll | signin | apps | members | carddav | seed | verify | recover
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -8,6 +8,8 @@
 //           the approved mail server); removal from `members` revokes both. Then the administrator resets that
 //           account's authenticator and it re-enrolls as the same account, and an organization invitation enrolls a
 //           third account that joins the organization (PRD 0008)
+//   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
+//           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
@@ -506,6 +508,140 @@ try {
     }
   }
 
+  // PRD 0005: a connected device issued in Contacts synchronizes over CardDAV through the Gateway. Raw requests, not a
+  // client library, so that every forwarded method and header (Depth, If-Match, If-None-Match, If, Destination,
+  // Overwrite, Accept) is sent exactly; human-run client interoperability is a separate release gate.
+  async function carddav() {
+    const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const contacts = 'org.example.contacts'
+    const bookName = 'Device sync ' + randomUUID().slice(0, 8)
+    const second = (await api('POST', contacts, '/books', {name: bookName, access: 'private'}, [201])).id
+    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${contacts}`)
+    await tab.getByRole('heading', {name: 'Contacts', exact: true}).waitFor()
+    const management = tab.getByText('Manage Contacts', {exact: true})
+    if (!await management.evaluate(summary => summary.parentElement.open)) await management.click()
+    await tab.getByRole('button', {name: 'Connected devices'}).click()
+    const dialog = tab.getByRole('dialog', {name: 'Connected devices'})
+    await dialog.getByLabel('Device or app name').fill('Suite qualification device')
+    await dialog.getByLabel('Personal address book').check()
+    await dialog.getByLabel(bookName).check()
+    await dialog.getByLabel('Sign-in name').fill(account.login)
+    await dialog.getByLabel('Password', {exact: true}).fill(account.password)
+    await dialog.getByLabel('Verification code').fill(await freshCode(account.key))
+    const issuing = tab.waitForResponse(response => response.url() === origin + '/api/v1/auth/local/devices')
+    await dialog.getByRole('button', {name: 'Generate application password'}).click()
+    const issued = await issuing
+    assert.equal(issued.status(), 201, `device issuance: ${issued.status()} ${await issued.text()}`)
+    await dialog.getByText('Save this application password now. It is shown once.').waitFor()
+    const username = await dialog.locator('dd code').nth(0).textContent()
+    const secret = await dialog.locator('dd code').nth(1).textContent()
+    await dialog.getByRole('button', {name: 'Done'}).click()
+    assert.equal(await dialog.locator('dd code').count(), 0, 'the application password is shown again')
+    // Done returns the dialog to its device list; close it so the revocation step below opens it afresh.
+    await tab.keyboard.press('Escape')
+    await dialog.waitFor({state: 'hidden'})
+    pass('Contacts issued a connected-device application password for two selected address books after fresh password and authenticator verification, shown once')
+
+    const device = await browser.newContext({ignoreHTTPSErrors: true})
+    try {
+      const authorization = 'Basic ' + Buffer.from(`${username}:${secret}`).toString('base64')
+      const home = origin + '/dav/carddav/'
+      const dav = (method, path, {headers = {}, data, auth = true} = {}) => device.request.fetch(home + path, {method, data,
+        maxRedirects: 0, headers: {...(auth ? {Authorization: authorization} : {}), ...headers}})
+      const xml = {'Content-Type': 'application/xml; charset=utf-8'}
+      const responses = text => Object.fromEntries([...text.matchAll(/<(?:\w+:)?response\b[\s\S]*?<\/(?:\w+:)?response>/g)]
+        .map(([block]) => [block.match(/<(?:\w+:)?href>([^<]*)</)[1], block]))
+      const expect = async (response, status, what) => {
+        assert.equal(response.status(), status, `${what}: ${response.status()} ${await response.text()}`)
+        return response
+      }
+
+      const discovery = await device.request.fetch(origin + '/.well-known/carddav', {method: 'PROPFIND', maxRedirects: 0})
+      assert.equal(discovery.status(), 308)
+      assert.equal(discovery.headers().location, '/dav/carddav/')
+      const anonymous = await expect(await dav('PROPFIND', 'books/', {auth: false, headers: {Depth: '1'}}), 401, 'anonymous PROPFIND')
+      assert.match(anonymous.headers()['www-authenticate'] ?? '', /^Basic /)
+      const options = await expect(await dav('OPTIONS', 'books/personal/'), 204, 'OPTIONS')
+      assert.match(options.headers().dav ?? '', /addressbook/)
+      const listing = await expect(await dav('PROPFIND', 'books/', {headers: {...xml, Depth: '1'},
+        data: '<propfind xmlns="DAV:"><prop><resourcetype/><displayname/></prop></propfind>'}), 207, 'PROPFIND Depth 1')
+      const books = Object.keys(responses(await listing.text()))
+      // The administrator also owns the book shared in the members phase; the device sees only the two it was issued for.
+      assert.deepEqual(books.filter(href => href !== '/dav/carddav/books/').sort(),
+        ['personal', second].map(book => `/dav/carddav/books/${book}/`).sort())
+      await expect(await dav('PROPFIND', 'books/', {headers: {Depth: 'infinity'}}), 403, 'PROPFIND Depth infinity')
+      pass('CardDAV discovery redirected, an anonymous request was challenged for Basic credentials, and the device found exactly its selected books with PROPFIND through the Gateway')
+
+      const uid = 'suite-' + randomUUID()
+      const name = 'Suite Device ' + uid.slice(6, 14)
+      const card = `BEGIN:VCARD\r\nVERSION:3.0\r\nUID:${uid}\r\nFN:${name}\r\nEMAIL:device@example.invalid\r\nEND:VCARD\r\n`
+      const vcard = {'Content-Type': 'text/vcard; charset=utf-8'}
+      const created = await expect(await dav('PUT', `books/personal/${uid}.vcf`, {headers: {...vcard, 'If-None-Match': '*'}, data: card}),
+        201, 'PUT')
+      await expect(await dav('PUT', `books/personal/${uid}.vcf`, {headers: {...vcard, 'If-None-Match': '*'}, data: card}),
+        412, 'PUT If-None-Match on an existing card')
+      const fetched = await expect(await dav('GET', `books/personal/${uid}.vcf`, {headers: {Accept: 'text/vcard'}}), 200, 'GET')
+      assert.ok((await fetched.text()).includes(`UID:${uid}\r\n`))
+      const etag = fetched.headers().etag ?? created.headers().etag
+      assert.ok(etag, 'the card has no ETag')
+      await expect(await dav('PUT', `books/personal/${uid}.vcf`, {headers: {...vcard, 'If-Match': '"stale"'},
+        data: card.replace(name, name + ' Stale')}), 412, 'PUT with a stale If-Match')
+      const edited = card.replace(`FN:${name}`, `FN:${name} Edited`)
+      await expect(await dav('PUT', `books/personal/${uid}.vcf`, {headers: {...vcard, 'If-Match': etag}, data: edited}), 204, 'PUT If-Match')
+      const listed = await api('GET', contacts, `/contacts?q=${encodeURIComponent(name + ' Edited')}`)
+      assert.equal(listed.items.length, 1, 'the card written over CardDAV is not in the Contacts API')
+      const query = await expect(await dav('REPORT', 'books/personal/', {headers: {...xml, Depth: '1'}, data:
+        '<C:addressbook-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/></prop>'
+        + `<C:filter><C:prop-filter name="UID"><C:text-match match-type="equals">${uid}</C:text-match></C:prop-filter></C:filter>`
+        + '</C:addressbook-query>'}), 207, 'REPORT addressbook-query')
+      assert.deepEqual(Object.keys(responses(await query.text())), [`/dav/carddav/books/personal/${uid}.vcf`])
+      const multiget = await expect(await dav('REPORT', 'books/personal/', {headers: xml, data:
+        '<C:addressbook-multiget xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/><C:address-data/></prop>'
+        + `<href>/dav/carddav/books/personal/${uid}.vcf</href><href>/dav/carddav/books/personal/missing.vcf</href>`
+        + '</C:addressbook-multiget>'}), 207, 'REPORT addressbook-multiget')
+      const got = responses(await multiget.text())
+      assert.ok(got[`/dav/carddav/books/personal/${uid}.vcf`]?.includes(`${name} Edited`), 'multiget did not return the edited card')
+      assert.match(got['/dav/carddav/books/personal/missing.vcf'] ?? '', /404/)
+      const patched = await expect(await dav('PROPPATCH', 'books/personal/', {headers: xml, data:
+        '<propertyupdate xmlns="DAV:"><set><prop><displayname>Renamed</displayname></prop></set></propertyupdate>'}), 207, 'PROPPATCH')
+      assert.match(await patched.text(), /403/)
+      pass('over CardDAV the device created a card, read it back, saw it in the Contacts API, edited it with If-Match, found it with addressbook-query and addressbook-multiget, and conditional PUT and PROPPATCH were refused as specified')
+
+      // COPY and MOVE: the Gateway rewrites a Destination on this origin and refuses a foreign one.
+      const copyTarget = `books/${second}/${uid}.vcf`
+      await expect(await dav('COPY', `books/personal/${uid}.vcf`, {headers: {Destination: home + copyTarget}}), 201, 'COPY')
+      assert.ok((await (await expect(await dav('GET', copyTarget), 200, 'GET copy')).text()).includes(`UID:${uid}\r\n`))
+      await expect(await dav('COPY', `books/personal/${uid}.vcf`, {headers: {Destination: home + copyTarget, Overwrite: 'F'}}),
+        412, 'COPY with Overwrite F')
+      await expect(await dav('COPY', `books/personal/${uid}.vcf`,
+        {headers: {Destination: `https://elsewhere.invalid/dav/carddav/${copyTarget}`}}), 502, 'COPY to a foreign Destination')
+      const moved = `books/${second}/${uid}-moved.vcf`
+      await expect(await dav('MOVE', copyTarget, {headers: {Destination: '/dav/carddav/' + moved, If: '(["stale"])'}}),
+        412, 'MOVE with a false If')
+      await expect(await dav('MOVE', copyTarget, {headers: {Destination: '/dav/carddav/' + moved, If: '(Not <DAV:no-lock>)'}}),
+        201, 'MOVE')
+      await expect(await dav('GET', copyTarget), 404, 'GET after MOVE')
+      await expect(await dav('GET', moved), 200, 'GET moved card')
+      await expect(await dav('LOCK', moved), 405, 'LOCK')
+      for (const path of [`books/personal/${uid}.vcf`, moved]) {
+        await expect(await dav('DELETE', path), 204, 'DELETE')
+        await expect(await dav('GET', path), 404, 'GET after DELETE')
+      }
+      pass('the Gateway forwarded COPY and MOVE with Destination, Overwrite and If between the selected books, refused a foreign Destination, and forwarded LOCK and DELETE')
+
+      // Revocation in Contacts ends the device's access on its next request.
+      await tab.getByRole('button', {name: 'Connected devices'}).click()
+      await dialog.getByRole('button', {name: 'Revoke', exact: true}).click()
+      await dialog.getByRole('button', {name: 'Revoke device', exact: true}).click()
+      await dialog.getByRole('heading', {name: 'Connect a device'}).waitFor()
+      await expect(await dav('PROPFIND', 'books/', {headers: {Depth: '1'}}), 401, 'PROPFIND after revocation')
+      await tab.keyboard.press('Escape')
+      pass('revoking the device in Contacts refused its next CardDAV request')
+    } finally {
+      await device.close()
+    }
+  }
+
   if (phase === 'recover') {
     const previous = JSON.parse(await readFile('/state/account.json', 'utf8'))
     // AR-4: the sessions held at both Shell origins before recovery (signin proved them live) are refused, and the
@@ -598,6 +734,8 @@ try {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'members') {
     await members()
+  } else if (phase === 'carddav') {
+    await carddav()
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.example.contacts', '/contacts',
