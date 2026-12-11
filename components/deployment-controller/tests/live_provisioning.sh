@@ -270,11 +270,15 @@ admin postgres -c 'ALTER ROLE fp_provisioner CONNECTION LIMIT 4' >/dev/null
 snapshot "$plugin" req-4 fence-4 "$slow" >"$root/work/interrupted.json"
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/killed.log" 2>&1 &
 killed=$!
-# Kill only once the migration runs and the controller's report of it has reached the log: output still in transit
-# from a killed container may be lost.
+# FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
+reported() {
+    jq -Rne --arg step "$2" --arg state "$3" '[inputs | fromjson? | select(.step == $step and .state == $state)] | length > 0' \
+        <"$1" >/dev/null
+}
+# Kill only once the migration runs and the controller has reported it.
 mid_migration() {
     [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] &&
-        grep -q '"step":"migration:api","state":"running"' "$root/work/killed.log"
+        reported "$root/work/killed.log" migration:api running
 }
 for _ in $(seq 1 60); do
     mid_migration && break
@@ -284,7 +288,7 @@ mid_migration || fail 'controller was not mid-migration'
 docker kill "$project-controller" >/dev/null
 wait "$killed" || true
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/resumed.log"
-grep -q '"step":"done","state":"done"' "$root/work/resumed.log" || fail 'retry did not complete'
+reported "$root/work/resumed.log" done done || fail 'retry did not complete'
 [[ "$(objects "$db")" == "2|1" ]] || fail 'retry left duplicate or missing roles or databases'
 [[ "$(admin "$db" -c 'SELECT count(*) FROM fixture_migration_run')" == 1 ]] || fail 'the interrupted migration ran twice'
 [[ "$(admin postgres -c "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = '${db}_m'")" == t ]] ||
