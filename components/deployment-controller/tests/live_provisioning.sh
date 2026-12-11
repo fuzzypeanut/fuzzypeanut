@@ -48,6 +48,10 @@ docker run --rm --network none -v "$root:/fixtures" --entrypoint sh "$postgres" 
     chown -R "$1" /fixtures/config /fixtures/image /fixtures/work' sh "$(id -u):$(id -g)"
 compose up -d --wait postgres
 network=$(docker network inspect "${project}_postgres" --format '{{.Id}}')
+# Fixture client secrets are owned by the PostgreSQL user (999); read them as that user, not the runner.
+fixture_secret() {
+    docker run --rm --network none -v "$root/client:/client:ro" --user 999:999 --entrypoint cat "$postgres" "/client/$1"
+}
 admin() {
     local database=$1
     shift
@@ -72,14 +76,14 @@ bootstrap
     FROM pg_roles WHERE rolname = 'fp_provisioner'")" == "f|t|t|f|f|f" ]] || fail 'provisioner attributes'
 pass 'fp_provisioner is not a superuser and holds only CREATEDB and CREATEROLE'
 printf 'postgresql://fp_provisioner:%s@postgres/fp_provisioner?sslrootcert=/config/ca.crt' \
-    "$(cat "$root/client/provisioner-password")" >"$root/config/provisioner-url"
+    "$(fixture_secret provisioner-password)" >"$root/config/provisioner-url"
 
 # Every statement must fail when run as the provisioner (acceptance 3 and S-10).
 client() {
     docker run --rm -i --network "${project}_postgres" -v "$root/client/ca.crt:/ca.crt:ro" --entrypoint psql "$postgres" \
         -X -At -v ON_ERROR_STOP=1 "$@"
 }
-provisioner_url="postgresql://fp_provisioner:$(cat "$root/client/provisioner-password")@postgres/fp_provisioner?sslrootcert=/ca.crt&sslmode=verify-full"
+provisioner_url="postgresql://fp_provisioner:$(fixture_secret provisioner-password)@postgres/fp_provisioner?sslrootcert=/ca.crt&sslmode=verify-full"
 for statement in "ALTER ROLE fp_identity_runtime PASSWORD 'stolen-password-0123456789'" \
     "ALTER ROLE fp_identity_runtime CONNECTION LIMIT 1" "GRANT fp_identity_migration TO fp_provisioner" \
     "GRANT fp_registry_runtime TO fp_provisioner" "SET ROLE fp_identity_migration" "ALTER ROLE postgres NOLOGIN" \
@@ -88,7 +92,7 @@ for statement in "ALTER ROLE fp_identity_runtime PASSWORD 'stolen-password-01234
     if client "$provisioner_url" -c "$statement" >/dev/null 2>&1; then fail "provisioner ran: $statement"; fi
 done
 for database in fp_identity fp_registry postgres; do
-    if client "postgresql://fp_provisioner:$(cat "$root/client/provisioner-password")@postgres/$database?sslrootcert=/ca.crt&sslmode=verify-full" \
+    if client "postgresql://fp_provisioner:$(fixture_secret provisioner-password)@postgres/$database?sslrootcert=/ca.crt&sslmode=verify-full" \
         -c 'SELECT 1' >/dev/null 2>&1; then
         fail "provisioner connected to $database"
     fi
@@ -210,7 +214,7 @@ other_url=$(runtime_url org.example.other req-2 fence-2)
 if client "${other_url%/*}/$db?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT 1' >/dev/null 2>&1; then
     fail 'another plugin reached this database'
 fi
-if client "postgresql://fp_identity_runtime:$(cat "$root/client/second-runtime")@postgres/$db?sslrootcert=/ca.crt&sslmode=verify-full" \
+if client "postgresql://fp_identity_runtime:$(fixture_secret second-runtime)@postgres/$db?sslrootcert=/ca.crt&sslmode=verify-full" \
     -c 'SELECT 1' >/dev/null 2>&1; then fail 'a platform runtime role reached the plugin database'; fi
 pass "acceptance 3: $db and its roles exist, migrations ran, and its runtime credential is refused by fp_identity, fp_registry, fp_provisioner, postgres and $other"
 
@@ -296,11 +300,11 @@ pass 'drop-provisioned removes the database and roles, is idempotent, and never 
 
 # Registry: provisioning records and queue gating (migration 0029), as the Registry runtime role.
 printf 'postgresql://fp_registry_migration:%s@postgres/fp_registry?sslrootcert=/fixture/ca.crt' \
-    "$(cat "$root/client/first-migration")" >"$root/work/registry-url"
+    "$(fixture_secret first-migration)" >"$root/work/registry-url"
 docker run --rm --network "${project}_postgres" -v "$root/client:/fixture:ro" -v "$root/work/registry-url:/registry-url:ro" \
     -e FP_DATABASE_URL_FILE=/registry-url "$FP_TEST_REGISTRY_IMAGE" catalog migrate >/dev/null
-owner_url="postgresql://fp_registry_migration:$(cat "$root/client/first-migration")@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
-runtime="postgresql://fp_registry_runtime:$(cat "$root/client/first-runtime")@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
+owner_url="postgresql://fp_registry_migration:$(fixture_secret first-migration)@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
+runtime="postgresql://fp_registry_runtime:$(fixture_secret first-runtime)@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
 request=11111111-1111-4111-8111-111111111111
 legacy=22222222-2222-4222-8222-222222222222
 fence=33333333-3333-4333-8333-333333333333
