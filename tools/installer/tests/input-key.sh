@@ -7,7 +7,7 @@
 set -euo pipefail
 secrets=${1:?secrets directory} image=${2:?image with python and openssl}
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$secrets/controller:/controller:ro" -v "$secrets/admin:/admin:ro" -v "$secrets/app:/app:ro" "$image" python -I -c '
+    -v "$secrets/controller:/controller:ro" -v "$secrets/admin:/admin:ro" "$image" python -I -c '
 import base64, json, subprocess
 key = subprocess.run(["openssl", "pkey", "-inform", "DER", "-in", "/controller/input-key.der", "-noout", "-text"],
                      check=True, capture_output=True, text=True).stdout
