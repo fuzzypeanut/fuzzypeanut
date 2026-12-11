@@ -45,8 +45,10 @@ def openssl(*args):
     subprocess.run(["openssl", *map(str,args)], cwd=root, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+# pathlen:1 admits exactly one intermediate: the workload CA the deployment controller issues workload certificates
+# from (PRD 0031), itself pathlen:0. Leaf certificates below are signed directly.
 openssl("req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", 365, "-subj",
-        "/CN=FuzzyPeanut Owner Development CA", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "/CN=FuzzyPeanut Owner Development CA", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1",
         "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", "ca/private.key", "-out", "ca/cert.crt")
 ca = (root/"ca/cert.crt").read_text()
 put("development-ca.crt",ca)

@@ -87,7 +87,7 @@ def renew_ca(days):
     old = CA.read_bytes()
     subject = openssl("x509", "-in", CA, "-noout", "-subject", "-nameopt", "compat").decode().strip().split("=", 1)[1]
     new = openssl("req", "-x509", "-new", "-key", CA_KEY, "-days", days, "-subj", subject,
-                  "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+                  "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     copies = [path for path in root.rglob("*") if path.is_file() and "backups" not in path.parts
               and path.stat().st_size == len(old) and path.read_bytes() == old]
     for path in copies:

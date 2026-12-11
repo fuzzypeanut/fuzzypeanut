@@ -16,8 +16,6 @@ rcgen = { version = "=0.14.12", default-features = false, features = ["ring", "p
 tar = { version = "=0.4.46", default-features = false }
 time = { version = "=0.3.55", default-features = false, features = ["std"] }
 futures-util = { version = "=0.3.34", default-features = false }
-
-[dev-dependencies]
 x509-parser = { version = "=0.18.1", default-features = false, features = ["verify"] }
 
 [profile.release]

@@ -64,6 +64,8 @@ bash "$suite" install | tee "$work/install.out"
 measure "Helm install on a clean K3s node: $(( $(date +%s) - started )) s"
 grep -q 'installed with all seven applications' "$work/install.out"
 pass 'Helm install completed without manual steps and printed the enrollment invitation'
+bash tools/installer/tests/workload-ca-chain.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
+pass 'the installation CA admits one workload intermediate CA under OpenSSL strict path validation, and no second'
 bash "$suite" status | tee -a "$results"
 [[ $(kubectl get namespace fuzzypeanut-system -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]
 [[ $(kubectl get namespace fp-workloads -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]

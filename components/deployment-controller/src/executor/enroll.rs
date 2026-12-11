@@ -34,6 +34,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use x509_parser::{certificate::X509Certificate, prelude::FromDer};
 
 /// Marks a Compose bundle, and labels a Secret, as written by this controller rather than the operator.
 pub(super) const MARKER: &str = "controller-enrollment";
@@ -42,6 +43,8 @@ pub(super) const ENROLLED_LABEL: &str = "fuzzypeanut.io/enrolled-by";
 pub(super) const CREDENTIALS_ANNOTATION: &str = "fuzzypeanut.io/workload-credentials";
 pub(super) const IDENTITY_ANNOTATION: &str = "fuzzypeanut.io/workload-identity";
 const VALIDITY_DAYS: i64 = 90;
+const APPLICATION: &str = "application.json";
+const MAX_APPLICATION_BYTES: u64 = 256 * 1024;
 const BUNDLE_FILES: [&str; 5] = [
     "tls.crt",
     "tls.key",
@@ -201,6 +204,11 @@ impl Enrollment {
         let trust_ca = fs::read(setting("FP_WORKLOAD_TRUST_CA_FILE")?)
             .map_err(|_| "ENROLLMENT_CONFIGURATION")?;
         Certificate::from_pem(&trust_ca).map_err(|_| "ENROLLMENT_CONFIGURATION")?;
+        check_chain(&ca_certificate, &trust_ca).inspect_err(|_| {
+            eprintln!(
+                "the workload CA must be a path-length-0 CA issued by the installation CA, which must allow one intermediate"
+            )
+        })?;
         let authorization_origin = https_origin("FP_WORKLOAD_AUTHORIZATION_ORIGIN")?.to_string();
         let identity = Admission::new(
             "FP_IDENTITY_ORIGIN",
@@ -351,9 +359,11 @@ impl Enrollment {
         Ok(())
     }
 
-    /// Enrolls a Compose workload unless its bundle directory exists. Admission happens before the bundle is
-    /// renamed into place, so a present bundle is always admitted; a crash leaves only a partial directory, and the
-    /// next attempt withdraws whatever that attempt may have admitted.
+    /// Enrolls a Compose workload unless its bundle exists. A directory that holds nothing but `application.json`
+    /// (settings another controller step wrote first) is not a bundle: its settings are kept and merged with the
+    /// enrollment's. Admission happens before the bundle is renamed into place, so a present bundle is always
+    /// admitted; a crash leaves only a partial directory, and the next attempt withdraws whatever that attempt may
+    /// have admitted.
     pub(crate) async fn compose(
         &self,
         root: &Path,
@@ -363,7 +373,7 @@ impl Enrollment {
         audit: bool,
     ) -> Result<()> {
         let bundle_dir = root.join(identity);
-        if fs::symlink_metadata(&bundle_dir).is_ok() {
+        if compose_bundle_present(&bundle_dir)? {
             return Ok(());
         }
         let lock_path = root.join(format!(".{identity}.lock"));
@@ -375,17 +385,35 @@ impl Enrollment {
             .open(&lock_path)
             .map_err(|_| "ENROLLMENT_STORAGE")?;
         lock.lock().map_err(|_| "ENROLLMENT_STORAGE")?;
-        if fs::symlink_metadata(&bundle_dir).is_ok() {
+        // Settings set aside by an attempt that stopped between its two renames go back first.
+        let previous = root.join(format!(".{identity}.previous"));
+        if fs::symlink_metadata(&previous).is_ok() && fs::symlink_metadata(&bundle_dir).is_err() {
+            fs::rename(&previous, &bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")?;
+        }
+        if compose_bundle_present(&bundle_dir)? {
             return Ok(());
         }
-        let partial = root.join(format!(".{identity}.partial"));
-        match fs::remove_dir_all(&partial) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        let settings = match fs::symlink_metadata(bundle_dir.join(APPLICATION)) {
+            Ok(entry) if entry.is_file() && entry.len() <= MAX_APPLICATION_BYTES => {
+                Some(fs::read(bundle_dir.join(APPLICATION)).map_err(|_| "ENROLLMENT_STORAGE")?)
+            }
+            Ok(_) => return Err("ENROLLMENT_STORAGE"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err("ENROLLMENT_STORAGE"),
+        };
+        let partial = root.join(format!(".{identity}.partial"));
+        for stale in [&partial, &previous] {
+            match fs::remove_dir_all(stale) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("ENROLLMENT_STORAGE"),
+            }
         }
         self.withdraw(organization, identity).await?;
-        let bundle = self.issue(identity, vec![name.to_owned()], organization, audit)?;
+        let mut bundle = self.issue(identity, vec![name.to_owned()], organization, audit)?;
+        if let Some((_, application)) = bundle.files.iter_mut().find(|(n, _)| *n == APPLICATION) {
+            *application = merge_application(settings.as_deref(), application)?;
+        }
         fs::DirBuilder::new()
             .mode(0o750)
             .create(&partial)
@@ -411,10 +439,18 @@ impl Enrollment {
             .and_then(|dir| dir.sync_all())
             .map_err(|_| "ENROLLMENT_STORAGE")?;
         self.admit(organization, identity, &bundle).await?;
+        if fs::symlink_metadata(&bundle_dir).is_ok() {
+            fs::rename(&bundle_dir, &previous).map_err(|_| "ENROLLMENT_STORAGE")?;
+        }
         fs::rename(&partial, &bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")?;
         fs::File::open(root)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| "ENROLLMENT_STORAGE")?;
+        match fs::remove_dir_all(&previous) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("ENROLLMENT_STORAGE"),
+        }
         let _ = fs::remove_file(&lock_path);
         Ok(())
     }
@@ -504,8 +540,13 @@ impl Adapter {
         // Our Secret from an attempt that did not finish: its keys are unknown, so replace them.
         enrollment.withdraw(organization, identity).await?;
         enrollment.admit(organization, identity, &bundle).await?;
-        let replace = json!([ours[0], {"op":"replace","path":"/data","value":data}]);
-        let (status, _) = self.patch(&resource, &replace).await?;
+        // Key by key, so entries other than the bundle's stay.
+        let replace: Vec<Value> = std::iter::once(ours[0].clone())
+            .chain(data.iter().map(
+                |(file, value)| json!({"op":"add","path":format!("/data/{file}"),"value":value}),
+            ))
+            .collect();
+        let (status, _) = self.patch(&resource, &json!(replace)).await?;
         if status != StatusCode::OK {
             return Err("ENROLLMENT_FAILED");
         }
@@ -534,6 +575,90 @@ impl Adapter {
         }
         Ok(())
     }
+}
+
+/// Whether a Compose bundle exists: a directory holding anything besides `application.json`, whoever wrote it.
+/// A directory with only settings, or none, is enrolled. Anything else at the path is refused.
+fn compose_bundle_present(bundle_dir: &Path) -> Result<bool> {
+    match fs::symlink_metadata(bundle_dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(entry) if entry.is_dir() => {
+            let entries = fs::read_dir(bundle_dir).map_err(|_| "ENROLLMENT_STORAGE")?;
+            for entry in entries {
+                if entry.map_err(|_| "ENROLLMENT_STORAGE")?.file_name() != APPLICATION {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Err("ENROLLMENT_STORAGE"),
+    }
+}
+
+/// Settings already in `application.json` stay; the enrollment's own keys replace theirs.
+fn merge_application(existing: Option<&[u8]>, enrolled: &[u8]) -> Result<Vec<u8>> {
+    let mut merged = match existing {
+        Some(bytes) => serde_json::from_slice::<serde_json::Map<String, Value>>(bytes)
+            .map_err(|_| "ENROLLMENT_STORAGE")?,
+        None => serde_json::Map::new(),
+    };
+    let enrolled: serde_json::Map<String, Value> =
+        serde_json::from_slice(enrolled).map_err(|_| "ENROLLMENT_FAILED")?;
+    merged.extend(enrolled);
+    serde_json::to_vec(&merged).map_err(|_| "ENROLLMENT_FAILED")
+}
+
+/// The DER of the first PEM certificate in `pem`.
+fn certificate_der(pem: &[u8]) -> Result<Vec<u8>> {
+    let (_, pem) = x509_parser::pem::parse_x509_pem(pem).map_err(|_| "ENROLLMENT_CONFIGURATION")?;
+    if pem.label != "CERTIFICATE" {
+        return Err("ENROLLMENT_CONFIGURATION");
+    }
+    Ok(pem.contents)
+}
+
+/// The path-length limit of a certificate that may sign certificates: critical `CA:TRUE` and `keyCertSign`.
+fn ca_path_length(certificate: &X509Certificate) -> Result<Option<u32>> {
+    let constraints = certificate
+        .basic_constraints()
+        .ok()
+        .flatten()
+        .filter(|extension| extension.critical && extension.value.ca)
+        .ok_or("ENROLLMENT_CONFIGURATION")?;
+    certificate
+        .key_usage()
+        .ok()
+        .flatten()
+        .filter(|extension| extension.value.key_cert_sign())
+        .ok_or("ENROLLMENT_CONFIGURATION")?;
+    Ok(constraints.value.path_len_constraint)
+}
+
+/// RFC 5280 section 4.2.1.9 for the chain installation CA, workload CA, workload certificate. The installation CA
+/// must allow at least one intermediate (no limit, or `pathlen` 1 or more); the workload CA must be a CA issued and
+/// signed by it, currently valid, that allows none (`pathlen:0`). rustls-webpki reduces a trust anchor to its name
+/// and key and does not apply the anchor's own limit, so the controller checks it here, before issuing anything,
+/// and OpenSSL-based verifiers accept the same chain.
+fn check_chain(workload_ca: &str, installation_ca: &[u8]) -> Result<()> {
+    let (workload_der, installation_der) = (
+        certificate_der(workload_ca.as_bytes())?,
+        certificate_der(installation_ca)?,
+    );
+    let (_, workload) =
+        X509Certificate::from_der(&workload_der).map_err(|_| "ENROLLMENT_CONFIGURATION")?;
+    let (_, installation) =
+        X509Certificate::from_der(&installation_der).map_err(|_| "ENROLLMENT_CONFIGURATION")?;
+    if ca_path_length(&workload)? != Some(0)
+        || ca_path_length(&installation)?.is_some_and(|limit| limit < 1)
+        || workload.issuer().as_raw() != installation.subject().as_raw()
+        || !workload.validity().is_valid()
+        || !installation.validity().is_valid()
+    {
+        return Err("ENROLLMENT_CONFIGURATION");
+    }
+    workload
+        .verify_signature(Some(installation.public_key()))
+        .map_err(|_| "ENROLLMENT_CONFIGURATION")
 }
 
 fn ed25519_pkcs8() -> Result<Vec<u8>> {
@@ -575,7 +700,7 @@ pub(crate) fn bundle_files() -> [&'static str; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use x509_parser::{certificate::X509Certificate, pem::Pem, prelude::FromDer};
+    use x509_parser::pem::Pem;
 
     const ROOT: &str = include_str!("../../tests/fixtures/workload-ca/root.crt");
     const WORKLOAD_CA: &str = include_str!("../../tests/fixtures/workload-ca/workload.crt");
@@ -643,6 +768,8 @@ mod tests {
         );
         leaf.verify_signature(Some(ca.public_key())).unwrap();
         ca.verify_signature(Some(root.public_key())).unwrap();
+        // RFC 5280 path length along the whole chain: the root allows the workload CA, which allows no CA below.
+        check_chain(WORKLOAD_CA, ROOT.as_bytes()).unwrap();
         assert_eq!(
             leaf.subject()
                 .iter_common_name()
@@ -750,5 +877,108 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    /// A CA certificate with the given path-length limit, signed by `issuer` or self-signed.
+    fn authority(
+        name: &str,
+        limit: Option<u8>,
+        issuer: Option<&Issuer<'_, KeyPair>>,
+    ) -> (String, CertificateParams, KeyPair) {
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.distinguished_name.push(DnType::CommonName, name);
+        params.is_ca = IsCa::Ca(match limit {
+            Some(limit) => rcgen::BasicConstraints::Constrained(limit),
+            None => rcgen::BasicConstraints::Unconstrained,
+        });
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let certificate = match issuer {
+            Some(issuer) => params.signed_by(&key, issuer),
+            None => params.self_signed(&key),
+        }
+        .unwrap();
+        (certificate.pem(), params, key)
+    }
+
+    fn chain(installation_limit: Option<u8>, workload_limit: Option<u8>) -> (String, String) {
+        let (root, params, key) = authority("Installation CA", installation_limit, None);
+        let issuer = Issuer::new(params, key);
+        let (workload, _, _) = authority("FuzzyPeanut Workload CA", workload_limit, Some(&issuer));
+        (root, workload)
+    }
+
+    #[test]
+    fn the_installation_ca_must_allow_the_workload_intermediate() {
+        // The fixture installation CA has pathlen:1, as the installer creates it.
+        check_chain(WORKLOAD_CA, ROOT.as_bytes()).unwrap();
+        for limit in [Some(1), Some(2), None] {
+            let (root, workload) = chain(limit, Some(0));
+            check_chain(&workload, root.as_bytes()).unwrap();
+        }
+        // pathlen:0 forbids any CA below the installation CA (RFC 5280 4.2.1.9), so the chain is refused.
+        let (root, workload) = chain(Some(0), Some(0));
+        assert_eq!(
+            check_chain(&workload, root.as_bytes()),
+            Err("ENROLLMENT_CONFIGURATION")
+        );
+    }
+
+    #[test]
+    fn the_workload_ca_must_be_a_path_length_zero_ca_of_the_installation() {
+        for limit in [Some(1), None] {
+            let (root, workload) = chain(Some(1), limit);
+            assert_eq!(
+                check_chain(&workload, root.as_bytes()),
+                Err("ENROLLMENT_CONFIGURATION")
+            );
+        }
+        // Issued by a different installation CA.
+        let (other, _) = chain(Some(1), Some(0));
+        let (_, workload) = chain(Some(1), Some(0));
+        assert_eq!(
+            check_chain(&workload, other.as_bytes()),
+            Err("ENROLLMENT_CONFIGURATION")
+        );
+        // Not a CA at all.
+        let bundle = enrollment(false)
+            .issue(IDENTITY, vec!["fp-a".into()], "org", false)
+            .unwrap();
+        let leaf = String::from_utf8(file(&bundle, "tls.crt").to_vec()).unwrap();
+        assert_eq!(
+            check_chain(&leaf, ROOT.as_bytes()),
+            Err("ENROLLMENT_CONFIGURATION")
+        );
+    }
+
+    #[test]
+    fn existing_settings_survive_enrollment() {
+        let merged = merge_application(
+            Some(br#"{"databaseUrl":"postgresql://db/app","workloadIdentity":"stale"}"#),
+            br#"{"authorizationOrigin":"https://authorization:8443","workloadIdentity":"fp.workload.x"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&merged).unwrap(),
+            json!({"databaseUrl":"postgresql://db/app","authorizationOrigin":"https://authorization:8443",
+                "workloadIdentity":"fp.workload.x"})
+        );
+        assert!(merge_application(Some(b"[]"), b"{}").is_err());
+    }
+
+    #[test]
+    fn a_settings_only_directory_is_not_a_bundle() {
+        let root = std::env::temp_dir().join(format!("fp-enroll-{}", random_id().unwrap()));
+        let bundle = root.join("bundle");
+        assert!(!compose_bundle_present(&bundle).unwrap());
+        fs::create_dir_all(&bundle).unwrap();
+        assert!(!compose_bundle_present(&bundle).unwrap());
+        fs::write(bundle.join(APPLICATION), b"{}").unwrap();
+        assert!(!compose_bundle_present(&bundle).unwrap());
+        fs::write(bundle.join("tls.crt"), b"operator").unwrap();
+        assert!(compose_bundle_present(&bundle).unwrap());
+        fs::write(root.join("file"), b"").unwrap();
+        assert!(compose_bundle_present(&root.join("file")).is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
 }
