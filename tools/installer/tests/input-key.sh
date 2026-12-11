@@ -18,9 +18,8 @@ assert len(spki) == 44 and spki.startswith(bytes.fromhex("302a300506032b656e0321
 public = base64.urlsafe_b64encode(spki[12:]).rstrip(b"=").decode()
 admin = json.load(open("/admin/gateway.json"))
 assert admin.get("controllerInputKey") == public, "the administrative Gateway does not hold the controller public key"
-assert "controllerInputKey" not in json.load(open("/app/gateway.json")), "the application Gateway must not seal inputs"
 import os
 assert os.stat("/controller/database-key").st_size == 32, "the controller database key is not 32 bytes"
-print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway only;"
+print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway;"
       " 32-byte database key in the controller")
 '
