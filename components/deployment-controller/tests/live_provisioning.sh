@@ -506,6 +506,7 @@ endpoint() {
     printf 'subjects: [{kind: ServiceAccount, name: controller, namespace: fp-control}]\n'
     printf 'roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: executor}\n---\n'
     endpoint fp-control
+    endpoint fp-workloads
 } | kube apply -f - >/dev/null
 [[ "$(kube --as="$actor" -n fp-workloads auth can-i get secrets || true)" == no ]] || fail 'the controller may read Secrets'
 [[ "$(kube --as="$actor" -n fp-workloads auth can-i list secrets || true)" == no ]] || fail 'the controller may list Secrets'
@@ -521,7 +522,7 @@ done
 kube_provision() {
     local overrides
     overrides=$(jq -cn --arg image "$FP_TEST_CONTROLLER_IMAGE" '{spec:{serviceAccountName:"controller",
-        securityContext:{runAsNonRoot:true,runAsUser:999,runAsGroup:999,seccompProfile:{type:"RuntimeDefault"}},
+        securityContext:{runAsNonRoot:true,runAsUser:999,runAsGroup:999,fsGroup:999,seccompProfile:{type:"RuntimeDefault"}},
         containers:[{name:"controller",image:$image,imagePullPolicy:"Never",args:["provision-snapshot","kubernetes"],
         stdin:true,stdinOnce:true,
         securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
