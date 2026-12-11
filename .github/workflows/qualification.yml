@@ -273,10 +273,17 @@ jobs:
           docker run -d --name "$node" --privileged \
             rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 \
             server --disable traefik --disable servicelb --disable metrics-server
+          # The API server answers before the node object registers; wait for a node, then for Ready.
+          registered=
           for attempt in $(seq 1 90); do
-            if docker exec "$node" kubectl get nodes; then break; fi
+            if docker exec "$node" kubectl get nodes -o name 2>/dev/null | grep -q '^node/'; then registered=1; break; fi
             sleep 2
           done
+          if [[ -z "$registered" ]]; then
+            echo 'No K3s node registered within 180 seconds.' >&2
+            docker logs --tail 100 "$node" >&2 || true
+            exit 1
+          fi
           docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=120s
           docker exec "$node" kubectl create namespace fp-qualified
           docker exec "$node" kubectl label namespace fp-qualified pod-security.kubernetes.io/enforce=restricted
