@@ -208,7 +208,8 @@ if [[ "$native_watch" == 1 ]]; then
         else docker logs "$project-native-activator" 2>&1 || true; fi
     }
     activate_from_queue() {
-        local expected=$1 principal logs count activated=0
+        # principal stays global: the enrollment checks after activation name it.
+        local expected=$1 logs count activated=0
         workload_hash=$(printf '%s' "$owner/api" | sha256sum | cut -c 1-32)
         if [[ "$native_target" == kubernetes ]]; then
             local pod="inspect-$expected"
