@@ -123,7 +123,19 @@ def listed():
 
 
 def offer(plugin):
-    return next((item for item in listed()["plugins"] if item["pluginId"] == plugin), None)
+    return next((item for item in listed()["plugins"] if item["pluginId"] == plugin and item["source"] == SOURCE), None)
+
+
+def ours(view):
+    """This phase's source and its plugins; the earlier phases left other sources enabled."""
+    return ([item for item in view["sources"] if item["name"] == SOURCE],
+            [item for item in view["plugins"] if item["source"] == SOURCE])
+
+
+def refresh():
+    status, reply = call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())})
+    assert status == 200, reply
+    return SOURCE in reply["queued"]
 
 
 def change(operation, item, **fields):
@@ -208,20 +220,22 @@ try:
     assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
     # The Available view lists only what the fetcher verified: nothing before the first refresh.
     view = listed()
-    assert [item["name"] for item in view["sources"]] == [SOURCE] and view["plugins"] == [], view
-    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": [SOURCE]})
-    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": []}), \
-        "a queued refresh is not queued again"
-    until(lambda: offer("org.example.notes"), "the refreshed index")
-    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": []}), \
+    mine, plugins = ours(view)
+    assert len(mine) == 1 and plugins == [], view
+    assert refresh()
+    assert not refresh(), "a queued refresh is not queued again"
+    # The other phases' sources are refreshed too; their HTTPS hosts are unreachable from here and are refused.
+    until(lambda: offer("org.example.notes"), "the refreshed index", timeout=240)
+    assert not refresh(), \
         "a source refreshed in the last hour is not refreshed again"
-    offered = {item["pluginId"]: item for item in listed()["plugins"]}
+    offered = {item["pluginId"]: item for item in ours(listed())[1]}
     assert set(offered) == {"org.example.notes", "org.example.ledger", "org.example.forged"}, offered
     assert offered["org.example.notes"] == {
         "source": SOURCE, "pluginId": "org.example.notes", "name": "Notes", "publisher": "org.example",
         "trusted": True, "version": "1.0.0", "architectures": ["amd64"], "installedVersion": None,
         "installedRevoked": False, "operation": "install"}, offered["org.example.notes"]
-    assert sql("SELECT count(*) FROM registry_journal WHERE operator=%s AND action='source-refresh'", (ACTOR,)) == [(1,)]
+    assert sql("SELECT count(*) FROM registry_journal WHERE operator=%s AND action='source-refresh' AND subject LIKE %s",
+               (ACTOR, SOURCE + " %")) == [(1,)]
     print("PASS the Available view lists the latest installable versions of the verified index, refreshed at most hourly")
 
     # Review downloads and verifies only the signed manifest.
@@ -302,8 +316,8 @@ try:
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     # Harness marker: the hourly refresh limit is moved back instead of waiting an hour.
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
-    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": [SOURCE]})
-    until(lambda: offer("org.example.notes")["version"] == "1.1.0", "the second index")
+    assert refresh()
+    until(lambda: offer("org.example.notes")["version"] == "1.1.0", "the second index", timeout=240)
     item = offer("org.example.notes")
     assert (item["installedVersion"], item["installedRevoked"], item["operation"]) == ("1.0.0", True, "upgrade"), item
     print("PASS a revoked installed version is flagged and the newer version is offered as an upgrade")
@@ -324,9 +338,10 @@ try:
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
-    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": [SOURCE]})
-    source = until(lambda: next((item for item in listed()["sources"] if item["refresh"]["state"] == "refused"), None),
-                   "the refused refresh")
+    assert refresh()
+    source = until(lambda: next((item for item in listed()["sources"] if item["name"] == SOURCE
+                                         and item["refresh"]["state"] == "refused"), None),
+                   "the refused refresh", timeout=240)
     assert source["serial"] == 2 and source["refresh"]["code"], source
     assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
     print("PASS a refused refresh keeps the previous verified index and shows its code")
