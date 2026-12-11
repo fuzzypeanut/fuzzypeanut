@@ -264,7 +264,8 @@ administrator_snapshot() {
 admin_scope=$(controller application-scope "$admin_org" "$admin_plugin" | tr -d '\r')
 token() {
     docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint sh "$postgres" -ec \
-        'printf "%s %s" "$(stat -c %a "/inputs/$1/secret.api-token")" "$(base64 -w0 < "/inputs/$1/secret.api-token")"' \
+        'test -f "/inputs/$1/secret.api-token"
+        printf "%s %s" "$(stat -c %a "/inputs/$1/secret.api-token")" "$(base64 -w0 < "/inputs/$1/secret.api-token")"' \
         sh "$admin_scope"
 }
 # REASON SNAPSHOT-FILE [INPUT KEY]: provisioning stops at the secrets step with INPUT_REQUIRED and writes nothing.
