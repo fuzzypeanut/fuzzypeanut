@@ -175,3 +175,24 @@ pub async fn record_provisioning(organization: &str, request: &str, fence: &str,
     }
     Ok(())
 }
+
+/// The plugins whose provisioned database may be dropped, because no organization holds the plugin any more and
+/// every one that held it completed its retained-data purge (Registry migration 0031).
+pub async fn database_drops(organization: &str, target: &str) -> Result<Vec<String>, &'static str> {
+    let reply = call(organization, "list", "queue",
+        &format!("/internal/v1/registry/execution/database-drop/{target}"),
+        &format!("registry:drop-databases:{target}"), None).await?;
+    if reply["target"] != target { return Err("HANDOFF_RESPONSE_INVALID"); }
+    serde_json::from_value(reply["plugins"].clone()).map_err(|_| "HANDOFF_RESPONSE_INVALID")
+}
+
+/// Claims the drop of a plugin's database (`claim`), which stops its provisioning until the drop is reported, or
+/// reports it done (`dropped`). True when the Registry agreed.
+pub async fn database_drop(organization: &str, target: &str, operation: &str, plugin: &str) -> Result<bool, &'static str> {
+    let field = match operation { "claim" => "claimed", "dropped" => "dropped", _ => return Err("INVALID_REQUEST") };
+    let reply = call(organization, operation, plugin,
+        &format!("/internal/v1/registry/execution/database-drop/{target}"),
+        &format!("registry:drop-databases:{target}"), None).await?;
+    if reply["target"] != target || reply["plugin"] != plugin { return Err("HANDOFF_RESPONSE_INVALID"); }
+    reply[field].as_bool().ok_or("HANDOFF_RESPONSE_INVALID")
+}

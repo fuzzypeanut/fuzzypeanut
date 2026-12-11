@@ -6,10 +6,7 @@
 //! source installation's fence, the controller takes the sealed inputs, opens each one with the same binding, writes
 //! it as the workload input `secret.<reference>`, and reports them delivered, which deletes them from the Registry.
 //!
-//! Writing the opened value is part of increment 4's provisioning step (`application-inputs/<scope>/secret.<name>`),
-//! which is not integrated in this branch; until it is, nothing here is called outside tests, and the Registry refuses
-//! every source installation that would need it (PROVISIONING_UNAVAILABLE).
-#![allow(dead_code)]
+//! Provisioning's `generated-secrets` step (`provision.rs`) takes, opens and writes them, then reports delivery.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hpke::{Deserializable, OpModeR, aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256};
 use serde_json::Value;
@@ -63,6 +60,14 @@ pub(crate) fn open(key: &PrivateKey, organization: &str, plugin: &str, reference
         &OpModeR::Base, key, &encapsulated, INFO, ciphertext, &aad).map_err(|_| "INPUT_INVALID")
 }
 
+/// Opens every input of a `registry:take-inputs` reply, or of an operator snapshot in the same shape, with the
+/// controller's input key.
+pub(crate) fn open_inputs(organization: &str, request: &str, target: &str, reply: &Value)
+    -> Result<Vec<Input>, &'static str>
+{
+    open_reply(&load_key()?, organization, request, target, reply)
+}
+
 /// Opens every input of a `registry:take-inputs` reply for the operation it was taken for.
 fn open_reply(key: &PrivateKey, organization: &str, request: &str, target: &str, reply: &Value)
     -> Result<Vec<Input>, &'static str>
@@ -84,10 +89,9 @@ fn open_reply(key: &PrivateKey, organization: &str, request: &str, target: &str,
 pub(crate) async fn take(organization: &str, request: &str, fence: &str, target: &str)
     -> Result<Vec<Input>, &'static str>
 {
-    let key = load_key()?;
     let reply = crate::handoff::call(organization, request, fence,
         &format!("/internal/v1/registry/execution/inputs/{target}"), &format!("registry:take-inputs:{target}"), None).await?;
-    open_reply(&key, organization, request, target, &reply)
+    open_inputs(organization, request, target, &reply)
 }
 
 /// Reports the inputs written, so that the Registry deletes the ciphertext.

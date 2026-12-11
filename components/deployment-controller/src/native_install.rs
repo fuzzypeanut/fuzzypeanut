@@ -3,10 +3,14 @@ use std::time::Duration;
 
 pub async fn watch(target: &str, organization: &str, activation: bool) -> Result<(), &'static str> {
     if !matches!(target,"compose" | "kubernetes") { return Err("INVALID_TARGET"); }
+    let mut pass: u64 = 0;
     loop {
         if !activation {
             provision_pending(target,organization).await;
+            // Dropping a purged plugin's database is rare and never urgent: check about once a minute.
+            if pass.is_multiple_of(60) { drop_purged(target,organization).await; }
         }
+        pass = pass.wrapping_add(1);
         match handoff::native_installations(organization,target,activation).await {
             Ok(queue) => {
                 for install in queue {
@@ -40,6 +44,24 @@ async fn provision_pending(target: &str, organization: &str) {
             }
         }
         Err(error) => eprintln!("{error} polling native provisioning"),
+    }
+}
+
+/// Drops the provisioned database of every plugin no organization holds any more and every organization that held it
+/// purged (PRD 0031 increment 6's deferral). The claim stops the plugin's provisioning until the drop is reported.
+async fn drop_purged(target: &str, organization: &str) {
+    let plugins = match handoff::database_drops(organization,target).await {
+        Ok(plugins) => plugins,
+        Err(error) => { eprintln!("{error} polling database drops"); return; }
+    };
+    for plugin in plugins {
+        if !executor::identifier(&plugin) { eprintln!("HANDOFF_RESPONSE_INVALID polling database drops"); return; }
+        let result = async {
+            if !handoff::database_drop(organization,target,"claim",&plugin).await? { return Ok(()); }
+            provision::drop_database(&plugin,&provision::names(&plugin).database).await?;
+            if handoff::database_drop(organization,target,"dropped",&plugin).await? { Ok(()) } else { Err("HANDOFF_DENIED") }
+        }.await;
+        if let Err(error) = result { eprintln!("{error} dropping the database of {plugin}"); }
     }
 }
 

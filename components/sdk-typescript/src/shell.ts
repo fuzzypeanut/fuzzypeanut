@@ -563,11 +563,15 @@ export type ReadSourceAdministrationResponse = {
     expired?: boolean | null
     fetchedAt?: string | null
     busy: boolean
+    refresh?: {
+      state: 'queued' | 'refreshing' | 'done' | 'refused'
+      code?: string | null
+    } | null
   })[]
 }
 
 export type ChangeSourceRequest = {
-  operation: 'add' | 'enable' | 'disable'
+  operation: 'add' | 'enable' | 'disable' | 'refresh'
   name: string
   fingerprint: string
   url?: string
@@ -576,6 +580,7 @@ export type ChangeSourceRequest = {
 
 export type ChangeSourceResponse = {
   revision: number
+  queued?: boolean
 }
 
 export type RemoveSourceRequest = {
@@ -585,6 +590,7 @@ export type RemoveSourceRequest = {
 
 export type RemoveSourceResponse = {
   revision: number
+  queued?: boolean
 }
 
 export type ReadPublisherTrustResponse = {

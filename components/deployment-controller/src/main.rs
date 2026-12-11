@@ -138,7 +138,9 @@ async fn run() -> Result<(), &'static str> {
         let mut plan = provision::Plan::from_snapshot(&input["snapshot"])?;
         plan.fence = input["fence"].as_str().filter(|fence| executor::identifier(fence)).ok_or("INVALID_REQUEST")?.to_owned();
         let adapter = executor::Adapter::new(target)?;
-        return provision::run(&adapter, &plan, &provision::Report::Output).await;
+        // Sealed administrator inputs, if any, in the shape the Registry hands them to the controller.
+        let sealed = input.get("sealed").cloned();
+        return provision::run(&adapter, &plan, &provision::Report::Output { sealed }).await;
     }
     if let [command, plugin, database] = args.as_slice()
         && command == "drop-provisioned"

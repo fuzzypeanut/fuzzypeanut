@@ -157,6 +157,8 @@ services:
       # PostgreSQL network that controller-owned migration containers join.
       FP_PROVISIONER_URL_FILE: /run/fp/provisioner-url
       FP_POSTGRES_DOCKER_NETWORK: ${FP_POSTGRES_ID:-}
+      # The X25519 key that opens administrator-entered plugin secrets sealed by the administrative Gateway.
+      FP_CONTROLLER_INPUT_KEY_FILE: /run/fp/input-key.der
     volumes:
       - "${FP_SECRETS_DIR}/controller:/run/fp:ro"
       - /var/run/docker.sock:/run/fp/docker.sock

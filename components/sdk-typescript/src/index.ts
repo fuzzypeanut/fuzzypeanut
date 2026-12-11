@@ -270,6 +270,8 @@ export interface ConfiguredSource {
   expired?: boolean | null
   fetchedAt?: string | null
   busy: boolean
+  /** The last index refresh request, which the fetcher performs, and its refusal code. */
+  refresh?: {state: 'queued' | 'refreshing' | 'done' | 'refused'; code?: string | null} | null
 }
 export interface SourceAdministration { revision: number; sources: ConfiguredSource[] }
 /** A publisher key the installation trusts for one namespace. */
@@ -382,6 +384,11 @@ export const administration = {
     requestId: string, signal?: AbortSignal) =>
     shell.changeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId,
       body: {operation: enabled ? 'enable' : 'disable', name, fingerprint}}, {signal}),
+  /** Asks the fetcher to refresh one source's index; at most hourly, or a minute while it has no verified index. */
+  refreshSource: (organization: string, name: string, fingerprint: string, revision: number, requestId: string,
+    signal?: AbortSignal) =>
+    shell.changeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'refresh', name, fingerprint}}, {signal}),
   removeSource: (organization: string, name: string, fingerprint: string, revision: number, requestId: string,
     signal?: AbortSignal) =>
     shell.removeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {name, fingerprint}}, {signal}),

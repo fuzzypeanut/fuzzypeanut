@@ -1,4 +1,5 @@
 """Create private, one-time inputs for the persistent localhost development installation."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,42 @@ device_scopes = {
 # The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
 # It also carries out an account administrator's authenticator reset of another account (PRD 0008).
 provider_scopes = {"fp.local.provider": ["identity:revoke", "identity:reset-account-authenticator"]}
+# The deployment controller's X25519 input key (PRD 0031): the administrative Gateway seals administrator-entered plugin
+# secrets to its public key, and only the controller holds the private key. The Gateway takes the raw public key.
+SPKI_X25519 = bytes.fromhex("302a300506032b656e032100")
+def input_key_public(directory):
+    der = subprocess.run(["openssl", "pkey", "-inform", "DER", "-in", str(directory / "controller/input-key.der"),
+                          "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+    if len(der) != 44 or not der.startswith(SPKI_X25519):
+        raise SystemExit("controller/input-key.der is not an X25519 key")
+    return base64.urlsafe_b64encode(der[12:]).rstrip(b"=").decode()
+
+def generate_input_key(directory):
+    subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-outform", "DER", "-out",
+                    str(directory / "controller/input-key.der")], check=True, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+
+if sys.argv[1:] == ["upgrade-trust"]:
+    # An installation created before the input key existed receives one, with the ownership and mode of the
+    # controller's signing key, and its administrative Gateway the public half. Idempotent.
+    key, signing = root / "controller/input-key.der", root / "controller/controller.key"
+    if not key.exists():
+        generate_input_key(root)
+        metadata = signing.stat()
+        os.chown(key, metadata.st_uid, metadata.st_gid)
+        os.chmod(key, metadata.st_mode & 0o777)
+    path = root / "admin/gateway.json"
+    config = json.loads(path.read_text())
+    public = input_key_public(root)
+    if config.get("controllerInputKey") != public:
+        config["controllerInputKey"] = public
+        metadata = path.stat()
+        temporary = path.with_name("gateway.input-key.tmp")
+        with temporary.open("x") as output:
+            json.dump(config, output)
+        os.chown(temporary, metadata.st_uid, metadata.st_gid)
+        os.chmod(temporary, metadata.st_mode & 0o777)
+        temporary.replace(path)
 if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"
@@ -126,6 +163,7 @@ for service in ("fp-auth","admin-auth"):
     put(f"{service}/totp-key",totp_key)
 put("operator/totp-key",totp_key)
 (root/"controller/docker.sock").touch()
+generate_input_key(root)
 put("credentials/enrollment-invitation",secrets.token_urlsafe(32))
 
 def trust(service, entries):
@@ -172,7 +210,8 @@ for role, port in ports.items():
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
             audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
-            registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose")
+            registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose",
+            controllerInputKey=input_key_public(root))
     put(f"{role}/gateway.json",config)
 
 for owner_dir in (*directories,"operator","credentials","ca"):

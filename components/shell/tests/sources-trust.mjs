@@ -52,6 +52,12 @@ try {
   await sourceRow.getByText('https://apps.example.org/stable/').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'sources-heading')
   console.log('PASS a source was added from the keyboard and its index key fingerprint is shown')
+  // Adding the source requested its first refresh, which the fetcher performs; another request within the limit is
+  // answered without queueing a second one.
+  await sourceRow.getByText(/Refresh requested|Refreshing|Refreshed|Last refresh refused/).waitFor()
+  await sourceRow.getByRole('button', {name:'Refresh source household-mirror'}).click()
+  await page.getByRole('status').filter({hasText:'A refresh of household-mirror was requested recently.'}).waitFor()
+  console.log('PASS adding a source requested its index refresh, and Refresh shows the hourly limit')
 
   // Trust a publisher for one namespace: the full-trust warning must be acknowledged first.
   await nav.getByRole('button', {name:'Publishers', exact:true}).click()
