@@ -34,10 +34,25 @@ Scope follows the [approved decisions](../prds/Todo/0019-oidc-profile-and-bindin
 
 ## Hosted CI
 
-Pending: `platform-identity` (conformance and the SQL test), `platform-oidc-wrapper` (real Dex migration cases), `unit (gateway)`, `sdk`, and `shell-browser`, whose provider mode adds `FP_TEST_PROVIDER_MIGRATION=1` with a second adapter and Dex client.
+These jobs passed on pull request #67 ([run 48633498156](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48633498156)) and again on `main`.
+
+### Release-gate run on main (7ee047e)
+
+On 2026-12-11 the owner authorized this run. [Native qualification 48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928) was dispatched on `main` at `7ee047e726e1bfa575b3ac7ce3f95b27430113c1`, on AMD64 GitHub-hosted runners. A manual dispatch selects every component suite.
+
+| Job | Result | Relevant observations |
+|---|---|---|
+| `platform-identity` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149707584437)) | Passed | Identity conformance and the provider-migration SQL test (AC3, AC4, AC6–AC8) |
+| `platform-oidc-wrapper` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149707584747)) | Passed | Real Dex: "browser binding migration with proof of ownership, old session withdrawal, preserved actor and journal, and new sign-in"; "claimed migration destination and replayed migration proof change nothing" (AC6–AC8) |
+| `unit (gateway)` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149693687067)) | Passed | Provider route and selection tests (AC2) |
+| `sdk` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149707584436)) | Passed | Generated SDK check |
+| `shell-browser` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149707584463)) | Passed | Provider mode `FP_TEST_PROVIDER_POLICY FP_TEST_PROVIDER_LINK FP_TEST_PROVIDER_ACTIVATION FP_TEST_OIDC_PROFILE_CATALOG`: pinned profile staged, tested and activated with replay protection; catalog rejections; attributed receipts (AC1–AC5, AC9, AC10) |
+
+**Browser migration gap.** The Chromium migration cases (AC6–AC8 in the browser) are gated by `FP_TEST_PROVIDER_MIGRATION=1` in `components/shell/tests/browser.mjs` and `serve_browser.py`. The `browser` mode list in `tools/distribution/qualify-ci.sh` does not set that variable, so those cases did not run in this run or on pull request #67. The earlier "Pending" note here assumed they would. AC6–AC8 are covered by the SQL test and the real-Dex adapter conformance above, but not in Chromium. Enabling the mode is a CI change outside this verification record.
 
 ## Remaining gates
 
-- ARM64 and Restricted K3s runs of the new browser cases.
+- Chromium browser-migration cases. `FP_TEST_PROVIDER_MIGRATION=1` is not in the CI mode list, as described above.
+- ARM64 and Restricted K3s runs of the new browser cases. On 2026-12-11 the complete-suite `helm` and ARM64 jobs passed on main ([48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453)). The installer does not configure an OIDC adapter, though, so those jobs did not exercise this PRD's cases. That run alone does not close this gate.
 - The installer does not create adapter inputs or build the adapter image; Helm and Compose packaging is operator-driven.
 - Manual screen-reader review of the provider rows and the migration dialog.
