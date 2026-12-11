@@ -283,6 +283,75 @@ export interface PublisherTrust { revision: number; publishers: TrustedPublisher
 export type NewSource = {name: string; url: string; fingerprint: string; privateNetwork: boolean}
 export type NewPublisherKey = {keyId: string; publisher: string; namespace: string; publicKey: string; fingerprint: string}
 
+/** One plugin the cached verified index of an enabled source offers (PRD 0031 S-6). */
+export interface AvailablePlugin {
+  source: string
+  pluginId: string
+  name?: string | null
+  publisher: string
+  /** An active trusted publisher key covers this plugin's namespace. */
+  trusted: boolean
+  /** The latest version that is not revoked; null when every version is. */
+  version?: string | null
+  architectures: ('amd64' | 'arm64')[]
+  installedVersion?: string | null
+  /** The source's index revoked the installed version. */
+  installedRevoked: boolean
+  operation?: 'install' | 'upgrade' | null
+}
+/** A confirmed source installation and how far it got. */
+export interface SourceInstallation {
+  requestId: string
+  operation: 'install' | 'upgrade'
+  pluginId: string
+  version: string
+  source: string
+  architecture: 'amd64' | 'arm64'
+  createdAt?: string
+  state: 'queued' | 'fetching' | 'installing' | 'pending' | 'submitted' | 'running' | 'active' | 'withdrawn' | 'refused'
+  code?: string | null
+  bytesDone?: number | null
+  bytesTotal?: number | null
+}
+export interface AvailableSource {
+  name: string
+  serial?: number | null
+  expired?: boolean | null
+  fetchedAt?: string | null
+  refresh?: {state: 'queued' | 'refreshing' | 'done' | 'refused'; code?: string | null} | null
+  code?: string | null
+}
+export interface AvailablePlugins { revision: number; sources: AvailableSource[]; plugins: AvailablePlugin[]; requests: SourceInstallation[] }
+/** What one plugin version asks for, from its verified signed manifest. */
+export interface InstallReview {
+  state: 'ready'
+  pluginId: string
+  version: string
+  candidate: string
+  manifestDigest: string
+  name?: string | null
+  publisher?: string | null
+  description?: string | null
+  permissions: {id: string; optional: boolean; description?: string | null}[]
+  frontend: boolean
+  routes: {routeId: string; action: string}[]
+  services: {id: string; audit: boolean; database: boolean}[]
+  egress: {profile: string; binding: string}[]
+  secrets: {reference: string; generated: boolean}[]
+  provisioning: {required: boolean; available: boolean}
+}
+export type AvailableSelection = {source: string; pluginId: string; version: string; architecture: 'amd64' | 'arm64'}
+export type AvailableConfirmation = AvailableSelection & {
+  manifestDigest: string
+  grants: string[]
+  frontend: boolean
+  egress?: Record<string, string>
+  secrets?: Record<string, 'generated' | 'administrator' | 'operator'>
+  /** Administrator-entered secret values; the Gateway seals them to the deployment controller. */
+  values?: Record<string, string>
+}
+export interface ApplicationActions { revision: number; administratorApproved: boolean; groups: string[] }
+
 /** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */
 export interface ConfiguredProviderProfile {
   id:string
@@ -323,6 +392,26 @@ export const administration = {
     signal?: AbortSignal) =>
     shell.changePublisherTrust({organization, ifMatch: etag(revision), idempotencyKey: requestId,
       body: {operation: 'revoke', keyId, fingerprint}}, {signal}),
+  availablePlugins: (organization: string, signal?: AbortSignal): Promise<AvailablePlugins> =>
+    shell.readAvailablePlugins({organization}, {signal}) as Promise<AvailablePlugins>,
+  refreshAvailablePlugins: (organization: string, revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.changeAvailablePlugins({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'refresh'}}, {signal}) as Promise<{queued: string[]}>,
+  reviewAvailablePlugin: (organization: string, selection: AvailableSelection, revision: number, requestId: string,
+    signal?: AbortSignal) =>
+    shell.changeAvailablePlugins({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'review', ...selection}}, {signal}) as Promise<InstallReview | {state: 'pending'}>,
+  confirmAvailablePlugin: (organization: string, operation: 'install' | 'upgrade', confirmation: AvailableConfirmation,
+    revision: number, requestId: string, signal?: AbortSignal) =>
+    (operation === 'upgrade' ? shell.upgradeAvailablePlugin : shell.changeAvailablePlugins)({organization,
+      ifMatch: etag(revision), idempotencyKey: requestId, body: {operation, ...confirmation}}, {signal}) as
+      Promise<{requestId: string; accepted: boolean}>,
+  applicationActions: (organization: string, signal?: AbortSignal): Promise<ApplicationActions> =>
+    shell.readApplicationActions({organization}, {signal}) as Promise<ApplicationActions>,
+  admitApplicationActions: (organization: string, plugin: string, routes: {action: string; routeId: string}[],
+    groupId: string | null, revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.admitApplicationActions({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {kind: 'admitActions', plugin, routes, groupId}}, {signal}),
   configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
     (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
   changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,
