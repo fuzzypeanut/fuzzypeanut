@@ -238,7 +238,9 @@ if [[ "$native_watch" == 1 ]]; then
             sleep 1
         done
         if [[ "$activated" != 1 ]]; then
-            if [[ "$native_target" == kubernetes ]]; then kube -n fp-control logs native-reconciler || true
+            if [[ "$native_target" == kubernetes ]]; then
+                kube -n fp-control logs native-reconciler | sort | uniq -c || true
+                kube -n fp-workloads get deployments,services,networkpolicies -o yaml || true
             else docker logs "$project-native-reconciler" || true; fi
             printf '%s\n' "$logs"
             return 1

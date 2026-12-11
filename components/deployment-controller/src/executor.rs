@@ -533,6 +533,9 @@ impl Adapter {
                 }
             }
             if !status.is_success() || !contains(&live, &item) || !safe_runtime_shape(&live, workload.connected.is_some()) {
+                // Names the object and the first differing field, never a value.
+                eprintln!("{} {} differs from the requested object at {}", item["kind"].as_str().unwrap_or("object"),
+                    workload.name, first_difference(&live, &item, String::new()).unwrap_or_else(|| "its runtime shape".into()));
                 return Err("ADAPTER_WORKLOAD_MISMATCH");
             }
         }
@@ -723,6 +726,20 @@ fn docker_connection_matches(container: &Value, workload: &Workload) -> bool {
 
 pub(crate) fn docker_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The JSON pointer of the first requested field `observed` does not contain, as `contains` judges it.
+fn first_difference(observed: &Value, requested: &Value, at: String) -> Option<String> {
+    match requested {
+        Value::Object(fields) => fields.iter()
+            .find_map(|(key, value)| first_difference(&observed[key], value, format!("{at}/{key}"))),
+        Value::Array(items) => match observed.as_array() {
+            Some(values) if values.len() == items.len() => values.iter().zip(items).enumerate()
+                .find_map(|(index, (a, b))| first_difference(a, b, format!("{at}/{index}"))),
+            _ => Some(at),
+        },
+        _ => (observed != requested).then_some(at),
+    }
 }
 
 fn contains(observed: &Value, requested: &Value) -> bool {
