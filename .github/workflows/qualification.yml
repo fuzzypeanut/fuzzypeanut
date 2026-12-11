@@ -287,6 +287,12 @@ jobs:
           docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=120s
           docker exec "$node" kubectl create namespace fp-qualified
           docker exec "$node" kubectl label namespace fp-qualified pod-security.kubernetes.io/enforce=restricted
+          # Admission looks up the namespace's default service account, which the controller creates shortly after.
+          for attempt in $(seq 1 30); do
+            if docker exec "$node" kubectl -n fp-qualified get serviceaccount default >/dev/null 2>&1; then break; fi
+            [[ $attempt == 30 ]] && { echo 'The default service account was not created within 60 seconds.' >&2; exit 1; }
+            sleep 2
+          done
           if result=$(docker exec "$node" kubectl -n fp-qualified run forbidden --image=nginx --privileged --dry-run=server 2>&1); then
             echo 'Restricted admission did not block a privileged workload.' >&2
             exit 1
