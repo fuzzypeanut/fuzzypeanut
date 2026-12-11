@@ -265,6 +265,7 @@ The owner authorized this integration before increment 7. It closes the deferral
 Integration notes:
 
 - A plugin with no purge owner bound for an organization cannot complete that organization's retained-data purge, so its database stays. That is the conservative outcome; binding purge owners for source-installed plugins is follow-up work.
+- Migration `0031` also repairs `registry_take_pending_inputs` from `0030`. Its unqualified `operation` parameter was ambiguous with a `registry_source_install` column, so every take failed. Increment 6 never exercised it, because every request with inputs was refused.
 - An administrator secret that does not open is reported as `INPUT_REQUIRED` rather than a new code, so that the Registry's known step codes (I4-9) stay unchanged.
 - The `PROVISIONING_UNAVAILABLE` refusals and deferrals recorded under I6-6, I6-9 and the increment 6 notes are superseded by IN-1 to IN-4; they stay as the record of increment 6.
 - Only a refresh reports `queued`; adding or enabling a source queues its first refresh without changing the replayed response.

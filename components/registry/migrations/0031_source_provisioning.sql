@@ -298,5 +298,32 @@ BEGIN
 END;
 $$;
 
+-- As in 0030, with the parameter `operation` qualified: registry_source_install has a column of that name, so the
+-- unqualified reference was ambiguous and every take failed.
+CREATE OR REPLACE FUNCTION registry_take_pending_inputs(org text, operation text, fence text, runtime_target text,
+    signing_issuer text, signing_key text, signing_pem text, deadline timestamptz) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    IF runtime_target NOT IN ('compose','kubernetes') OR pg_is_in_recovery() OR clock_timestamp()>=deadline THEN
+        RETURN NULL;
+    END IF;
+    PERFORM FROM registry_controller_key WHERE issuer=signing_issuer AND organization=org AND key_id=signing_key
+        AND public_key=signing_pem AND NOT withdrawn AND NOT allow_activation AND NOT allow_route_lookup
+        AND NOT allow_catalog_admin;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    PERFORM FROM registry_execution_fence f JOIN registry_intent i USING (organization,request_id)
+        JOIN registry_organization g ON g.organization=i.organization CROSS JOIN registry_authority a
+        JOIN registry_source_install s ON s.organization=f.organization AND s.request_id::text=f.request_id
+        WHERE f.organization=org AND f.request_id=registry_take_pending_inputs.operation AND f.nonce::text=fence AND s.target=runtime_target
+          AND i.organization_generation=g.generation AND i.trust_generation=a.generation;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    RETURN jsonb_build_object('target',runtime_target,'inputs',coalesce((SELECT jsonb_agg(jsonb_build_object(
+            'pluginId',s.plugin,'reference',p.reference,'encapsulated',translate(encode(p.encapsulated,'base64'),E'\n',''),
+            'ciphertext',translate(encode(p.ciphertext,'base64'),E'\n','')) ORDER BY p.reference)
+        FROM registry_pending_input p JOIN registry_source_install s USING (organization,request_id)
+        WHERE p.organization=org AND p.request_id::text=registry_take_pending_inputs.operation),'[]'::jsonb));
+END;
+$$;
+
 REVOKE ALL ON FUNCTION registry_database_drop(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION registry_database_drop(text,text,text,text,text,text,text,timestamptz) TO fp_registry_runtime;
