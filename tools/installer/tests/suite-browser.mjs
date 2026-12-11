@@ -537,6 +537,9 @@ try {
     const secret = await dialog.locator('dd code').nth(1).textContent()
     await dialog.getByRole('button', {name: 'Done'}).click()
     assert.equal(await dialog.locator('dd code').count(), 0, 'the application password is shown again')
+    // Done returns the dialog to its device list; close it so the revocation step below opens it afresh.
+    await tab.keyboard.press('Escape')
+    await dialog.waitFor({state: 'hidden'})
     pass('Contacts issued a connected-device application password for two selected address books after fresh password and authenticator verification, shown once')
 
     const device = await browser.newContext({ignoreHTTPSErrors: true})
