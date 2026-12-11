@@ -270,14 +270,19 @@ admin postgres -c 'ALTER ROLE fp_provisioner CONNECTION LIMIT 4' >/dev/null
 snapshot "$plugin" req-4 fence-4 "$slow" >"$root/work/interrupted.json"
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/killed.log" 2>&1 &
 killed=$!
+# Kill only once the migration runs and the controller's report of it has reached the log: output still in transit
+# from a killed container may be lost.
+mid_migration() {
+    [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] &&
+        grep -q '"step":"migration:api","state":"running"' "$root/work/killed.log"
+}
 for _ in $(seq 1 60); do
-    [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] && break
+    mid_migration && break
     sleep 1
 done
-[[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] || fail 'migration did not start'
+mid_migration || fail 'controller was not mid-migration'
 docker kill "$project-controller" >/dev/null
 wait "$killed" || true
-grep -q '"step":"migration:api","state":"running"' "$root/work/killed.log" || fail 'controller was not mid-migration'
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/resumed.log"
 grep -q '"step":"done","state":"done"' "$root/work/resumed.log" || fail 'retry did not complete'
 [[ "$(objects "$db")" == "2|1" ]] || fail 'retry left duplicate or missing roles or databases'
