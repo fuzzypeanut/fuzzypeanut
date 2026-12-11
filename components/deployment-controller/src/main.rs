@@ -2,6 +2,7 @@ mod executor;
 mod handoff;
 mod native_install;
 mod readiness;
+mod sealed_input;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

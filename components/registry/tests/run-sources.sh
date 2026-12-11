@@ -22,6 +22,7 @@ cleanup() {
         cat "$root/work/fetcher.log" 2>/dev/null | tail -n 80 || true
     fi
     docker rm -f "$project-binary" "$project-static" "$project-oci" "$project-https" "$project-offline" "$project-admin" \
+        "$project-install" \
         >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
@@ -84,3 +85,10 @@ docker create --name "$project-admin" --network "${project}_postgres" --user 999
     -v "$root/deps:/deps:ro" -v "$root/work:/work" -v "$PWD/components/registry/tests:/tests:ro" "$python" \
     python -Bu /tests/source_admin.py >/dev/null
 docker start -a "$project-admin"
+# PRD 0031 increment 6: one-click installation from a local directory source through the Registry API, with the
+# fetcher and the serving Registry on the same database. A test adapter stands in for the deployment controller.
+docker create --name "$project-install" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-registry:/app/fp-registry:ro" \
+    -v "$root/deps:/deps:ro" -v "$root/hosts:/hosts:ro" -v "$root/work:/work" -v "$PWD/contracts:/contracts:ro" \
+    -v "$PWD/components/registry/tests:/tests:ro" "$python" python -Bu /tests/source_install.py >/dev/null
+docker start -a "$project-install"

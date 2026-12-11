@@ -1,7 +1,7 @@
 """Source fetching against real services (PRD 0031 increment 2): `fp-registry watch-fetches` and the `catalog source`
 commands with PostgreSQL, the fixture HTTPS static source (sources_server.py), a pinned OCI Distribution registry and
 local directories. Run by run-sources.sh: `sources.py https` with the sources network, then `sources.py offline`
-with only the PostgreSQL network.
+with only the PostgreSQL network. source_install.py imports its helpers with the phase `install`.
 """
 import base64
 import copy
@@ -536,7 +536,7 @@ try:
         for identifier in identifiers:
             assert identifier not in captured, identifier
         print(f"PASS {len(records)} captured requests carry only allowed headers and no identifiers or cookies")
-    else:
+    elif PHASE == "offline":
         # Acceptance 7: no route to any network but PostgreSQL. A local directory source still installs.
         try:
             socket.getaddrinfo("static.test", 443)
