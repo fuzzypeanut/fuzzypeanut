@@ -241,6 +241,8 @@ if [[ "$native_watch" == 1 ]]; then
             if [[ "$native_target" == kubernetes ]]; then
                 kube -n fp-control logs native-reconciler | sort | uniq -c || true
                 kube -n fp-workloads get deployments,services,networkpolicies -o yaml || true
+                kube -n fp-workloads describe pods | tail -40 || true
+                kube -n fp-workloads logs -l fuzzypeanut.io/workload --all-containers --tail 40 || true
             else docker logs "$project-native-reconciler" || true; fi
             printf '%s\n' "$logs"
             return 1
