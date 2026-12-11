@@ -19,9 +19,10 @@ if [[ "${FP_TEST_K3S:-0}" == 1 ]]; then native_target=kubernetes; fi
 if [[ "$native_watch" == 1 ]]; then [[ "${FP_TEST_LIVE_NATIVE_INSTALL:-0}" == 1 ]]; fi
 native_releases="${FP_TEST_LIVE_NATIVE_RELEASES:-0}"
 if [[ "$native_releases" == 1 ]]; then [[ "$native_watch" == 1 ]]; fi
-# PRD 0031 increment 3: the unattended Compose controller enrolls the workload and loads its image itself.
+# PRD 0031 increment 3: the unattended controller enrolls the workload itself, on Compose or K3s. On Compose it also
+# loads the workload image from the package store.
 enrollment="${FP_TEST_LIVE_ENROLLMENT:-0}"
-if [[ "$enrollment" == 1 ]]; then [[ "$native_watch" == 1 && "$native_target" == compose && "$native_releases" == 0 ]]; fi
+if [[ "$enrollment" == 1 ]]; then [[ "$native_watch" == 1 && "$native_releases" == 0 ]]; fi
 root=$(mktemp -d /tmp/fp-auto-compose.XXXXXXXX)
 project="fp-auto-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
 registry="${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-executor}"
@@ -132,7 +133,12 @@ start_native_watch() {
     if [[ "$native_target" == kubernetes ]]; then
         source components/deployment-controller/tests/live_automatic_kubernetes.sh
         source components/deployment-controller/tests/live_kube_readiness.sh
+        if [[ "$enrollment" == 1 ]]; then
+            source components/deployment-controller/tests/live_enrollment.sh
+            prepare_workload_ca
+        fi
         prepare_kubernetes
+        if [[ "$enrollment" == 1 ]]; then prepare_kube_enrollment; fi
         prepare_kube_activation_authority
         start_kubernetes_reconcile native-reconciler watch-native-installs
         start_kube_activator native-activator "[watch-native-activation, kubernetes, org-live3]"
@@ -209,8 +215,10 @@ if [[ "$native_watch" == 1 ]]; then
             start_kubernetes_reconcile "$pod" inspect-handoff
             kube -n fp-control wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=60s
             principal=$(kube -n fp-control logs "$pod" | jq -er '.workloadIdentities.api')
-            mkdir -p "$root/workload-credentials/$principal"
-            prepare_kube_readiness_secret "$principal"
+            if [[ "$enrollment" != 1 ]]; then
+                mkdir -p "$root/workload-credentials/$principal"
+                prepare_kube_readiness_secret "$principal"
+            fi
         elif [[ "$enrollment" == 1 ]]; then
             principal=$(controller_run inspect-handoff | jq -er '.workloadIdentities.api')
         else
@@ -260,7 +268,8 @@ if [[ "$native_watch" == 1 ]]; then
     }
     activate_from_queue 1
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then native_install_browser activation; fi
-    if [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
+    if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_enrollment "$principal"
+    elif [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
     elif [[ "$native_target" == compose ]]; then verify_native_workspace; fi
     if [[ "$native_releases" == 1 ]]; then
         release_from_browser upgrade 2
@@ -272,7 +281,8 @@ if [[ "$native_watch" == 1 ]]; then
     fi
     native_install_browser disable
     wait_native_cleanup
-    if [[ "$enrollment" == 1 ]]; then verify_unenrollment "$principal"; fi
+    if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_unenrollment "$principal"
+    elif [[ "$enrollment" == 1 ]]; then verify_unenrollment "$principal"; fi
     echo "PASS unattended $native_target controller deployed, activated and cleaned a browser-requested installation"
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then
         cp "$root/screenshots/"*.png "$FP_LIFECYCLE_SCREENSHOTS_DIR/"
