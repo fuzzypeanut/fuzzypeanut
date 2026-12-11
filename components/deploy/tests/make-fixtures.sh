@@ -4,8 +4,9 @@ set -eu
 umask 077
 root=/fixtures
 mkdir -p "$root/ca" "$root/client"
+# Like the installation CA: one intermediate level, for the controller's workload CA.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=FuzzyPeanut-test-CA \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:1" -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -keyout "$root/ca/key" -out "$root/ca/cert" 2>/dev/null
 
 for service in postgres rabbitmq redis otel client; do

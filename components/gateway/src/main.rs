@@ -21,7 +21,7 @@ use std::{
     env, fs, io,
     net::SocketAddr,
     process::ExitCode,
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc}, time::{Instant, timeout, timeout_at}};
@@ -106,7 +106,15 @@ struct Config {
     authorization: AuthorityConfig,
     registry_key: KeyConfig,
     identity_key: KeyConfig,
+    /// Statically configured workloads, written by the installer for applications it enrolled itself.
+    #[serde(default)]
     workloads: BTreeMap<String, WorkloadConfig>,
+    /// Trust anchor and client identity for workloads the deployment controller enrolled. With both set, a route
+    /// whose workload has no static entry is forwarded to the host and port the Registry resolves (PRD 0031).
+    workload_ca_file: Option<String>,
+    workload_client_identity_file: Option<String>,
+    /// DNS suffix of workload service names, such as `fp-workloads.svc.cluster.local` on Kubernetes.
+    workload_domain: Option<String>,
     local_auth: Option<AuthorityConfig>,
     federation: Option<FederationConfig>,
     audit: Option<AuditConfig>,
@@ -210,6 +218,52 @@ struct Workload {
     image: String,
 }
 
+/// Transport to controller-enrolled workloads. Clients are cached per workload identity and origin; the Registry
+/// binding is still resolved and rechecked for every request and interval.
+struct DynamicWorkloads {
+    ca_file: String,
+    client_identity_file: String,
+    domain: Option<String>,
+    peers: Mutex<BTreeMap<String, Arc<Workload>>>,
+}
+
+const DYNAMIC_PEER_CACHE: usize = 256;
+
+impl DynamicWorkloads {
+    fn peer(&self, identity: &str, destination: &Value) -> Result<Arc<Workload>> {
+        let host = destination["host"].as_str().filter(|host| workload_host(host)).ok_or(UNAVAILABLE)?;
+        let port = destination["port"].as_u64().filter(|port| (1024..=65535).contains(port)).ok_or(UNAVAILABLE)?;
+        let candidate = destination["candidate"].as_str()
+            .filter(|value| value.strip_prefix("sha256:").is_some_and(hex_digest)).ok_or(UNAVAILABLE)?;
+        let image = destination["image"].as_str()
+            .filter(|value| value.rsplit_once("@sha256:").is_some_and(|(_, hash)| hex_digest(hash))).ok_or(UNAVAILABLE)?;
+        let origin = match &self.domain {
+            Some(domain) => format!("https://{host}.{domain}:{port}/"),
+            None => format!("https://{host}:{port}/"),
+        };
+        let mut peers = self.peers.lock().map_err(|_| UNAVAILABLE)?;
+        if let Some(known) = peers.get(identity)
+            && known.peer.origin.as_str() == origin && known.candidate == candidate && known.image == image
+        {
+            return Ok(known.clone());
+        }
+        let peer = Peer::new(&origin, &self.ca_file, Some(&self.client_identity_file))?;
+        let workload = Arc::new(Workload { peer, candidate: candidate.into(), image: image.into() });
+        if peers.len() >= DYNAMIC_PEER_CACHE {
+            peers.clear();
+        }
+        peers.insert(identity.into(), workload.clone());
+        Ok(workload)
+    }
+}
+
+/// A controller workload service name: `fp-` and 32 lowercase hex digits.
+fn workload_host(host: &str) -> bool {
+    host.strip_prefix("fp-").is_some_and(|hash| {
+        hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 struct App {
     public_origin: String,
     administration_only: bool,
@@ -218,7 +272,8 @@ struct App {
     authorization: Peer,
     registry_key: Signer,
     identity_key: Signer,
-    workloads: BTreeMap<String, Workload>,
+    workloads: BTreeMap<String, Arc<Workload>>,
+    dynamic: Option<DynamicWorkloads>,
     slots: Arc<Semaphore>,
     local_auth: Option<Peer>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
@@ -263,8 +318,24 @@ impl App {
                 return Err(INVALID);
             }
             let peer = Peer::new(&config.origin, &config.ca_file, Some(&config.client_identity_file))?;
-            workloads.insert(name, Workload { peer, candidate: config.candidate, image: config.image });
+            workloads.insert(name, Arc::new(Workload { peer, candidate: config.candidate, image: config.image }));
         }
+        let dynamic = match (config.workload_ca_file, config.workload_client_identity_file) {
+            (Some(ca_file), Some(client_identity_file)) => {
+                if config.workload_domain.as_deref().is_some_and(|domain| domain.len() > 200
+                    || !domain.split('.').all(|label| !label.is_empty() && label.len() <= 63
+                        && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')))
+                {
+                    return Err(INVALID);
+                }
+                // Fail at startup, not at the first request, when the transport files are unusable.
+                Peer::new("https://fp-00000000000000000000000000000000:8080/", &ca_file, Some(&client_identity_file))?;
+                Some(DynamicWorkloads { ca_file, client_identity_file, domain: config.workload_domain,
+                    peers: Mutex::new(BTreeMap::new()) })
+            }
+            (None, None) if config.workload_domain.is_none() => None,
+            _ => return Err(INVALID),
+        };
         let local_auth = config.local_auth.map(|peer| Peer::new(&peer.origin, &peer.ca_file, None)).transpose()?;
         let federated_account_linking = config.federation.as_ref().is_some_and(|value| value.account_linking);
         let federated_account_unlinking = config.federation.as_ref().is_some_and(|value| value.account_unlinking);
@@ -308,7 +379,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, slots: Arc::new(Semaphore::new(64)) })
+            workloads, dynamic, slots: Arc::new(Semaphore::new(64)) })
     }
 }
 
@@ -385,14 +456,18 @@ impl Access {
                 "method":self.method.as_str(),"path":self.path}))).await
     }
 
-    fn peer(&self, binding: &Value) -> Result<(&Workload, String)> {
+    fn peer(&self, binding: &Value) -> Result<(Arc<Workload>, String)> {
         let destination = &binding["destination"];
-        let identity = destination["workloadIdentity"].as_str().ok_or(UNAVAILABLE)?;
-        let peer = self.app.workloads.get(identity).ok_or(UNAVAILABLE)?;
-        if destination["candidate"] != peer.candidate || destination["image"] != peer.image {
-            return Err(UNAVAILABLE);
+        let identity = destination["workloadIdentity"].as_str()
+            .filter(|name| name.strip_prefix("fp.workload.").is_some_and(hex_digest)).ok_or(UNAVAILABLE)?;
+        if let Some(peer) = self.app.workloads.get(identity) {
+            if destination["candidate"] != peer.candidate || destination["image"] != peer.image {
+                return Err(UNAVAILABLE);
+            }
+            return Ok((peer.clone(), identity.to_owned()));
         }
-        Ok((peer, identity.to_owned()))
+        let dynamic = self.app.dynamic.as_ref().ok_or(UNAVAILABLE)?;
+        Ok((dynamic.peer(identity, destination)?, identity.to_owned()))
     }
 
     async fn authorize(&self, binding: &Value) -> Result<String> {
@@ -592,7 +667,8 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
     let (proof, deadline) = access.check(&binding).await?;
-    let peer = &access.peer(&binding)?.0.peer;
+    let (workload, _) = access.peer(&binding)?;
+    let peer = &workload.peer;
     let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))
         .bearer_auth(proof).body(request_body);
     for name in [header::ACCEPT, header::CONTENT_TYPE, header::RANGE, header::IF_NONE_MATCH, header::IF_MATCH,
@@ -741,5 +817,41 @@ async fn main() -> ExitCode {
             eprintln!("Gateway startup failed ({})", status.as_u16());
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod dynamic_tests {
+    use super::{DynamicWorkloads, workload_host};
+    use serde_json::json;
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    const CANDIDATE: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
+    const IMAGE: &str = "registry.example/plugin@sha256:81db34b9582d1915398680a246fbe6c9f9c6dcb6ddc362cefe43f9f1ccafb5e2";
+
+    #[test]
+    fn workload_hosts_are_controller_service_names_only() {
+        assert!(workload_host("fp-b0a1bd99dbc7ffcf725647386decdb00"));
+        for invalid in ["fp-B0A1BD99DBC7FFCF725647386DECDB00", "fp-b0a1", "identity", "fp-b0a1bd99dbc7ffcf725647386decdb00.evil",
+            "fp-b0a1bd99dbc7ffcf725647386decdb00:1", "b0a1bd99dbc7ffcf725647386decdb00"] {
+            assert!(!workload_host(invalid), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn destinations_outside_the_resolved_shape_are_refused_before_any_connection() {
+        let dynamic = DynamicWorkloads { ca_file: "/nonexistent".into(), client_identity_file: "/nonexistent".into(),
+            domain: None, peers: Mutex::new(BTreeMap::new()) };
+        let valid = json!({"host":"fp-b0a1bd99dbc7ffcf725647386decdb00","port":8080,"candidate":CANDIDATE,"image":IMAGE});
+        for (field, value) in [("host", json!("postgres")), ("host", json!("fp-b0a1bd99dbc7ffcf725647386decdb00@x")),
+            ("port", json!(80)), ("port", json!(70000)), ("port", json!("8080")), ("candidate", json!("sha256:x")),
+            ("image", json!("registry.example/plugin:latest"))]
+        {
+            let mut destination = valid.clone();
+            destination[field] = value;
+            assert!(dynamic.peer("fp.workload.x", &destination).is_err(), "{field}");
+        }
+        // The valid shape gets as far as loading the transport files, which do not exist here.
+        assert!(dynamic.peer("fp.workload.x", &valid).is_err());
     }
 }

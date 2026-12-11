@@ -32,9 +32,23 @@ impl ResolvedRoute {
         let identity = snapshot["workloadIdentities"][service].as_str()?;
         let image = snapshot["workloads"][service].as_str()?;
         let candidate = snapshot["candidate"].as_str()?;
+        let port = snapshot["workloadPorts"][service].as_u64().filter(|port| (1024..=65535).contains(port))?;
+        let host = workload_name(&request.organization, &request.request, &request.fence, service);
         Some(json!({"route":self.route,"target":self.target,
-            "destination":{"workloadIdentity":identity,"image":image,"candidate":candidate}}))
+            "destination":{"workloadIdentity":identity,"image":image,"candidate":candidate,"host":host,"port":port}}))
     }
+}
+
+fn fingerprint(parts: &[&str]) -> String {
+    digest(&SHA256, parts.join("/").as_bytes()).as_ref().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The workload's service name, as the deployment controller derives it from the fence and manifest service:
+/// `fp-` and the first 16 bytes, in hex, of SHA-256(`<execution>/<service>`), where `<execution>` is the first 16
+/// bytes, in hex, of SHA-256(`<organization>/<request>/<fence>`). See the handoff contract's test vector.
+pub(crate) fn workload_name(organization: &str, request: &str, fence: &str, service: &str) -> String {
+    let execution = fingerprint(&[organization, request, fence]);
+    format!("fp-{}", fingerprint(&[&execution, service]))
 }
 
 async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Option<Vec<ResolvedRoute>>, sqlx::Error> {
@@ -215,4 +229,17 @@ pub(crate) async fn optional_diagnostics(db: &PgPool, organization: &str) -> Res
         .bind(organization).fetch_all(db).await?;
     let (bindings, diagnostics) = resolve_optional(rows);
     Ok(json!({"bindings":bindings,"diagnostics":diagnostics}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::workload_name;
+
+    #[test]
+    fn workload_names_follow_the_shared_handoff_vector() {
+        assert_eq!(workload_name("org-vector", "request-vector", "6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11", "api"),
+            "fp-b0a1bd99dbc7ffcf725647386decdb00");
+        assert_ne!(workload_name("org-vector", "request-vector", "6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11", "web"),
+            "fp-b0a1bd99dbc7ffcf725647386decdb00");
+    }
 }

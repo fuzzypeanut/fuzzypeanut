@@ -1,4 +1,6 @@
 pub(crate) mod application;
+mod enroll;
+mod image_load;
 mod runtime_observation;
 
 pub use application::scope as application_scope;
@@ -30,6 +32,9 @@ struct Snapshot {
     egress: BTreeMap<String, Vec<String>>,
     #[serde(default, rename = "workloadIndexes")]
     indexes: BTreeMap<String, String>,
+    /// Services whose signed definition declares `audit: true` (PRD 0031 Q2).
+    #[serde(default, rename = "workloadAudit")]
+    audit: BTreeMap<String, bool>,
     /// Platform-provisioned installations record their input bindings in the approval (handoff 1.12).
     #[serde(default)]
     inputs: Option<application::Bindings>,
@@ -84,12 +89,12 @@ pub(crate) struct ConnectedWorkload {
     credential_dir: Option<String>,
     application_config: bool,
     inputs: Option<application::Inputs>,
+    audit: bool,
 }
 
 impl ConnectedWorkload {
-    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>) -> Result<Self> {
-        let hash = identity.strip_prefix("fp.workload.").ok_or("INVALID_WORKLOAD_IDENTITY")?;
-        if !docker_id(hash) || hash.bytes().any(|b| b.is_ascii_uppercase()) || port < 1024 {
+    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>, audit: bool) -> Result<Self> {
+        if !workload_identity(identity) || port < 1024 {
             return Err("INVALID_WORKLOAD_IDENTITY");
         }
         let setting = match target {
@@ -104,7 +109,7 @@ impl ConnectedWorkload {
             return Err("ADAPTER_CONFIGURATION");
         }
         let credential_dir = if matches!(target, Target::Compose) {
-            let root = env::var("FP_CONNECTED_CREDENTIAL_ROOT").unwrap_or_else(|_| "/run/fp/workload-credentials".into());
+            let root = credential_root();
             let root = std::path::Path::new(&root);
             let dir = root.join(identity);
             if !root.is_absolute() || fs::canonicalize(&dir).ok().as_ref() != Some(&dir) {
@@ -133,7 +138,7 @@ impl ConnectedWorkload {
                 identities.split_ascii_whitespace().any(|approved| approved == identity)
             })
         };
-        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs })
+        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit })
     }
 
     fn credential_files(&self) -> impl Iterator<Item = &'static str> {
@@ -159,9 +164,26 @@ impl ConnectedWorkload {
     }
 
     fn secret(&self) -> String {
-        format!("fp-workload-{}", &self.identity["fp.workload.".len()..][..48])
+        secret_name(&self.identity)
     }
 }
+
+/// `fp.workload.` followed by 64 lowercase hexadecimal digits.
+fn workload_identity(identity: &str) -> bool {
+    identity.strip_prefix("fp.workload.").is_some_and(|hash| {
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn secret_name(identity: &str) -> String {
+    format!("fp-workload-{}", &identity["fp.workload.".len()..][..48])
+}
+
+fn credential_root() -> String {
+    env::var("FP_CONNECTED_CREDENTIAL_ROOT").unwrap_or_else(|_| "/run/fp/workload-credentials".into())
+}
+
+const DOCKER_SOCKET: &str = "/run/fp/docker.sock";
 
 const CREDENTIALS: &str = "/run/fp/workload";
 const APPLICATION_CONFIG: &str = "application.json";
@@ -208,7 +230,7 @@ impl Adapter {
             .timeout(Duration::from_secs(3));
         let (target, origin, builder): (_, String, _) = match target {
             "compose" => (Target::Compose, "http://localhost".into(),
-                builder.unix_socket("/run/fp/docker.sock")),
+                builder.unix_socket(DOCKER_SOCKET)),
             "kubernetes" => {
                 let namespace = env::var("FP_WORKLOAD_NAMESPACE").map_err(|_| "ADAPTER_CONFIGURATION")?;
                 if !dns_label(&namespace) {
@@ -244,6 +266,17 @@ impl Adapter {
     pub(crate) async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<&Value>)
         -> Result<(StatusCode, Value)>
     {
+        self.send(method, path, query, body, "application/json").await
+    }
+
+    /// A JSON Patch (RFC 6902) of one Kubernetes object.
+    async fn patch(&self, path: &str, operations: &Value) -> Result<(StatusCode, Value)> {
+        self.send(Method::PATCH, path, &[], Some(operations), "application/json-patch+json").await
+    }
+
+    async fn send(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<&Value>, content_type: &str)
+        -> Result<(StatusCode, Value)>
+    {
         let mut url = self.origin.clone();
         url.set_path(path);
         if !query.is_empty() {
@@ -254,7 +287,8 @@ impl Adapter {
             request = request.bearer_auth(token.trim());
         }
         if let Some(body) = body {
-            request = request.json(body);
+            let body = serde_json::to_vec(body).map_err(|_| "ADAPTER_REQUEST_INVALID")?;
+            request = request.header("content-type", content_type).body(body);
         }
         let mut response = request.send().await.map_err(|_| "ADAPTER_UNAVAILABLE")?;
         let status = response.status();
@@ -273,16 +307,31 @@ impl Adapter {
         Ok((status, value))
     }
 
-    /// The engine's record of the workload's approved image, with the reference to run it by.
-    pub(crate) async fn docker_image(&self, workload: &Workload) -> Result<(String, Value)> {
+    /// The engine's record of the workload's approved image, with the reference to run it by. A missing image is
+    /// loaded from the package store first; with a fence, only while that fence is current.
+    pub(crate) async fn docker_image(&self, workload: &Workload, fence: Option<&Fence<'_>>) -> Result<(String, Value)> {
         let architecture = node_architecture()?;
         let reference = workload.engine_image();
         let platform = workload.index.as_ref().map(|_| workload.platform_digest());
         // Child manifests are listed only on request (Engine API 1.48 and later); older engines fail closed.
         let manifests: &[(&str, &str)] = if platform.is_some() { &[("manifests", "true")] } else { &[] };
-        let (status, image) = self.call(Method::GET, &format!("/images/{reference}/json"), manifests, None).await?;
+        let inspect = format!("/images/{reference}/json");
+        let (mut status, mut image) = self.call(Method::GET, &inspect, manifests, None).await?;
         if !status.is_success() || !engine_image_approved(&image, &reference, platform, architecture) {
-            return Err("ADAPTER_IMAGE_UNAVAILABLE");
+            // Q5: load the verified blobs from the package store, then approve the engine's record as usual.
+            let store = env::var("FP_PACKAGE_BLOBS").map_err(|_| "ADAPTER_IMAGE_UNAVAILABLE")?;
+            let store = std::path::Path::new(&store);
+            if !store.is_absolute() {
+                return Err("ADAPTER_CONFIGURATION");
+            }
+            if let Some(fence) = fence {
+                fence.current().await?;
+            }
+            image_load::load(DOCKER_SOCKET, store, workload, architecture).await?;
+            (status, image) = self.call(Method::GET, &inspect, manifests, None).await?;
+            if !status.is_success() || !engine_image_approved(&image, &reference, platform, architecture) {
+                return Err("ADAPTER_IMAGE_UNAVAILABLE");
+            }
         }
         Ok((reference, image))
     }
@@ -290,7 +339,7 @@ impl Adapter {
     async fn docker_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
         let architecture = node_architecture()?;
         let platform = workload.index.as_ref().map(|_| workload.platform_digest());
-        let (reference, image) = self.docker_image(workload).await?;
+        let (reference, image) = self.docker_image(workload, Some(fence)).await?;
         let mode = if let Some(connected) = &workload.connected {
             let (status, network) = self.call(Method::GET, &format!("/networks/{}", connected.network), &[], None).await?;
             if !status.is_success() || network["Id"] != connected.network || network["Internal"] != true
@@ -314,8 +363,13 @@ impl Adapter {
         let (status, mut container) = self.call(Method::GET, &path, &[], None).await?;
         if status == StatusCode::NOT_FOUND {
             fence.current().await?;
+            let mut labels = json!({(OWNER):owner});
+            if let Some(connected) = &workload.connected {
+                // Cleanup finds the workload's controller-written credentials through this label.
+                labels[enroll::IDENTITY_ANNOTATION] = json!(connected.identity);
+            }
             let mut body = json!({
-                "Image":reference,"User":"999:999","Labels":{(OWNER):owner},
+                "Image":reference,"User":"999:999","Labels":labels,
                 "HostConfig":{
                     "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                     "NanoCpus":u64::from(workload.cpu_millis)*1_000_000,
@@ -392,9 +446,25 @@ impl Adapter {
         Ok(())
     }
 
-    async fn kubernetes_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
+    async fn kubernetes_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>,
+        enrollment: Option<&enroll::Enrollment>) -> Result<()>
+    {
         let mut manifest = workload.kubernetes();
         let mut paths = Self::kube_paths(&workload.namespace).to_vec();
+        // Credentials are enrolled before the Deployment exists; afterwards its annotation records who wrote them.
+        let mut enrolled = false;
+        if let (Some(profile), Some(enrollment)) = (&workload.connected, enrollment) {
+            let deployment = format!("{}/{}", paths[1], workload.name);
+            let (status, live) = self.call(Method::GET, &deployment, &[], None).await?;
+            enrolled = if status == StatusCode::NOT_FOUND {
+                fence.current().await?;
+                self.enroll_kubernetes(enrollment, profile, &workload.name, owner, fence.organization).await?
+            } else if status.is_success() {
+                live["metadata"]["annotations"][enroll::CREDENTIALS_ANNOTATION] == "controller"
+            } else {
+                return Err("ADAPTER_OBSERVATION_FAILED");
+            };
+        }
         if let Some(profile) = &workload.connected {
             let items = manifest["items"].as_array_mut().ok_or("INVALID_WORKLOAD")?;
             items[0]["spec"]["ingress"] = json!([{
@@ -405,7 +475,8 @@ impl Adapter {
             }]);
             let spec = &mut items[1]["spec"]["template"]["spec"];
             spec["securityContext"]["fsGroup"] = json!(999);
-            let keys: Vec<_> = profile.credential_files().map(|key| json!({"key":key,"path":key})).collect();
+            let keys: Vec<_> = if enrolled { enroll::bundle_files().to_vec() } else { profile.credential_files().collect() }
+                .into_iter().map(|key| json!({"key":key,"path":key})).collect();
             spec["volumes"] = json!([{"name":"workload-credentials","secret":{
                 "secretName":profile.secret(),"defaultMode":288,"items":keys}}]);
             spec["containers"][0]["volumeMounts"] = json!([{"name":"workload-credentials","mountPath":CREDENTIALS,"readOnly":true}]);
@@ -426,6 +497,15 @@ impl Adapter {
                         "ports":[{"name":"https","port":profile.port,"targetPort":profile.port,"protocol":"TCP"}]}
             }));
             paths.push(format!("/api/v1/namespaces/{}/services",workload.namespace));
+            if enrolled {
+                let marker = json!({(enroll::CREDENTIALS_ANNOTATION):"controller"});
+                items[1]["metadata"]["annotations"] = marker.clone();
+                items[2]["metadata"]["annotations"] = marker;
+                items[2]["metadata"]["annotations"][enroll::IDENTITY_ANNOTATION] = json!(profile.identity);
+                // The platform services this workload's bundle names, which the installer's policy grants otherwise.
+                items.push(platform_egress(workload, &profile.network));
+                paths.push(paths[0].clone());
+            }
         }
         let items = manifest["items"].as_array().ok_or("INVALID_WORKLOAD")?;
         for (path, item) in paths.iter().zip(items) {
@@ -434,7 +514,9 @@ impl Adapter {
             if let Target::Kubernetes { installation: Some(id), .. } = &self.target {
                 item["metadata"]["labels"][INSTALLATION] = json!(id);
             }
-            let resource = format!("{path}/{}", workload.name);
+            // Each object by its own name: the platform egress policy is not named after the workload.
+            let name = item["metadata"]["name"].as_str().filter(|name| dns_label(name)).ok_or("INVALID_WORKLOAD")?;
+            let resource = format!("{path}/{name}");
             let (mut status, mut live) = self.call(Method::GET, &resource, &[], None).await?;
             if status == StatusCode::NOT_FOUND {
                 fence.current().await?;
@@ -453,6 +535,9 @@ impl Adapter {
                 }
             }
             if !status.is_success() || !contains(&live, &item) || !safe_runtime_shape(&live, workload.connected.is_some()) {
+                // Names the object and the first differing field, never a value.
+                eprintln!("{} {name} differs from the requested object at {}", item["kind"].as_str().unwrap_or("object"),
+                    first_difference(&live, &item, String::new()).unwrap_or_else(|| "its runtime shape".into()));
                 return Err("ADAPTER_WORKLOAD_MISMATCH");
             }
         }
@@ -466,7 +551,11 @@ impl Adapter {
         ]
     }
 
-    async fn cleanup(&self, owner: &str, connected: bool) -> Result<bool> {
+    /// Removes every object of the execution. Controller-written credentials go with their workload: the keys are
+    /// withdrawn and the bundle deleted whenever the workload is, so none outlive it.
+    async fn cleanup(&self, owner: &str, connected: bool, organization: &str, enrollment: Option<&enroll::Enrollment>)
+        -> Result<bool>
+    {
         match &self.target {
             Target::Compose => {
                 let filters = json!({"label":[format!("{OWNER}={owner}")]}).to_string();
@@ -484,6 +573,11 @@ impl Adapter {
                         &[("force", "true")], None).await?;
                     if !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) {
                         return Err("ADAPTER_CLEANUP_FAILED");
+                    }
+                    if let (Some(enrollment), Some(identity)) =
+                        (enrollment, object["Labels"][enroll::IDENTITY_ANNOTATION].as_str())
+                    {
+                        enrollment.retire_compose(std::path::Path::new(&credential_root()), identity, organization).await?;
                     }
                 }
             }
@@ -548,6 +642,13 @@ impl Adapter {
                         let name = service["metadata"]["name"].as_str().filter(|name| dns_label(name))
                             .ok_or("ADAPTER_RESPONSE_INVALID")?;
                         let uid = service["metadata"]["uid"].as_str().ok_or("ADAPTER_RESPONSE_INVALID")?;
+                        let annotations = &service["metadata"]["annotations"];
+                        if annotations[enroll::CREDENTIALS_ANNOTATION] == "controller" {
+                            let identity = annotations[enroll::IDENTITY_ANNOTATION].as_str()
+                                .filter(|identity| workload_identity(identity)).ok_or("ADAPTER_RESPONSE_INVALID")?;
+                            let enrollment = enrollment.ok_or("ENROLLMENT_CONFIGURATION")?;
+                            self.retire_kubernetes(enrollment, &secret_name(identity), identity, organization).await?;
+                        }
                         let options = json!({"preconditions":{"uid":uid}});
                         let resource = format!("{services}/{name}");
                         let (status, _) = self.call(Method::DELETE, &resource, &[], Some(&options)).await?;
@@ -564,6 +665,22 @@ impl Adapter {
         }
         Ok(true)
     }
+}
+
+/// Egress from one controller-enrolled workload to DNS and the platform services its bundle names: PostgreSQL,
+/// Authorization and Audit in the platform namespace. The admission policy accepts exactly this shape.
+fn platform_egress(workload: &Workload, platform: &str) -> Value {
+    let service = |name: &str| json!({"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":platform}},
+        "podSelector":{"matchLabels":{"app.kubernetes.io/name":name}}});
+    json!({"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy",
+        "metadata":{"namespace":workload.namespace,"name":workload.name.replacen("fp-", "fp-platform-", 1)},
+        "spec":{"podSelector":{"matchLabels":{(SERVICE_OWNER):workload.name}},"policyTypes":["Egress"],"egress":[
+            {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},
+                    "podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],
+             "ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]},
+            {"to":[service("postgres")],"ports":[{"protocol":"TCP","port":5432}]},
+            {"to":[service("authorization"),service("audit")],"ports":[{"protocol":"TCP","port":8443}]}
+        ]}})
 }
 
 fn safe_runtime_shape(workload: &Value, connected: bool) -> bool {
@@ -613,6 +730,20 @@ pub(crate) fn docker_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The JSON pointer of the first requested field `observed` does not contain, as `contains` judges it.
+fn first_difference(observed: &Value, requested: &Value, at: String) -> Option<String> {
+    match requested {
+        Value::Object(fields) => fields.iter()
+            .find_map(|(key, value)| first_difference(&observed[key], value, format!("{at}/{key}"))),
+        Value::Array(items) => match observed.as_array() {
+            Some(values) if values.len() == items.len() => values.iter().zip(items).enumerate()
+                .find_map(|(index, (a, b))| first_difference(a, b, format!("{at}/{index}"))),
+            _ => Some(at),
+        },
+        _ => (observed != requested).then_some(at),
+    }
+}
+
 fn contains(observed: &Value, requested: &Value) -> bool {
     match requested {
         Value::Object(fields) => fields.iter().all(|(key, value)| contains(&observed[key], value)),
@@ -622,7 +753,7 @@ fn contains(observed: &Value, requested: &Value) -> bool {
     }
 }
 
-struct Fence<'a> {
+pub(crate) struct Fence<'a> {
     organization: &'a str,
     request: &'a str,
     nonce: &'a str,
@@ -644,10 +775,12 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
     loop {
         // Reopen projected orchestrator credentials each pass so rotation does not require restart.
         let adapter = Adapter::new(target)?;
-        let result = execute(&adapter, &fence, &owner, connected).await;
+        // Read each pass too, so the workload CA and admission settings can rotate without restart.
+        let enrollment = if connected { enroll::Enrollment::from_env()? } else { None };
+        let result = execute(&adapter, &fence, &owner, connected, enrollment.as_ref()).await;
         let result = match result {
             Err(error) => {
-                match adapter.cleanup(&owner, connected).await {
+                match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if error == "HANDOFF_DENIED" => {
                         if let Err(report) = handoff::observe(organization, request, nonce, target, "cleaned").await {
                             eprintln!("{report} while recording completed cleanup");
@@ -670,7 +803,9 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
     }
 }
 
-async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: bool) -> Result<()> {
+async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: bool,
+    enrollment: Option<&enroll::Enrollment>) -> Result<()>
+{
     let snapshot = fence.current().await?;
     if snapshot["architecture"] != node_architecture()? {
         return Err("INVALID_ARCHITECTURE");
@@ -678,6 +813,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
     let snapshot: Snapshot = serde_json::from_value(snapshot).map_err(|_| "HANDOFF_RESPONSE_INVALID")?;
     if snapshot.workloads.keys().ne(snapshot.plans.keys())
         || !snapshot.indexes.keys().all(|service| snapshot.workloads.contains_key(service))
+        || !snapshot.audit.keys().all(|service| snapshot.workloads.contains_key(service))
     {
         return Err("HANDOFF_RESPONSE_INVALID");
     }
@@ -691,9 +827,11 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
             Target::Compose => "fuzzypeanut",
             Target::Kubernetes { namespace, .. } => namespace,
         };
+        let name = workload_name(fence.organization, fence.request, fence.nonce, &service);
+        let audit = snapshot.audit.get(&service).copied().unwrap_or(false);
         let workload = Workload {
             namespace: namespace.into(),
-            name: workload_name(fence.organization, fence.request, fence.nonce, &service),
+            name: name.clone(),
             index: snapshot.indexes.get(&service).cloned(),
             image,
             cpu_millis: limits.cpu_millis,
@@ -707,7 +845,15 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                 if connected {
                     let identity = snapshot.identities.get(&service).ok_or("HANDOFF_RESPONSE_INVALID")?;
                     let port = *snapshot.ports.get(&service).ok_or("HANDOFF_RESPONSE_INVALID")?;
-                    Some(ConnectedWorkload::new(&adapter.target, identity, port, inputs)?)
+                    if let (Some(enrollment), Target::Compose) = (enrollment, &adapter.target) {
+                        if !workload_identity(identity) {
+                            return Err("INVALID_WORKLOAD_IDENTITY");
+                        }
+                        // A bundle that exists, whoever wrote it, is used as it is.
+                        enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
+                            fence.organization, audit).await?;
+                    }
+                    Some(ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit)?)
                 } else if inputs.is_some() {
                     // Isolated workloads have no network or mounts to carry approved inputs.
                     return Err("WORKLOAD_POLICY");
@@ -721,7 +867,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
         }
         match &adapter.target {
             Target::Compose => adapter.docker_start(&workload, owner, fence).await?,
-            Target::Kubernetes { .. } => adapter.kubernetes_start(&workload, owner, fence).await?,
+            Target::Kubernetes { .. } => adapter.kubernetes_start(&workload, owner, fence, enrollment).await?,
         }
         running &= adapter.runtime_running(&workload, owner).await?;
     }

@@ -138,6 +138,8 @@ bash "$suite" status | tee -a "$results"
 exposed=$(sudo find "$FP_HOME" -perm /o=rwx -not -type l)
 [[ -z "$exposed" ]] || { printf '%s\n' "$exposed"; exit 1; }
 pass 'the installation directory is 0700 and nothing in it is accessible to other users'
+bash tools/installer/tests/workload-ca-chain.sh "$FP_HOME/runtime" "$python_image" | tee -a "$results"
+pass 'the installation CA admits one workload intermediate CA under OpenSSL strict path validation, and no second'
 
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll

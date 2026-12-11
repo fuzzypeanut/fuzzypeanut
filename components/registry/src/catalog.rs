@@ -395,6 +395,11 @@ pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str,
             .collect()
     };
     let (workload_secrets, workload_egress) = (declared("secretRefs"), declared("egressProfiles"));
+    // Services whose signed declaration says they write to the organization audit log (Q2).
+    let workload_audit: BTreeMap<_, _> = items(&manifest["services"])
+        .filter(|service| service["audit"] == true)
+        .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), json!(true)))
+        .collect();
     // A service signed by an OCI index digest runs the platform manifest approved from it. Engines that store the
     // index address the image only through the index, so the executor also receives the signed index digest.
     let workload_indexes: BTreeMap<_, _> = items(&manifest["services"])
@@ -412,7 +417,7 @@ pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str,
     let mut snapshot = json!({"organization":org,"requestId":request,"plugin":plugin,"candidate":digest,
         "architecture":arch,"generation":generation,"trustGeneration":trust_generation,
         "workloads":workloads,"executionPlans":execution_plans,"workloadPorts":workload_ports,
-        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"workloadIndexes":workload_indexes,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"});
+        "workloadSecrets":workload_secrets,"workloadEgress":workload_egress,"workloadIndexes":workload_indexes,"workloadAudit":workload_audit,"routingPlans":route_plan,"grants":approval.grants,"bindings":bindings,"state":"pending"});
     if let (Some(inputs), Some(provisioning)) = (approval.inputs, provisioning) {
         snapshot["inputs"] = inputs;
         snapshot["provisioning"] = provisioning;

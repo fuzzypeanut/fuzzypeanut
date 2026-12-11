@@ -208,6 +208,8 @@ with tempfile.TemporaryDirectory() as tmp:
     bind(manifest)
     for service in manifest["services"]:
         service["image"]["digest"] = index["digest"]
+    # The first service writes to the organization audit log (PRD 0031 Q2).
+    manifest["services"][0]["audit"] = True
     manifest["registrations"]["navigation"] = {"version": "1.0.0", "parent": "org.example.files"}
     del manifest["integrity"]["signature"]
     canonical = json.dumps(manifest, separators=(",", ":"), sort_keys=True).encode("ascii")
@@ -302,6 +304,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert snapshot["workloads"]["api"].endswith("@" + image["digest"])
         # The workload runs the approved platform manifest; the signed index digest travels with it.
         assert snapshot["workloadIndexes"] == {service["id"]: index["digest"] for service in manifest["services"]}
+        assert snapshot["workloadAudit"] == {manifest["services"][0]["id"]: True}
         assert snapshot["executionPlans"] == {service["id"]: service["resources"]
                                                for service in manifest["services"]}
         for field, projected in (("secretRefs", "workloadSecrets"), ("egressProfiles", "workloadEgress")):

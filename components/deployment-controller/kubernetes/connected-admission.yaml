@@ -21,6 +21,11 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [services]
+      # PRD 0031 increment 3, workload enrollment: the controller's credential Secrets.
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [secrets]
   variables:
     - name: operatorEgress
       expression: >-
@@ -35,12 +40,22 @@ spec:
         object.metadata.name.matches('^fp-egress-profile-[a-z][a-z0-9-]{0,62}$') &&
         authorizer.group('networking.k8s.io').resource('networkpolicies')
           .namespace(request.namespace).name(object.metadata.name).check('update').allowed()
+    # --- PRD 0031 increment 3, workload enrollment only ---
+    - name: controller
+      expression: request.userInfo.username == 'system:serviceaccount:fuzzypeanut-system:controller'
+    # The DNS and platform-services egress of one controller-enrolled workload.
+    - name: platformEgress
+      expression: >-
+        request.resource.resource == 'networkpolicies' &&
+        object.metadata.name.matches('^fp-platform-[a-f0-9]{32}$')
+    # --- end workload enrollment ---
   validations:
     - expression: >-
+        request.resource.resource == 'secrets' ||
         variables.operatorEgress || variables.profileEgress || (has(object.metadata.labels) &&
         'fuzzypeanut.io/execution' in object.metadata.labels &&
         object.metadata.labels['fuzzypeanut.io/execution'].matches('^[a-f0-9]{32}$') &&
-        object.metadata.name.matches('^fp-[a-f0-9]{32}$'))
+        (object.metadata.name.matches('^fp-[a-f0-9]{32}$') || variables.platformEgress))
       message: Connected objects require an execution label and controller workload name.
     - expression: >-
         request.resource.resource != 'deployments' ||
@@ -90,6 +105,7 @@ spec:
       message: A connected workload may mount only its scoped read-only credential and application input secrets.
     - expression: >-
         request.resource.resource != 'networkpolicies' || variables.operatorEgress || variables.profileEgress ||
+        variables.platformEgress ||
         (size(object.spec.policyTypes) == 2 &&
          object.spec.policyTypes.exists(t, t == 'Ingress') &&
          object.spec.policyTypes.exists(t, t == 'Egress') &&
@@ -147,6 +163,49 @@ spec:
          object.spec.selector['fuzzypeanut.io/workload'] == object.metadata.name &&
          size(object.spec.ports) == 1 && object.spec.ports.all(p, !has(p.nodePort)))
       message: Connected workloads may have only an internal ClusterIP Service.
+    # --- PRD 0031 increment 3, workload enrollment only ---
+    # The controller writes and deletes only the credential Secrets it enrolled. Operator Secrets, including
+    # application inputs and installer-written credentials, are outside its reach even though it may patch Secrets.
+    - expression: >-
+        request.resource.resource != 'secrets' || !variables.controller ||
+        (request.operation == 'DELETE' ?
+          (has(oldObject.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
+           oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller') :
+          (object.metadata.name.matches('^fp-workload-[a-f0-9]{48}$') && object.type == 'Opaque' &&
+           has(object.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in object.metadata.labels &&
+           object.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller' &&
+           (request.operation == 'CREATE' ||
+            (has(oldObject.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
+             oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller')) &&
+           has(object.data) && size(object.data) == 5 &&
+           ['tls.crt', 'tls.key', 'gateway-ca.crt', 'readiness.pk8', 'application.json'].all(k, k in object.data)))
+      message: The controller may write and delete only the workload credential Secrets it enrolled.
+    - expression: >-
+        !variables.platformEgress ||
+        (object.spec.policyTypes == ['Egress'] &&
+         (!has(object.spec.ingress) || size(object.spec.ingress) == 0) &&
+         size(object.spec.podSelector.matchLabels) == 1 &&
+         object.spec.podSelector.matchLabels['fuzzypeanut.io/workload'] ==
+           object.metadata.name.replace('fp-platform-', 'fp-') &&
+         (!has(object.spec.podSelector.matchExpressions) || size(object.spec.podSelector.matchExpressions) == 0) &&
+         size(object.spec.egress) == 3 && object.spec.egress.all(r,
+           size(r.to) > 0 && size(r.ports) > 0 &&
+           r.ports.all(p, has(p.port) && type(p.port) == int && !has(p.endPort)) &&
+           r.to.all(p, !has(p.ipBlock) && has(p.namespaceSelector) && has(p.podSelector) &&
+             (!has(p.namespaceSelector.matchExpressions) || size(p.namespaceSelector.matchExpressions) == 0) &&
+             (!has(p.podSelector.matchExpressions) || size(p.podSelector.matchExpressions) == 0)) &&
+           ((r.to.all(p, p.namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': 'kube-system'} &&
+               p.podSelector.matchLabels == {'k8s-app': 'kube-dns'}) &&
+             r.ports.all(p, int(p.port) == 53)) ||
+            (r.to.all(p, p.namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': 'fuzzypeanut-system'} &&
+               p.podSelector.matchLabels == {'app.kubernetes.io/name': 'postgres'}) &&
+             r.ports.all(p, p.protocol == 'TCP' && int(p.port) == 5432)) ||
+            (r.to.all(p, p.namespaceSelector.matchLabels == {'kubernetes.io/metadata.name': 'fuzzypeanut-system'} &&
+               (p.podSelector.matchLabels == {'app.kubernetes.io/name': 'authorization'} ||
+                p.podSelector.matchLabels == {'app.kubernetes.io/name': 'audit'})) &&
+             r.ports.all(p, p.protocol == 'TCP' && int(p.port) == 8443)))))
+      message: Controller platform egress reaches only DNS and the platform PostgreSQL, Authorization and Audit.
+    # --- end workload enrollment ---
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

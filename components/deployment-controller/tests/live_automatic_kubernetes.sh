@@ -21,7 +21,11 @@ prepare_kubernetes() {
     done
     kube -n kube-system rollout status deployment/coredns --timeout=120s
     docker network connect "${project}_postgres" "$node"
-    kube apply -f - <"components/deployment-controller/kubernetes/$profile-admission.yaml"
+    if [[ "${enrollment:-0}" == 1 ]]; then
+        kube_admission_policy "components/deployment-controller/kubernetes/$profile-admission.yaml" | kube apply -f -
+    else
+        kube apply -f - <"components/deployment-controller/kubernetes/$profile-admission.yaml"
+    fi
 
     docker save "$controller" | docker exec -i "$node" ctr -n k8s.io images import -
     if [[ "${FP_TEST_LIVE_READINESS:-0}" == 1 ]]; then
@@ -140,6 +144,13 @@ start_kubernetes_reconcile() {
     local pod=$1 command=${2:-reconcile-$profile}
     local args="[$command, kubernetes, org-live3, ${operation:-live-operation}, ${fence:-unset}]"
     if [[ "$command" == watch-native-installs ]]; then args="[watch-native-installs, kubernetes, org-live3]"; fi
+    # PRD 0031 increment 3 (live_enrollment.sh): the reconciler holds the workload CA.
+    local enrollment_env= enrollment_mount= enrollment_volume=
+    if [[ "${enrollment:-0}" == 1 ]]; then
+        enrollment_env=$(kube_enrollment_env)
+        enrollment_mount='    - {name: enrollment, mountPath: /enrollment, readOnly: true}'
+        enrollment_volume='  - {name: enrollment, secret: {secretName: enrollment}}'
+    fi
     kube create -f - >/dev/null <<MANIFEST
 apiVersion: v1
 kind: Pod
@@ -173,12 +184,15 @@ spec:
     - {name: FP_CONTROLLER_ISSUER, value: controller}
     - {name: FP_CONTROLLER_KEY_ID, value: key-1}
     - {name: FP_CONTROLLER_PRIVATE_KEY_FILE, value: /trust/controller.key}
+$enrollment_env
     volumeMounts:
     - {name: credentials, mountPath: /trust, readOnly: true}
+$enrollment_mount
   volumes:
   - name: credentials
     secret:
       secretName: controller
+$enrollment_volume
 MANIFEST
 }
 

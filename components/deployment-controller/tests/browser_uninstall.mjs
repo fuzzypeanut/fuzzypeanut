@@ -12,7 +12,7 @@ try {
   await context.addCookies([{name:'__Host-fp_session',value:handle,url:origin,httpOnly:true,secure:true,sameSite:'Lax'}])
   const page = await context.newPage()
   await page.goto(origin)
-  await page.getByRole('button',{name:'Manage plugins',exact:true}).click()
+  await page.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Manage plugins',exact:true}).click()
   if (process.argv[2]==='pending') {
     await page.getByRole('button',{name:'Uninstall '+plugin,exact:true}).click()
     await page.getByRole('button',{name:'Confirm uninstall',exact:true}).click()

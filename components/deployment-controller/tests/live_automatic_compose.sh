@@ -19,6 +19,10 @@ if [[ "${FP_TEST_K3S:-0}" == 1 ]]; then native_target=kubernetes; fi
 if [[ "$native_watch" == 1 ]]; then [[ "${FP_TEST_LIVE_NATIVE_INSTALL:-0}" == 1 ]]; fi
 native_releases="${FP_TEST_LIVE_NATIVE_RELEASES:-0}"
 if [[ "$native_releases" == 1 ]]; then [[ "$native_watch" == 1 ]]; fi
+# PRD 0031 increment 3: the unattended controller enrolls the workload itself, on Compose or K3s. On Compose it also
+# loads the workload image from the package store.
+enrollment="${FP_TEST_LIVE_ENROLLMENT:-0}"
+if [[ "$enrollment" == 1 ]]; then [[ "$native_watch" == 1 && "$native_releases" == 0 ]]; fi
 root=$(mktemp -d /tmp/fp-auto-compose.XXXXXXXX)
 project="fp-auto-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
 registry="${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-executor}"
@@ -98,7 +102,7 @@ image_container=$(docker create --network none "$registry")
 docker cp "$image_container:/usr/local/bin/fp-registry" "$root/bin/fp-registry"
 fixture_network_options=()
 fixture() {
-    docker run --rm "${fixture_network_options[@]}" --network "${project}_postgres" --user 999:999 -e "FP_FIXTURE_OPERATION=${operation:-live-operation}" -e FP_TEST_LIVE_RELEASE_CHANGE -e FP_TEST_LIVE_BROWSER -e FP_TEST_K3S -e FP_TEST_LIVE_NATIVE_UNINSTALL -e FP_TEST_LIVE_PURGE -e FP_TEST_LIVE_NATIVE_INSTALL -e FP_TEST_LIVE_NATIVE_WATCH -e FP_TEST_LIVE_NATIVE_RELEASES         -v "$root:/live" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$PWD/contracts:/contracts:ro"         -v "$PWD/components/deployment-controller/tests:/tests:ro" -v "$PWD/components/gateway/tests:/gateway-tests:ro"         -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro"         -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec         'python -m pip install --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
+    docker run --rm "${fixture_network_options[@]}" --network "${project}_postgres" --user 999:999 -e "FP_FIXTURE_OPERATION=${operation:-live-operation}" -e FP_TEST_LIVE_RELEASE_CHANGE -e FP_TEST_LIVE_BROWSER -e FP_TEST_K3S -e FP_TEST_LIVE_NATIVE_UNINSTALL -e FP_TEST_LIVE_PURGE -e FP_TEST_LIVE_NATIVE_INSTALL -e FP_TEST_LIVE_NATIVE_WATCH -e FP_TEST_LIVE_NATIVE_RELEASES -e FP_TEST_LIVE_ENROLLMENT         -v "$root:/live" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$PWD/contracts:/contracts:ro"         -v "$PWD/components/deployment-controller/tests:/tests:ro" -v "$PWD/components/gateway/tests:/gateway-tests:ro"         -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro"         -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" "$python" sh -ec         'python -m pip install --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
          PYTHONPATH=/tmp/deps:/gateway-tests python -Bu /tests/live_fixture.py "$@"' fixture "$@"
 }
 fixture prepare
@@ -129,7 +133,12 @@ start_native_watch() {
     if [[ "$native_target" == kubernetes ]]; then
         source components/deployment-controller/tests/live_automatic_kubernetes.sh
         source components/deployment-controller/tests/live_kube_readiness.sh
+        if [[ "$enrollment" == 1 ]]; then
+            source components/deployment-controller/tests/live_enrollment.sh
+            prepare_workload_ca
+        fi
         prepare_kubernetes
+        if [[ "$enrollment" == 1 ]]; then prepare_kube_enrollment; fi
         prepare_kube_activation_authority
         start_kubernetes_reconcile native-reconciler watch-native-installs
         start_kube_activator native-activator "[watch-native-activation, kubernetes, org-live3]"
@@ -138,14 +147,19 @@ start_native_watch() {
     else
         connected_network=$(docker network create --internal "$project-connected")
         mkdir -p "$root/workload-credentials"
+        local credentials=(-v "$root/workload-credentials:$root/workload-credentials:ro")
+        if [[ "$enrollment" == 1 ]]; then
+            source components/deployment-controller/tests/live_enrollment.sh
+            prepare_enrollment
+            mapfile -t credentials < <(enrollment_options)
+        fi
         local settings=(-v "$root/state:/state:ro" -e FP_REGISTRY_ORIGIN=https://client:8443
             -e FP_REGISTRY_CA_FILE=/state/ca.crt -e FP_CONTROLLER_ISSUER=controller -e FP_CONTROLLER_KEY_ID=key-1
             -e FP_CONTROLLER_PRIVATE_KEY_FILE=/state/controller.key)
         docker run -d --name "$project-native-reconciler" "${settings[@]}" --network "${project}_postgres" \
             --group-add "$(stat -c '%g' /var/run/docker.sock)" -v /var/run/docker.sock:/run/fp/docker.sock \
             -e "FP_CONNECTED_DOCKER_NETWORK=$connected_network" -e "FP_CONNECTED_CREDENTIAL_ROOT=$root/workload-credentials" \
-            -v "$root/workload-credentials:$root/workload-credentials:ro" \
-            "$controller" watch-native-installs compose org-live3 >/dev/null
+            "${credentials[@]}" "$controller" watch-native-installs compose org-live3 >/dev/null
         docker run -d --name "$project-native-activator" "${settings[@]}" \
             --network "${project}_postgres" --network "$connected_network" \
             -e FP_IDENTITY_ORIGIN=https://identity:8444 -e FP_IDENTITY_CA_FILE=/state/ca.crt \
@@ -194,22 +208,29 @@ if [[ "$native_watch" == 1 ]]; then
         else docker logs "$project-native-activator" 2>&1 || true; fi
     }
     activate_from_queue() {
-        local expected=$1 principal logs count activated=0
+        # principal stays global: the enrollment checks after activation name it.
+        local expected=$1 logs count activated=0
         workload_hash=$(printf '%s' "$owner/api" | sha256sum | cut -c 1-32)
         if [[ "$native_target" == kubernetes ]]; then
             local pod="inspect-$expected"
             start_kubernetes_reconcile "$pod" inspect-handoff
             kube -n fp-control wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$pod" --timeout=60s
             principal=$(kube -n fp-control logs "$pod" | jq -er '.workloadIdentities.api')
-            mkdir -p "$root/workload-credentials/$principal"
-            prepare_kube_readiness_secret "$principal"
+            if [[ "$enrollment" != 1 ]]; then
+                mkdir -p "$root/workload-credentials/$principal"
+                prepare_kube_readiness_secret "$principal"
+            fi
+        elif [[ "$enrollment" == 1 ]]; then
+            principal=$(controller_run inspect-handoff | jq -er '.workloadIdentities.api')
         else
             principal=$(controller_run inspect-handoff | jq -er '.workloadIdentities.api')
             mkdir -p "$root/workload-credentials/$principal"
             make_readiness_credentials "$principal" "fp-$workload_hash"
         fi
-        fixture admit-next-readiness "$principal"
-        echo 'PASS harness projected only the bound workload credential and admitted its readiness key'
+        if [[ "$enrollment" != 1 ]]; then
+            fixture admit-next-readiness "$principal"
+            echo 'PASS harness projected only the bound workload credential and admitted its readiness key'
+        fi
         for _ in $(seq 1 90); do
             logs=$(native_watch_logs)
             count=$(grep -Fc '"state":"activated"' <<<"$logs" || true)
@@ -217,7 +238,11 @@ if [[ "$native_watch" == 1 ]]; then
             sleep 1
         done
         if [[ "$activated" != 1 ]]; then
-            if [[ "$native_target" == kubernetes ]]; then kube -n fp-control logs native-reconciler || true
+            if [[ "$native_target" == kubernetes ]]; then
+                kube -n fp-control logs native-reconciler | sort | uniq -c || true
+                kube -n fp-workloads get deployments,services,networkpolicies -o yaml || true
+                kube -n fp-workloads describe pods | tail -40 || true
+                kube -n fp-workloads logs -l fuzzypeanut.io/workload --all-containers --tail 40 || true
             else docker logs "$project-native-reconciler" || true; fi
             printf '%s\n' "$logs"
             return 1
@@ -248,7 +273,9 @@ if [[ "$native_watch" == 1 ]]; then
     }
     activate_from_queue 1
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then native_install_browser activation; fi
-    if [[ "$native_target" == compose ]]; then verify_native_workspace; fi
+    if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_enrollment "$principal"
+    elif [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
+    elif [[ "$native_target" == compose ]]; then verify_native_workspace; fi
     if [[ "$native_releases" == 1 ]]; then
         release_from_browser upgrade 2
         release_from_browser rollback 3
@@ -259,6 +286,8 @@ if [[ "$native_watch" == 1 ]]; then
     fi
     native_install_browser disable
     wait_native_cleanup
+    if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_unenrollment "$principal"
+    elif [[ "$enrollment" == 1 ]]; then verify_unenrollment "$principal"; fi
     echo "PASS unattended $native_target controller deployed, activated and cleaned a browser-requested installation"
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then
         cp "$root/screenshots/"*.png "$FP_LIFECYCLE_SCREENSHOTS_DIR/"

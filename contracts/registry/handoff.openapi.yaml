@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.12.0
+  version: 1.13.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -283,6 +283,15 @@ paths:
                       candidate:
                         type: string
                         pattern: '^sha256:[a-f0-9]{64}$'
+                      host:
+                        description: The controller's workload name for the service (1.13); see handoff-v1.md.
+                        type: string
+                        pattern: '^fp-[a-f0-9]{32}$'
+                      port:
+                        description: The service's approved workload port (1.13).
+                        type: integer
+                        minimum: 1024
+                        maximum: 65535
                   route:
                     $ref: '../foundation/v1.schema.json#/$defs/route'
                   target:
@@ -401,6 +410,10 @@ components:
             type: array
             items:
               type: string
+        workloadAudit:
+          type: object
+          description: Services whose signed definition declares `audit` true (1.13). Other services are omitted.
+          additionalProperties: {const: true}
         workloadIndexes:
           description: >-
             Signed OCI image index digest per manifest service whose signed image is an index (1.11). The service's

@@ -194,11 +194,46 @@ case "${1:-}" in
     FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       bash components/deployment-controller/tests/live_provisioning.sh
     ;;
+  enrollment)
+    # PRD 0031 increment 3: a browser-requested install that the unattended controller enrolls itself (workload CA
+    # certificate, Identity-admitted readiness key, bundle) and activates, then cleans up, on Compose or Restricted K3s.
+    [[ "$default_app" =~ ^(compose|k3s)$ ]]
+    for component in identity authorization gateway deployment-controller; do
+      build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
+    done
+    build . components/registry/Dockerfile fp-ci-registry:local
+    build . components/shell/Dockerfile fp-ci-shell:local --build-arg FP_GATEWAY_IMAGE=fp-ci-gateway:local
+    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+    # The synthetic workload, staged as digest-bound OCI blobs like a verified package.
+    fixture_image=fuzzypeanut/prd0003-app-readiness:ingress
+    # On Compose the image keeps BuildKit's attestation index, so the controller loads an index from the package
+    # store. The K3s fixture imports the image into containerd under the approved digest only, which must then be
+    # the image manifest itself.
+    attestations=()
+    if [[ "$default_app" == k3s ]]; then attestations=(--provenance=false --sbom=false); fi
+    docker build "${attestations[@]}" -t "$fixture_image" -f components/deployment-controller/tests/Readiness.Dockerfile \
+      components/deployment-controller/tests
+    mkdir "$work/oci" "$work/wheels"
+    docker image inspect "$fixture_image" --format 'docker.io/{{index .RepoDigests 0}}' >"$work/oci/image"
+    docker save "$fixture_image" | tar -x -C "$work/oci" blobs/sha256
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/identity/tests:/tests:ro" \
+      -v "$work/wheels:/wheels" "$python" python -m pip download --disable-pip-version-check --no-cache-dir \
+      --only-binary=:all: --require-hashes -r /tests/requirements.lock --dest /wheels
+    k3s=0
+    if [[ "$default_app" == k3s ]]; then k3s=1; fi
+    FP_TEST_K3S=$k3s FP_TEST_CONNECTED=1 FP_TEST_LIVE_READINESS=1 FP_TEST_LIVE_NATIVE_INSTALL=1 \
+      FP_TEST_LIVE_NATIVE_WATCH=1 FP_TEST_LIVE_ENROLLMENT=1 FP_LIVE_IMAGE_TAG="$fixture_image" \
+      FP_LIVE_BLOBS="$work/oci/blobs/sha256" FP_LIVE_IMAGE_FILE="$work/oci/image" FP_TEST_WHEELS="$work/wheels" \
+      FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local \
+      FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local \
+      FP_TEST_SHELL_IMAGE=fp-ci-shell:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local \
+      bash components/deployment-controller/tests/live_automatic_compose.sh
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
 esac

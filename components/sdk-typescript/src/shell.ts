@@ -356,6 +356,7 @@ export type ReadPluginInstallationCatalogResponse = {
       description: string | null
     })[]
     frontend: boolean
+    audit: boolean
   })[]
   installations: ({
     pluginId: string
@@ -394,6 +395,7 @@ export type ReadPluginUpgradeCatalogResponse = {
       description: string | null
     })[]
     frontend: boolean
+    audit: boolean
   })[]
   installations: ({
     pluginId: string
@@ -432,6 +434,7 @@ export type ReadPluginRollbackCatalogResponse = {
       description: string | null
     })[]
     frontend: boolean
+    audit: boolean
   })[]
   installations: ({
     pluginId: string
@@ -470,6 +473,7 @@ export type ReadPluginReenableCatalogResponse = {
       description: string | null
     })[]
     frontend: boolean
+    audit: boolean
   })[]
   installations: ({
     pluginId: string

@@ -177,7 +177,8 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let access=Access{app:app.clone(),org:org.into(),method:Method::GET,path:dav.private().into(),handle:String::new()};
         let binding=access.route().await?;
         access.check_delegation(&binding,proof).await?;
-        let peer=&access.peer(&binding)?.0.peer;
+        let (workload,_)=access.peer(&binding)?;
+        let peer=&workload.peer;
         let path=format!("{}/{suffix}",dav.private());
         let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
         let mut outbound=peer.client.request(parts.method,peer.url(&path,None)).bearer_auth(proof).body(bytes);
@@ -258,7 +259,8 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
         };
         let binding = access.route().await?;
         let proof = access.authorize(&binding).await?;
-        let peer = &access.peer(&binding)?.0.peer;
+        let (workload, _) = access.peer(&binding)?;
+        let peer = &workload.peer;
         let available = json_reply(
             peer.client
                 .post(peer.url(check, None))

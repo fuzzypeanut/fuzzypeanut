@@ -6,6 +6,7 @@ mod operator;
 mod trust;
 mod accounts;
 mod sharing;
+mod workload_keys;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -547,6 +548,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/devices/manage",post(devices::manage))
                 .route("/internal/v1/identity/devices/access",post(devices::access))
                 .route("/internal/v1/identity/workloads/readiness-proof", post(workload_readiness))
+                .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, delegation, membership_delivery, capacity: tokio::sync::Semaphore::new(64),
                     enrollment_provider: env::var("FP_ENROLLMENT_PROVIDER_ID").ok().filter(|id| identifier(id)) }));

@@ -1,6 +1,7 @@
 mod ledger;
 mod retention;
 mod trust;
+mod workload_keys;
 
 use anyhow::{Context, Result, bail};
 use axum::{
@@ -335,6 +336,7 @@ async fn main() -> Result<()> {
                 .route("/health/ready", get(ready))
                 .route("/api/v1/audit/records", get(read).post(write))
                 .route("/api/v1/audit/records/export", get(export))
+                .route("/internal/v1/workload-keys", axum::routing::post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, capacity: tokio::sync::Semaphore::new(64) }));
             let addr: SocketAddr = env::var("FP_AUDIT_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;

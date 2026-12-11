@@ -164,3 +164,24 @@ async fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod audit_declaration_tests {
+    use super::{validate_manifest, validator};
+
+    #[test]
+    fn services_may_declare_only_audit_true() {
+        let validator = validator().expect("schema");
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/fixtures/connector.json")).expect("fixture");
+        assert!(validate_manifest(&validator, fixture.clone()).is_ok());
+        let mut declared = fixture.clone();
+        declared["services"][0]["audit"] = serde_json::json!(true);
+        assert!(validate_manifest(&validator, declared).is_ok());
+        for value in [serde_json::json!(false), serde_json::json!("true"), serde_json::json!(1)] {
+            let mut invalid = fixture.clone();
+            invalid["services"][0]["audit"] = value;
+            assert_eq!(validate_manifest(&validator, invalid).err(), Some("INVALID_MANIFEST"));
+        }
+    }
+}

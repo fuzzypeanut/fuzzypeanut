@@ -131,6 +131,9 @@
         {/each}
       </fieldset>
     {/if}
+    {#if pending.pkg.audit}
+      <p>Writes to the organization audit log.</p>
+    {/if}
     {#if pending.pkg.frontend}
       <p>The frontend runs as trusted code on the workspace origin. It can act with the signed-in user's access within that origin. Publisher verification confirms who signed the package. The frontend runs without a sandbox, and code safety requires separate review.</p>
       <label class="consent"><input type="checkbox" bind:checked={frontend} disabled={busy || !!confirmation}>

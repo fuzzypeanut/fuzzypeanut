@@ -216,7 +216,7 @@ pub(crate) async fn start(
             {
                 return Err("ADAPTER_NETWORK_MISMATCH");
             }
-            let (reference, _) = adapter.docker_image(&job.workload).await?;
+            let (reference, _) = adapter.docker_image(&job.workload, None).await?;
             let directory = job.directory()?;
             match fs::DirBuilder::new().mode(0o750).create(&directory) {
                 Ok(()) => {}

@@ -1085,7 +1085,7 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [candidate, pluginId, name, publisher, version, activeVersion, architecture, permissions, frontend]
+                      required: [candidate, pluginId, name, publisher, version, activeVersion, architecture, permissions, frontend, audit]
                       properties:
                         candidate: {type: string}
                         pluginId: {type: string}
@@ -1104,6 +1104,9 @@ paths:
                               optional: {type: boolean}
                               description: {type: [string, 'null']}
                         frontend: {type: boolean}
+                        # A signed service declares `audit: true` (PRD 0031 Q2); the review says the release writes to the
+                        # organization audit log.
+                        audit: {type: boolean}
                   installations:
                     type: array
                     items:
