@@ -338,6 +338,7 @@ try:
 
     # Every change reaches Audit in the administrator's organization, signed by the Registry's writer key.
     expected = [("fp.registry.source.add", f"admin-mirror:{key}"), ("fp.registry.source.disable", f"admin-mirror:{key}"),
+                ("fp.registry.source.enable", f"admin-mirror:{key}"), ("fp.registry.source.disable", f"admin-mirror:{key}"),
                 ("fp.registry.source.enable", f"admin-mirror:{key}"), ("fp.registry.source.remove", f"admin-mirror:{key}"),
                 ("fp.registry.publisher.trust", fingerprint(KEEP)), ("fp.registry.publisher.trust", fingerprint(NEW)),
                 ("fp.registry.publisher.revoke", fingerprint(NEW))]
