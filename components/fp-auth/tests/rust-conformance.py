@@ -600,8 +600,10 @@ def main():
         administrator_reset = os.environ.get("FP_TEST_ADMIN_RESET") == "1"
         fixture = {"uid":uid,"provider":provider,"tls":ctx,"oidc":"fixture-oidc-"+uid,"gateway":"fixture-gateway-"+uid,
                    "oidc_key":Ed25519PrivateKey.generate(),"gateway_key":Ed25519PrivateKey.generate()}
-        if administrator_reset:
+        # The federated enrollment browser case (PRD 0008 AC7) resets the account's authenticator through the Shell.
+        if administrator_reset or os.environ.get("FP_TEST_FEDERATED_ENROLLMENT") == "1":
             trust_entries[workload]["scopes"].append("identity:reset-account-authenticator")
+        if administrator_reset:
             for name, scope in (("oidc","identity:establish"),("gateway","identity:administer-accounts")):
                 path = folder/f"{name}.pub"
                 path.write_bytes(fixture[name+"_key"].public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
