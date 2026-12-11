@@ -535,7 +535,7 @@ kube_provision() {
     kube -n fp-control run "$2" -i --quiet --rm --restart=Never --image="$FP_TEST_CONTROLLER_IMAGE" \
         --overrides="$overrides" <"$1"
 }
-jq '.fence = "fence-kube" | .snapshot.provisioning.api.generatedSecrets = ["sealing-key"]
+jq '.fence = "fence-kube" | .sealed.target = "kubernetes" | .snapshot.provisioning.api.generatedSecrets = ["sealing-key"]
     | .snapshot.inputs.secrets["sealing-key"] = "generated"' "$root/work/administrator.json" >"$root/work/kube.json"
 output=$(kube_provision "$root/work/kube.json" kube-provision-1) || fail "K3s provisioning: $output"
 reported <(printf '%s\n' "$output") done done || fail "K3s provisioning did not complete: $output"
