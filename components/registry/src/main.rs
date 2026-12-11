@@ -11,6 +11,7 @@ mod manifest;
 mod signature;
 mod source;
 mod source_admin;
+mod source_install;
 mod staging;
 mod strict_json;
 mod version;

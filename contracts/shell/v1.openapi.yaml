@@ -1524,6 +1524,237 @@ paths:
         '409': {description: 'Stale generation, fingerprint mismatch, unknown or conflicting key, or changed replay'}
         '428': {description: Expected generation required}
         '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/available:
+    get:
+      operationId: readAvailablePlugins
+      security: [{platformSession: []}]
+      description: The Available view (PRD 0031 S-6). Lists what the cached verified indexes of enabled sources offer this organization, each plugin's latest version that is not revoked, whether an active trusted publisher key covers it, the installed version and whether its index revoked it, and the organization's recent source installations with their progress. The serving Registry never fetches; refresh asks the fetcher. Requires platform.plugins.install.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Available plugins, sources and source installations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, sources, plugins, requests]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [name]
+                      properties:
+                        name: {type: string, maxLength: 63}
+                        serial: {type: [integer, 'null']}
+                        expired: {type: [boolean, 'null']}
+                        fetchedAt: {type: [string, 'null']}
+                        refresh:
+                          type: [object, 'null']
+                          properties:
+                            state: {enum: [queued, refreshing, done, refused]}
+                            code: {type: [string, 'null']}
+                        code: {type: [string, 'null']}
+                  plugins:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, pluginId, publisher, trusted, architectures, installedRevoked]
+                      properties:
+                        source: {type: string}
+                        pluginId: {type: string}
+                        name: {type: [string, 'null']}
+                        publisher: {type: string}
+                        trusted: {type: boolean}
+                        version: {type: [string, 'null']}
+                        architectures: {type: array, items: {enum: [amd64, arm64]}}
+                        installedVersion: {type: [string, 'null']}
+                        installedRevoked: {type: boolean}
+                        operation: {enum: [install, upgrade, null]}
+                  requests:
+                    type: array
+                    items:
+                      type: object
+                      required: [requestId, operation, pluginId, version, source, architecture, state]
+                      properties:
+                        requestId: {type: string, format: uuid}
+                        operation: {enum: [install, upgrade]}
+                        pluginId: {type: string}
+                        version: {type: string}
+                        source: {type: string}
+                        architecture: {enum: [amd64, arm64]}
+                        createdAt: {type: string}
+                        state: {enum: [queued, fetching, installing, pending, submitted, running, active, withdrawn, refused]}
+                        code: {type: [string, 'null']}
+                        bytesDone: {type: [integer, 'null']}
+                        bytesTotal: {type: [integer, 'null']}
+        '401': {description: Browser session required}
+        '403': {description: platform.plugins.install or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: changeAvailablePlugins
+      security: [{platformSession: []}]
+      description: 'refresh asks the fetcher to refresh every enabled source, at most hourly (every minute while a source has no verified index). review asks the fetcher for only the signed manifest the index names and, once it is verified, returns the permission, frontend-consent, egress and secret review; until then it returns state pending. install is the one confirmation: the request is recorded, then fetched, staged, approved and given an intent automatically; progress is read from the Available view by request ID. Administrator-entered secret values are sealed by the Gateway to the deployment controller and never stored in plain text.'
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: &available_change
+              type: object
+              additionalProperties: false
+              required: [operation]
+              properties:
+                operation: {enum: [refresh, review, install, upgrade]}
+                source: {type: string, maxLength: 63}
+                pluginId: {type: string, maxLength: 128}
+                version: {type: string, maxLength: 128}
+                architecture: {enum: [amd64, arm64]}
+                manifestDigest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+                grants: {type: array, maxItems: 512, items: {type: string, maxLength: 128}}
+                frontend: {type: boolean}
+                egress: {type: object, additionalProperties: {type: string, maxLength: 63}}
+                secrets: {type: object, additionalProperties: {enum: [generated, administrator, operator]}}
+                values: {type: object, additionalProperties: {type: string}}
+      responses: &available_change_responses
+        '200':
+          description: 'refresh: the sources queued. review: state pending, or state ready with the review. install or upgrade: the accepted request ID, also on exact replay.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  queued: {type: array, items: {type: string}}
+                  state: {enum: [pending, ready]}
+                  requestId: {type: string, format: uuid}
+                  accepted: {type: boolean}
+                  pluginId: {type: string}
+                  version: {type: string}
+                  candidate: {type: string}
+                  manifestDigest: {type: string}
+                  name: {type: [string, 'null']}
+                  publisher: {type: [string, 'null']}
+                  description: {type: [string, 'null']}
+                  permissions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, optional]
+                      properties:
+                        id: {type: string}
+                        optional: {type: boolean}
+                        description: {type: [string, 'null']}
+                  frontend: {type: boolean}
+                  routes:
+                    type: array
+                    items: {type: object, required: [routeId, action], properties: {routeId: {type: string}, action: {type: string}}}
+                  services:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, audit, database]
+                      properties: {id: {type: string}, audit: {type: boolean}, database: {type: boolean}}
+                  egress:
+                    type: array
+                    items: {type: object, required: [profile, binding], properties: {profile: {type: string}, binding: {type: string}}}
+                  secrets:
+                    type: array
+                    items: {type: object, required: [reference, generated], properties: {reference: {type: string}, generated: {type: boolean}}}
+                  provisioning:
+                    type: object
+                    required: [required, available]
+                    properties: {required: {type: boolean}, available: {type: boolean}}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Permission or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'A stable code: SOURCE_DISABLED, SOURCE_UNAVAILABLE, VERSION_UNKNOWN, VERSION_REVOKED, WORKLOAD_POLICY, SIGNATURE_INVALID, REVIEW_REQUIRED, GRANT_REQUIRED, FRONTEND_UNAPPROVED, PROVISIONING_UNAVAILABLE, INPUT_REQUIRED, EGRESS_BINDING_REQUIRED, INPUT_TOO_LARGE, OPERATION_CONFLICT, STALE_GENERATION or IDEMPOTENCY_CONFLICT. Nothing is recorded or staged.'}
+        '428': {description: Expected revision required}
+        '503': {description: Catalog authority unavailable}
+  /api/v1/admin/plugins/available/upgrade:
+    put:
+      operationId: upgradeAvailablePlugin
+      security: [{platformSession: []}]
+      description: The one confirmation of an upgrade from a source (operation upgrade), as install. Requires platform.plugins.upgrade.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: *available_change
+      responses: *available_change_responses
+  /api/v1/admin/application-actions:
+    get:
+      operationId: readApplicationActions
+      security: [{platformSession: []}]
+      description: Whether the operator's ceiling lets plugin installers admit application actions (applicationActions administrator-approved), and the groups whose members can be allowed to open an installed plugin. Requires platform.plugins.install.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Ceiling mode, groups and the policy revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, administratorApproved, groups]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  administratorApproved: {type: boolean}
+                  groups: {type: array, items: {type: string}}
+        '401': {description: Browser session required}
+        '403': {description: platform.plugins.install required}
+        '503': {description: Authorization unavailable}
+    put:
+      operationId: admitApplicationActions
+      security: [{platformSession: []}]
+      description: '"Allow members to open <app>": admits an installed plugin''s route actions in this organization and grants one group the route entitlements. Only plugin.* actions of that plugin, never platform actions, within the operator ceiling.'
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, plugin, routes]
+              properties:
+                kind: {enum: [admitActions]}
+                plugin: {type: string, maxLength: 128}
+                routes:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [action, routeId]
+                    properties: {action: {type: string, maxLength: 128}, routeId: {type: string, maxLength: 128}}
+                groupId: {type: [string, 'null'], maxLength: 128}
+      responses:
+        '200':
+          description: The policy revision
+          content:
+            application/json:
+              schema: {type: object, required: [revision], properties: {revision: {type: integer}}}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Outside the ceiling or not permitted}
+        '409': {description: Stale revision or changed replay}
+        '428': {description: Expected revision required}
+        '503': {description: Authorization unavailable}
   /api/v1/admin/authentication-providers:
     parameters:
       - &providerOrganization {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}

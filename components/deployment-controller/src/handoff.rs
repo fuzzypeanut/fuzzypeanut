@@ -27,7 +27,7 @@ pub fn tls_client(ca_setting: &str) -> Result<Client, &'static str> {
         .timeout(Duration::from_secs(3)).build().map_err(|_| "HANDOFF_CONFIGURATION")
 }
 
-async fn call(organization: &str, request: &str, fence: &str, path: &str, scope: &str,
+pub(crate) async fn call(organization: &str, request: &str, fence: &str, path: &str, scope: &str,
     deadline: Option<u64>) -> Result<Value, &'static str>
 {
     let body = json!({"organization":organization,"request":request,"fence":fence});

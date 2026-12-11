@@ -2,7 +2,7 @@ use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILA
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
 use serde_json::json;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
 use std::sync::Arc;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -909,6 +909,14 @@ const ENABLE_PLUGIN: &str = "platform.plugins.enable";
 const MANAGE_SOURCES: &str = "platform.sources.manage";
 const SOURCES: &str = "/api/v1/admin/sources";
 const PUBLISHERS: &str = "/api/v1/admin/publishers";
+/// One-click installation from configured sources (PRD 0031 increment 6): the Available view, its refresh, review and
+/// install under `platform.plugins.install`, and upgrades under `platform.plugins.upgrade`.
+const AVAILABLE: &str = "/api/v1/admin/plugins/available";
+const AVAILABLE_UPGRADE: &str = "/api/v1/admin/plugins/available/upgrade";
+/// Letting members open an installed plugin's pages: admitted actions and their group route entitlements.
+const APPLICATION_ACTIONS: &str = "/api/v1/admin/application-actions";
+/// Most plaintext bytes of administrator-entered secrets in one request; sealed, they stay within the Registry's 64 KiB.
+const MAX_SECRET_BYTES: usize = 60 * 1024;
 
 fn release_operation(action: &str) -> Option<&'static str> {
     match action {
@@ -927,6 +935,62 @@ struct InstallPluginInput {
     architecture: String,
     grants: Vec<String>,
     frontend: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct AvailableInput {
+    operation: String,
+    source: Option<String>,
+    plugin_id: Option<String>,
+    version: Option<String>,
+    architecture: Option<String>,
+    manifest_digest: Option<String>,
+    grants: Option<Vec<String>>,
+    frontend: Option<bool>,
+    #[serde(default)]
+    egress: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    secrets: std::collections::BTreeMap<String, String>,
+    /// Administrator-entered secret values by reference. They never leave the Gateway unsealed.
+    #[serde(default)]
+    values: std::collections::BTreeMap<String, String>,
+}
+
+/// The Registry change for an Available-view write, with every administrator-entered value sealed to the deployment
+/// controller and bound to this organization, plugin, reference and request.
+fn available_change(input: AvailableInput, upgrade: bool, organization: &str, request_id: &str, revision: i64,
+    controller_key: Option<&[u8]>) -> Result<serde_json::Value>
+{
+    let allowed = if upgrade { input.operation == "upgrade" }
+        else { matches!(input.operation.as_str(), "refresh" | "review" | "install") };
+    if !allowed { return Err(INVALID); }
+    let mut sealed = Vec::with_capacity(input.values.len());
+    if !input.values.is_empty() {
+        let plugin = input.plugin_id.as_deref().filter(|id| super::identifier(id)).ok_or(INVALID)?;
+        if !matches!(input.operation.as_str(), "install" | "upgrade")
+            || input.values.values().map(String::len).sum::<usize>() > MAX_SECRET_BYTES
+            || input.values.keys().any(|reference| input.secrets.get(reference).map(String::as_str) != Some("administrator"))
+        { return Err(INVALID); }
+        let key = controller_key.ok_or(UNAVAILABLE)?;
+        for (reference, value) in &input.values {
+            let aad = crate::sealed::binding(organization, plugin, reference, request_id).ok_or(INVALID)?;
+            let (encapsulated, ciphertext) = crate::sealed::seal(key, &aad, value.as_bytes()).ok_or(UNAVAILABLE)?;
+            sealed.push(json!({"reference":reference,"encapsulated":STANDARD.encode(encapsulated),
+                "ciphertext":STANDARD.encode(ciphertext)}));
+        }
+    }
+    let mut change = json!({"operation":input.operation,"revision":revision,"requestId":request_id});
+    for (name, field) in [("source",input.source),("pluginId",input.plugin_id),("version",input.version),
+        ("architecture",input.architecture),("manifestDigest",input.manifest_digest)] {
+        if let Some(field) = field { change[name] = json!(field); }
+    }
+    if let Some(grants) = input.grants { change["grants"] = json!(grants); }
+    if let Some(frontend) = input.frontend { change["frontend"] = json!(frontend); }
+    if !input.egress.is_empty() { change["egress"] = json!(input.egress); }
+    if !input.secrets.is_empty() { change["secrets"] = json!(input.secrets); }
+    if !sealed.is_empty() { change["sealed"] = json!(sealed); }
+    Ok(change)
 }
 
 #[derive(serde::Deserialize)]
@@ -1028,6 +1092,13 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         ("/api/v1/admin/plugins/admission", "POST") if app.registry_package_admission =>
             ("/internal/v1/registry/catalog/admission", ADMIT_PLUGIN),
         ("/api/v1/admin/plugins/admission", _) => return Err(StatusCode::NOT_FOUND),
+        (AVAILABLE, "GET" | "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/sources/install", INSTALL_PLUGIN),
+        (AVAILABLE_UPGRADE, "PUT") if app.registry_package_admission =>
+            ("/internal/v1/registry/sources/install", UPGRADE_PLUGIN),
+        (AVAILABLE | AVAILABLE_UPGRADE, _) => return Err(StatusCode::NOT_FOUND),
+        (APPLICATION_ACTIONS, "GET" | "PUT") =>
+            ("/internal/v1/authorization/application-actions", INSTALL_PLUGIN),
         ("/api/v1/admin/plugins/install", "GET" | "PUT") if app.registry_package_admission =>
             ("/internal/v1/registry/catalog/install", INSTALL_PLUGIN),
         ("/api/v1/admin/plugins/upgrade", "GET" | "PUT") if app.registry_package_admission =>
@@ -1069,8 +1140,9 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let organization = unique_header(&parts.headers, "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let release = release_operation(action);
-    let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() { std::time::Duration::from_secs(30) }
+    let available = matches!(route, AVAILABLE | AVAILABLE_UPGRADE);
+    let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
+    let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
         else if discovery || test_sign_in || route == PROVIDERS { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
@@ -1087,7 +1159,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
             let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
@@ -1097,6 +1169,10 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 let value: AuthenticationPolicyInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 Some(json!({"restricted":value.restricted,"allowedProviders":value.allowed_providers,
                     "revision":revision,"requestId":request_id.to_string()}))
+            } else if available {
+                let value: AvailableInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                Some(available_change(value, route == AVAILABLE_UPGRADE, organization, &request_id.to_string(), revision,
+                    app.controller_input_key.as_deref())?)
             } else if release.is_some() {
                 let value: InstallPluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 Some(json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
@@ -1133,7 +1209,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 if !super::identifier(&plugin.plugin_id) { return Err(INVALID); }
                 Some(json!({"plugin":plugin.plugin_id,"generation":revision,"requestId":request_id.to_string()}))
             } else {
-            let mut command = if action == "platform.application-access.manage" {
+            let mut command = if action == "platform.application-access.manage" || route == APPLICATION_ACTIONS {
                 let change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 json!({"change":change})
             } else if path.ends_with("/organization-appearance") {
@@ -1172,7 +1248,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             .bearer_auth(proof).json(&delegation)).await?;
         let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let peer = &app.authorization;
-        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() {
+        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() || available {
             let resource = json!({"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                 "id":organization,"capabilityVersion":"1.0.0"});
             let decision = super::json_reply(peer.client.post(peer.url("/api/v1/authorization/check",None))
@@ -1217,7 +1293,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     json!({"organization":organization,"actor":actor,"manifest":mutation})
                 } else if let Some(operation) = release {
                     json!({"organization":organization,"actor":actor,"operation":operation,"change":mutation})
-                } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES) {
+                } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES) || available {
                     json!({"organization":organization,"actor":actor,"change":mutation})
                 } else if action==UNINSTALL_PLUGIN {
                     json!({"organization":organization,"actor":actor,"uninstall":{
@@ -1231,6 +1307,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     .map(|byte| format!("{byte:02x}")).collect();
                 let scoped = signer.proof("fp.registry","registry:catalog-admin",
                     json!({"org":organization,"request":match action {
+                        _ if available => "source-install",
                         ADMIT_PLUGIN => "catalog-admission",
                         PURGE_PLUGIN => "catalog-purge",
                         MANAGE_SOURCES if route==SOURCES => "source-admin",
@@ -1265,7 +1342,8 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 axum::Json(json!({"discovery":"passed"}))).into_response());
         }
         if !matches!(status.as_u16(), 200 | 400 | 403 | 404 | 409 | 503) { return Err(UNAVAILABLE); }
-        let response_limit = if group_permissions { 280 * 1024 } else { 200 * 1024 };
+        // The Available view lists every plugin of every enabled source.
+        let response_limit = if group_permissions { 280 * 1024 } else if available { 1024 * 1024 } else { 200 * 1024 };
         let mut bytes = Vec::new();
         while let Some(chunk) = result.chunk().await.map_err(|_| UNAVAILABLE)? {
             if bytes.len() + chunk.len() > response_limit { return Err(UNAVAILABLE); }
@@ -1455,5 +1533,45 @@ mod provider_tests {
         assert_eq!(single_cookie(&headers, "__Host-fp_oidc"), Some("state"));
         headers.append(header::COOKIE, "__Host-fp_oidc_provider=corporate".parse().unwrap());
         assert_eq!(single_cookie(&headers, PROVIDER_COOKIE), None);
+    }
+}
+
+#[cfg(test)]
+mod available_tests {
+    use super::*;
+
+    fn input(body: serde_json::Value) -> AvailableInput {
+        serde_json::from_value(body).unwrap()
+    }
+
+    #[test]
+    fn administrator_secrets_reach_the_registry_only_sealed() {
+        let (_, public) = <hpke::kem::X25519HkdfSha256 as hpke::Kem>::gen_keypair();
+        let key = hpke::Serializable::to_bytes(&public).to_vec();
+        let body = json!({"operation":"install","source":"household","pluginId":"org.example.notes","version":"1.0.0",
+            "architecture":"amd64","manifestDigest":"sha256:00","grants":["org.example.notes.read"],"frontend":true,
+            "egress":{"mail":"mail"},"secrets":{"api-token":"administrator","key":"generated"},
+            "values":{"api-token":"correct horse"}});
+        let change = available_change(input(body.clone()), false, "org-household", "req-1", 7, Some(&key)).unwrap();
+        assert!(!change.to_string().contains("correct horse"));
+        assert_eq!(change["sealed"][0]["reference"], "api-token");
+        assert_eq!(STANDARD.decode(change["sealed"][0]["encapsulated"].as_str().unwrap()).unwrap().len(), 32);
+        assert_eq!((change["revision"].clone(), change["requestId"].clone()), (json!(7), json!("req-1")));
+        assert_eq!(change["secrets"], body["secrets"]);
+        // A value for a reference not entered by the administrator, or without the controller key, is refused.
+        let mut generated = body.clone();
+        generated["values"] = json!({"key":"x"});
+        assert_eq!(available_change(input(generated), false, "o", "r", 1, Some(&key)).err(), Some(INVALID));
+        assert_eq!(available_change(input(body.clone()), false, "o", "r", 1, None).err(), Some(UNAVAILABLE));
+        let mut large = body.clone();
+        large["values"] = json!({"api-token":"x".repeat(MAX_SECRET_BYTES + 1)});
+        assert_eq!(available_change(input(large), false, "o", "r", 1, Some(&key)).err(), Some(INVALID));
+        // Upgrades go only through the upgrade route, and review carries no values.
+        assert_eq!(available_change(input(body.clone()), true, "o", "r", 1, Some(&key)).err(), Some(INVALID));
+        let mut review = body;
+        review["operation"] = json!("review");
+        assert_eq!(available_change(input(review), false, "o", "r", 1, Some(&key)).err(), Some(INVALID));
+        let refresh = available_change(input(json!({"operation":"refresh"})), false, "o", "r", 3, None).unwrap();
+        assert_eq!(refresh, json!({"operation":"refresh","revision":3,"requestId":"r"}));
     }
 }

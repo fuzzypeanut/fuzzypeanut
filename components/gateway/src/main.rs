@@ -1,5 +1,6 @@
 mod carddav;
 mod browser;
+mod sealed;
 
 use axum::{
     Router,
@@ -131,6 +132,9 @@ struct Config {
     registry_uninstall_target: Option<String>,
     #[serde(default)]
     registry_package_admission: bool,
+    /// The deployment controller's X25519 input key, raw and unpadded base64url, to which administrator-entered plugin
+    /// secrets are sealed (PRD 0031 increment 6).
+    controller_input_key: Option<String>,
 }
 
 struct Peer {
@@ -289,6 +293,7 @@ struct App {
     registry_catalog_key: Option<Signer>,
     registry_uninstall_target: Option<String>,
     registry_package_admission: bool,
+    controller_input_key: Option<Vec<u8>>,
 }
 
 impl App {
@@ -358,6 +363,9 @@ impl App {
         let account_administration_key = config.account_administration_key.map(Signer::load).transpose()?;
         let registry_catalog_key = config.registry_catalog_key.map(Signer::load).transpose()?;
         if config.registry_package_admission && registry_catalog_key.is_none() { return Err(INVALID); }
+        let controller_input_key = config.controller_input_key.map(|key| {
+            URL_SAFE_NO_PAD.decode(key).ok().filter(|key| key.len() == 32 && config.registry_package_admission).ok_or(INVALID)
+        }).transpose()?;
         if config.registry_uninstall_target.as_deref().is_some_and(|target|
             registry_catalog_key.is_none() || !matches!(target,"compose" | "kubernetes")) { return Err(INVALID); }
         if config.account_role_administration && (account_administration_key.is_none() || local_auth.is_none()) {
@@ -369,7 +377,7 @@ impl App {
             account_role_administration:config.account_role_administration,
             authentication_policy_administration:config.authentication_policy_administration,
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
-            registry_package_admission:config.registry_package_admission,
+            registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, dynamic, slots: Arc::new(Semaphore::new(64)) })
     }
@@ -748,6 +756,9 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/plugins/admission", axum::routing::post(browser::admin_policy))
         .route("/api/v1/admin/sources", axum::routing::get(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/admin/publishers", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/available", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/plugins/available/upgrade", axum::routing::put(browser::admin_policy))
+        .route("/api/v1/admin/application-actions", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/install", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/upgrade", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/rollback", axum::routing::get(browser::admin_policy).put(browser::admin_policy))

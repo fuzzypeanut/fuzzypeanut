@@ -85,7 +85,7 @@ def configure_browser(folder, origin):
             trust["fixture-account-admin"]["scopes"].append("identity:administer-provider-policy")
             if test_provider_activation:
                 trust["fixture-account-admin"]["scopes"].append("identity:activate-provider")
-    if os.environ.get("FP_TEST_PLUGIN_DISABLE") == "1" or os.environ.get("FP_TEST_SOURCE_TRUST") == "1":
+    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL")):
         registry_admin = Ed25519PrivateKey.generate()
         private = folder/"registry-admin.der"
         private.write_bytes(registry_admin.private_bytes(Encoding.DER,PrivateFormat.PKCS8,NoEncryption()))
@@ -94,7 +94,7 @@ def configure_browser(folder, origin):
         config["registryCatalogKey"] = {"issuer":"fixture-registry-admin","keyId":"default","privateKeyFile":str(private)}
         if os.environ.get("FP_TEST_PLUGIN_UNINSTALL") == "1":
             config["registryUninstallTarget"] = "compose"
-        if os.environ.get("FP_TEST_PLUGIN_ADMISSION") == "1":
+        if os.environ.get("FP_TEST_PLUGIN_ADMISSION") == "1" or os.environ.get("FP_TEST_SOURCE_INSTALL") == "1":
             config["registryPackageAdmission"] = True
     (folder/"gateway.json").write_text(json.dumps(config))
     return trust
@@ -229,6 +229,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     # PRD 0031 increment 5: only org-household grants the administrator platform.sources.manage.
     test_sources = os.environ.get("FP_TEST_SOURCE_TRUST") == "1"
     manage_sources = "platform.sources.manage"
+    # PRD 0031 increment 6: org-household grants the administrator plugin installation and upgrade, and the ceiling
+    # lets installers admit an installed plugin's own actions.
+    test_source_install = os.environ.get("FP_TEST_SOURCE_INSTALL") == "1"
+    install_actions = ("platform.plugins.install", "platform.plugins.upgrade")
     disable_plugin = "platform.plugins.disable"
     manage_access = "platform.application-access.manage"
     manage_provider_policy = "platform.organizations.authentication.manage"
@@ -270,13 +274,16 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append("platform.plugins.admit")
     if test_sources:
         actions.append(manage_sources)
+    if test_source_install:
+        actions.extend(install_actions)
     if test_profile:
         actions.append(manage_profile)
     if test_members:
         actions.append(remove_member)
     if test_add:
         actions.append(add_member)
-    ceiling.write_text(json.dumps({"allow":actions}))
+    ceiling.write_text(json.dumps({"allow":actions,
+        **({"applicationActions":"administrator-approved"} if test_source_install else {})}))
     admin("authorization", "second", "migrate")
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-shell-session", str(folder/"shell.pub"))
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-delegate", str(folder/"delegate.pub"))
@@ -326,6 +333,13 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.admit",
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
+        if test_source_install and organization == "org-household":
+            for name in install_actions:
+                scopes.append(name)
+                entitlements.append({"actorId":actor,"effect":"allow","action":name,
+                    "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                                "id":organization,"capabilityVersion":"1.0.0"}})
+            groups = {**groups, "household-members":{}}
         if test_sources and organization == "org-household":
             scopes.append(manage_sources)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_sources,
@@ -408,9 +422,21 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         with connect(Path(database("registry","third","migration")).read_text()) as db:
             assert db.execute("""SELECT count(*) FROM registry_eligible_activation
                 WHERE organization='org-household' AND plugin='org.example.calendar'""").fetchone()[0] == 1
-    if test_sources and not test_plugin_disable:
+    if (test_sources or test_source_install) and not test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
+    if test_source_install:
+        from source_fixture import prepare as prepare_source
+        (folder/"sources").mkdir()
+        (folder/"source-blobs").mkdir()
+        # The catalog commands, the fetcher and the serving Registry resolve local sources under one root.
+        os.environ["FP_SOURCES_ROOT"] = str(folder/"sources")
+        publish_second, activate_source, unstaged = prepare_source(folder, admin,
+            Path(database("registry","third","migration")).read_text(), folder/"sources")
+        fetcher = stack.enter_context(subprocess.Popen(["/app/fp-registry", "watch-fetches"], env=dict(os.environ,
+            FP_DATABASE_URL_FILE=database("registry","third","runtime"), FP_SOURCES_ROOT=str(folder/"sources"),
+            FP_REGISTRY_PACKAGE_BLOBS=str(folder/"source-blobs"))))
+        stack.callback(fetcher.terminate)
     # The Registry's own Audit writer key for source and publisher-trust administration events.
     registry_writer = Ed25519PrivateKey.generate()
     (folder/"registry-audit.pem").write_bytes(registry_writer.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
@@ -480,6 +506,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
         FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission else "",
         FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "",
+        FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
         FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
         FP_AUDIT_ISSUER="fixture-registry-audit", FP_AUDIT_KEY_FILE=str(folder/"registry-audit.pem"))))
     stack.callback(registry.terminate)
@@ -642,7 +669,30 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             if pending.exists():
                 pending.unlink()
                 execute()
+        if test_source_install:
+            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source)):
+                if (state/command).exists():
+                    (state/command).unlink()
+                    execute()
+                    (state/f"{command}-complete").touch()
+            if (state/"source-unstaged").exists():
+                (state/"source-unstaged").unlink()
+                (state/"source-unstaged.tmp").write_text(json.dumps(unstaged()))
+                (state/"source-unstaged.tmp").replace(state/"source-unstaged.json")
         if (state/"done").exists():
+            if test_source_install:
+                from psycopg import connect
+                with connect(Path(database("authorization","second","migration")).read_text()) as db:
+                    snapshot = db.execute("""SELECT snapshot FROM organization_policy
+                        WHERE organization_id='org-household'""").fetchone()[0]
+                assert snapshot["application_actions"] == {"org.example.notes":["org.example.notes.read"]}, snapshot
+                assert "org.example.notes.read" in snapshot["organization"]["allow"]
+                assert [entry for entry in snapshot["entitlements"] if entry.get("groupId") == "household-members"] == [{
+                    "groupId":"household-members","effect":"allow","action":"org.example.notes.read",
+                    "resource":{"organizationId":"org-household","owner":"org.example.notes","type":"platform.route",
+                                "id":"notes","capabilityVersion":"1.0.0"}}], snapshot["entitlements"]
+                print("PASS members of the chosen group may open the installed plugin's route: action admitted, "
+                      "route entitled", flush=True)
             if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:

@@ -154,7 +154,8 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          # Installation-wide sources and publisher trust (PRD 0031 D-2): the first administrator holds it (Q9);
          # every other administrator needs an explicit grant, since no other action implies it.
          "platform.sources.manage","org.example.calendar.read"]
-put("authorization/ceiling.json",{"allow":actions})
+# Plugin installers may admit installed plugins' own plugin.* actions (PRD 0031 increment 6).
+put("authorization/ceiling.json",{"allow":actions,"applicationActions":"administrator-approved"})
 put("operator/actions.json",actions)
 for role, port in ports.items():
     def peer(name):
