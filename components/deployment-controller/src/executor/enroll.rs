@@ -702,9 +702,35 @@ mod tests {
     use super::*;
     use x509_parser::pem::Pem;
 
-    const ROOT: &str = include_str!("../../tests/fixtures/workload-ca/root.crt");
-    const WORKLOAD_CA: &str = include_str!("../../tests/fixtures/workload-ca/workload.crt");
-    const WORKLOAD_KEY: &str = include_str!("../../tests/fixtures/workload-ca/workload.key");
+    /// Test-only authorities, generated per run so no key is kept in Git: an installation CA with `pathlen:1`, as
+    /// the installer creates it, and a `pathlen:0` serverAuth workload CA it signed.
+    struct Authorities {
+        root: String,
+        workload_ca: String,
+        workload_key: String,
+    }
+
+    fn authorities() -> &'static Authorities {
+        static AUTHORITIES: std::sync::OnceLock<Authorities> = std::sync::OnceLock::new();
+        AUTHORITIES.get_or_init(|| {
+            let (root, params, key) = authority("Test Installation CA", Some(1), None);
+            let issuer = Issuer::new(params, key);
+            let workload_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+            let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
+            params
+                .distinguished_name
+                .push(DnType::CommonName, "FuzzyPeanut Workload CA");
+            params.is_ca = IsCa::Ca(rcgen::BasicConstraints::Constrained(0));
+            params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+            let workload_ca = params.signed_by(&workload_key, &issuer).unwrap().pem();
+            Authorities {
+                root,
+                workload_ca,
+                workload_key: workload_key.serialize_pem(),
+            }
+        })
+    }
     const IDENTITY: &str =
         "fp.workload.5f7a4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170";
 
@@ -717,9 +743,9 @@ mod tests {
             key_scope,
         };
         Enrollment {
-            ca_certificate: WORKLOAD_CA.into(),
-            ca_key: WORKLOAD_KEY.into(),
-            trust_ca: ROOT.as_bytes().to_vec(),
+            ca_certificate: authorities().workload_ca.clone(),
+            ca_key: authorities().workload_key.clone(),
+            trust_ca: authorities().root.as_bytes().to_vec(),
             authorization_origin: "https://authorization:8443/".into(),
             audit_origin: audit.then(|| "https://audit:8443/".into()),
             identity: admission(
@@ -759,7 +785,7 @@ mod tests {
         assert_eq!(chain.len(), 2, "leaf and workload CA");
         let (_, leaf) = X509Certificate::from_der(&chain[0].contents).unwrap();
         let (_, ca) = X509Certificate::from_der(&chain[1].contents).unwrap();
-        let root_pem = certificates(ROOT.as_bytes());
+        let root_pem = certificates(authorities().root.as_bytes());
         let (_, root) = X509Certificate::from_der(&root_pem[0].contents).unwrap();
         // Byte-identical names are what path builders such as rustls-webpki compare.
         assert_eq!(
@@ -769,7 +795,7 @@ mod tests {
         leaf.verify_signature(Some(ca.public_key())).unwrap();
         ca.verify_signature(Some(root.public_key())).unwrap();
         // RFC 5280 path length along the whole chain: the root allows the workload CA, which allows no CA below.
-        check_chain(WORKLOAD_CA, ROOT.as_bytes()).unwrap();
+        check_chain(&authorities().workload_ca, authorities().root.as_bytes()).unwrap();
         assert_eq!(
             leaf.subject()
                 .iter_common_name()
@@ -809,7 +835,10 @@ mod tests {
             .unwrap();
         let names: Vec<_> = first.files.iter().map(|(name, _)| *name).collect();
         assert_eq!(names, bundle_files());
-        assert_eq!(file(&first, "gateway-ca.crt"), ROOT.as_bytes());
+        assert_eq!(
+            file(&first, "gateway-ca.crt"),
+            authorities().root.as_bytes()
+        );
         assert!(Ed25519KeyPair::from_pkcs8(file(&first, "readiness.pk8")).is_ok());
         assert_ne!(first.readiness_public, second.readiness_public);
         assert_ne!(file(&first, "tls.key"), file(&second, "tls.key"));
@@ -910,8 +939,8 @@ mod tests {
 
     #[test]
     fn the_installation_ca_must_allow_the_workload_intermediate() {
-        // The fixture installation CA has pathlen:1, as the installer creates it.
-        check_chain(WORKLOAD_CA, ROOT.as_bytes()).unwrap();
+        // The test installation CA has pathlen:1, as the installer creates it.
+        check_chain(&authorities().workload_ca, authorities().root.as_bytes()).unwrap();
         for limit in [Some(1), Some(2), None] {
             let (root, workload) = chain(limit, Some(0));
             check_chain(&workload, root.as_bytes()).unwrap();
@@ -946,7 +975,7 @@ mod tests {
             .unwrap();
         let leaf = String::from_utf8(file(&bundle, "tls.crt").to_vec()).unwrap();
         assert_eq!(
-            check_chain(&leaf, ROOT.as_bytes()),
+            check_chain(&leaf, authorities().root.as_bytes()),
             Err("ENROLLMENT_CONFIGURATION")
         );
     }
