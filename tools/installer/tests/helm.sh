@@ -230,9 +230,9 @@ pass 'restore from the backup recovered the account and data on a cluster withou
 # the services' outboxes and reach Audit only after they restart (AR-5).
 recovery_services=(audit identity fp-auth admin-auth)
 kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=0 >/dev/null
-for service in "${recovery_services[@]}"; do
-    kubectl -n fuzzypeanut-system wait --for=delete pod -l "app.kubernetes.io/name=$service" --timeout=180s >/dev/null
-done
+selector="app.kubernetes.io/name in ($(IFS=,; echo "${recovery_services[*]}"))"
+for _ in $(seq 1 180); do [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]] && break; sleep 1; done
+[[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]]
 bash "$suite" recover-administrator | tee "$work/recover.out"
 grep -q 'The first administrator is contained' "$work/recover.out"
 kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=1 >/dev/null
