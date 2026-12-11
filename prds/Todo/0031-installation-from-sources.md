@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved; implementation in progress (increments 1 to 6 merged; integration of increments 3, 4 and 6 in review, PR A then PR B; increment 7 next).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
+Status: **Approved; implementation in progress (increments 1 to 6 and the integration of increments 3, 4 and 6 merged, PRs #79 and #81; increment 7 next).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
