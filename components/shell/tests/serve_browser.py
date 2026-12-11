@@ -207,6 +207,16 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             env=dict(os.environ, FP_DATABASE_URL_FILE=str(folder/"fp_auth-migration"),
                 FP_TOTP_KEY_FILE=str(folder/"envelope"))).strip()
         admin("identity","first","operator","fixture","link",local_provider,auth,ordinary["actor"])
+    # PRD 0008 AC7: an account whose only binding is the Dex identity of migrate@example.com.
+    test_federated = os.environ.get("FP_TEST_FEDERATED_ENROLLMENT") == "1"
+    federated_only = None
+    if test_federated:
+        assert os.environ.get("FP_TEST_ACCOUNT_ADMIN") == "1" and os.environ.get("FP_TEST_ENROLLMENT") == "1"
+        assert not test_provider_activation and not test_provider_link
+        federated_only = admin("identity","first","operator","fixture","create-user","Federated-only fixture account").strip()
+        dex_member = b"6c9b3f1e-6f1d-4a43-9a0b-2b8f7b3e9c21"
+        member_subject = urlsafe_b64encode(bytes((10, len(dex_member))) + dex_member + b"\x12\x05local").decode().rstrip("=")
+        admin("identity","first","operator","fixture","link",provider,member_subject,federated_only)
     test_protected_roles = os.environ.get("FP_TEST_PROTECTED_ROLES") == "1"
     test_provider_policy = os.environ.get("FP_TEST_PROVIDER_POLICY") == "1"
     test_accounts = os.environ.get("FP_TEST_ACCOUNT_ADMIN") == "1" or test_protected_roles or test_provider_policy
@@ -630,6 +640,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             for blob in (folder/"blobs").iterdir():
                 (public_blobs/blob.name).write_bytes(blob.read_bytes())
     credentials = {"login":login,"password":password,"seed":seed.hex(),"recovery":recovery,"actor":actor,"ordinary":ordinary}
+    if federated_only:
+        credentials["federatedOnly"] = federated_only
     if (folder/"browser-bootstrap").exists():
         credentials["bootstrapInvitation"] = (folder/"browser-bootstrap").read_text()
     (state/"credentials.tmp").write_text(json.dumps(credentials))
@@ -852,7 +864,20 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 assert changes == [("grant-account-administrator",actor,UUID(ordinary["actor"]),1,2),
                                    ("revoke-account-administrator",actor,UUID(ordinary["actor"]),2,3)]
                 print("PASS the operator-appointed recovery administrator remained protected and changes were attributed")
-            if test_accounts and not test_protected_roles and not test_provider_policy:
+            if test_federated:
+                from psycopg import connect
+                with connect(Path(database("identity","first","migration")).read_text()) as db:
+                    bindings = db.execute("SELECT provider_id,enabled FROM identity_binding WHERE user_id=%s",
+                                          (federated_only,)).fetchall()
+                    journal = db.execute("""SELECT action,actor FROM identity_operator_journal WHERE user_id=%s
+                        AND action IN ('issue-invitation','accept-invitation','issue-reset-invitation','accept-reset-invitation')
+                        ORDER BY created_at""", (federated_only,)).fetchall()
+                assert (provider,True) in bindings and (local_provider,True) in bindings, bindings
+                assert journal == [("issue-invitation",actor),("accept-invitation",federated_only),
+                                   ("issue-reset-invitation",actor),("accept-reset-invitation",federated_only)], journal
+                print("PASS the federated-only account kept its enabled Dex binding through invitation enrollment and "
+                      "reset, and Identity attributes both invitations to the administrator", flush=True)
+            elif test_accounts and not test_protected_roles and not test_provider_policy:
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:
                     changes = db.execute("""SELECT action,actor,user_id,request_revision,result_revision

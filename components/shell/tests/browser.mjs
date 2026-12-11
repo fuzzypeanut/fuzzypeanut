@@ -999,6 +999,127 @@ try {
     assert.equal((await replacement.json()).actorId,credentials.actor)
     assert.equal((await recover(codes[0])).status(),401)
     console.log('PASS native recovery rotation, origin and account binding, old-code invalidation and replacement single use')
+  } else if (process.env.FP_TEST_FEDERATED_ENROLLMENT === '1') {
+    // PRD 0008 AC7 against Dex: a federated-only account enrolls native credentials through an administrator's
+    // invitation and keeps its federated binding; an authenticator reset later keeps federated sign-in too.
+    const accountId = credentials.federatedOnly
+    const dexLogin = 'migrate@example.com'
+    let adminStep = signInStep
+    let memberStep = -1
+    async function nextStep(after) {
+      const next = (after+1)*30_000
+      if (Date.now()<next) await new Promise(resolve=>setTimeout(resolve,next-Date.now()+300))
+      if (Date.now()%30_000>28_000) await new Promise(resolve=>setTimeout(resolve,2100))
+      return Math.floor(Date.now()/30_000)
+    }
+    const sessionActor = async client => {
+      const current = await client.request.get(origin+'/api/v1/session')
+      return current.status()===200 ? (await current.json()).actorId : current.status()
+    }
+    const opened = []
+    async function federatedSignIn() {
+      const federated = await browser.newContext({ignoreHTTPSErrors:true})
+      opened.push(federated)
+      const federatedPage = await federated.newPage()
+      await federatedPage.goto(origin)
+      await signInWithDex(federatedPage,'fixture-oidc',dexLogin)
+      await federatedPage.waitForURL(origin+'/')
+      assert.equal(await sessionActor(federated),accountId,'federated sign-in did not reach the federated-only account')
+      return federated
+    }
+    async function enroll(token, login, password) {
+      const recipient = await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:320,height:640}})
+      opened.push(recipient)
+      const enrollment = await recipient.newPage()
+      await enrollment.goto(origin)
+      await enrollment.getByRole('button',{name:'Use an enrollment invitation'}).click()
+      await enrollment.getByLabel('Invitation code',{exact:true}).fill(token)
+      await enrollment.getByRole('button',{name:'Open invitation'}).click()
+      await enrollment.getByRole('img',{name:'Scan to set up your authenticator'}).waitFor()
+      await enrollment.getByText('Enter the setup key manually',{exact:true}).click()
+      const setupKey = await enrollment.getByLabel('Authenticator setup key').inputValue()
+      const seed = seedFromBase32(setupKey)
+      await enrollment.getByLabel('Choose a sign-in name').fill(login)
+      await enrollment.getByLabel('Choose a password').fill(password)
+      memberStep = await nextStep(memberStep)
+      await enrollment.getByLabel('Authenticator verification code').fill(totp(seed))
+      await enrollment.getByRole('checkbox',{name:'I saved the recovery codes'}).check()
+      const finished = enrollment.waitForResponse(response=>response.url()===origin+'/api/v1/auth/local/enrollment/finish')
+      await enrollment.getByRole('button',{name:'Finish enrollment'}).click()
+      assert.equal((await finished).status(),200)
+      await enrollment.getByText('Enrollment complete.',{exact:false}).waitFor()
+      assert.equal((await enrollment.locator('body').innerText()).includes(setupKey),false,'the setup key is shown again')
+      return seed
+    }
+    async function nativeSignIn(login, password, seed) {
+      const native = await browser.newContext({ignoreHTTPSErrors:true})
+      opened.push(native)
+      memberStep = await nextStep(memberStep)
+      const answer = await native.request.post(origin+'/api/v1/auth/local/login',{
+        headers:{Origin:origin},data:{login,password,code:totp(seed)}
+      })
+      return {status:answer.status(),actor:await sessionActor(native)}
+    }
+    const accountInput = page.getByRole('textbox',{name:'Account ID'})
+    async function lookUp() {
+      await accountInput.fill(accountId)
+      await page.getByRole('button',{name:'Look up account'}).click()
+      await page.getByRole('heading',{name:'Account status'}).waitFor()
+      await page.getByText(accountId,{exact:true}).waitFor()
+    }
+    try {
+      // Before any native credential exists, Dex sign-in reaches the canonical account, which offers an invitation only.
+      await federatedSignIn()
+      await showNavigation(page)
+      await nav.getByRole('button',{name:'Manage accounts'}).click()
+      await lookUp()
+      await page.getByRole('button',{name:'Issue enrollment invitation'}).waitFor()
+      assert.equal(await page.getByRole('button',{name:'Reset authenticator'}).count(),0)
+      const invitationsPath = origin+'/api/v1/admin/accounts/invitations'
+      const issuing = page.waitForResponse(response=>response.url()===invitationsPath)
+      await page.getByRole('button',{name:'Issue enrollment invitation'}).click()
+      const issued = await issuing
+      assert.equal(issued.status(),200)
+      assert.deepEqual(Object.keys(await issued.json()),['expiresAt'])
+      const token = await page.getByRole('textbox',{name:'Enrollment invitation code'}).inputValue()
+      const login = 'federated-member-'+randomUUID().slice(0,8)
+      const password = 'federated member native password'
+      const seed = await enroll(token,login,password)
+      const native = await nativeSignIn(login,password,seed)
+      assert.deepEqual(native,{status:200,actor:accountId},'the invitation enrolled a different account')
+      const afterEnrollment = await federatedSignIn()
+      console.log('PASS a federated-only account enrolled native credentials through an administrator invitation in the shared interaction, signs in natively as the same canonical account and keeps Dex sign-in')
+
+      // A reset retires the native factors and sessions but keeps the federated binding.
+      await page.getByRole('button',{name:'Hide invitation'}).click()
+      await lookUp()
+      await page.getByRole('button',{name:'Reset authenticator'}).click()
+      const resetDialog = page.getByRole('dialog',{name:'Reset authenticator'})
+      await resetDialog.getByLabel('Administrator sign-in name').fill(credentials.login)
+      await resetDialog.getByLabel('Administrator password').fill(credentials.password)
+      adminStep = await nextStep(adminStep)
+      await resetDialog.getByLabel('Administrator authenticator code').fill(totp())
+      const resetting = page.waitForResponse(response=>response.url()===origin+'/api/v1/admin/accounts/authenticator-reset')
+      await resetDialog.getByRole('button',{name:'Confirm authenticator reset'}).click()
+      const resetAnswer = await resetting
+      assert.equal(resetAnswer.status(),200,await resetAnswer.text())
+      assert.deepEqual(Object.keys(await resetAnswer.json()),['expiresAt'])
+      await page.getByText('Authenticator reset.',{exact:false}).waitFor()
+      const resetToken = await page.getByRole('textbox',{name:'Enrollment invitation code'}).inputValue()
+      assert.equal(await sessionActor(afterEnrollment),401,'a session from before the reset still works')
+      assert.equal((await nativeSignIn(login,password,seed)).status,401,'the retired native factors still sign in')
+      await federatedSignIn()
+      console.log('PASS an authenticator reset of the account revoked its sessions and native factors and kept federated Dex sign-in to the same canonical account')
+
+      const newPassword = 'federated member password after reset'
+      const resetSeed = await enroll(resetToken,login,newPassword)
+      assert.deepEqual(await nativeSignIn(login,newPassword,resetSeed),{status:200,actor:accountId},
+        'the reset invitation enrolled a different account')
+      await federatedSignIn()
+      console.log('PASS the reset invitation re-enrolled native credentials for the same canonical account, and Dex sign-in still works')
+    } finally {
+      for (const client of opened) await client.close()
+    }
   } else if (process.env.FP_TEST_ACCOUNT_ADMIN === '1') {
     const target = credentials.ordinary
     const lookupPath = origin + '/api/v1/admin/accounts/lookup'
