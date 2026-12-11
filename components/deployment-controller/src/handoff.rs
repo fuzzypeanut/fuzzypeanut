@@ -30,6 +30,13 @@ pub fn tls_client(ca_setting: &str) -> Result<Client, &'static str> {
 pub(crate) async fn call(organization: &str, request: &str, fence: &str, path: &str, scope: &str,
     deadline: Option<u64>) -> Result<Value, &'static str>
 {
+    let body = json!({"organization":organization,"request":request,"fence":fence});
+    call_with(organization, request, fence, path, scope, deadline, body).await
+}
+
+async fn call_with(organization: &str, request: &str, fence: &str, path: &str, scope: &str,
+    deadline: Option<u64>, body: Value) -> Result<Value, &'static str>
+{
     let mut endpoint = origin("FP_REGISTRY_ORIGIN")?;
     endpoint.set_path(path);
     let (issuer_setting, kid_setting, key_setting) = if scope.starts_with("registry:activate-execution:") {
@@ -54,8 +61,7 @@ pub(crate) async fn call(organization: &str, request: &str, fence: &str, path: &
     let signature = key.sign(token.as_bytes());
     token.push('.');
     token.push_str(&URL_SAFE_NO_PAD.encode(signature.as_ref()));
-    let mut response = client.post(endpoint).bearer_auth(token)
-        .json(&json!({"organization":organization,"request":request,"fence":fence}))
+    let mut response = client.post(endpoint).bearer_auth(token).json(&body)
         .send().await.map_err(|_| "HANDOFF_UNAVAILABLE")?;
     match response.status().as_u16() {
         200 => {}
@@ -132,6 +138,39 @@ pub async fn activate(organization: &str, request: &str, fence: &str, target: &s
         &format!("/internal/v1/registry/execution/activated/{target}"),
         &format!("registry:activate-execution:{target}"), Some(deadline)).await?;
     if snapshot["state"] != "activated" || snapshot["target"] != target {
+        return Err("HANDOFF_RESPONSE_INVALID");
+    }
+    Ok(())
+}
+
+/// A fence awaiting provisioning. The Registry also lists the steps already recorded done; every step converges,
+/// so the controller repeats them all rather than skip any.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+pub struct PendingProvisioning {
+    pub request_id: String,
+    pub fence: String,
+    #[serde(rename="completed")]
+    _completed: Vec<String>,
+}
+
+pub async fn native_provisioning(organization: &str, target: &str) -> Result<Vec<PendingProvisioning>, &'static str> {
+    let queue = call(organization,"native-install","queue",
+        &format!("/internal/v1/registry/execution/native-queue/{target}/provision"),
+        &format!("registry:list-native-installs:{target}"),None).await?;
+    if queue["organization"]!=organization || queue["target"]!=target { return Err("HANDOFF_RESPONSE_INVALID"); }
+    serde_json::from_value(queue["installations"].clone()).map_err(|_| "HANDOFF_RESPONSE_INVALID")
+}
+
+/// Records one provisioning step for the fence (handoff 1.12).
+pub async fn record_provisioning(organization: &str, request: &str, fence: &str, target: &str, step: &str,
+    state: &str, code: Option<&str>) -> Result<(), &'static str>
+{
+    let body = json!({"organization":organization,"request":request,"fence":fence,"step":step,"state":state,"code":code});
+    let recorded = call_with(organization, request, fence,
+        &format!("/internal/v1/registry/execution/provisioned/{target}"),
+        &format!("registry:record-provisioning:{target}"), None, body).await?;
+    if recorded["target"] != target || recorded["step"] != step || recorded["state"] != state {
         return Err("HANDOFF_RESPONSE_INVALID");
     }
     Ok(())

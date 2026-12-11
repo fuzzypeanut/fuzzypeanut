@@ -150,11 +150,16 @@ services:
       FP_CONNECTED_CREDENTIAL_ROOT: ${FP_SECRETS_DIR}/workload-credentials
       FP_APPLICATION_INPUT_POLICY: /run/fp/application-inputs.json
       FP_APPLICATION_INPUT_ROOT: ${FP_SECRETS_DIR}/application-inputs
+      # Provisioning (PRD 0031 increment 4): the fp_provisioner URL that `configure.py provisioner` writes, and the
+      # PostgreSQL network that controller-owned migration containers join.
+      FP_PROVISIONER_URL_FILE: /run/fp/provisioner-url
+      FP_POSTGRES_DOCKER_NETWORK: ${FP_POSTGRES_ID:-}
     volumes:
       - "${FP_SECRETS_DIR}/controller:/run/fp:ro"
       - /var/run/docker.sock:/run/fp/docker.sock
       - "${FP_SECRETS_DIR}/workload-credentials:${FP_SECRETS_DIR}/workload-credentials:ro"
-      - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs:ro"
+      # Read-write: provisioning writes generated secrets, egress destination documents and migration credentials.
+      - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs"
   activator:
     <<: *runtime
     image: fuzzypeanut-deployment-controller:owner-dev

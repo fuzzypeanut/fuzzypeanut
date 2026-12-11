@@ -363,7 +363,7 @@ async fn confirm(db: &PgPool, org: &str, actor: &str, signer: &Signer, expiry: i
     if set.len() != grants.len() || grants.len() > 512 || grants.iter().any(|grant| id(grant).is_err()) {
         return invalid("INVALID_REQUEST");
     }
-    let approval = Approval { grants: set.clone(), frontend };
+    let approval = Approval { grants: set.clone(), frontend, inputs: None };
     if let Err(code) = catalog::check_grants(manifest, &approval) {
         return refused(code);
     }
@@ -585,7 +585,7 @@ fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
     let grants: BTreeSet<String> = serde_json::from_value(state["command"]["grants"].clone())
         .map_err(|_| "CATALOG_UNAVAILABLE")?;
     let frontend = state["command"]["frontend"].as_bool().ok_or("CATALOG_UNAVAILABLE")?;
-    let approval = Approval { grants, frontend };
+    let approval = Approval { grants, frontend, inputs: None };
     catalog::check_grants(&manifest, &approval)?;
     let release = if state["operation"] == "upgrade" { ReleaseApproval::Upgrade } else { ReleaseApproval::Install };
     let prior = serde_json::from_value(state["priorRelease"].clone()).map_err(|_| "CATALOG_UNAVAILABLE")?;

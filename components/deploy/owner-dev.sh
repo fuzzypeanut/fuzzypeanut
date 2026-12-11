@@ -47,9 +47,12 @@ export FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock)
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 network="${project}_postgres"
-export FP_CONNECTED_ID
+export FP_CONNECTED_ID FP_POSTGRES_ID
 set_connected_id() {
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null ||
+        printf '%064d' 0)
+    # Controller-owned migrations run on the PostgreSQL network (PRD 0031).
+    FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null ||
         printf '%064d' 0)
 }
 set_connected_id

@@ -111,9 +111,10 @@ async fn native_controller_queue(State(db): State<PgPool>, Path((target,phase)):
     if !matches!(target.as_str(),"compose" | "kubernetes") || request.request!="native-install" || request.fence!="queue" {
         return denied();
     }
-    let activation = match phase.as_str() {
-        "reconcile" => false,
-        "activate" => true,
+    let (activation,provisioning) = match phase.as_str() {
+        "reconcile" => (false,false),
+        "activate" => (true,false),
+        "provision" => (false,true),
         _ => return denied(),
     };
     let scope = if activation { format!("registry:activate-execution:{target}") }
@@ -124,10 +125,15 @@ async fn native_controller_queue(State(db): State<PgPool>, Path((target,phase)):
         Err(_) => return unavailable(),
     };
     let Ok(expiry) = i64::try_from(signer.expires) else { return denied(); };
-    let result: Result<Option<Value>,_> = sqlx::query_scalar(
-        "SELECT registry_native_controller_queue($1,$2,$3,$4,$5,$6,to_timestamp($7::bigint))")
-        .bind(request.organization).bind(target).bind(activation).bind(signer.issuer).bind(signer.key_id)
-        .bind(signer.public_key).bind(expiry).fetch_one(&db).await;
+    let result: Result<Option<Value>,_> = if provisioning {
+        sqlx::query_scalar("SELECT registry_native_provisioning_queue($1,$2,$3,$4,$5,to_timestamp($6::bigint))")
+            .bind(request.organization).bind(target).bind(signer.issuer).bind(signer.key_id)
+            .bind(signer.public_key).bind(expiry).fetch_one(&db).await
+    } else {
+        sqlx::query_scalar("SELECT registry_native_controller_queue($1,$2,$3,$4,$5,$6,to_timestamp($7::bigint))")
+            .bind(request.organization).bind(target).bind(activation).bind(signer.issuer).bind(signer.key_id)
+            .bind(signer.public_key).bind(expiry).fetch_one(&db).await
+    };
     match result {
         Ok(Some(queue)) => reply(StatusCode::OK,queue),
         Ok(None) => denied(),
@@ -301,6 +307,65 @@ async fn write_observation(db: &PgPool, target: &str, headers: &HeaderMap,
     }
 }
 
+/// One provisioning step report (handoff 1.12). The proof binds the fence; the step fields are checked here and in
+/// `registry_record_provisioning`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProvisioningReport {
+    organization: String,
+    request: String,
+    fence: String,
+    step: String,
+    state: String,
+    #[serde(default)]
+    code: Option<String>,
+}
+
+pub(crate) fn provisioning_step(step: &str) -> bool {
+    matches!(step, "roles" | "database" | "grants" | "runtime-credential" | "generated-secrets" | "egress" | "done")
+        || step.strip_prefix("migration:").is_some_and(|service| {
+            (1..=63).contains(&service.len()) && service.as_bytes()[0].is_ascii_lowercase()
+                && service.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+pub(crate) fn provisioning_code(code: &str) -> bool {
+    matches!(code, "DATABASE_PROVISIONING_FAILED" | "MIGRATION_FAILED" | "INPUT_REQUIRED" | "EGRESS_BINDING_REQUIRED")
+}
+
+async fn provisioned(State(db): State<PgPool>, Path(target): Path<String>, headers: HeaderMap,
+    report: Result<Json<ProvisioningReport>, JsonRejection>) -> Response
+{
+    let Ok(Json(report)) = report else {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"}));
+    };
+    if !matches!(target.as_str(), "compose" | "kubernetes") {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_TARGET"}));
+    }
+    let failed = report.state == "failed";
+    if !provisioning_step(&report.step) || !matches!(report.state.as_str(), "running" | "done" | "failed")
+        || failed != report.code.is_some() || report.code.as_deref().is_some_and(|code| !provisioning_code(code))
+    {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"}));
+    }
+    let request = Request { organization: report.organization, request: report.request, fence: report.fence };
+    let scope = format!("registry:record-provisioning:{target}");
+    let recorded = async {
+        let Some(signer) = authenticate(&db, &headers, &request, &scope).await? else { return Ok(None) };
+        let Ok(expiry) = i64::try_from(signer.expires) else { return Ok(None) };
+        sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT registry_record_provisioning($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,to_timestamp($11::bigint))")
+            .bind(&request.organization).bind(&request.request).bind(&request.fence).bind(&target)
+            .bind(&report.step).bind(&report.state).bind(&report.code).bind(signer.issuer).bind(signer.key_id)
+            .bind(signer.public_key).bind(expiry).fetch_one(&db).await
+    };
+    match tokio::time::timeout(Duration::from_millis(1250), recorded).await {
+        Ok(Ok(Some(result))) => reply(StatusCode::OK, result),
+        Ok(Ok(None)) => reply(StatusCode::FORBIDDEN, json!({"code":"HANDOFF_DENIED"})),
+        _ => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"CATALOG_UNAVAILABLE"})),
+    }
+}
+
 pub async fn serve() -> Result<(), &'static str> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| "TLS_UNAVAILABLE")?;
     let db = connect().await?;
@@ -318,6 +383,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/execution/running/{target}", post(running))
         .route("/internal/v1/registry/execution/cleaned/{target}", post(cleaned))
         .route("/internal/v1/registry/execution/activated/{target}", post(activate))
+        .route("/internal/v1/registry/execution/provisioned/{target}", post(provisioned))
         .route("/internal/v1/registry/routes/resolve", post(crate::routing::resolve))
         .route("/internal/v1/registry/applications", post(crate::routing::applications))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
@@ -370,4 +436,20 @@ pub async fn manage(db: &PgPool, args: &[&str]) -> Result<Value, &'static str> {
         _ => return Err("INVALID_REQUEST"),
     }
     Ok(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{provisioning_code, provisioning_step};
+
+    #[test]
+    fn provisioning_reports_name_known_steps_and_codes() {
+        for step in ["roles", "database", "grants", "migration:api", "runtime-credential", "generated-secrets", "egress", "done"] {
+            assert!(provisioning_step(step), "{step}");
+        }
+        for step in ["", "migration:", "migration:Api", "migration:a_b", "drop", "migration:api/x"] {
+            assert!(!provisioning_step(step), "{step}");
+        }
+        assert!(provisioning_code("MIGRATION_FAILED") && !provisioning_code("CATALOG_UNAVAILABLE"));
+    }
 }

@@ -28,6 +28,8 @@ struct InstallChange {
     request_id: String,
     grants: Vec<String>,
     frontend: bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    inputs: Option<Value>,
 }
 
 pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes: Bytes) -> Response {
@@ -83,7 +85,7 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
     if initial["accepted"]==true || initial["code"].is_string() { return result(initial); }
     let grants: std::collections::BTreeSet<_> = input.grants.iter().cloned().collect();
     if grants.len()!=input.grants.len() { return invalid(); }
-    let approval = crate::catalog::Approval {grants,frontend:input.frontend};
+    let approval = crate::catalog::Approval {grants,frontend:input.frontend,inputs:input.inputs.clone()};
     if let Err(code) = crate::catalog::check_grants(&initial["manifest"],&approval) {
         return result(json!({"code":code}));
     }

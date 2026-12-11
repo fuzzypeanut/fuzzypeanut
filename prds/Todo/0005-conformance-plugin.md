@@ -89,11 +89,20 @@ These gates stay open and are not claimed:
 
 | Open gate | Depends on |
 |---|---|
-| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | PR #48 (complete-suite installation, merged to main); dev.23 runs not yet performed |
+| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | **Contacts part passed** on main `7ee047e`: Compose, Helm on Restricted K3s, upgrade and 4 GiB, on AMD64 and ARM64. Runs [48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453) and [48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764). **Connected-device and CardDAV part still open.** The installer browser test sends no DAV request and creates no device, so it needs new installer test coverage before it can run. |
 | Thunderbird, Apple Contacts and DAVx5 interoperability | A human-run client session per client |
-| End-to-end Gateway forwarding of the new methods and headers | A complete-suite run. The forwarding rules have unit tests only. |
+| End-to-end Gateway forwarding of the new methods and headers | Still open. The complete-suite runs above passed, but they send no DAV request. The forwarding rules have unit tests only (`unit (gateway)` passed in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928)). |
 | Signed dev.23 in owner-dev | Owner deployment |
-| ARM64 runtime, release accessibility and security qualification | Existing release gates |
+| ARM64 runtime, release accessibility and security qualification | The Contacts dev.23 workload ran on ARM64 under Compose, Helm and 4 GiB in the runs above. CardDAV on ARM64, accessibility and security remain existing release gates. |
+
+The CI conformance closure criterion passed on main as well: `service (contacts-starter)` in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928), with all 13 CardDAV cases. [Run evidence](../../docs/verification-prd-0005.md#release-gate-runs-on-main-7ee047e)
+
+Two jobs in that Native qualification run failed. Neither exercises Contacts, and neither gates this PRD:
+
+- `signed-compose` (Mail and Files signed interop): the Files page showed "The authorized application catalog is unavailable", and waiting for the "My files" heading timed out.
+- `restricted-k3s-probe`: `kubectl get nodes` succeeded before the node registered, so `kubectl wait` found no matching resources.
+
+Both failed the same way in the earlier main dispatch [48494762715](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48494762715).
 
 **Cross-adapter uninstall (deferred).** Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation. This limitation is recorded, not fixed, in PRD 0005. [PRD 0009](0009-foundation-release-qualification.md) is the suggested destination; no scope was added to it.
 
