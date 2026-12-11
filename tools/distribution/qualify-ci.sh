@@ -191,7 +191,8 @@ case "${1:-}" in
     # provisioning records. Requires Docker's containerd image store.
     build components/deployment-controller components/deployment-controller/Dockerfile fp-ci-deployment-controller:local
     build . components/registry/Dockerfile fp-ci-registry:local
-    FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
+    # FP_TEST_K3S=1: then on Restricted K3s without a Secret read (PRD 0031 IN-7).
+    FP_TEST_K3S=1 FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       bash components/deployment-controller/tests/live_provisioning.sh
     ;;
   enrollment)
