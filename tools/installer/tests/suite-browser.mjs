@@ -585,7 +585,7 @@ try {
         data: card.replace(name, name + ' Stale')}), 412, 'PUT with a stale If-Match')
       const edited = card.replace(`FN:${name}`, `FN:${name} Edited`)
       await expect(await dav('PUT', `books/personal/${uid}.vcf`, {headers: {...vcard, 'If-Match': etag}, data: edited}), 204, 'PUT If-Match')
-      const listed = await api('GET', contacts, `/contacts?book=personal&q=${encodeURIComponent(name + ' Edited')}`)
+      const listed = await api('GET', contacts, `/contacts?q=${encodeURIComponent(name + ' Edited')}`)
       assert.equal(listed.items.length, 1, 'the card written over CardDAV is not in the Contacts API')
       const query = await expect(await dav('REPORT', 'books/personal/', {headers: {...xml, Depth: '1'}, data:
         '<C:addressbook-query xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav"><prop><getetag/></prop>'
