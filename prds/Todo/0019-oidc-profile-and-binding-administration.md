@@ -45,10 +45,11 @@ Dex discovery, pre-activation testing, activation of a deployment-managed profil
 
 **Release-gate run on main `7ee047e` (2026-12-11).** `platform-identity`, `platform-oidc-wrapper`, `unit (gateway)`, `sdk` and `shell-browser` passed on AMD64 in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928).
 
+**Chromium migration cases passed** on `76abd67` (pull request #77): `shell-browser` with `FP_TEST_PROVIDER_MIGRATION=1` on AMD64, [run 48813928354](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495). Proof of ownership, claimed-destination refusal, tampered routing denial, old session withdrawal, and preserved actor, memberships and journal history. [Evidence](../../docs/verification-prd-0019.md#browser-migration-run-76abd67)
+
 Still open:
 
-- The Chromium migration cases. CI never sets `FP_TEST_PROVIDER_MIGRATION=1`, so they have not run.
-- ARM64 and Restricted K3s runs of the new browser cases. The installer configures no OIDC adapter.
+- ARM64 and Restricted K3s/installer runs of the browser cases, including migration. `shell-browser` is AMD64 only and the installer configures no OIDC adapter.
 - The manual screen-reader review.
 
 [Evidence](../../docs/verification-prd-0019.md#release-gate-run-on-main-7ee047e) [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)

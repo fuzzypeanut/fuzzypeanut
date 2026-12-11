@@ -183,15 +183,46 @@ What these runs show for Contacts dev.23:
 What these runs do not show:
 
 - The installer browser test makes no CardDAV request and creates no connected device. CardDAV discovery, device credentials, book selection and suspension, and Gateway forwarding of the new DAV methods and headers, did not run on either complete-suite target. The CardDAV conformance cases ran only in the `service` fixture on AMD64.
-- In the same Native qualification run, `signed-compose` and `restricted-k3s-probe` failed. Neither one exercises Contacts. See the PRD 0005 gate table for the details.
+- In the same Native qualification run, `signed-compose` and `restricted-k3s-probe` failed. Neither one exercises Contacts. See the PRD 0005 gate table for the details, and [the fixes below](#signed-compose-and-restricted-k3s-probe-fixes).
+
+The first and third points above were closed by the [complete-suite CardDAV runs](#complete-suite-carddav-runs-87c3407).
+
+### Complete-suite CardDAV runs (87c3407)
+
+Pull request #78 adds a `carddav` phase to `tools/installer/tests/suite-browser.mjs`. `tools/installer/tests/qualify.sh` and `helm.sh` run it after `members`. Both runs were on the PR head `87c340742ae188296b2019f788a56d4c849d0c79`, on GitHub-hosted `ubuntu-24.04` (AMD64) and `ubuntu-24.04-arm` (ARM64) runners.
+
+| Run | Jobs | Result |
+|---|---|---|
+| [Complete-suite installer 48817954875](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48817954875) | `clean-install` and `upgrade` (Compose), `helm` (Restricted K3s), each on AMD64 and ARM64 | Passed, including `carddav` |
+| [Small-host 48817954707](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48817954707) | `install-4gib`, AMD64 and ARM64 | Passed, including `carddav` |
+
+The phase, through the Gateway of the installed suite:
+
+- After a fresh password and TOTP, Contacts issued a connected-device application password for two selected books and showed it once.
+- Discovery returned 308. An anonymous request got a Basic challenge. PROPFIND Depth 1 listed exactly the two books; Depth infinity got 403.
+- PUT with `If-None-Match: *` created a card and a repeat got 412. GET returned it. A stale `If-Match` got 412, and an edit with the current `If-Match` was visible in the Contacts API.
+- REPORT `addressbook-query` and `addressbook-multiget` returned the card. PROPPATCH was refused.
+- COPY with `Destination` and `Overwrite: F` got 412. A foreign `Destination` got 502 from the Gateway.
+- MOVE with a false `If` got 412 and with a true `If` got 201. LOCK got 405. DELETE removed the card.
+- After revocation in Contacts, the next request got 401.
+
+This closes the complete-suite connected-device and CardDAV gate and end-to-end Gateway forwarding of the DAV methods and headers, on Compose and Helm on Restricted K3s, AMD64 and ARM64. CardDAV on ARM64 is now exercised. Suspension and shared-reader denial are not in this phase; they remain covered by the controlled-development Helm qualification below.
+
+### Signed Compose and Restricted K3s probe fixes
+
+Pull request #76 (head `47e6982`) fixed both failing jobs. Neither gates this PRD.
+
+- `restricted-k3s-probe` now waits for a registered node, then for it to be Ready, then for the namespace's default service account.
+- `signed-compose`: the signed Mail and Files fixture `components/mail/tests/signed/files-interop.sh` configured the Gateway with the signed index reference instead of the approved platform manifest from the controller handoff. Every route check failed closed, so the Shell showed "The authorized application catalog is unavailable". This was a test defect, not a product defect; the installer fixed the same defect in `8ffdbb2`.
+
+Dispatch [48811320573](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48811320573) on `47e6982`: `restricted-k3s-probe` and `signed-compose` both passed.
+
+Correction: in the earlier dispatch 48494762715, `signed-compose` failed at enrollment ("Enter the setup key manually"), not on the catalog as the PRD 0005 gate table said.
 
 ### Not claimed
 
 - Thunderbird, Apple Contacts and DAVx5 interoperability, including the Thunderbird re-run against unconditional PUT.
-- End-to-end Gateway forwarding of the new DAV methods and headers. No complete-suite test sends a DAV request.
-- Connected-device and CardDAV scope through the complete Compose and Kubernetes installations. The dev.23 complete-suite repeat above covers the Contacts application, but not CardDAV.
 - Signed dev.23 in owner-dev.
-- CardDAV on ARM64. The Contacts workload ran on ARM64 in the runs above, but the CardDAV cases did not.
 - Release accessibility and security.
 
 Known behaviors for client qualification:

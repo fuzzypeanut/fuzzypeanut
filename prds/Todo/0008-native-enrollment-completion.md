@@ -57,7 +57,7 @@ Implementation choices made while building, recorded here because they differ fr
 | AC4 | Identity 0020 containment. fp_auth `credentials::retire_subjects` | fp-auth `FP_TEST_ADMIN_RESET`. Installer Chromium (old sessions and factors refused) |
 | AC5 | Shared enrollment routes, unchanged | fp-auth `FP_TEST_ADMIN_RESET`. Installer Chromium (re-enrollment, same canonical account, data kept) |
 | AC6 | Existing code, unchanged | `FP_TEST_REPLACE_AUTHENTICATOR`. Installer Chromium (replacement) |
-| AC7 | Identity 0020 provider-scoped invitation and reset rules | fp-auth `FP_TEST_ADMIN_RESET` (federated binding survives a reset; a federated-only account enrolls natively) |
+| AC7 | Identity 0020 provider-scoped invitation and reset rules | fp-auth `FP_TEST_ADMIN_RESET` (federated binding survives a reset; a federated-only account enrolls natively). Shell Chromium `FP_TEST_FEDERATED_ENROLLMENT` against Dex |
 | AC8 | fp_auth reset response filter. Token digests only in Identity | fp-auth `FP_TEST_ADMIN_RESET` (response keys, outbox columns, service log scan). Installer Chromium (response keys) |
 | AC9 | Identity 0020 audit trigger and membership outcome. fp_auth `admin_retire` event | fp-auth `FP_TEST_ADMIN_RESET` outbox assertions. Authorization `tests/run.sh` |
 | AC10 | `Accounts.svelte` and `OrganizationMembers.svelte` hand out codes only. `Enrollment.svelte` is the only setup UI | Installer Chromium (each path goes through the same Enrollment screen) |
@@ -68,7 +68,8 @@ The first administrator and an ordinary user passed the shared QR invitation pat
 
 **Release-gate runs on main `7ee047e` (2026-12-11).** The installer Chromium `members` phase passed on Compose, Helm on Restricted K3s and the 4 GiB host, on AMD64 and ARM64. `platform-auth`, `platform-authorization` and `shell-browser` passed too. Runs: [48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453), [48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764) and [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928). [Evidence](../../docs/verification-prd-0008.md#release-gate-runs-on-main-7ee047e)
 
+**AC7 federation in Chromium passed** on `76abd67` (pull request #77): `shell-browser` with `FP_TEST_FEDERATED_ENROLLMENT` against real Dex on AMD64, [run 48813928354](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495). A federated-only account enrolled natively through an invitation and kept Dex; a reset kept Dex sign-in and the reset invitation re-enrolled the same account. [Evidence](../../docs/verification-prd-0008.md#federation-in-chromium-76abd67)
+
 Still open:
 
-- AC7 federation in Chromium. No browser case exists yet, so test code is needed before it can run.
 - The manual screen-reader review. [Original acceptance](../Done/0004-shell-design-sdks.md) · [PRD 0004 verification record](../../docs/verification-prd-0004.md)
