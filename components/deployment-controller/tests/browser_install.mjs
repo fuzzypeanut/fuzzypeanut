@@ -30,14 +30,14 @@ try {
     }
   }
   if (mode==='disable') {
-    await page.getByRole('button',{name:'Manage plugins',exact:true}).click()
+    await page.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Manage plugins',exact:true}).click()
     await page.getByRole('button',{name:'Disable Calendar fixture',exact:true}).click()
     await capture('08-plugin-lifecycle-management')
     await page.getByRole('button',{name:'Confirm plugin disablement',exact:true}).click()
     await page.getByText('Disabled Calendar fixture.',{exact:true}).waitFor()
     console.log('PASS browser withdrew approval from the installed application')
   } else if (['install','upgrade','rollback','enable'].includes(mode)) {
-    await page.getByRole('button',{name:'Manage plugins',exact:true}).click()
+    await page.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Manage plugins',exact:true}).click()
     if (mode==='install' || mode==='upgrade') {
       await page.getByLabel('Signed plugin manifest').setInputFiles(mode==='install' ? '/browser/manifest.json' : '/browser/upgrade.json')
       if (mode==='install') await capture('01-signed-plugin-admission')
@@ -88,7 +88,7 @@ try {
     if (mode==='install') await capture('05-installation-progress')
     console.log('PASS browser confirmed a fenced '+mode+' for '+candidate.version)
   } else if (mode==='activation') {
-    await page.getByRole('button',{name:'Manage plugins',exact:true}).click()
+    await page.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Manage plugins',exact:true}).click()
     await page.getByText('Active',{exact:true}).waitFor()
     await capture('06-successful-activation')
   } else {

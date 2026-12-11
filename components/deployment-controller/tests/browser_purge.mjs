@@ -11,7 +11,7 @@ try {
   await context.addCookies([{name:'__Host-fp_session',value:handle,url:origin,httpOnly:true,secure:true,sameSite:'Lax'}])
   const page = await context.newPage()
   await page.goto(origin)
-  await page.getByRole('button',{name:'Manage plugins',exact:true}).click()
+  await page.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Manage plugins',exact:true}).click()
   if (process.argv[2]==='deny') {
     const headers = {'X-FP-Organization':'org-live3'}
     assert.equal((await context.request.get(origin+'/api/v1/admin/plugins/uninstall',{headers})).status(),200)
