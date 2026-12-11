@@ -45,8 +45,9 @@ class Package:
         index = self.put(canonical({"mediaType": OCI_INDEX, "schemaVersion": 2,
                                     "manifests": [dict(image, platform={"os": "linux", "architecture": "amd64"})]}),
                          OCI_INDEX)
+        # Every identifier sits under the plugin ID, as manifest validation requires.
         text = (Path("/contracts/fixtures/application.json").read_text().replace("Read calendars", "Read notes")
-                .replace("calendar", "notes"))
+                .replace("org.example.calendar", plugin).replace("calendar", plugin.rsplit(".", 1)[1]))
         manifest = json.loads(text)
         manifest["id"], manifest["name"], manifest["version"] = plugin, "Notes", version
         manifest["integrity"]["keyId"] = KEY_ID
@@ -93,13 +94,13 @@ def prepare(folder, admin, registry_url, sources_root):
     fingerprint = sha256(index_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
     with connect(registry_url) as db:
         generation, trust = db.execute("SELECT generation,trust FROM registry_authority").fetchone()
-    trust[KEY_ID] = {"publisher": "org.example", "namespace": PLUGIN, "status": "active",
+    trust[KEY_ID] = {"publisher": "org.example", "namespace": "org.example", "status": "active",
                      "public_key": encoded(publisher.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
     (folder / "source-trust.json").write_text(json.dumps(trust))
     admin("registry", "third", "catalog", "trust", str(generation), str(folder / "source-trust.json"))
     first, second = Package("1.0.0", publisher), Package("1.1.0", publisher)
     # Signed by a key nobody trusts: its review is refused.
-    forged = Package("1.0.0", Ed25519PrivateKey.generate(), plugin="org.example.notes.forged")
+    forged = Package("1.0.0", Ed25519PrivateKey.generate(), plugin="org.example.forged")
     directory = sources_root / SOURCE
 
     def write(packages, serial, revoked=()):
