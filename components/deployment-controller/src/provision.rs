@@ -8,8 +8,11 @@
 //! roles and databases are out of its reach.
 //!
 //! Every step converges: state is the database catalog plus the Registry's step rows, steps run under a
-//! per-database advisory lock, and passwords are generated fresh, sent to PostgreSQL only as SCRAM verifiers,
-//! delivered once and never stored or read back.
+//! per-database advisory lock, and passwords reach PostgreSQL only as SCRAM verifiers. The migration password
+//! is generated fresh for each run and never stored. The runtime password is one per plugin, because the database
+//! and its roles are shared by every organization that installs the plugin: it is generated once, kept by the
+//! controller beside the application inputs and delivered to every fence, so installing the plugin for another
+//! organization never breaks a running workload.
 
 use crate::executor::{Adapter, Target, application, fingerprint, identifier};
 use crate::{handoff, migration};
@@ -325,9 +328,9 @@ impl Plan {
         )
     }
 
-    /// The steps in order. A step already recorded done is skipped only where repeating it would change state
-    /// another fence relies on: the runtime credential is rotated once per fence.
-    pub(crate) fn steps(&self, completed: &BTreeSet<String>) -> Vec<String> {
+    /// The steps in order. Every step converges, so a step recorded done is repeated on a retry; the runtime
+    /// credential keeps the plugin's stored password.
+    pub(crate) fn steps(&self) -> Vec<String> {
         let mut steps = Vec::new();
         if self.database() {
             steps.extend(["roles", "database", "grants"].map(String::from));
@@ -339,7 +342,7 @@ impl Plan {
             );
         }
         steps.extend(["generated-secrets", "egress"].map(String::from));
-        if self.database() && !completed.contains("runtime-credential") {
+        if self.database() {
             steps.push("runtime-credential".into());
         }
         steps.push("done".into());
@@ -576,12 +579,7 @@ async fn grant(
 }
 
 /// Provisions one fence. Each step is reported before and after it runs; a failure records its stable code.
-pub(crate) async fn run(
-    adapter: &Adapter,
-    plan: &Plan,
-    completed: &BTreeSet<String>,
-    report: &Report<'_>,
-) -> Result<()> {
+pub(crate) async fn run(adapter: &Adapter, plan: &Plan, report: &Report<'_>) -> Result<()> {
     let provisioner = if plan.database() {
         Some(Provisioner::load()?)
     } else {
@@ -594,7 +592,7 @@ pub(crate) async fn run(
         lock(&mut session, &names.database).await?;
         connection = Some(session);
     }
-    for step in plan.steps(completed) {
+    for step in plan.steps() {
         report.send(plan, &step, "running", None).await?;
         let outcome = match (step.as_str(), &provisioner, connection.as_mut()) {
             ("roles", Some(_), Some(session)) => match check_ownership(session, &names).await {
@@ -661,29 +659,44 @@ async fn migrate(
                 &names.database,
                 Some(migration::CA_PATH),
             );
-            migration::start(adapter, &job, &url, &provisioner.ca, provisioner).await?;
-            migration::wait(adapter, &job).await
+            match migration::start(adapter, &job, &url, &provisioner.ca, provisioner).await {
+                Ok(()) => migration::wait(adapter, &job).await,
+                Err(error) => {
+                    // A run created but not started would hold a credential disabled below; the retry starts afresh.
+                    if migration::remove(adapter, &job).await.is_err() {
+                        eprintln!("migration cleanup after a failed start did not complete");
+                    }
+                    Err(error)
+                }
+            }
         }
         migration::State::Running => migration::wait(adapter, &job).await,
         migration::State::Succeeded => Ok(true),
         migration::State::Failed => Ok(false),
     };
     // The migration login is disabled between runs, whatever the outcome.
-    execute(session, &sql::disable_password(&names.migration)?).await?;
-    match outcome? {
-        true => {
-            migration::remove(adapter, &job, true).await?;
-            Ok(())
+    let disabled = execute(session, &sql::disable_password(&names.migration)?).await;
+    // A finished run, successful or not, is removed with its credential; the step record keeps the failure code.
+    // A run still in progress after a transient error is left for the next pass to await.
+    let succeeded = match outcome {
+        Ok(succeeded) => succeeded,
+        Err(error) => {
+            disabled?;
+            return Err(error);
         }
-        false => {
-            // The failed container or Pod stays as the record until the administrator retries; its credential is gone.
-            migration::remove(adapter, &job, false).await?;
-            Err(MIGRATION_FAILED)
-        }
+    };
+    let removed = migration::remove(adapter, &job).await;
+    disabled?;
+    removed?;
+    if succeeded {
+        Ok(())
+    } else {
+        Err(MIGRATION_FAILED)
     }
 }
 
-/// Sets a fresh runtime password and delivers the runtime URL to every database service of the fence.
+/// Sets the plugin's stored runtime password and delivers the runtime URL to every database service of the fence.
+/// The password is the same for every organization and fence, so setting it again never breaks a running workload.
 async fn runtime_credential(
     adapter: &Adapter,
     provisioner: &Provisioner,
@@ -691,7 +704,14 @@ async fn runtime_credential(
     plan: &Plan,
     names: &Names,
 ) -> Result<()> {
-    let (password, verifier) = credential()?;
+    let Target::Compose = adapter.target else {
+        // On Kubernetes the controller cannot read Secrets back; storing the password there waits for increment 3.
+        eprintln!("the runtime credential on Kubernetes requires controller workload enrollment");
+        return Err(DATABASE_FAILED);
+    };
+    let root = input_root().map_err(|_| DATABASE_FAILED)?;
+    let password = runtime_password(&root, names)?;
+    let verifier = scram_verifier(&password, &random::<16>()?);
     execute(session, &sql::set_password(&names.runtime, &verifier)?).await?;
     let url = provisioner.url(&names.runtime, &password, &names.database, None);
     for (service, _) in plan.services.iter().filter(|(_, s)| s.database) {
@@ -797,17 +817,59 @@ fn write_new(path: &Path, bytes: &[u8], code: &'static str) -> Result<()> {
         .map_err(|_| code)
 }
 
+/// The Compose application input root, which the controller owns.
+fn input_root() -> Result<PathBuf> {
+    let root = PathBuf::from(
+        env::var("FP_APPLICATION_INPUT_ROOT")
+            .unwrap_or_else(|_| "/run/fp/application-inputs".into()),
+    );
+    if root.is_absolute() {
+        Ok(root)
+    } else {
+        Err(INPUT_REQUIRED)
+    }
+}
+
 /// The Compose input directory of the plugin within the organization, created if absent.
 fn input_directory(plan: &Plan) -> Result<PathBuf> {
-    let root = env::var("FP_APPLICATION_INPUT_ROOT")
-        .unwrap_or_else(|_| "/run/fp/application-inputs".into());
-    let root = Path::new(&root);
-    if !root.is_absolute() {
-        return Err(INPUT_REQUIRED);
-    }
-    let directory = root.join(application::scope(&plan.organization, &plan.plugin));
+    let directory = input_root()?.join(application::scope(&plan.organization, &plan.plugin));
     ensure_directory(&directory).map_err(|_| INPUT_REQUIRED)?;
     Ok(directory)
+}
+
+/// The controller's directory for a plugin's database credential, below the input root but outside every
+/// organization's input scope, so no workload mount reaches it.
+fn credential_directory(root: &Path, names: &Names) -> PathBuf {
+    root.join(names.database.replacen("fp_a", "fp-database-", 1))
+}
+
+/// The plugin's runtime password: generated once as 64 hex digits, kept with mode 0440 and reused for every
+/// organization and fence. Concurrent first writers converge on one value through a hard link.
+pub(crate) fn runtime_password(root: &Path, names: &Names) -> Result<String> {
+    let directory = credential_directory(root, names);
+    ensure_directory(&directory)?;
+    let path = directory.join("runtime-password");
+    if fs::symlink_metadata(&path).is_err() {
+        let password: String = random::<32>()?.iter().map(|b| format!("{b:02x}")).collect();
+        let partial = partial(&path)?;
+        write_new(&partial, password.as_bytes(), DATABASE_FAILED)?;
+        let linked = fs::hard_link(&partial, &path);
+        fs::remove_file(&partial).map_err(|_| DATABASE_FAILED)?;
+        match linked {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(DATABASE_FAILED),
+        }
+    }
+    let metadata = fs::symlink_metadata(&path).map_err(|_| DATABASE_FAILED)?;
+    if !metadata.is_file() || metadata.len() != 64 {
+        return Err(DATABASE_FAILED);
+    }
+    let password = fs::read_to_string(&path).map_err(|_| DATABASE_FAILED)?;
+    if password.len() != 64 || !password.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(DATABASE_FAILED);
+    }
+    Ok(password)
 }
 
 /// The Kubernetes Secret holding a plugin's generated secrets within an organization.
@@ -963,6 +1025,14 @@ pub(crate) async fn drop_database(plugin: &str, confirm: &str) -> Result<()> {
             execute(&mut session, &statement).await?;
         }
     }
+    // The stored runtime password goes with its role; a Kubernetes controller has no such directory.
+    if let Ok(root) = input_root() {
+        match fs::remove_dir_all(credential_directory(&root, &names)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(DATABASE_FAILED),
+        }
+    }
     println!("{}", json!({"database":names.database,"state":"dropped"}));
     Ok(())
 }
@@ -1061,12 +1131,11 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_orders_steps_and_rotates_the_runtime_credential_once() {
+    fn the_plan_orders_steps_and_repeats_every_step_on_retry() {
         let mut plan = Plan::from_snapshot(&snapshot()).unwrap();
         plan.fence = "fence-1".into();
-        let none = BTreeSet::new();
         assert_eq!(
-            plan.steps(&none),
+            plan.steps(),
             [
                 "roles",
                 "database",
@@ -1078,13 +1147,6 @@ mod tests {
                 "done"
             ]
         );
-        let delivered = BTreeSet::from(["roles".to_owned(), "runtime-credential".to_owned()]);
-        assert!(
-            !plan
-                .steps(&delivered)
-                .contains(&"runtime-credential".to_owned())
-        );
-        assert!(plan.steps(&delivered).contains(&"roles".to_owned()));
         let name = plan.migration_name("api");
         assert!(name.starts_with("fp-migrate-") && name.len() == "fp-migrate-".len() + 32);
         plan.fence = "fence-2".into();
@@ -1097,10 +1159,7 @@ mod tests {
         value["provisioning"]["api"] =
             json!({"database":false,"migration":null,"generatedSecrets":[]});
         let plan = Plan::from_snapshot(&value).unwrap();
-        assert_eq!(
-            plan.steps(&BTreeSet::new()),
-            ["generated-secrets", "egress", "done"]
-        );
+        assert_eq!(plan.steps(), ["generated-secrets", "egress", "done"]);
     }
 
     #[test]
@@ -1121,6 +1180,63 @@ mod tests {
             snapshot[field] = value;
             assert!(Plan::from_snapshot(&snapshot).is_err(), "{field}");
         }
+    }
+
+    /// A fresh directory below the system temporary directory, removed by the caller.
+    fn scratch(label: &str) -> PathBuf {
+        let suffix: String = random::<8>()
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let path = env::temp_dir().join(format!("fp-provision-{label}-{suffix}"));
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn every_organization_gets_the_plugins_one_stored_runtime_password() {
+        let root = scratch("runtime");
+        let mut first = Plan::from_snapshot(&snapshot()).unwrap();
+        first.fence = "fence-1".into();
+        let mut value = snapshot();
+        value["organization"] = json!("org-b");
+        value["requestId"] = json!("req-2");
+        let mut second = Plan::from_snapshot(&value).unwrap();
+        second.fence = "fence-2".into();
+        // The database and roles are per plugin, so both organizations' fences share them and their password.
+        assert_eq!(names(&first.plugin), names(&second.plugin));
+        let password = runtime_password(&root, &names(&first.plugin)).unwrap();
+        assert_eq!(password.len(), 64);
+        assert_eq!(
+            runtime_password(&root, &names(&second.plugin)).unwrap(),
+            password
+        );
+        assert_ne!(
+            runtime_password(&root, &names("org.example.other")).unwrap(),
+            password
+        );
+        let stored = root.join("fp-database-fb49b463f8cf1326/runtime-password");
+        assert_eq!(fs::read_to_string(&stored).unwrap(), password);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&stored).unwrap().permissions().mode() & 0o777,
+            0o440
+        );
+        // The directory lies outside every organization's input scope.
+        assert!(!application::scope("org-a", "org.example.mail").starts_with("fp-database-"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_stored_runtime_password_is_refused() {
+        let root = scratch("damaged");
+        let n = names("org.example.mail");
+        let directory = credential_directory(&root, &n);
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("runtime-password"), "short").unwrap();
+        assert_eq!(runtime_password(&root, &n), Err(DATABASE_FAILED));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

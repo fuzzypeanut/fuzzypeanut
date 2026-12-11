@@ -124,7 +124,7 @@ async fn run() -> Result<(), &'static str> {
     if let [command, target, organization, request, fence] = args.as_slice()
         && command == "provision"
     {
-        return native_install::provision_fence(target, organization, request, fence, &Default::default()).await;
+        return native_install::provision_fence(target, organization, request, fence).await;
     }
     if let [command, target] = args.as_slice()
         && command == "provision-snapshot"
@@ -136,10 +136,8 @@ async fn run() -> Result<(), &'static str> {
         let input: Value = serde_json::from_slice(&bytes).map_err(|_| "INVALID_REQUEST")?;
         let mut plan = provision::Plan::from_snapshot(&input["snapshot"])?;
         plan.fence = input["fence"].as_str().filter(|fence| executor::identifier(fence)).ok_or("INVALID_REQUEST")?.to_owned();
-        let completed = serde_json::from_value(input.get("completed").cloned().unwrap_or(json!([])))
-            .map_err(|_| "INVALID_REQUEST")?;
         let adapter = executor::Adapter::new(target)?;
-        return provision::run(&adapter, &plan, &completed, &provision::Report::Output).await;
+        return provision::run(&adapter, &plan, &provision::Report::Output).await;
     }
     if let [command, plugin, database] = args.as_slice()
         && command == "drop-provisioned"

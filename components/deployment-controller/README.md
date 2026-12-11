@@ -222,8 +222,13 @@ grants. The migration runs as described in
   `kubernetes/connected-admission.yaml` admits only that shape. Its only
   egress is the `fp-egress-profile-migration-database` NetworkPolicy.
 
-A failed migration container or Pod is kept, without its credential, until
-the administrator retries. Generated secrets are written only when absent:
+The migration container or Pod and its credential are removed after every
+run, successful or failed; the step record keeps `MIGRATION_FAILED`. The
+runtime password is one per plugin, because the database and roles are
+shared by every organization that installs the plugin. It is generated
+once into `fp-database-<16 hex>/runtime-password` under
+`FP_APPLICATION_INPUT_ROOT`, outside every organization's input scope, and
+delivered unchanged to every fence. It is not rotated. Generated secrets are written only when absent:
 as `secret.<name>` files on Compose, and as immutable Secrets
 `fp-generated-<hash>` on Kubernetes, where 409 keeps the existing value.
 Delivering the runtime credential on Kubernetes needs controller workload
@@ -238,7 +243,9 @@ Operator commands:
   input and reports to standard output. Tests use it.
 - `drop-provisioned PLUGIN DATABASE` drops the plugin's database and roles
   for a retained-data purge. `DATABASE` must repeat the derived
-  `fp_a<16 hex>` name as confirmation.
+  `fp_a<16 hex>` name as confirmation. It also removes the stored runtime
+  password. The Registry purge does not call it (see PRD 0031, increment 4
+  notes).
 
 Run `activate-connected TARGET ORG REQUEST FENCE` as the separate activator
 with no daemon socket. Set `FP_CONNECTED_PROBE_CA_FILE` and

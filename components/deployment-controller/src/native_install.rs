@@ -1,5 +1,5 @@
 use crate::{executor,handoff,provision,readiness};
-use std::{collections::BTreeSet,time::Duration};
+use std::time::Duration;
 
 pub async fn watch(target: &str, organization: &str, activation: bool) -> Result<(), &'static str> {
     if !matches!(target,"compose" | "kubernetes") { return Err("INVALID_TARGET"); }
@@ -34,8 +34,7 @@ async fn provision_pending(target: &str, organization: &str) {
     match handoff::native_provisioning(organization,target).await {
         Ok(queue) => {
             for pending in queue {
-                let completed: BTreeSet<String> = pending.completed.into_iter().collect();
-                if let Err(error) = provision_fence(target,organization,&pending.request_id,&pending.fence,&completed).await {
+                if let Err(error) = provision_fence(target,organization,&pending.request_id,&pending.fence).await {
                     eprintln!("{error} provisioning native install {}",pending.request_id);
                 }
             }
@@ -44,8 +43,8 @@ async fn provision_pending(target: &str, organization: &str) {
     }
 }
 
-pub async fn provision_fence(target: &str, organization: &str, request: &str, fence: &str,
-    completed: &BTreeSet<String>) -> Result<(), &'static str>
+pub async fn provision_fence(target: &str, organization: &str, request: &str, fence: &str)
+    -> Result<(), &'static str>
 {
     if ![organization,request,fence].into_iter().all(executor::identifier) { return Err("INVALID_REQUEST"); }
     let snapshot = handoff::inspect(organization,request,fence,Some(target)).await?;
@@ -53,5 +52,5 @@ pub async fn provision_fence(target: &str, organization: &str, request: &str, fe
     if plan.organization!=organization || plan.request!=request { return Err("HANDOFF_RESPONSE_INVALID"); }
     plan.fence = fence.to_owned();
     let adapter = executor::Adapter::new(target)?;
-    provision::run(&adapter,&plan,completed,&provision::Report::Registry { target }).await
+    provision::run(&adapter,&plan,&provision::Report::Registry { target }).await
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PRD 0031 increment 4, Compose: controller provisioning (decision D-1) against the platform PostgreSQL
 # configuration and a real Docker Engine. Checks acceptance 3 (database, roles, migration, and the runtime
-# credential refused by every other database), the provisioner's limits, acceptance 4's provisioning half
+# credential refused by every other database), the provisioner's limits, one runtime password per plugin shared by
+# every organization that installs it, acceptance 4's provisioning half
 # (interrupted after the roles, after the database and mid-migration, then retried), generated secrets, egress
 # bindings, the drop used by retained-data purge, and the Registry's provisioning records and queue gating.
 #
@@ -132,13 +133,13 @@ JSON
 printf '{"egressProfiles":{"fixture-out":{"description":"Fixture destinations","composeNetwork":"%s","destinationFile":"/config/destinations.json"}}}' \
     "$network" >"$root/config/application-inputs.json"
 
-# PLUGIN REQUEST FENCE IMAGE [COMPLETED_JSON]: an adapter-scoped handoff snapshot for provision-snapshot.
+# PLUGIN REQUEST FENCE IMAGE [ORGANIZATION]: an adapter-scoped handoff snapshot for provision-snapshot.
 snapshot() {
     local identity
     identity="fp.workload.$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-64)"
     jq -n --arg plugin "$1" --arg request "$2" --arg fence "$3" --arg image "$4" --arg identity "$identity" \
-        --argjson completed "${5:-[]}" '{fence:$fence,completed:$completed,snapshot:{
-        organization:"org-live",requestId:$request,plugin:$plugin,workloads:{api:$image},
+        --arg organization "${5:-org-live}" '{fence:$fence,snapshot:{
+        organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
         executionPlans:{api:{cpuMillis:250,memoryMiB:128}},workloadIdentities:{api:$identity},
         provisioning:{api:{database:true,migration:{targetRevision:"1",mode:"expand"},generatedSecrets:["sealing-key"]}},
         inputs:{egress:{destinations:"fixture-out"},secrets:{"sealing-key":"generated"}}}}'
@@ -164,9 +165,13 @@ runtime_url() {
     docker run --rm --network none -v "$root/credentials:/credentials:ro" --user 999:999 --entrypoint sh "$postgres" \
         -c 'cat "/credentials/$1/application.json"' sh "$identity" | jq -er .databaseUrl
 }
+# Lists the input root as the controller's user, which owns it with mode 0770.
+inputs() {
+    docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint ls "$postgres" -A /inputs
+}
 leftovers() {
     [[ -z "$(docker ps -aq --filter label=fuzzypeanut.io/migration)" ]] || fail 'a migration container remains'
-    if compgen -G "$root/inputs/fp-migrate-*" >/dev/null; then fail 'a migration credential directory remains'; fi
+    if inputs | grep -q '^fp-migrate-'; then fail 'a migration credential directory remains'; fi
 }
 objects() {
     admin postgres -c "SELECT (SELECT count(*) FROM pg_roles WHERE rolname LIKE '$1\\_%'),
@@ -217,23 +222,35 @@ key_hash() {
 }
 first=$(key_hash)
 [[ "$first" == "440 32"* ]] || fail "generated secret mode and size: $first"
-provision "$plugin" req-1 fence-1 "$fast" '["runtime-credential"]' >/dev/null
+provision "$plugin" req-1 fence-1 "$fast" >/dev/null
 [[ "$(key_hash)" == "$first" ]] || fail 'the generated secret changed on rerun'
-[[ "$url" == "$(runtime_url "$plugin" req-1 fence-1)" ]] || fail 'a recorded runtime credential was rotated'
+[[ "$url" == "$(runtime_url "$plugin" req-1 fence-1)" ]] || fail 'a rerun changed the runtime credential'
 docker run --rm --network none -v "$root/inputs:/inputs:ro" -v "$root/config:/config:ro" --user 999:999 --entrypoint sh "$postgres" \
     -ec 'cmp "/inputs/$1/egress.destinations.json" /config/destinations.json' sh "$scope" || fail 'egress document'
 pass 'generated secret written once (0440, 32 bytes) and kept on rerun; egress binding resolved to the operator profile'
 
-# A failed migration records MIGRATION_FAILED, keeps the container as the record and disables the login.
+# A second organization installing the same plugin shares its database and roles. The runtime password is the
+# plugin's stored one, so the first organization's running workload keeps connecting.
+second_scope=$(controller application-scope org-second "$plugin" | tr -d '\r')
+provision "$plugin" req-6 fence-6 "$fast" org-second >/dev/null
+[[ "$(objects "$db")" == "2|1" ]] || fail 'a second organization duplicated the roles or database'
+[[ "$(runtime_url "$plugin" req-6 fence-6)" == "$url" ]] || fail 'the second organization received a different runtime password'
+client "$url?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT body FROM fixture_note' | grep -qx mine ||
+    fail 'the first organization lost its database connection after the second installed the plugin'
+[[ "$(docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint sh "$postgres" -ec \
+    'stat -c "%a %s" "/inputs/fp-database-$1/runtime-password"' sh "${db#fp_a}")" == "440 64" ]] ||
+    fail 'stored runtime password mode and size'
+[[ "$second_scope" != "$scope" ]] || fail 'organizations share an input scope'
+pass 'a second organization installing the same plugin shares its database; the first organization still connects with the one stored runtime password'
+
+# A failed migration records MIGRATION_FAILED, disables the login and leaves no container or credential behind.
 failed_db=$(names org.example.failing)
 if output=$(provision org.example.failing req-3 fence-3 "$failing" 2>&1); then fail 'failing migration succeeded'; fi
 grep -q '"code":"MIGRATION_FAILED"' <<<"$output" || fail "failing migration code: $output"
 [[ "$(admin postgres -c "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = '${failed_db}_m'")" == t ]] ||
     fail 'the migration login stayed enabled after a failure'
-[[ "$(docker ps -aq --filter label=fuzzypeanut.io/migration | wc -l)" == 1 ]] || fail 'failed migration record'
-if compgen -G "$root/inputs/fp-migrate-*" >/dev/null; then fail 'a failed migration kept its credential'; fi
-docker ps -aq --filter label=fuzzypeanut.io/migration | xargs -r docker rm -f >/dev/null
-pass 'a failing migration reports MIGRATION_FAILED, keeps its container and disables the migration login'
+leftovers
+pass 'a failing migration reports MIGRATION_FAILED, removes its container and credential, and disables the migration login'
 
 # Acceptance 4, provisioning half. Interrupted after the roles (the database cannot be created), after the
 # database (the second connection is refused), and by SIGKILL mid-migration; each retry converges.
@@ -271,6 +288,7 @@ if controller drop-provisioned "$plugin" fp_identity >/dev/null 2>&1; then fail 
 controller drop-provisioned "$plugin" "$db" >/dev/null
 controller drop-provisioned "$plugin" "$db" >/dev/null
 [[ "$(objects "$db")" == "0|0" ]] || fail 'drop left objects'
+if inputs | grep -qx "fp-database-${db#fp_a}"; then fail 'drop left the stored runtime password'; fi
 admin postgres -c "CREATE ROLE ${db}_m" -c "CREATE DATABASE $db OWNER ${db}_m" >/dev/null
 if controller drop-provisioned "$plugin" "$db" >/dev/null 2>&1; then fail 'dropped a database the provisioner did not create'; fi
 if provision "$plugin" req-5 fence-5 "$fast" >/dev/null 2>&1; then fail 'adopted a foreign database'; fi

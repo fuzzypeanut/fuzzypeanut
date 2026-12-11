@@ -368,23 +368,21 @@ pub(crate) async fn wait(adapter: &Adapter, job: &Job) -> Result<bool> {
     }
 }
 
-/// Removes the run's credential. A successful run is removed entirely; a failed one stays as the record of
-/// the failure until the administrator retries.
-pub(crate) async fn remove(adapter: &Adapter, job: &Job, succeeded: bool) -> Result<()> {
+/// Removes the run and its credential, whether it succeeded or failed. The provisioning step record keeps a
+/// failure's code; nothing of the run is left behind.
+pub(crate) async fn remove(adapter: &Adapter, job: &Job) -> Result<()> {
     match &adapter.target {
         Target::Compose => {
-            if succeeded {
-                let (status, _) = adapter
-                    .call(
-                        Method::DELETE,
-                        &format!("/containers/{}", job.name),
-                        &[("force", "true")],
-                        None,
-                    )
-                    .await?;
-                if !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) {
-                    return Err("ADAPTER_CLEANUP_FAILED");
-                }
+            let (status, _) = adapter
+                .call(
+                    Method::DELETE,
+                    &format!("/containers/{}", job.name),
+                    &[("force", "true")],
+                    None,
+                )
+                .await?;
+            if !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) {
+                return Err("ADAPTER_CLEANUP_FAILED");
             }
             match fs::remove_dir_all(job.directory()?) {
                 Ok(()) => Ok(()),
@@ -394,13 +392,10 @@ pub(crate) async fn remove(adapter: &Adapter, job: &Job, succeeded: bool) -> Res
         }
         Target::Kubernetes { .. } => {
             let namespace = namespace(adapter)?;
-            let mut paths = vec![format!(
-                "/api/v1/namespaces/{namespace}/secrets/{}",
-                job.secret()
-            )];
-            if succeeded {
-                paths.push(format!("/api/v1/namespaces/{namespace}/pods/{}", job.name));
-            }
+            let paths = [
+                format!("/api/v1/namespaces/{namespace}/pods/{}", job.name),
+                format!("/api/v1/namespaces/{namespace}/secrets/{}", job.secret()),
+            ];
             for path in paths {
                 let (status, _) = adapter.call(Method::DELETE, &path, &[], None).await?;
                 if !status.is_success() && status != StatusCode::NOT_FOUND {

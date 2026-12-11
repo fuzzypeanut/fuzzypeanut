@@ -15,9 +15,9 @@ Each service with a `migration` target is migrated once per installation fence, 
 - The controller runs the service's approved image digest with argument vector `["migrate"]` and one environment variable, `FP_DATABASE_URL_FILE`. That variable names a read-only file holding a `postgresql://` URL for the migration role, with a fresh password and an `sslrootcert` parameter naming the PostgreSQL CA beside it. Connect with full certificate verification.
 - The run uses the workload's hardened profile: non-root, a read-only root filesystem, no capabilities and its declared CPU and memory limits. Its network reaches PostgreSQL and nothing else, and no other credential is mounted.
 - Exit status 0 means success. Any other status, or a run longer than 15 minutes, fails the installation with `MIGRATION_FAILED`. The migration must be idempotent: the controller repeats it after an interruption, and it may already have been applied.
-- After the run, the controller disables the migration role's password, whatever the outcome.
+- After the run, the controller disables the migration role's password and removes the run, whatever the outcome. A failure is recorded by its code.
 
-After the migrations, the controller sets a fresh runtime password for the fence and delivers `databaseUrl` in the workload's `application.json`.
+After the migrations, the controller delivers `databaseUrl` in the workload's `application.json`. The database and its roles belong to the plugin and are shared by every organization that installs it, so the runtime password is generated once per plugin, kept by the controller and delivered unchanged to every fence; installing the plugin for another organization never invalidates a running workload's credential.
 
 The optional `generatedSecrets` array names entries of the same service's `secretRefs` whose values the platform generates: 32 random bytes each, written only when absent, so a reinstall keeps the value. The install review shows them. Every other secret reference needs a value from the administrator or the operator. An egress profile the plugin requests must be bound to an operator profile at approval, or provisioning stops with `EGRESS_BINDING_REQUIRED`. A missing input stops it with `INPUT_REQUIRED`, and a database step failure with `DATABASE_PROVISIONING_FAILED`.
 

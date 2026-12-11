@@ -143,13 +143,15 @@ pub async fn activate(organization: &str, request: &str, fence: &str, target: &s
     Ok(())
 }
 
-/// A fence awaiting provisioning, with the steps the Registry already recorded done.
+/// A fence awaiting provisioning. The Registry also lists the steps already recorded done; every step converges,
+/// so the controller repeats them all rather than skip any.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields,rename_all="camelCase")]
 pub struct PendingProvisioning {
     pub request_id: String,
     pub fence: String,
-    pub completed: Vec<String>,
+    #[serde(rename="completed")]
+    _completed: Vec<String>,
 }
 
 pub async fn native_provisioning(organization: &str, target: &str) -> Result<Vec<PendingProvisioning>, &'static str> {
