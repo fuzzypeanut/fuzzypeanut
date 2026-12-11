@@ -168,7 +168,7 @@ async fn main() -> Result<()> {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
             let ceiling: Scope = serde_json::from_slice(&fs::read(env::var("FP_INSTALLATION_CEILING_FILE")?)?)?;
-            ensure!(ceiling.valid(), "invalid installation policy");
+            ensure!(ceiling.valid_ceiling(), "invalid installation policy");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
             let app = Router::new()
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
@@ -179,6 +179,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
                 .route("/internal/v1/authorization/group-permissions", get(admin::group_rules))
                 .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
+                .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions))
                 .route("/internal/v1/authorization/appearance", get(appearance::current))
                 .route("/internal/v1/authorization/organization-appearance", get(admin::appearance).put(admin::set_appearance))
                 .route("/internal/v1/authorization/organization-profile", get(admin::profile).put(admin::set_profile))

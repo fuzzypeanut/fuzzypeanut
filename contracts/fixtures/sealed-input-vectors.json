@@ -1,0 +1,18 @@
+{
+  "description": "Test-only vector for administrator-entered secrets sealed by the administrative Gateway and opened by the deployment controller (PRD 0031 increment 6). HPKE (RFC 9180) base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, info 'fp.sealed-input.v1', associated data 'fp.sealed-input.v1' NUL organization NUL plugin NUL reference NUL request. Binary fields are unpadded base64url. The private key is a fixture and protects nothing.",
+  "suite": {
+    "kem": "DHKEM(X25519, HKDF-SHA256)",
+    "kdf": "HKDF-SHA256",
+    "aead": "ChaCha20-Poly1305",
+    "info": "fp.sealed-input.v1"
+  },
+  "privateKey": "EHBQdyhUs6piT1WWH2WrjE3JsIOINHxYc3eL6qRVVlI",
+  "publicKey": "pQLXXe-CBVJpCp7ffPUtjo275-eVYprTAx2ZvVslWCc",
+  "organization": "org-household",
+  "plugin": "org.example.notes",
+  "reference": "api-token",
+  "request": "6d1f3c4e-2b7a-4c8e-9f10-3a5b7c9d1e2f",
+  "plaintext": "Y29ycmVjdCBob3JzZSBiYXR0ZXJ5IHN0YXBsZQ",
+  "encapsulated": "43YutOH_G3dnoOuud_rKXVjC1fS16g2izz_3VAG6diQ",
+  "ciphertext": "ZGt-uXfYwYGX_cgREXmSfjkyPZbe6MjY_4v_If5Py9TZcx0DKB_xChfXrEY"
+}

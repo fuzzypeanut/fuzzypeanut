@@ -54,14 +54,44 @@ pub struct Scope {
     allow: HashSet<String>,
     #[serde(default)]
     deny: HashSet<String>,
+    /// Installation ceiling only (PRD 0031 Q1): actions an administrator admitted for an installed plugin count as
+    /// inside the ceiling. Organization, group and member scopes never carry it.
+    #[serde(default, rename = "applicationActions", skip_serializing_if = "Option::is_none")]
+    application_actions: Option<CeilingMode>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
+pub enum CeilingMode {
+    #[serde(rename = "administrator-approved")]
+    AdministratorApproved,
 }
 
 impl Scope {
     pub fn valid(&self) -> bool {
+        self.application_actions.is_none() && self.valid_ceiling()
+    }
+
+    pub fn approves_application_actions(&self) -> bool {
+        self.application_actions == Some(CeilingMode::AdministratorApproved)
+    }
+
+    /// An installation ceiling may also set the application-actions mode.
+    pub fn valid_ceiling(&self) -> bool {
         self.allow.len() <= 1024 && self.deny.len() <= 1024
             && self.allow.iter().chain(&self.deny).all(|value| permission(value))
     }
 }
+
+/// One route of an installed plugin: the action its manifest requires and the route ID the Gateway checks.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RouteAction {
+    pub action: String,
+    pub route_id: String,
+}
+
+/// Most route actions one plugin may have admitted.
+const MAX_PLUGIN_ACTIONS: usize = 64;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -77,6 +107,9 @@ pub enum AccessChange {
     Role { member_id: Uuid, group_id: String, assigned: bool },
     Grant { member_id: Uuid, action: String, resource: Resource, assigned: bool },
     Rule { group_id: String, action: String, effect: Effect, assigned: bool },
+    /// Admits an installed plugin's route actions into the organization (PRD 0031 increment 6) and, with a group,
+    /// lets that group's current members open each route. Only `admit_actions` accepts it.
+    AdmitActions { plugin: String, routes: Vec<RouteAction>, group_id: Option<String> },
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -109,6 +142,9 @@ pub struct Policy {
     entitlements: Vec<Entitlement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sharing_directory: Option<SharingDirectory>,
+    /// Route actions administrators admitted for each installed plugin, by plugin ID.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    application_actions: HashMap<String, HashSet<String>>,
 }
 
 /// Organization-owned directory visibility applied in addition to resource authorization.
@@ -170,6 +206,11 @@ impl Policy {
             .all(|action| !action.starts_with("platform.")))
     }
 
+    /// Groups a plugin's routes may be opened by: every group without reserved rules.
+    pub fn application_groups(&self) -> Vec<&str> {
+        self.group_ids().into_iter().filter(|id| self.application_scope(id).is_some()).collect()
+    }
+
     pub fn application_roles(&self) -> Vec<&str> {
         self.group_ids().into_iter().filter(|id| self.application_scope(id)
             .is_some_and(|scope| !scope.allow.is_empty() || !scope.deny.is_empty())).collect()
@@ -195,7 +236,7 @@ impl Policy {
                 let Some(scope) = self.application_scope(group_id) else { return false; };
                 if !permission(action) || action.starts_with("platform.") { return false; }
                 let list = match effect { Effect::Allow => &scope.allow, Effect::Deny => &scope.deny };
-                if *assigned && !(list.len()<1024 && ceiling.allow.contains(action) && self.organization.allow.contains(action)
+                if *assigned && !(list.len()<1024 && self.in_ceiling(action, ceiling) && self.organization.allow.contains(action)
                     && !ceiling.deny.contains(action) && !self.organization.deny.contains(action)) { return false; }
                 let holders: Vec<Uuid> = self.members.iter()
                     .filter(|(_, member)| member.group_ids.contains(group_id)).map(|(id, _)| *id).collect();
@@ -253,7 +294,48 @@ impl Policy {
                 if !check.valid() { return false; }
                 !assigned || (self.entitlements.len()<20000 && self.permits(actor,&check,ceiling))
             }
+            // Admitted through `admit_actions` by plugin installers, never through application access.
+            AccessChange::AdmitActions {..} => false,
         }
+    }
+
+    /// Whether an administrator who holds `platform.plugins.install` (checked by the caller) may admit these route
+    /// actions: the ceiling is in the administrator-approved mode, every action belongs to the plugin's namespace
+    /// and is not reserved, the group (if any) is an existing group without reserved rules, and the organization
+    /// stays within its limits.
+    pub fn allows_action_admission(&self, org: &str, change: &AccessChange, ceiling: &Scope) -> bool {
+        let AccessChange::AdmitActions {plugin, routes, group_id} = change else { return false };
+        if ceiling.application_actions != Some(CeilingMode::AdministratorApproved) || !permission(plugin)
+            || plugin.starts_with("platform.") || routes.is_empty() || routes.len() > MAX_PLUGIN_ACTIONS {
+            return false;
+        }
+        let prefix = format!("{plugin}.");
+        let resources_valid = routes.iter().all(|route| {
+            permission(&route.action) && route.action.starts_with(&prefix) && !ceiling.deny.contains(&route.action)
+                && !self.organization.deny.contains(&route.action)
+                && self.route_resource(org, plugin, &route.route_id).valid()
+        });
+        let admitted: HashSet<&str> = self.application_actions.get(plugin).into_iter().flatten().map(String::as_str)
+            .chain(routes.iter().map(|route| route.action.as_str())).collect();
+        let allow = self.organization.allow.iter().map(String::as_str).chain(admitted.iter().copied())
+            .collect::<HashSet<_>>().len();
+        resources_valid && admitted.len() <= MAX_PLUGIN_ACTIONS && allow <= 1024
+            && (self.application_actions.len() < 256 || self.application_actions.contains_key(plugin))
+            && group_id.as_deref().is_none_or(|group| self.application_scope(group).is_some()
+                && self.entitlements.len() + routes.len() <= 20000)
+    }
+
+    fn route_resource(&self, org: &str, plugin: &str, route: &str) -> Resource {
+        Resource {organization_id: org.into(), owner: plugin.into(), r#type: "platform.route".into(), id: route.into(),
+            capability_version: "1.0.0".into()}
+    }
+
+    /// Whether the installation ceiling covers the action: listed, or admitted for an installed plugin while the
+    /// ceiling is in the administrator-approved mode. Reserved actions are never admitted.
+    fn in_ceiling(&self, action: &str, ceiling: &Scope) -> bool {
+        ceiling.allow.contains(action) || (ceiling.application_actions == Some(CeilingMode::AdministratorApproved)
+            && !action.starts_with("platform.")
+            && self.application_actions.values().any(|actions| actions.contains(action)))
     }
     pub fn group_rules(&self, id: &str) -> Option<(Vec<&str>, Vec<&str>)> {
         let group = self.groups.get(id)?;
@@ -304,6 +386,10 @@ impl Policy {
     }
     pub fn valid(&self, organization: &str) -> bool {
         self.organization.valid() && self.sharing_directory.as_ref().is_none_or(SharingDirectory::valid)
+            && self.application_actions.len() <= 256
+            && self.application_actions.iter().all(|(plugin, actions)| permission(plugin)
+                && !plugin.starts_with("platform.") && actions.len() <= MAX_PLUGIN_ACTIONS
+                && actions.iter().all(|action| permission(action) && action.starts_with(&format!("{plugin}."))))
             && self.members.len() <= 5000
             && self.groups.len() <= 500 && self.entitlements.len() <= 20000
             && self.groups.iter().all(|(id, scope)| bounded(id, 128) && scope.valid())
@@ -320,7 +406,7 @@ impl Policy {
     /// Whether the member's scopes or roles grant the action inside both ceilings. `None` when any ceiling,
     /// scope or role denies it.
     fn action_grant(&self, member: &Membership, action: &str, ceiling: &Scope) -> Option<bool> {
-        if !ceiling.allow.contains(action) || !self.organization.allow.contains(action) || ceiling.deny.contains(action)
+        if !self.in_ceiling(action, ceiling) || !self.organization.allow.contains(action) || ceiling.deny.contains(action)
             || self.organization.deny.contains(action) || member.scopes.deny.contains(action) {
             return None;
         }
@@ -539,5 +625,72 @@ mod tests {
         assert!(!allowed(&mut group, rule("readers", READ, "deny", false)), "group entitlement behind a deny");
         let mut shared = assigned(json!({}), "shared");
         assert!(allowed(&mut shared, rule("readers", READ, "allow", true)), "the actor already reaches it");
+    }
+
+    fn approved_ceiling() -> Scope {
+        serde_json::from_value(json!({"allow":["platform.plugins.install"],"applicationActions":"administrator-approved"}))
+            .unwrap()
+    }
+
+    fn admit(plugin: &str, actions: &[&str], group: Option<&str>) -> AccessChange {
+        serde_json::from_value(json!({"kind":"admitActions","plugin":plugin,"groupId":group,
+            "routes":actions.iter().map(|action| json!({"action":action,"routeId":"personal"})).collect::<Vec<_>>()}))
+            .unwrap()
+    }
+
+    #[test]
+    fn admitted_application_actions_stay_inside_the_plugin() {
+        let mut policy = household(json!(["members"]), json!([]));
+        let ceiling = approved_ceiling();
+        let notes = "org.example.notes";
+        assert!(policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], Some("members")), &ceiling));
+        assert!(policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], None), &ceiling));
+        for (change, reason) in [
+            (admit(notes, &["org.example.calendar.personal"], None), "another plugin's action"),
+            (admit(notes, &["platform.audit.read"], None), "reserved action"),
+            (admit("platform.audit", &["platform.audit.read"], None), "reserved plugin"),
+            (admit(notes, &["org.example.notes.open"], Some("deleted")), "unknown group"),
+            (admit(notes, &[], None), "no routes"),
+            (rule("members", "org.example.notes.open", "allow", true), "not an admission"),
+        ] {
+            assert!(!policy.allows_action_admission("home", &change, &ceiling), "{reason}");
+        }
+        let without_mode: Scope = serde_json::from_value(json!({"allow":["platform.plugins.install"]})).unwrap();
+        assert!(!policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], None), &without_mode));
+        policy.groups.insert("ops".into(), serde_json::from_value(json!({"allow":["platform.audit.read"]})).unwrap());
+        assert!(!policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], Some("ops")), &ceiling),
+            "group with reserved rules");
+        // Admissions never pass through the application access guard.
+        assert!(!policy.allows_access_change(Uuid::parse_str(MEMBER).unwrap(), "home",
+            &admit(notes, &["org.example.notes.open"], None), &ceiling));
+    }
+
+    #[test]
+    fn the_ceiling_mode_covers_only_admitted_actions() {
+        let member = Uuid::parse_str(MEMBER).unwrap();
+        let open = |id: &str| -> Check {
+            serde_json::from_value(json!({"organizationId":"home","action":"org.example.notes.open","resource":{
+                "organizationId":"home","owner":"org.example.notes","type":"platform.route","id":id,
+                "capabilityVersion":"1.0.0"}})).unwrap()
+        };
+        let entitled = json!([{"groupId":"members","effect":"allow","action":"org.example.notes.open","resource":{
+            "organizationId":"home","owner":"org.example.notes","type":"platform.route","id":"personal",
+            "capabilityVersion":"1.0.0"}}]);
+        let mut policy = household(json!(["members"]), entitled);
+        policy.organization.allow.insert("org.example.notes.open".into());
+        assert!(!policy.permits(member, &open("personal"), &approved_ceiling()), "not yet admitted");
+        policy.application_actions.insert("org.example.notes".into(), ["org.example.notes.open".to_owned()].into());
+        assert!(policy.valid("home"));
+        assert!(policy.permits(member, &open("personal"), &approved_ceiling()));
+        assert!(!policy.permits(member, &open("other"), &approved_ceiling()), "only the entitled route");
+        let without_mode: Scope = serde_json::from_value(json!({"allow":["platform.plugins.install"]})).unwrap();
+        assert!(!policy.permits(member, &open("personal"), &without_mode));
+        let mut denied = approved_ceiling();
+        denied.deny.insert("org.example.notes.open".into());
+        assert!(!policy.permits(member, &open("personal"), &denied));
+        // Scopes inside an organization policy never carry the mode, and a stray admission is invalid.
+        assert!(serde_json::from_value::<Scope>(json!({"applicationActions":"administrator-approved"})).is_ok_and(|s| !s.valid()));
+        policy.application_actions.insert("org.example.notes".into(), ["org.example.calendar.personal".to_owned()].into());
+        assert!(!policy.valid("home"));
     }
 }

@@ -1,0 +1,156 @@
+"""A local directory source for the one-click installation browser test (PRD 0031 increment 6).
+
+Builds signed synthetic packages of `org.example.notes` (manifest, frontend asset and a one-layer OCI image), a
+publisher key trusted for `org.example.notes`, and the source's signed index under the sources root. The deployment
+controller is not part of this harness: `activate` is a TEST ADAPTER that records the running observation and the
+activation the controller reports, so that the installed version, its revocation and the upgrade can be checked.
+Enrollment, provisioning and the page opening are increments 3 and 4.
+"""
+import copy
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from psycopg import connect
+
+from module_fixture import encoded
+
+PLUGIN = "org.example.notes"
+SOURCE = "household"
+KEY_ID = "org.example.notes-release"
+OCI_INDEX = "application/vnd.oci.image.index.v1+json"
+OCI_IMAGE = "application/vnd.oci.image.manifest.v1+json"
+
+
+def canonical(document):
+    # ASCII and exact integers only, so sorted compact JSON is the JCS form.
+    return json.dumps(document, separators=(",", ":"), sort_keys=True).encode("ascii")
+
+
+class Package:
+    def __init__(self, version, key, plugin=PLUGIN):
+        self.blobs = {}
+        self.version = version
+        asset = self.put(f"export async function mount(container) {{ container.textContent = 'Notes {version}' }}".encode())
+        layer = self.put(os.urandom(512), "application/vnd.oci.image.layer.v1.tar")
+        config = self.put(canonical({"os": "linux", "architecture": "amd64", "config": {}}),
+                          "application/vnd.oci.image.config.v1+json")
+        image = self.put(canonical({"mediaType": OCI_IMAGE, "schemaVersion": 2, "config": config, "layers": [layer]}),
+                         OCI_IMAGE)
+        index = self.put(canonical({"mediaType": OCI_INDEX, "schemaVersion": 2,
+                                    "manifests": [dict(image, platform={"os": "linux", "architecture": "amd64"})]}),
+                         OCI_INDEX)
+        # Every identifier sits under the plugin ID, as manifest validation requires.
+        text = (Path("/contracts/fixtures/application.json").read_text().replace("Read calendars", "Read notes")
+                .replace("org.example.calendar", plugin).replace("calendar", plugin.rsplit(".", 1)[1]))
+        manifest = json.loads(text)
+        manifest["id"], manifest["name"], manifest["version"] = plugin, "Notes", version
+        manifest["integrity"]["keyId"] = KEY_ID
+        repository = "registry.example.org/notes/app"
+        for service in manifest["services"]:
+            service["storage"]["database"] = False
+            service.pop("migration", None)
+            service["image"] = {"repository": repository, "digest": index["digest"]}
+
+        def bind(value):
+            if isinstance(value, dict):
+                if "path" in value and "digest" in value:
+                    value["digest"] = asset["digest"]
+                for item in value.values():
+                    bind(item)
+            elif isinstance(value, list):
+                for item in value:
+                    bind(item)
+        bind(manifest)
+        del manifest["integrity"]["signature"]
+        manifest["integrity"]["signature"] = encoded(key.sign(canonical(manifest)))
+        self.manifest = manifest
+        entry = self.put(json.dumps(manifest).encode())
+        self.entry = {"version": version, "manifest": entry, "revoked": False,
+                      "images": [{"service": service["id"], "repository": repository,
+                                  "index": {"digest": index["digest"], "size": index["size"]},
+                                  "platforms": {"amd64": image["digest"]}} for service in manifest["services"]],
+                      "frontend": [{"path": item["path"], "digest": asset["digest"], "size": asset["size"]}
+                                   for item in manifest["frontend"]["assets"]]}
+
+    def put(self, data, media=None):
+        self.blobs[sha256(data).hexdigest()] = data
+        descriptor = {"digest": "sha256:" + sha256(data).hexdigest(), "size": len(data)}
+        if media:
+            descriptor["mediaType"] = media
+        return descriptor
+
+
+def prepare(folder, admin, registry_url, sources_root):
+    """Trusts the publisher, writes the first index and adds the source. Returns the harness commands."""
+    publisher = Ed25519PrivateKey.generate()
+    index_key = Ed25519PrivateKey.generate()
+    (folder / "index.pem").write_bytes(index_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+    fingerprint = sha256(index_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).hexdigest()
+    with connect(registry_url) as db:
+        generation, trust = db.execute("SELECT generation,trust FROM registry_authority").fetchone()
+    trust[KEY_ID] = {"publisher": "org.example", "namespace": "org.example", "status": "active",
+                     "public_key": encoded(publisher.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))}
+    (folder / "source-trust.json").write_text(json.dumps(trust))
+    admin("registry", "third", "catalog", "trust", str(generation), str(folder / "source-trust.json"))
+    first, second = Package("1.0.0", publisher), Package("1.1.0", publisher)
+    # Signed by a key nobody trusts: its review is refused.
+    forged = Package("1.0.0", Ed25519PrivateKey.generate(), plugin="org.example.forged")
+    directory = sources_root / SOURCE
+
+    def write(packages, serial, revoked=()):
+        (directory / "blobs" / "sha256").mkdir(parents=True, exist_ok=True)
+        plugins = {}
+        for package in packages:
+            entry = dict(copy.deepcopy(package.entry), revoked=package.version in revoked
+                         and package.manifest["id"] == PLUGIN)
+            plugins.setdefault(package.manifest["id"], []).append(entry)
+            for name, data in package.blobs.items():
+                (directory / "blobs" / "sha256" / name).write_bytes(data)
+        index = {"schemaVersion": "1.0.0",
+                 "source": {"name": SOURCE, "serial": serial, "generatedAt": "2026-01-01T00:00:00Z",
+                            "expiresAt": "2099-01-01T00:00:00Z"},
+                 "signingKey": {"keyId": "household-index", "publicKey": "A" * 43}, "hosts": [],
+                 "plugins": [{"id": plugin, "publisher": "org.example",
+                              "name": "Notes" if plugin == PLUGIN else "Forged notes", "versions": versions}
+                             for plugin, versions in sorted(plugins.items())], "integrity": {}}
+        (folder / "unsigned-index.json").write_text(json.dumps(index))
+        signed = subprocess.run(["/app/fp-registry", "sign-index", str(folder / "unsigned-index.json"),
+                                 str(folder / "index.pem")], capture_output=True, check=True).stdout
+        (directory / "index.json").write_bytes(signed.strip())
+
+    write([first, forged], 1)
+    admin("registry", "third", "catalog", "source", "add", SOURCE, f"file://{directory}/", fingerprint)
+
+    def publish_second():
+        write([first, second, forged], 2, revoked={"1.0.0"})
+        # Harness marker: move the hourly refresh limit back instead of waiting an hour.
+        with connect(registry_url) as db:
+            db.execute("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+
+    def activate():
+        # TEST ADAPTER (not the deployment controller), as module_fixture.py does for the Shell install.
+        with connect(registry_url) as db:
+            request, fence = db.execute("""SELECT s.request_id::text,f.nonce::text FROM registry_source_install s
+                JOIN registry_execution_fence f ON f.organization=s.organization AND f.request_id=s.request_id::text
+                WHERE s.organization='org-household' AND s.state='approved' ORDER BY s.created_at DESC LIMIT 1""").fetchone()
+            db.execute("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
+                       "VALUES ('org-household',%s,'compose','running')", (request,))
+            public = db.execute("SELECT public_key FROM registry_controller_key WHERE issuer='fixture-activator' "
+                                "AND organization='org-household'").fetchone()[0]
+            assert db.execute("SELECT registry_activate_runtime('org-household',%s,%s,'compose','fixture-activator',"
+                              "'default',%s,%s)", (request, fence, public, int(time.time()) + 5)).fetchone()[0]
+
+    def unstaged():
+        """What a refused confirmation must not have touched."""
+        with connect(registry_url) as db:
+            return db.execute("""SELECT (SELECT count(*) FROM registry_source_install),
+                (SELECT count(*) FROM registry_fetch_job), (SELECT count(*) FROM registry_candidate
+                WHERE plugin LIKE 'org.example.notes%%')""").fetchone()
+
+    return publish_second, activate, unstaged

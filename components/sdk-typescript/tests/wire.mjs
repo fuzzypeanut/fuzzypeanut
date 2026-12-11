@@ -171,7 +171,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 72, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 77, appearance: 5, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)

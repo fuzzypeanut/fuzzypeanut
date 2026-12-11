@@ -608,6 +608,176 @@ export type ChangePublisherTrustResponse = {
   revision: number
 }
 
+export type ReadAvailablePluginsResponse = {
+  revision: number
+  sources: ({
+    name: string
+    serial?: number | null
+    expired?: boolean | null
+    fetchedAt?: string | null
+    refresh?: {
+      state?: 'queued' | 'refreshing' | 'done' | 'refused'
+      code?: string | null
+    } | null
+    code?: string | null
+  })[]
+  plugins: ({
+    source: string
+    pluginId: string
+    name?: string | null
+    publisher: string
+    trusted: boolean
+    version?: string | null
+    architectures: ('amd64' | 'arm64')[]
+    installedVersion?: string | null
+    installedRevoked: boolean
+    operation?: 'install' | 'upgrade' | null
+  })[]
+  requests: ({
+    requestId: string
+    operation: 'install' | 'upgrade'
+    pluginId: string
+    version: string
+    source: string
+    architecture: 'amd64' | 'arm64'
+    createdAt?: string
+    state: 'queued' | 'fetching' | 'installing' | 'pending' | 'submitted' | 'running' | 'active' | 'withdrawn' | 'refused'
+    code?: string | null
+    bytesDone?: number | null
+    bytesTotal?: number | null
+  })[]
+}
+
+export type ChangeAvailablePluginsRequest = {
+  operation: 'refresh' | 'review' | 'install' | 'upgrade'
+  source?: string
+  pluginId?: string
+  version?: string
+  architecture?: 'amd64' | 'arm64'
+  manifestDigest?: string
+  grants?: string[]
+  frontend?: boolean
+  egress?: Record<string, string>
+  secrets?: Record<string, 'generated' | 'administrator' | 'operator'>
+  values?: Record<string, string>
+}
+
+export type ChangeAvailablePluginsResponse = {
+  queued?: string[]
+  state?: 'pending' | 'ready'
+  requestId?: string
+  accepted?: boolean
+  pluginId?: string
+  version?: string
+  candidate?: string
+  manifestDigest?: string
+  name?: string | null
+  publisher?: string | null
+  description?: string | null
+  permissions?: ({
+    id: string
+    optional: boolean
+    description?: string | null
+  })[]
+  frontend?: boolean
+  routes?: {
+    routeId: string
+    action: string
+  }[]
+  services?: {
+    id: string
+    audit: boolean
+    database: boolean
+  }[]
+  egress?: {
+    profile: string
+    binding: string
+  }[]
+  secrets?: {
+    reference: string
+    generated: boolean
+  }[]
+  provisioning?: {
+    required: boolean
+    available: boolean
+  }
+}
+
+export type UpgradeAvailablePluginRequest = {
+  operation: 'refresh' | 'review' | 'install' | 'upgrade'
+  source?: string
+  pluginId?: string
+  version?: string
+  architecture?: 'amd64' | 'arm64'
+  manifestDigest?: string
+  grants?: string[]
+  frontend?: boolean
+  egress?: Record<string, string>
+  secrets?: Record<string, 'generated' | 'administrator' | 'operator'>
+  values?: Record<string, string>
+}
+
+export type UpgradeAvailablePluginResponse = {
+  queued?: string[]
+  state?: 'pending' | 'ready'
+  requestId?: string
+  accepted?: boolean
+  pluginId?: string
+  version?: string
+  candidate?: string
+  manifestDigest?: string
+  name?: string | null
+  publisher?: string | null
+  description?: string | null
+  permissions?: ({
+    id: string
+    optional: boolean
+    description?: string | null
+  })[]
+  frontend?: boolean
+  routes?: {
+    routeId: string
+    action: string
+  }[]
+  services?: {
+    id: string
+    audit: boolean
+    database: boolean
+  }[]
+  egress?: {
+    profile: string
+    binding: string
+  }[]
+  secrets?: {
+    reference: string
+    generated: boolean
+  }[]
+  provisioning?: {
+    required: boolean
+    available: boolean
+  }
+}
+
+export type ReadApplicationActionsResponse = {
+  revision: number
+  administratorApproved: boolean
+  groups: string[]
+}
+
+export type AdmitApplicationActionsRequest = {
+  kind: 'admitActions'
+  plugin: string
+  routes: {
+    action: string
+    routeId: string
+  }[]
+  groupId?: string | null
+}
+
+export type AdmitApplicationActionsResponse = {
+  revision: number
+}
+
 export type ListConfiguredProviderProfilesResponse = {
   providers: ({
     id: string
@@ -813,6 +983,11 @@ export const OPERATIONS = [
   'removeSource',
   'readPublisherTrust',
   'changePublisherTrust',
+  'readAvailablePlugins',
+  'changeAvailablePlugins',
+  'upgradeAvailablePlugin',
+  'readApplicationActions',
+  'admitApplicationActions',
   'listConfiguredProviderProfiles',
   'stageConfiguredProviderProfile',
   'activateConfiguredProviderProfile',
@@ -1045,6 +1220,26 @@ export function readPublisherTrust(params: {organization: string}, options: Oper
 
 export function changePublisherTrust(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangePublisherTrustRequest}, options: OperationOptions = {}): Promise<ChangePublisherTrustResponse> {
   return operation<ChangePublisherTrustResponse>('/api/v1/admin/publishers', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readAvailablePlugins(params: {organization: string}, options: OperationOptions = {}): Promise<ReadAvailablePluginsResponse> {
+  return operation<ReadAvailablePluginsResponse>('/api/v1/admin/plugins/available', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function changeAvailablePlugins(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangeAvailablePluginsRequest}, options: OperationOptions = {}): Promise<ChangeAvailablePluginsResponse> {
+  return operation<ChangeAvailablePluginsResponse>('/api/v1/admin/plugins/available', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function upgradeAvailablePlugin(params: {organization: string; ifMatch: string; idempotencyKey: string; body: UpgradeAvailablePluginRequest}, options: OperationOptions = {}): Promise<UpgradeAvailablePluginResponse> {
+  return operation<UpgradeAvailablePluginResponse>('/api/v1/admin/plugins/available/upgrade', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readApplicationActions(params: {organization: string}, options: OperationOptions = {}): Promise<ReadApplicationActionsResponse> {
+  return operation<ReadApplicationActionsResponse>('/api/v1/admin/application-actions', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function admitApplicationActions(params: {organization: string; ifMatch: string; idempotencyKey: string; body: AdmitApplicationActionsRequest}, options: OperationOptions = {}): Promise<AdmitApplicationActionsResponse> {
+  return operation<AdmitApplicationActionsResponse>('/api/v1/admin/application-actions', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function listConfiguredProviderProfiles(params: {organization: string}, options: OperationOptions = {}): Promise<ListConfiguredProviderProfilesResponse> {

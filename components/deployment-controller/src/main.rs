@@ -4,6 +4,7 @@ mod migration;
 mod native_install;
 mod provision;
 mod readiness;
+mod sealed_input;
 
 use serde::Deserialize;
 use serde_json::{Value, json};

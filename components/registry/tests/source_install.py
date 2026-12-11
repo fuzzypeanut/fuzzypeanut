@@ -1,0 +1,363 @@
+"""One-click installation from a configured source through the Registry API (PRD 0031 increment 6).
+
+Runs after source_admin.py on the same database. `fp-registry serve-handoff` (the serving Registry, which never
+fetches) and `fp-registry watch-fetches` (the fetcher) run as the Registry runtime role; a local directory source
+under the sources root serves the signed index and packages. The administrative Gateway is represented by proofs
+signed exactly as it signs them. The deployment controller is NOT exercised: a test adapter, marked below, writes the
+running observation and activation the controller would report, so that the upgrade and the revoked flag can be
+checked against an installed release. Run by run-sources.sh as `source_install.py`.
+"""
+import base64
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+sys.argv = [sys.argv[0], "install"]
+sys.path.insert(0, "/tests")
+import sources as s  # noqa: E402  (the shared package and index helpers; the `install` phase runs no checks)
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat  # noqa: E402
+from psycopg import connect  # noqa: E402
+
+ORG = "org-install"
+ACTOR = str(uuid.uuid4())
+ORIGIN = "https://localhost:8448"
+SOURCE = "household"
+KEY_ID = "org.example.install-key"
+ADMIN = Ed25519PrivateKey.generate()
+ACTIVATOR = Ed25519PrivateKey.generate()
+WORK = s.WORK / "install"
+WORK.mkdir(exist_ok=True)
+
+
+def sql(query, parameters=()):
+    with connect(s.urls["migration"]) as db:
+        cursor = db.execute(query, parameters)
+        return cursor.fetchall() if cursor.description else None
+
+
+def pem(key, path):
+    path.write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+    return path
+
+
+def package(plugin, version, *, database=False, key=None):
+    def mutate(manifest):
+        manifest["integrity"]["keyId"] = KEY_ID
+        for service in manifest["services"]:
+            service["storage"]["database"] = database
+            if not database:
+                service.pop("migration", None)
+    return s.Package(version, plugin=plugin, key=key or s.PUBLISHER, mutate=mutate)
+
+
+def write_index(packages, *, serial, revoked=()):
+    """The household source: one signed index naming every package, and their blobs."""
+    directory = s.SOURCES / SOURCE
+    (directory / "blobs" / "sha256").mkdir(parents=True, exist_ok=True)
+    plugins = {}
+    for item in packages:
+        entry = copy.deepcopy(item.entry)
+        entry["revoked"] = (item.manifest["id"], item.version) in revoked
+        plugins.setdefault(item.manifest["id"], []).append(entry)
+        for hex_, data in item.blobs.items():
+            (directory / "blobs" / "sha256" / hex_).write_bytes(data)
+    index = {
+        "schemaVersion": "1.0.0",
+        "source": {"name": SOURCE, "serial": serial, "generatedAt": "2026-01-01T00:00:00Z",
+                   "expiresAt": "2099-01-01T00:00:00Z"},
+        "signingKey": {"keyId": "fixture-index", "publicKey": "A" * 43},
+        "hosts": [],
+        "plugins": [{"id": plugin, "publisher": s.TEMPLATE["publisher"], "name": plugin.rsplit(".", 1)[1].title(),
+                     "versions": versions} for plugin, versions in sorted(plugins.items())],
+        "integrity": {},
+    }
+    (WORK / "unsigned-index.json").write_text(json.dumps(index))
+    signed = subprocess.run([s.REGISTRY, "sign-index", WORK / "unsigned-index.json", s.INDEX_KEY_FILE],
+                            capture_output=True, check=True).stdout
+    (directory / "index.json").write_bytes(signed.strip())
+
+
+def proof(body, kind="source-install", organization=ORG):
+    now = int(time.time())
+    claims = {"iss": "fixture-install-admin", "sub": "fixture-install-admin", "aud": "fp.registry",
+              "scope": "registry:catalog-admin", "org": organization, "request": kind,
+              "fence": hashlib.sha256(body).hexdigest(), "iat": now, "exp": now + 4}
+    content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
+    return content + "." + s.encoded(ADMIN.sign(content.encode()))
+
+
+def call(change=None, *, kind="source-install", organization=ORG):
+    body = json.dumps({"organization": organization, "actor": ACTOR, "change": change}).encode()
+    request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/sources/install", body, {
+        "Authorization": "Bearer " + proof(body, kind, organization), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, context=client, timeout=5) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as failure:
+        return failure.code, json.load(failure)
+
+
+def until(check, what, timeout=60):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        value = check()
+        if value:
+            return value
+        assert registry.poll() is None and fetcher.process.poll() is None
+        time.sleep(.3)
+    raise AssertionError(f"timed out waiting for {what}\n{(s.WORK / 'fetcher.log').read_text()[-4000:]}")
+
+
+def listed():
+    status, view = call()
+    assert status == 200, view
+    return view
+
+
+def offer(plugin):
+    return next((item for item in listed()["plugins"] if item["pluginId"] == plugin and item["source"] == SOURCE), None)
+
+
+def ours(view):
+    """This phase's source and its plugins; the earlier phases left other sources enabled."""
+    return ([item for item in view["sources"] if item["name"] == SOURCE],
+            [item for item in view["plugins"] if item["source"] == SOURCE])
+
+
+def refresh():
+    status, reply = call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())})
+    assert status == 200, reply
+    return SOURCE in reply["queued"]
+
+
+def change(operation, item, **fields):
+    return {"operation": operation, "source": SOURCE, "pluginId": item.manifest["id"], "version": item.version,
+            "architecture": "amd64", "revision": listed()["revision"], "requestId": str(uuid.uuid4()), **fields}
+
+
+def review(item):
+    def ready():
+        status, summary = call(change("review", item))
+        assert status in (200, 409), summary
+        return (status, summary) if status == 409 or summary["state"] == "ready" else None
+    return until(ready, f"review of {item.manifest['id']} {item.version}")
+
+
+def confirm(operation, item, summary, **fields):
+    defaults = {"manifestDigest": summary["manifestDigest"], "frontend": True,
+                "grants": [permission["id"] for permission in summary["permissions"] if not permission["optional"]]}
+    return change(operation, item, **dict(defaults, **fields))
+
+
+def unchanged():
+    """What a refused confirmation must not have touched."""
+    return (sql("SELECT count(*) FROM registry_source_install WHERE organization=%s", (ORG,)),
+            sql("SELECT count(*) FROM registry_fetch_job"), sql("SELECT count(*) FROM registry_candidate"),
+            sql("SELECT count(*) FROM registry_intent WHERE organization=%s", (ORG,)))
+
+
+def request_state(request):
+    return next((item for item in listed()["requests"] if item["requestId"] == request), None)
+
+
+def activate(request):
+    # TEST ADAPTER (not the deployment controller): records the running observation the controller reports after
+    # provisioning and reconciling, then activates with an activation-scoped controller key, as module_fixture.py
+    # does for the Shell browser suite. Enrollment and provisioning are increments 3 and 4.
+    fence = sql("SELECT nonce::text FROM registry_execution_fence WHERE organization=%s AND request_id=%s",
+                (ORG, request))[0][0]
+    sql("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
+        "VALUES (%s,%s,'compose','running')", (ORG, request))
+    public = sql("SELECT public_key FROM registry_controller_key WHERE issuer='fixture-install-activator' "
+                 "AND organization=%s", (ORG,))[0][0]
+    assert sql("SELECT registry_activate_runtime(%s,%s,%s,'compose','fixture-install-activator','default',%s,%s)",
+               (ORG, request, fence, public, int(time.time()) + 5)) == [(True,)]
+
+
+s.catalog("migrate")
+s.catalog("controller-key", "admit-admin", "fixture-install-admin", ORG, "default", pem(ADMIN, WORK / "admin.pub"))
+s.catalog("controller-key", "admit-activator", "fixture-install-activator", ORG, "default",
+          pem(ACTIVATOR, WORK / "activator.pub"))
+generation, trust = sql("SELECT generation,trust FROM registry_authority")[0]
+(WORK / "trust.json").write_text(json.dumps(dict(trust, **{KEY_ID: s.trust_entry(s.PUBLISHER)})))
+s.catalog("trust", generation, WORK / "trust.json")
+
+notes = package("org.example.notes", "1.0.0")
+heavy = package("org.example.ledger", "1.0.0", database=True)
+forged = package("org.example.forged", "1.0.0", key=Ed25519PrivateKey.generate())
+withdrawn = package("org.example.withdrawn", "1.0.0")
+write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.withdrawn", "1.0.0")})
+s.catalog("source", "add", SOURCE, f"file://{s.SOURCES}/{SOURCE}/", s.FINGERPRINT)
+
+registry = subprocess.Popen([s.REGISTRY, "serve-handoff"], env=dict(s.ENVIRONMENT["runtime"],
+    FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose"),
+    stdout=open(WORK / "registry.log", "a"), stderr=subprocess.STDOUT)
+fetcher = s.Fetcher()
+fetcher.start()
+client = s.ssl.create_default_context(cafile="/fixture/ca.crt")
+
+for _ in range(100):
+    try:
+        if call()[0] == 200:
+            break
+    except urllib.error.URLError:
+        assert registry.poll() is None
+        time.sleep(.1)
+else:
+    raise AssertionError("Registry did not become ready")
+
+try:
+    # Only the admitted administrative key, for this exact command and request kind.
+    assert call(kind="source-admin")[0] == 403
+    assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
+    # The Available view lists only what the fetcher verified: nothing before the first refresh.
+    view = listed()
+    mine, plugins = ours(view)
+    assert len(mine) == 1 and plugins == [], view
+    assert refresh()
+    assert not refresh(), "a queued refresh is not queued again"
+    # The other phases' sources are refreshed too; their HTTPS hosts are unreachable from here and are refused.
+    until(lambda: offer("org.example.notes"), "the refreshed index", timeout=240)
+    assert not refresh(), \
+        "a source refreshed in the last hour is not refreshed again"
+    offered = {item["pluginId"]: item for item in ours(listed())[1]}
+    assert set(offered) == {"org.example.notes", "org.example.ledger", "org.example.forged"}, offered
+    assert offered["org.example.notes"] == {
+        "source": SOURCE, "pluginId": "org.example.notes", "name": "Notes", "publisher": "org.example",
+        "trusted": True, "version": "1.0.0", "architectures": ["amd64"], "installedVersion": None,
+        "installedRevoked": False, "operation": "install"}, offered["org.example.notes"]
+    assert sql("SELECT count(*) FROM registry_journal WHERE operator=%s AND action='source-refresh' AND subject LIKE %s",
+               (ACTOR, SOURCE + " %")) == [(1,)]
+    print("PASS the Available view lists the latest installable versions of the verified index, refreshed at most hourly")
+
+    # Review downloads and verifies only the signed manifest.
+    files = sorted(path.name for path in s.STORE.iterdir())
+    status, summary = review(notes)
+    assert status == 200, summary
+    assert summary["state"] == "ready" and summary["candidate"] == notes.candidate, summary
+    assert summary["manifestDigest"] == notes.entry["manifest"]["digest"] and summary["frontend"] is True
+    assert summary["permissions"] == [{"id": "org.example.notes.read", "optional": False,
+                                       "description": "Read calendars"}], summary["permissions"]
+    assert summary["provisioning"] == {"required": False, "available": False}
+    assert summary["routes"] and summary["egress"] == [] and summary["secrets"] == []
+    assert sorted(path.name for path in s.STORE.iterdir()) == files, "review stages nothing"
+    assert notes.candidate not in s.candidates()
+    print("PASS review verified only the signed manifest and shows permissions, frontend consent, egress and secrets")
+
+    # Refusals: stable codes, nothing recorded, nothing staged.
+    before = unchanged()
+    status, refusal = review(forged)
+    assert (status, refusal) == (409, {"code": "SIGNATURE_INVALID"}), refusal
+    assert call(change("review", withdrawn)) == (409, {"code": "VERSION_REVOKED"})
+    assert call(dict(change("review", notes), version="9.9.9")) == (409, {"code": "VERSION_UNKNOWN"})
+    status, refusal = call(dict(change("review", notes), architecture="arm64"))
+    assert status == 409 and refusal["code"] not in ("", None), refusal
+    assert call(dict(change("review", notes), source="nowhere")) == (409, {"code": "SOURCE_DISABLED"})
+    assert call(confirm("install", notes, summary, grants=[])) == (409, {"code": "GRANT_REQUIRED"})
+    assert call(confirm("install", notes, summary, frontend=False)) == (409, {"code": "FRONTEND_UNAPPROVED"})
+    assert call(confirm("install", notes, summary, manifestDigest="sha256:" + "0" * 64)) == \
+        (409, {"code": "STALE_GENERATION"})
+    assert call(dict(confirm("install", notes, summary), revision=99)) == (409, {"code": "STALE_GENERATION"})
+    assert call(confirm("install", notes, summary, secrets={"x": "administrator"})) == \
+        (409, {"code": "PROVISIONING_UNAVAILABLE"})
+    assert call(confirm("upgrade", notes, summary)) == (409, {"code": "OPERATION_CONFLICT"})
+    status, ledger = review(heavy)
+    assert status == 200 and ledger["provisioning"] == {"required": True, "available": False}, ledger
+    assert call(confirm("install", heavy, ledger)) == (409, {"code": "PROVISIONING_UNAVAILABLE"})
+    assert unchanged() == before
+    print("PASS refusals return stable codes and record, fetch and stage nothing")
+
+    # One confirmation: the request is recorded, then fetched, staged, approved and given an intent automatically.
+    confirmed = confirm("install", notes, summary)
+    request = confirmed["requestId"]
+    assert call(confirmed) == (200, {"requestId": request, "accepted": True})
+    assert call(confirmed) == (200, {"requestId": request, "accepted": True}), "replay returns its first result"
+    assert call(dict(confirmed, revision=confirmed["revision"] + 5)) == (409, {"code": "IDEMPOTENCY_CONFLICT"})
+    assert offer("org.example.notes")["operation"] is None, "a plugin with a pending request offers nothing"
+    seen = set()
+
+    def approved():
+        state = request_state(request)
+        seen.add(state["state"])
+        return state if state["state"] in ("pending", "refused") else None
+    state = until(approved, "the confirmed installation")
+    assert state["state"] == "pending" and state["operation"] == "install" and state["version"] == "1.0.0", state
+    assert seen <= {"queued", "fetching", "installing", "pending"}, seen
+    assert notes.needed() <= set(s.store_files()) and notes.candidate in s.candidates()
+    receipt = sql("SELECT actor::text,command FROM registry_install_receipt WHERE organization=%s AND request_id=%s",
+                  (ORG, request))
+    assert receipt and receipt[0][0] == ACTOR and receipt[0][1]["target"] == "compose", receipt
+    assert receipt[0][1]["grants"] == ["org.example.notes.read"] and receipt[0][1]["frontend"] is True
+    assert sql("SELECT plugin,candidate FROM registry_intent WHERE organization=%s AND request_id=%s", (ORG, request)) \
+        == [("org.example.notes", notes.candidate)]
+    assert sql("SELECT count(*) FROM registry_admission WHERE organization=%s AND candidate=%s", (ORG, notes.candidate)) \
+        == [(1,)]
+    print("PASS one confirmation recorded the request and continued through fetch, staging, approval and intent")
+
+    # A reload resumes by request ID: the state is the Registry's, not the page's.
+    assert request_state(request) == state
+    activate(request)
+    assert until(lambda: request_state(request)["state"] == "active", "activation")
+    item = offer("org.example.notes")
+    assert (item["installedVersion"], item["installedRevoked"], item["operation"]) == ("1.0.0", False, None), item
+    print("PASS progress is read by request ID and reaches active after the (test adapter) activation")
+
+    # Upgrade: a new index revokes the installed version and offers 1.1.0.
+    notes2 = package("org.example.notes", "1.1.0")
+    write_index([notes, notes2, heavy, forged, withdrawn], serial=2,
+                revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
+    # Harness marker: the hourly refresh limit is moved back instead of waiting an hour.
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.notes")["version"] == "1.1.0", "the second index", timeout=240)
+    item = offer("org.example.notes")
+    assert (item["installedVersion"], item["installedRevoked"], item["operation"]) == ("1.0.0", True, "upgrade"), item
+    print("PASS a revoked installed version is flagged and the newer version is offered as an upgrade")
+    status, summary2 = review(notes2)
+    assert status == 200 and summary2["candidate"] == notes2.candidate, summary2
+    assert call(confirm("install", notes2, summary2)) == (409, {"code": "OPERATION_CONFLICT"})
+    upgrade = confirm("upgrade", notes2, summary2)
+    assert call(upgrade) == (200, {"requestId": upgrade["requestId"], "accepted": True})
+    state = until(lambda: (request_state(upgrade["requestId"]) or {}).get("state") in ("pending", "refused")
+                  and request_state(upgrade["requestId"]), "the upgrade")
+    assert state["state"] == "pending" and state["operation"] == "upgrade", state
+    assert sql("SELECT command->>'operation' FROM registry_install_receipt WHERE request_id=%s", (upgrade["requestId"],)) \
+        == [("upgrade",)]
+    assert sql("SELECT count(*) FROM registry_release_transition WHERE organization=%s AND plugin='org.example.notes'",
+               (ORG,)) == [(1,)]
+    print("PASS an upgrade is recorded with operation upgrade and continues to an intent for the new version")
+
+    # A refused refresh keeps the last verified index and shows its code.
+    (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    source = until(lambda: next((item for item in listed()["sources"] if item["name"] == SOURCE
+                                         and item["refresh"]["state"] == "refused"), None),
+                   "the refused refresh", timeout=240)
+    assert source["serial"] == 2 and source["refresh"]["code"], source
+    assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
+    print("PASS a refused refresh keeps the previous verified index and shows its code")
+
+    # The runtime role reaches the new tables only through the functions.
+    with connect(s.urls["runtime"]) as db:
+        for table in ("registry_source_install", "registry_pending_input", "registry_source_manifest",
+                      "registry_source_refresh"):
+            try:
+                db.execute(f"SELECT 1 FROM {table}")
+                raise AssertionError(f"runtime role read {table}")
+            except Exception as failure:  # psycopg raises InsufficientPrivilege
+                assert "permission denied" in str(failure), failure
+                db.rollback()
+    print("PASS the runtime role cannot read source installations, sealed inputs, reviews or refreshes directly")
+finally:
+    fetcher.stop()
+    registry.terminate()
+    registry.wait()

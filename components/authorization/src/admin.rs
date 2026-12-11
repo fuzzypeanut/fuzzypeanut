@@ -5,6 +5,8 @@ const REMOVE: &str = "platform.groups.remove";
 const CREATE: &str = "platform.groups.create";
 const REVIEW_RULES: &str = "platform.groups.permissions.read";
 const MANAGE_ACCESS: &str = "platform.application-access.manage";
+/// Admitting an installed plugin's route actions belongs to whoever may install plugins (PRD 0031 increment 6).
+const INSTALL_PLUGINS: &str = "platform.plugins.install";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields,rename_all="camelCase")]
@@ -45,6 +47,45 @@ pub async fn change_access(State(app): State<Arc<App>>, headers: HeaderMap,
         return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
     }
     let saved = sqlx::query_scalar::<_,Option<i64>>("SELECT change_application_access($1,$2,$3,$4,$5,$6,$7)")
+        .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(DbJson(&body.change))
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await;
+    match saved {
+        Ok(Some(revision)) => response(StatusCode::OK,json!({"revision":revision})),
+        Ok(None) => failure(StatusCode::CONFLICT,"POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+/// Whether the installation lets administrators admit plugin actions, and the groups a plugin's routes may be opened
+/// by: every existing group without reserved rules.
+pub async fn application_actions(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    match authorized(&app,&headers,INSTALL_PLUGINS).await {
+        Ok((claims,revision,policy)) if Utc::now().timestamp()<claims.exp =>
+            response(StatusCode::OK,json!({"revision":revision,"administratorApproved":app.ceiling.approves_application_actions(),
+                "groups":policy.application_groups()})),
+        Ok(_) => unavailable(),
+        Err(error) => error,
+    }
+}
+
+pub async fn admit_actions(State(app): State<Arc<App>>, headers: HeaderMap,
+    supplied: Result<Json<AccessMutation>,JsonRejection>) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST"); };
+    if !(1..=9_007_199_254_740_991).contains(&body.revision) {
+        return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST");
+    }
+    let (claims,checked,policy) = match authorized(&app,&headers,INSTALL_PLUGINS).await {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
+    if body.organization_id!=claims.organization_id
+        || !policy.allows_action_admission(&body.organization_id,&body.change,&app.ceiling) {
+        return failure(StatusCode::FORBIDDEN,"ACCESS_DENIED");
+    }
+    let saved = sqlx::query_scalar::<_,Option<i64>>("SELECT admit_application_actions($1,$2,$3,$4,$5,$6,$7)")
         .bind(&body.organization_id).bind(actor).bind(body.request_id).bind(DbJson(&body.change))
         .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await;
     match saved {

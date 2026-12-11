@@ -80,7 +80,7 @@ impl Settings {
     }
 }
 
-fn now() -> Result<i64> {
+pub(crate) fn now() -> Result<i64> {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| "CLOCK_UNAVAILABLE")?
@@ -88,7 +88,7 @@ fn now() -> Result<i64> {
     i64::try_from(seconds).map_err(|_| "CLOCK_UNAVAILABLE")
 }
 
-fn kind(base: &Base) -> source::Kind {
+pub(crate) fn kind(base: &Base) -> source::Kind {
     if matches!(base, Base::Local(_)) {
         source::Kind::Local
     } else {
@@ -110,7 +110,7 @@ fn hex_of(digest: &Value) -> Result<String> {
         .ok_or("ARTIFACT_MISMATCH")
 }
 
-fn exact(digest: &Value, size: &Value, image: Option<(&str, Endpoint)>) -> Result<Artifact> {
+pub(crate) fn exact(digest: &Value, size: &Value, image: Option<(&str, Endpoint)>) -> Result<Artifact> {
     Ok(Artifact {
         hex: hex_of(digest)?,
         size: size.as_u64().ok_or("ARTIFACT_MISMATCH")?,
@@ -132,14 +132,14 @@ pub struct Request<'a> {
 }
 
 /// The selected index entry, checked before any download.
-struct Selection {
-    entry: Value,
-    publisher: String,
-    hosts: BTreeSet<String>,
-    expired: bool,
+pub(crate) struct Selection {
+    pub(crate) entry: Value,
+    pub(crate) publisher: String,
+    pub(crate) hosts: BTreeSet<String>,
+    pub(crate) expired: bool,
 }
 
-fn select(request: &Request) -> Result<Selection> {
+pub(crate) fn select(request: &Request) -> Result<Selection> {
     let verified = source::verify(
         request.index,
         &source::Expected {
@@ -263,12 +263,36 @@ pub async fn plan(
     let manifest =
         strict_json::parse(&fs::read(dir.join(&wanted.hex)).map_err(|_| "STORAGE_UNAVAILABLE")?)
             .map_err(|_| "ARTIFACT_MISMATCH")?;
+    let (manifest, candidate) = verify_manifest(manifest, trust, &selection, request.plugin, request.version)?;
+    let mut release = semver::Version::parse(request.version).map_err(|_| "INVALID_VERSION")?;
+    release.build = semver::BuildMetadata::EMPTY;
+    Ok(Plan {
+        source,
+        selection,
+        manifest,
+        candidate,
+        release: release.to_string(),
+        architecture: request.architecture.to_owned(),
+    })
+}
+
+/// Verifies a fetched manifest against `trust` (signature, publisher key and namespace binding, SDKs) and against
+/// the selected index entry: the same plugin, publisher and version, every service's image and every frontend asset.
+/// Returns the validated manifest and its candidate digest.
+pub(crate) fn verify_manifest(
+    manifest: Value,
+    trust: &Value,
+    selection: &Selection,
+    plugin: &str,
+    release: &str,
+) -> Result<(Value, String)> {
+    let entry = &selection.entry;
     let manifest = crate::validate_manifest(&crate::validator()?, manifest)?;
     let candidate = signature::verify(manifest.clone(), trust.clone())?;
     version::check_sdks(&manifest)?;
-    if manifest["id"] != request.plugin
+    if manifest["id"] != plugin
         || manifest["publisher"] != selection.publisher.as_str()
-        || manifest["version"] != request.version
+        || manifest["version"] != release
     {
         return Err("ARTIFACT_MISMATCH");
     }
@@ -292,16 +316,7 @@ pub async fn plan(
             return Err("ARTIFACT_MISMATCH");
         }
     }
-    let mut release = semver::Version::parse(request.version).map_err(|_| "INVALID_VERSION")?;
-    release.build = semver::BuildMetadata::EMPTY;
-    Ok(Plan {
-        source,
-        selection,
-        manifest,
-        candidate,
-        release: release.to_string(),
-        architecture: request.architecture.to_owned(),
-    })
+    Ok((manifest, candidate))
 }
 
 // Both statvfs fields are narrower than u64 on 32-bit targets.
@@ -459,7 +474,7 @@ pub fn promote(prepared: &Prepared, dir: &Path, store: &Path) -> Result<()> {
         .map_err(|_| "STORAGE_UNAVAILABLE")
 }
 
-fn remove(dir: &Path) {
+pub(crate) fn remove(dir: &Path) {
     if dir.exists() && fs::remove_dir_all(dir).is_err() {
         eprintln!(
             "WARNING STORAGE_UNAVAILABLE: could not remove {}",
@@ -695,8 +710,12 @@ pub async fn watch() -> Result<()> {
     let settings = Settings::from_env(true)?;
     let db = catalog::connect().await?;
     loop {
+        // Refreshes, review downloads and the continuation of staged source installations are short; a package
+        // fetch can be long, so they run first on every pass.
+        let worked = crate::source_install::work(&db, &settings).await;
         match claim(&db).await {
             Ok(Some(job)) => process(&db, &settings, job).await,
+            Ok(None) if worked => {}
             Ok(None) => tokio::time::sleep(IDLE).await,
             Err(code) => {
                 eprintln!("watch-fetches {code}");
@@ -833,18 +852,15 @@ async fn remove_source(db: &PgPool, name: &str) -> Result<Value> {
     Ok(json!({"source": name, "removed": true}))
 }
 
-/// Fetches and verifies a source's index now, and keeps it as the source's last verified index.
-async fn refresh(db: &PgPool, name: &str) -> Result<Value> {
-    source_name(name)?;
-    let settings = Settings::from_env(false)?;
-    let row: Option<(String, String, bool, bool, Option<i64>)> = sqlx::query_as(
-        "SELECT url,fingerprint,private_network,enabled,last_serial FROM registry_source WHERE name=$1")
-        .bind(name).fetch_optional(db).await.map_err(unavailable)?;
-    let (url, fingerprint, private, enabled, last) = row.ok_or("SOURCE_UNKNOWN")?;
-    if !enabled {
-        return Err("SOURCE_DISABLED");
-    }
-    let base = fetch::parse_base(&url, &settings.root)?;
+/// Downloads a source's index and verifies it with the source's key, last accepted serial and expiry rule.
+pub(crate) async fn fetch_index(
+    settings: &Settings,
+    url: &str,
+    fingerprint: &str,
+    private: bool,
+    last: Option<i64>,
+) -> Result<(Vec<u8>, source::Verified)> {
+    let base = fetch::parse_base(url, &settings.root)?;
     let source = Source::open(
         &base,
         &settings.root,
@@ -856,12 +872,27 @@ async fn refresh(db: &PgPool, name: &str) -> Result<Value> {
     let verified = source::verify(
         &bytes,
         &source::Expected {
-            fingerprint: &fingerprint,
+            fingerprint,
             last_serial: last.and_then(|serial| u64::try_from(serial).ok()),
             kind: kind(&base),
             now: now()?,
         },
     )?;
+    Ok((bytes, verified))
+}
+
+/// Fetches and verifies a source's index now, and keeps it as the source's last verified index.
+async fn refresh(db: &PgPool, name: &str) -> Result<Value> {
+    source_name(name)?;
+    let settings = Settings::from_env(false)?;
+    let row: Option<(String, String, bool, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT url,fingerprint,private_network,enabled,last_serial FROM registry_source WHERE name=$1")
+        .bind(name).fetch_optional(db).await.map_err(unavailable)?;
+    let (url, fingerprint, private, enabled, last) = row.ok_or("SOURCE_UNKNOWN")?;
+    if !enabled {
+        return Err("SOURCE_DISABLED");
+    }
+    let (bytes, verified) = fetch_index(&settings, &url, &fingerprint, private, last).await?;
     let serial = i64::try_from(verified.serial).map_err(|_| "INDEX_INVALID")?;
     let mut tx = db.begin().await.map_err(unavailable)?;
     let current: Option<(String, String, Option<i64>)> = sqlx::query_as(

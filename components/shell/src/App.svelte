@@ -27,6 +27,7 @@
   import Plugins from './Plugins.svelte'
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
+  import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
   import Enrollment from './Enrollment.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
@@ -47,7 +48,7 @@
   import Overview from './Overview.svelte'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
@@ -719,6 +720,9 @@
           {/if}
           {#if methods.pluginAdministration}
             <NavItem label="Manage plugins" icon="applications" active={view === 'plugins'} onclick={() => view = 'plugins'} />
+            {#if methods.pluginAdmission}
+              <NavItem label="Available plugins" icon="applications" active={view === 'available'} onclick={() => view = 'available'} />
+            {/if}
             <NavItem label="Sources" icon="applications" active={view === 'sources'} onclick={() => view = 'sources'} />
             <NavItem label="Publishers" icon="applications" active={view === 'publishers'} onclick={() => view = 'publishers'} />
           {/if}
@@ -885,6 +889,8 @@
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
         uninstallAvailable={methods.pluginUninstall} />{/key}
+    {:else if view === 'available' && methods?.pluginAdministration && methods.pluginAdmission}
+      {#key organization}<Available {organization} />{/key}
     {:else if view === 'sources' && methods?.pluginAdministration}
       {#key organization}<Sources {organization} />{/key}
     {:else if view === 'publishers' && methods?.pluginAdministration}
