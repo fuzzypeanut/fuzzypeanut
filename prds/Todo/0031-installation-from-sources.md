@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved; implementation in progress (increment 2 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
+Status: **Approved; implementation in progress (increments 2 and 5 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
@@ -143,6 +143,29 @@ Increment 2 notes:
 - Documents the manifest references but the index does not size (contracts) are fetched with the 256 KiB manifest limit as their maximum.
 - Where the store refuses a hard link to an existing blob, the fetcher copies it into the job directory; the copy is verified like a download.
 
+## Increment 5 acceptance
+
+Source and publisher-trust administration in the administrative Shell (D-2, D-3, Q9). The Registry checks run in the `sources` CI job (`components/registry/tests/source_admin.py`, the last phase of `run-sources.sh`); the Chromium checks run in the `shell-browser` job (`run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1`, which runs `components/shell/tests/sources-trust.mjs`). None is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I5-1 | `platform.sources.manage` is in the installation's actions catalog and ceiling, and `configure.py policy` grants it to the first administrator (Q9). No other action implies it; operator policy is the only way to grant it to another administrator, since organization administration cannot grant `platform.` actions. | `owner-dev-secrets.py` and `configure.py policy` run in a disposable container; review of `policy.rs` |
+| I5-2 | `GET`, `PUT` and `DELETE /api/v1/admin/sources` and `GET` and `PUT /api/v1/admin/publishers` exist only on the administrative origin with `registryCatalogKey`. Each checks `platform.sources.manage` with Authorization, then calls Registry with a proof bound to the request kind and exact body. Registry accepts only a key admitted for catalog administration in that organization. | `source_admin.py` (route key, other organization, wrong kind, wrong body refused); `sources-trust.mjs` (org-work refused in the Shell and at the API) |
+| I5-3 | Adding a source requires a name, a location that passes the `catalog source add` checks and a 64-hex index key fingerprint. Enable, disable and remove require the fingerprint shown; remove is refused while a fetch is queued or running. Writes need the current source revision (`If-Match`), which CLI changes also move, and an idempotency key whose replay returns the first result. | `source_changes_use_the_rules_of_catalog_source_add`; `source_admin.py` |
+| I5-4 | Trusting a publisher names key ID, publisher, namespace and Ed25519 key, and requires the fingerprint the administrator confirmed (`KEY_FINGERPRINT_MISMATCH`). It follows the `catalog trust` transition rules: a key ID or key already present is `PUBLISHER_KEY_CONFLICT`. Revocation (ADR 008) requires the shown fingerprint, marks the key `revoked` and is final. No index input reaches trust. | `a_publisher_is_trusted_only_with_its_confirmed_fingerprint_and_a_namespace`, `revocation_names_the_shown_key_and_happens_once`; `source_admin.py` |
+| I5-5 | A trust change keeps approvals and intents of packages signed by keys that stay active at the new trust generation; packages signed by a revoked key keep the old one and lose eligibility. | `source_admin.py` (approval generations after trust and after revoke) |
+| I5-6 | Every change writes one `registry_journal` row with the administrator's account ID and the fingerprint, and one Audit event in the administrator's organization, signed with the Registry's own writer key. The runtime role cannot write the outbox, read receipts or move approvals directly. | `source_admin.py` (journal rows, fixture Audit receiver verifying each proof, runtime role refused); `sources-trust.mjs` and `serve_browser.py` (records in the real Audit ledger) |
+| I5-7 | The Shell's Sources and Publishers views show each index and publisher key fingerprint, and trusting a publisher shows the full-trust warning (ADR 003) and needs its acknowledgement. Both work from the keyboard. | `sources-trust.mjs` |
+| I5-8 | Compose and Helm give the Registry its Audit writer configuration; the installers create and admit the `owner-registry-audit` key, including on existing installations. | `helm lint --strict` and `helm template`; `bash -n`; review |
+| I5-9 | The TypeScript SDK emits the five new Shell operations and the generator check passes. | `generate_sdk.py --check`; `tests/wire.mjs` |
+
+Increment 5 notes:
+
+- D-3: the Publishers view shows the installation's default trusted key and its fingerprint. Until PRD 0010 supplies the official key (Q7), that is the local `org.example` publisher key the installer signs with.
+- Shell-driven index refresh is not part of this increment. Refresh fetches over the network, which the serving Registry must not do; it belongs with the available-plugins view in increment 6, through the fetcher.
+- Before this increment, any trust change made every approval stale until it was approved again. That was harmless while trust changed only at installation, but trusting a publisher from the Shell would have withdrawn every running plugin.
+- On Compose and Helm the fetcher mounts the Registry's runtime secrets, so it also holds the Registry's Audit writer key.
+
 ## Error codes
 
 | Code | Raised by | Increment |
@@ -162,14 +185,16 @@ Increment 2 notes:
 | `INVALID_SOURCE` | A source location that is not an HTTPS host URL or a directory directly under the sources root | 2 |
 | `SOURCE_UNKNOWN`, `SOURCE_CONFLICT`, `SOURCE_DISABLED`, `SOURCE_BUSY` | No such source; a different source with that name or URL exists; the source is disabled; a fetch from it is queued or running | 2 |
 | `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY`, `VERSION_CONFLICT` | Existing admission codes, shared by staging | 2 |
+| `KEY_FINGERPRINT_MISMATCH` | A publisher key does not have the fingerprint the administrator confirmed or was shown | 5 |
+| `PUBLISHER_KEY_CONFLICT`, `PUBLISHER_UNKNOWN` | The key ID or key is already trusted; no trusted key has that ID | 5 |
 
 ## Traceability
 
 | Requirement | Increment | Implementation | Evidence |
 | --- | --- | --- | --- |
 | S-1 | 1 | `contracts/sources/v1.md` and schema, `fp-registry` `source.rs`, `verify-index`, `sign-index` | I1-1 to I1-8; refusal cases (acceptance 2) |
-| S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration; local and official source configuration (Q7) | I2-1 to I2-3; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
-| S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation | Unknown-publisher and namespace refusals (acceptance 2); Chromium and Audit record |
+| S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration (`0028_source_trust_administration.sql`, `source_admin.rs`, `Sources.svelte`); local and official source configuration (Q7) | I2-1 to I2-3; I5-1 to I5-3, I5-6; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
+| S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation (`source_admin.rs`, `Publishers.svelte`) | Unknown-publisher and namespace refusals (acceptance 2); I5-4 to I5-7; Chromium and Audit record |
 | S-4 | 2 | `fetch.rs` (HTTPS, OCI, local), `staging.rs` (verify, job-directory staging, resume, shared codes), `watch-fetches` | I2-4 to I2-9; `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
 | S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
 | S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |

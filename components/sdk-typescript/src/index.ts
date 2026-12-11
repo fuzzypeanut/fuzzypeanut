@@ -256,6 +256,33 @@ export type RetainedPurgePlan = {
   confirmation:string
 }
 
+/** An installation-wide plugin source: a location plus the fingerprint of the key that signs its index. */
+export interface ConfiguredSource {
+  name: string
+  url: string
+  fingerprint: string
+  enabled: boolean
+  privateNetwork: boolean
+  serial?: number | null
+  indexDigest?: string | null
+  expired?: boolean | null
+  fetchedAt?: string | null
+  busy: boolean
+}
+export interface SourceAdministration { revision: number; sources: ConfiguredSource[] }
+/** A publisher key the installation trusts for one namespace. */
+export interface TrustedPublisher {
+  keyId: string
+  publisher: string
+  namespace: string
+  status: 'active' | 'revoked'
+  publicKey: string
+  fingerprint: string
+}
+export interface PublisherTrust { revision: number; publishers: TrustedPublisher[] }
+export type NewSource = {name: string; url: string; fingerprint: string; privateNetwork: boolean}
+export type NewPublisherKey = {keyId: string; publisher: string; namespace: string; publicKey: string; fingerprint: string}
+
 /** One deployment-approved OIDC profile. `changed`: the disabled registration must be staged again. */
 export interface ConfiguredProviderProfile {
   id:string
@@ -275,6 +302,27 @@ const release = {
 } as const
 
 export const administration = {
+  sources: (organization: string, signal?: AbortSignal): Promise<SourceAdministration> =>
+    shell.readSourceAdministration({organization}, {signal}) as Promise<SourceAdministration>,
+  addSource: (organization: string, source: NewSource, revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.changeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'add', ...source}}, {signal}),
+  setSourceEnabled: (organization: string, name: string, fingerprint: string, enabled: boolean, revision: number,
+    requestId: string, signal?: AbortSignal) =>
+    shell.changeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: enabled ? 'enable' : 'disable', name, fingerprint}}, {signal}),
+  removeSource: (organization: string, name: string, fingerprint: string, revision: number, requestId: string,
+    signal?: AbortSignal) =>
+    shell.removeSource({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: {name, fingerprint}}, {signal}),
+  publishers: (organization: string, signal?: AbortSignal): Promise<PublisherTrust> =>
+    shell.readPublisherTrust({organization}, {signal}) as Promise<PublisherTrust>,
+  trustPublisher: (organization: string, key: NewPublisherKey, revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.changePublisherTrust({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'trust', ...key}}, {signal}),
+  revokePublisher: (organization: string, keyId: string, fingerprint: string, revision: number, requestId: string,
+    signal?: AbortSignal) =>
+    shell.changePublisherTrust({organization, ifMatch: etag(revision), idempotencyKey: requestId,
+      body: {operation: 'revoke', keyId, fingerprint}}, {signal}),
   configuredProviders: async (organization:string, signal?:AbortSignal): Promise<ConfiguredProviderProfile[]> =>
     (await shell.listConfiguredProviderProfiles({organization}, {signal})).providers as ConfiguredProviderProfile[],
   changeConfiguredProvider: (organization:string, providerId:string, operation:'stage'|'activate', generation:number,

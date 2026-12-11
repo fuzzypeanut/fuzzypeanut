@@ -21,7 +21,8 @@ cleanup() {
         docker logs "$project-oci" 2>&1 | tail -n 40 || true
         cat "$root/work/fetcher.log" 2>/dev/null | tail -n 80 || true
     fi
-    docker rm -f "$project-binary" "$project-static" "$project-oci" "$project-https" "$project-offline" >/dev/null 2>&1 || true
+    docker rm -f "$project-binary" "$project-static" "$project-oci" "$project-https" "$project-offline" "$project-admin" \
+        >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
@@ -76,3 +77,10 @@ docker start -a "$project-https"
 # Acceptance 7: the same fetcher with no network but PostgreSQL's.
 runner "$project-offline" offline
 docker start -a "$project-offline"
+# PRD 0031 increment 5: source and publisher-trust administration through the Registry API, on the same database,
+# with a fixture Audit receiver on the runner's loopback. The fixture certificate names localhost.
+docker create --name "$project-admin" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-registry:/app/fp-registry:ro" \
+    -v "$root/deps:/deps:ro" -v "$root/work:/work" -v "$PWD/components/registry/tests:/tests:ro" "$python" \
+    python -Bu /tests/source_admin.py >/dev/null
+docker start -a "$project-admin"

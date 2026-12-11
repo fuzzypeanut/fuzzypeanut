@@ -546,6 +546,68 @@ export type ChangeRetainedPurgeResponse = {
   state?: 'confirmed'
 }
 
+export type ReadSourceAdministrationResponse = {
+  revision: number
+  sources: ({
+    name: string
+    url: string
+    fingerprint: string
+    enabled: boolean
+    privateNetwork: boolean
+    serial?: number | null
+    indexDigest?: string | null
+    expired?: boolean | null
+    fetchedAt?: string | null
+    busy: boolean
+  })[]
+}
+
+export type ChangeSourceRequest = {
+  operation: 'add' | 'enable' | 'disable'
+  name: string
+  fingerprint: string
+  url?: string
+  privateNetwork?: boolean
+}
+
+export type ChangeSourceResponse = {
+  revision: number
+}
+
+export type RemoveSourceRequest = {
+  name: string
+  fingerprint: string
+}
+
+export type RemoveSourceResponse = {
+  revision: number
+}
+
+export type ReadPublisherTrustResponse = {
+  revision: number
+  publishers: ({
+    keyId: string
+    publisher: string
+    namespace: string
+    status: 'active' | 'revoked'
+    publicKey: string
+    fingerprint: string
+  })[]
+}
+
+export type ChangePublisherTrustRequest = {
+  operation: 'trust' | 'revoke'
+  keyId: string
+  fingerprint: string
+  publisher?: string
+  namespace?: string
+  publicKey?: string
+}
+
+export type ChangePublisherTrustResponse = {
+  revision: number
+}
+
 export type ListConfiguredProviderProfilesResponse = {
   providers: ({
     id: string
@@ -746,6 +808,11 @@ export const OPERATIONS = [
   'uninstallPluginRetainingData',
   'readRetainedPurgeCatalog',
   'changeRetainedPurge',
+  'readSourceAdministration',
+  'changeSource',
+  'removeSource',
+  'readPublisherTrust',
+  'changePublisherTrust',
   'listConfiguredProviderProfiles',
   'stageConfiguredProviderProfile',
   'activateConfiguredProviderProfile',
@@ -958,6 +1025,26 @@ export function readRetainedPurgeCatalog(params: {organization: string}, options
 
 export function changeRetainedPurge(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangeRetainedPurgeRequest}, options: OperationOptions = {}): Promise<ChangeRetainedPurgeResponse> {
   return operation<ChangeRetainedPurgeResponse>('/api/v1/admin/plugins/purge', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readSourceAdministration(params: {organization: string}, options: OperationOptions = {}): Promise<ReadSourceAdministrationResponse> {
+  return operation<ReadSourceAdministrationResponse>('/api/v1/admin/sources', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function changeSource(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangeSourceRequest}, options: OperationOptions = {}): Promise<ChangeSourceResponse> {
+  return operation<ChangeSourceResponse>('/api/v1/admin/sources', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function removeSource(params: {organization: string; ifMatch: string; idempotencyKey: string; body: RemoveSourceRequest}, options: OperationOptions = {}): Promise<RemoveSourceResponse> {
+  return operation<RemoveSourceResponse>('/api/v1/admin/sources', {method: 'DELETE', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readPublisherTrust(params: {organization: string}, options: OperationOptions = {}): Promise<ReadPublisherTrustResponse> {
+  return operation<ReadPublisherTrustResponse>('/api/v1/admin/publishers', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function changePublisherTrust(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangePublisherTrustRequest}, options: OperationOptions = {}): Promise<ChangePublisherTrustResponse> {
+  return operation<ChangePublisherTrustResponse>('/api/v1/admin/publishers', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function listConfiguredProviderProfiles(params: {organization: string}, options: OperationOptions = {}): Promise<ListConfiguredProviderProfilesResponse> {

@@ -51,7 +51,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    fn from_env(blobs: bool) -> Result<Self> {
+    pub(crate) fn from_env(blobs: bool) -> Result<Self> {
         let path = |name: &str, default: Option<&str>| -> Result<PathBuf> {
             let value = env::var(name)
                 .ok()
@@ -706,7 +706,7 @@ pub async fn watch() -> Result<()> {
     }
 }
 
-fn source_name(name: &str) -> Result<&str> {
+pub(crate) fn source_name(name: &str) -> Result<&str> {
     let valid = !name.is_empty()
         && name.len() <= 63
         && name.as_bytes()[0].is_ascii_lowercase()

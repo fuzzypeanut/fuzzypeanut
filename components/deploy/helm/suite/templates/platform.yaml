@@ -6,7 +6,9 @@
     "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt" "FP_IDENTITY_ORIGIN" "https://identity:8443"
     "FP_PROOF_ISSUER" "fp.local.provider" "FP_PROVIDER_ID" "fp_auth" "FP_LOCAL_ISSUER" "urn:fp:auth:local") $db }}
 {{- /* Account security events and credential changes go to the installation organization's Audit ledger, each
-    service signing with its own writer key (configure.py audit-writers), as in the Compose installation. */}}
+    service signing with its own writer key (configure.py audit-writers), as in the Compose installation. The
+    Registry's source and publisher-trust events go to the acting administrator's organization, so it takes no
+    FP_AUDIT_ORGANIZATION. */}}
 {{- $audit := dict "FP_AUDIT_ORIGIN" "https://audit:8443" "FP_AUDIT_CA_FILE" "/run/fp/ca.crt"
     "FP_AUDIT_KEY_FILE" "/run/fp/audit.key" "FP_AUDIT_ORGANIZATION" .Values.organization }}
 {{- $controller := dict "FP_REGISTRY_ORIGIN" "https://registry:8443" "FP_REGISTRY_CA_FILE" "/run/fp/ca.crt"
@@ -31,7 +33,8 @@
   (dict "name" "audit" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json") $db))
   (dict "name" "registry" "args" (list "serve-handoff") "packages" true "env" (merge (dict
       "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_REGISTRY_PACKAGE_ARCH" .Values.architecture
-      "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes") $db))
+      "FP_REGISTRY_NATIVE_INSTALL_TARGET" "kubernetes" "FP_AUDIT_ISSUER" "owner-registry-audit")
+      (omit $audit "FP_AUDIT_ORGANIZATION") $db))
   (dict "name" "app" "image" "shell" "component" "gateway" "packages" true "env" (dict
       "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
       "FP_CARDDAV_ENABLED" "1" "FP_CALDAV_ENABLED" "1"))

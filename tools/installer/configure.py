@@ -16,8 +16,8 @@ interruption converges on the same state. Nothing here prints a secret.
                                 recipient-directory and group-check admissions for these workloads
   inputs APP SCOPE UID          the operator-approved secret and egress inputs for Mail, Files or Calendar
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
-  audit-writers                 Identity's and fp_auth's Audit writer keys and Audit's trust in them, for installations
-                                created before those services wrote to Audit; keeps keys that exist
+  audit-writers                 Identity's, fp_auth's and the Registry's Audit writer keys and Audit's trust in them,
+                                for installations created before those services wrote to Audit; keeps keys that exist
   approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK]
                                 controller approval of Mail's, Files' and Calendar's secrets and egress profiles
                                 (the Compose networks' IDs; none with FP_TARGET=helm)
@@ -318,7 +318,8 @@ def mail_servers(scope, uid):
 
 def audit_writers():
     entries = json.loads((root / "audit" / "trust.json").read_text())
-    for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth"))):
+    for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth")),
+                           ("owner-registry-audit", ("registry",))):
         private = operator / f"{name}.pem"
         if not private.exists():
             secure(private, openssl("genpkey", "-algorithm", "ED25519"), 0o600, -1, 0)
