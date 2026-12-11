@@ -246,7 +246,17 @@ with tempfile.TemporaryDirectory() as work:
     elif step == "native-install-fence":
         receipt = json.loads(Path("/live/browser/install.json").read_text())
         catalog("pending-native-installs",org,error="CATALOG_UNAVAILABLE",role="runtime")
-        pending, = catalog("pending-native-installs",org)["installations"]
+        installations = catalog("pending-native-installs",org)["installations"]
+        # An enrolling controller needs no harness step before activation, so it may already have activated the
+        # install, which takes it off the queue (PRD 0031 increment 3). Its fence is then read from the Registry.
+        activated = not installations and os.environ.get("FP_TEST_LIVE_ENROLLMENT") == "1"
+        if activated:
+            with connect(url) as db:
+                nonce, = db.execute("""SELECT nonce::text FROM registry_execution_fence
+                    WHERE organization=%s AND request_id=%s""", (org,receipt["requestId"])).fetchone()
+            pending = {"requestId":receipt["requestId"],"fence":nonce}
+        else:
+            pending, = installations
         assert pending["requestId"] == receipt["requestId"]
         if os.environ.get("FP_TEST_LIVE_NATIVE_WATCH") == "1":
             from cryptography.hazmat.primitives.serialization import load_der_private_key
@@ -271,7 +281,7 @@ with tempfile.TemporaryDirectory() as work:
             controller_key = load_der_private_key((state/"controller.key").read_bytes(),None)
             status, current_queue = queue(target,"controller",controller_key)
             assert status == 200 and current_queue["organization"] == org and current_queue["target"] == target
-            assert pending in current_queue["installations"]
+            assert activated or pending in current_queue["installations"]
             assert queue(other_target,"controller",controller_key) == (200,
                 {"organization":org,"target":other_target,"installations":[]})
             route_key = Ed25519PrivateKey.from_private_bytes((state/"gateway.key").read_bytes())
@@ -287,7 +297,7 @@ with tempfile.TemporaryDirectory() as work:
                 FROM registry_install_receipt r JOIN registry_journal j ON j.subject=r.request_id::text
                 WHERE r.organization=%s AND r.request_id::text=%s ORDER BY j.id""",
                 (org,pending["requestId"])).fetchall()
-        assert journal == [("intent",True),("prepare-execution",True)]
+        assert journal[:2] == [("intent",True),("prepare-execution",True)] and (activated or len(journal) == 2), journal
         (state/"fence.json").write_text(json.dumps(fence))
         print("PASS the Shell-created intent and fence matched the protected controller input")
     elif step == "native-install-workspace":
