@@ -50,9 +50,17 @@ On 2026-12-11 the owner authorized this run. [Native qualification 48699052928](
 
 **Browser migration gap.** The Chromium migration cases (AC6–AC8 in the browser) are gated by `FP_TEST_PROVIDER_MIGRATION=1` in `components/shell/tests/browser.mjs` and `serve_browser.py`. The `browser` mode list in `tools/distribution/qualify-ci.sh` does not set that variable, so those cases did not run in this run or on pull request #67. The earlier "Pending" note here assumed they would. AC6–AC8 are covered by the SQL test and the real-Dex adapter conformance above, but not in Chromium. Enabling the mode is a CI change outside this verification record.
 
+### Browser migration run (76abd67)
+
+Pull request #77 adds a browser mode with `FP_TEST_PROVIDER_MIGRATION=1` to `tools/distribution/qualify-ci.sh`. The `shell-browser` job passed on AMD64 on the PR head `76abd677bbacbc1a31452e615d384d274f18c8b2` ([run 48813928354, job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495)). This was the first CI run of these Chromium cases:
+
+- "browser binding migration with proof of ownership, claimed destination refusal, tampered adapter routing denial, old session withdrawal and preserved actor and memberships" (AC6, AC7, AC9);
+- "browser migration preserved the account's journal history and retired its previous binding" (AC6).
+
+This closes the browser migration gap above on AMD64.
+
 ## Remaining gates
 
-- Chromium browser-migration cases. `FP_TEST_PROVIDER_MIGRATION=1` is not in the CI mode list, as described above.
-- ARM64 and Restricted K3s runs of the new browser cases. On 2026-12-11 the complete-suite `helm` and ARM64 jobs passed on main ([48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453)). The installer does not configure an OIDC adapter, though, so those jobs did not exercise this PRD's cases. That run alone does not close this gate.
+- ARM64 and Restricted K3s/installer runs of the browser cases, including migration. `shell-browser` runs on AMD64 only. The complete-suite `helm` and ARM64 jobs passed on main ([48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453)), but the installer configures no OIDC adapter, so they do not exercise this PRD's cases.
 - The installer does not create adapter inputs or build the adapter image; Helm and Compose packaging is operator-driven.
 - Manual screen-reader review of the provider rows and the migration dialog.

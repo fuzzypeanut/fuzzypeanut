@@ -89,11 +89,11 @@ These gates stay open and are not claimed:
 
 | Open gate | Depends on |
 |---|---|
-| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | **Contacts part passed** on main `7ee047e`: Compose, Helm on Restricted K3s, upgrade and 4 GiB, on AMD64 and ARM64. Runs [48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453) and [48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764). **Connected-device and CardDAV part still open.** The installer browser test sends no DAV request and creates no device, so it needs new installer test coverage before it can run. |
+| Complete-suite Compose and Kubernetes runs of Contacts and connected-device scope | **Passed.** Contacts part on main `7ee047e`: runs [48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453) and [48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764). Connected-device and CardDAV part on `87c3407` (pull request #78, installer `carddav` phase): Compose, upgrade, Helm on Restricted K3s and 4 GiB, AMD64 and ARM64, runs [48817954875](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48817954875) and [48817954707](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48817954707). |
 | Thunderbird, Apple Contacts and DAVx5 interoperability | A human-run client session per client |
-| End-to-end Gateway forwarding of the new methods and headers | Still open. The complete-suite runs above passed, but they send no DAV request. The forwarding rules have unit tests only (`unit (gateway)` passed in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928)). |
+| End-to-end Gateway forwarding of the new methods and headers | **Passed** in the `carddav` runs above on Compose and Helm/K3s, AMD64 and ARM64: PROPFIND, REPORT, PROPPATCH, COPY and MOVE with `Destination`, `Overwrite` and `If`, LOCK, conditional PUT and DELETE. |
 | Signed dev.23 in owner-dev | Owner deployment |
-| ARM64 runtime, release accessibility and security qualification | The Contacts dev.23 workload ran on ARM64 under Compose, Helm and 4 GiB in the runs above. CardDAV on ARM64, accessibility and security remain existing release gates. |
+| ARM64 runtime, release accessibility and security qualification | The Contacts dev.23 workload and CardDAV ran on ARM64 under Compose, Helm and 4 GiB in the runs above. Accessibility and security remain existing release gates. |
 
 The CI conformance closure criterion passed on main as well: `service (contacts-starter)` in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928), with all 13 CardDAV cases. [Run evidence](../../docs/verification-prd-0005.md#release-gate-runs-on-main-7ee047e)
 
@@ -102,7 +102,7 @@ Two jobs in that Native qualification run failed. Neither exercises Contacts, an
 - `signed-compose` (Mail and Files signed interop): the Files page showed "The authorized application catalog is unavailable", and waiting for the "My files" heading timed out.
 - `restricted-k3s-probe`: `kubectl get nodes` succeeded before the node registered, so `kubectl wait` found no matching resources.
 
-Both failed the same way in the earlier main dispatch [48494762715](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48494762715).
+Both also failed in the earlier main dispatch [48494762715](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48494762715), but `signed-compose` failed there at enrollment ("Enter the setup key manually"), not on the catalog. Pull request #76 fixed both: the probe now waits for a registered node, Ready and the default service account, and the signed Mail/Files fixture now configures the Gateway with the approved platform manifest instead of the signed index reference (a test defect). Both passed in dispatch [48811320573](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48811320573). [Details](../../docs/verification-prd-0005.md#signed-compose-and-restricted-k3s-probe-fixes)
 
 **Cross-adapter uninstall (deferred).** Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation. This limitation is recorded, not fixed, in PRD 0005. [PRD 0009](0009-foundation-release-qualification.md) is the suggested destination; no scope was added to it.
 

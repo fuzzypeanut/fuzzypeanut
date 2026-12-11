@@ -90,6 +90,19 @@ All six installer jobs passed every Chromium `members` assertion for this PRD, w
 
 That covers AC2, AC4, AC5, AC6, AC8 (the browser response) and AC10 on Compose, Helm and the 4 GiB host, on both AMD64 and ARM64. The `platform-auth` service suite passed the `FP_TEST_ADMIN_RESET` matrix (AC2–AC5, AC7–AC9 at service level). `platform-authorization` passed invited-member admission (AC1, AC9).
 
+## Federation in Chromium (76abd67)
+
+Pull request #77 adds the `FP_TEST_FEDERATED_ENROLLMENT` mode to the Shell's Dex browser suite (`components/shell/tests/browser.mjs`, `serve_browser.py`) and enables it in CI. The `shell-browser` job passed on AMD64 on the PR head `76abd677bbacbc1a31452e615d384d274f18c8b2` ([run 48813928354, job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495)). Against real Dex, Chromium verified:
+
+- A federated-only account enrolled native credentials through an administrator invitation and signed in natively as the same canonical account, keeping its Dex binding.
+- An administrator reset revoked its old sessions and native factors and kept Dex sign-in working.
+- The reset invitation re-enrolled the same canonical account.
+- The Dex binding stayed enabled, and both invitations were attributed to the administrator.
+
+The first run of this mode failed with 401 `AUTHENTICATOR_RESET_REJECTED`. The conformance fixture granted fp-auth the `identity:reset-account-authenticator` scope only under `FP_TEST_ADMIN_RESET`, while deployments always grant it (`components/deploy/owner-dev-secrets.py:20`). `76abd67` fixed the fixture; the product did not change.
+
+This closes AC7 in Chromium.
+
 ## Local checks
 
 Run in containers:
@@ -103,5 +116,4 @@ Run in containers:
 
 ## Open
 
-- **Federation in Chromium (AC7).** Federated sign-in after a reset, and native enrollment of a federated-only account, are verified at the service level with a signed OIDC fixture proof, not in a browser. The installer has no OIDC provider. The Shell's Dex browser suite now runs in CI (`shell-browser`), but none of its modes covers a reset or a federated-only invitation. So no Chromium case for AC7 exists to run. Test code is needed before this gate can run. PRD 0008 stays in Todo until a Chromium run against Dex passes.
 - Manual screen-reader verification of the reset dialog and the invite section remains part of the release gate, as for PRD 0004.
