@@ -35,7 +35,7 @@ bash tools/installer/suite.sh install
 | Environment | Status |
 | --- | --- |
 | Linux AMD64 and ARM64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted Ubuntu runners for both architectures |
-| K3s with Restricted Pod Security and Helm | Per-application qualification only. No complete-suite chart ([section 14](#14-kubernetes-and-helm)). |
+| K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64 and ARM64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
 | Public exposure, public DNS, real certificates | Not supported in this preview |
 
