@@ -80,6 +80,18 @@ pub(crate) struct Bundle {
     audit_public: Option<String>,
 }
 
+impl Bundle {
+    /// Adds one setting to the bundle's `application.json`.
+    pub(crate) fn set_setting(&mut self, key: &str, value: Value) -> Result<()> {
+        let (_, bytes) = self.files.iter_mut().find(|(file, _)| *file == APPLICATION).ok_or("ENROLLMENT_FAILED")?;
+        let mut application: serde_json::Map<String, Value> =
+            serde_json::from_slice(bytes).map_err(|_| "ENROLLMENT_FAILED")?;
+        application.insert(key.to_owned(), value);
+        *bytes = serde_json::to_vec(&application).map_err(|_| "ENROLLMENT_FAILED")?;
+        Ok(())
+    }
+}
+
 fn setting(key: &str) -> Result<String> {
     env::var(key).map_err(|_| "ENROLLMENT_CONFIGURATION")
 }
@@ -497,12 +509,15 @@ impl Adapter {
     ) -> Result<bool> {
         let (identity, secret) = (profile.identity.as_str(), profile.secret());
         let collection = self.secrets()?;
-        let bundle = enrollment.issue(
+        let mut bundle = enrollment.issue(
             identity,
             enrollment.names(&self.target, name),
             organization,
             profile.audit,
         )?;
+        if let Some(url) = &profile.database_url {
+            bundle.set_setting("databaseUrl", json!(url))?;
+        }
         let data: serde_json::Map<String, Value> = bundle
             .files
             .iter()
@@ -978,6 +993,15 @@ mod tests {
             check_chain(&leaf, authorities().root.as_bytes()),
             Err("ENROLLMENT_CONFIGURATION")
         );
+    }
+
+    #[test]
+    fn a_database_url_is_added_to_the_enrolled_settings() {
+        let mut bundle = enrollment(false).issue(IDENTITY, vec!["fp-a".into()], "org", false).unwrap();
+        bundle.set_setting("databaseUrl", json!("postgresql://fp_ax_r:secret@postgres:5432/fp_ax")).unwrap();
+        let application: Value = serde_json::from_slice(file(&bundle, "application.json")).unwrap();
+        assert_eq!(application["databaseUrl"], "postgresql://fp_ax_r:secret@postgres:5432/fp_ax");
+        assert_eq!(application["workloadIdentity"], IDENTITY);
     }
 
     #[test]

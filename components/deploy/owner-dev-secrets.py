@@ -34,15 +34,22 @@ def generate_input_key(directory):
                     str(directory / "controller/input-key.der")], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
 
+# On Kubernetes the controller cannot read Secrets back, so it derives each plugin's database runtime password from
+# this key (HKDF-SHA256) instead of storing it (PRD 0031 IN-7).
+def generate_database_key(directory):
+    (directory / "controller/database-key").write_bytes(secrets.token_bytes(32))
+
 if sys.argv[1:] == ["upgrade-trust"]:
     # An installation created before the input key existed receives one, with the ownership and mode of the
     # controller's signing key, and its administrative Gateway the public half. Idempotent.
-    key, signing = root / "controller/input-key.der", root / "controller/controller.key"
-    if not key.exists():
-        generate_input_key(root)
-        metadata = signing.stat()
-        os.chown(key, metadata.st_uid, metadata.st_gid)
-        os.chmod(key, metadata.st_mode & 0o777)
+    signing = root / "controller/controller.key"
+    for key, generate in ((root / "controller/input-key.der", generate_input_key),
+                          (root / "controller/database-key", generate_database_key)):
+        if not key.exists():
+            generate(root)
+            metadata = signing.stat()
+            os.chown(key, metadata.st_uid, metadata.st_gid)
+            os.chmod(key, metadata.st_mode & 0o777)
     path = root / "admin/gateway.json"
     config = json.loads(path.read_text())
     public = input_key_public(root)
@@ -164,6 +171,7 @@ for service in ("fp-auth","admin-auth"):
 put("operator/totp-key",totp_key)
 (root/"controller/docker.sock").touch()
 generate_input_key(root)
+generate_database_key(root)
 put("credentials/enrollment-invitation",secrets.token_urlsafe(32))
 
 def trust(service, entries):

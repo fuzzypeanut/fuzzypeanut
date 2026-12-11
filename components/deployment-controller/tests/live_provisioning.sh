@@ -6,7 +6,8 @@
 # (interrupted after the roles, after the database and mid-migration, then retried), generated secrets, egress
 # bindings, administrator-entered secrets opened with the controller's input key (PRD 0031 IN-4), the drop used by
 # retained-data purge, the Registry's provisioning records and queue gating, and the drop of a shared database only
-# after the last organization purged (IN-5).
+# after the last organization purged (IN-5). With FP_TEST_K3S=1 it then provisions on Restricted K3s without a Secret
+# read (IN-7).
 #
 # Disposable fixture only. Requires Docker's containerd image store, so that locally built fixture images carry
 # repository digests as signed images do.
@@ -27,7 +28,8 @@ cleanup() {
         compose logs postgres 2>&1 | tail -n 40 || true
         docker ps -a --filter label=fuzzypeanut.io/migration --format '{{.Names}} {{.Status}}' || true
     fi
-    docker rm -f "$project-controller" >/dev/null 2>&1 || true
+    docker rm -f "$project-controller" "$project-k3s" >/dev/null 2>&1 || true
+    docker network rm "$project-k3s" >/dev/null 2>&1 || true
     docker ps -aq --filter label=fuzzypeanut.io/migration | xargs -r docker rm -f >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     for mode in fast slow fail; do docker image rm "$fixture_repository:$mode" >/dev/null 2>&1 || true; done
@@ -459,3 +461,106 @@ if client "$runtime" -c 'SELECT * FROM registry_provisioned_database' >/dev/null
     fail 'runtime role read provisioned databases'
 fi
 pass 'a shared database is dropped only after every organization that installed it purged; the claim blocks provisioning until the drop is recorded, and reinstallation provisions it again'
+
+[[ "${FP_TEST_K3S:-0}" == 1 ]] || exit 0
+
+# IN-7, Restricted K3s: the controller provisions a plugin with a database, a generated and an administrator secret,
+# holding only create, patch and delete on Secrets. The runtime password is derived from its database key; the
+# provisioned secrets go to its labelled fp-generated-* Secret; the migration runs as an admitted Pod.
+node="$project-k3s"
+kube() { docker exec -i "$node" kubectl "$@"; }
+docker network create "$node" >/dev/null
+docker run -d --privileged --name "$node" --network "$node" \
+    rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 server \
+    --disable traefik --disable servicelb --disable metrics-server >/dev/null
+for _ in $(seq 1 90); do
+    kube get node -o name 2>/dev/null | grep -q '^node/' && break
+    sleep 1
+done
+kube wait --for=condition=Ready nodes --all --timeout=120s >/dev/null
+for _ in $(seq 1 60); do kube -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 1; done
+kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
+docker network connect "${project}_postgres" "$node"
+docker save "$FP_TEST_CONTROLLER_IMAGE" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
+docker save "$fixture_repository:fast" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
+docker exec "$node" ctr -n k8s.io images tag "$fixture_repository:fast" "$fast" >/dev/null
+actor=system:serviceaccount:fp-control:controller
+sed "s/system:serviceaccount:fuzzypeanut-system:controller/$actor/" \
+    components/deployment-controller/kubernetes/connected-admission.yaml | kube apply -f - >/dev/null
+postgres_ip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${project}_postgres\").IPAddress}}" \
+    "$(compose ps -q postgres)")
+# Cluster DNS answers the bare name `postgres` from every namespace, as the fixture certificate names it; admission
+# admits no Service in the connected namespace. k3s CoreDNS serves its NodeHosts file; restarted Pods mount it current.
+hosts="$(kube -n kube-system get configmap coredns -o jsonpath='{.data.NodeHosts}')"$'\n'"$postgres_ip postgres"
+kube -n kube-system patch configmap coredns --type=merge -p "$(jq -cn --arg hosts "$hosts" '{data:{NodeHosts:$hosts}}')" >/dev/null
+kube -n kube-system rollout restart deployment/coredns >/dev/null
+kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
+{
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: fp-control, labels: {pod-security.kubernetes.io/enforce: restricted}}\n---\n'
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: fp-workloads, labels: {pod-security.kubernetes.io/enforce: restricted, fuzzypeanut.io/connected-workloads: "true"}}\n---\n'
+    printf 'apiVersion: v1\nkind: ServiceAccount\nmetadata: {name: controller, namespace: fp-control}\n---\n'
+    # The Helm chart's Secret and migration Pod rules (components/deploy/helm/suite/templates/access.yaml).
+    printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: executor, namespace: fp-workloads}\nrules:\n'
+    printf -- '- {apiGroups: [""], resources: [pods], verbs: [create, get, delete]}\n'
+    printf -- '- {apiGroups: [""], resources: [secrets], verbs: [create, patch, delete]}\n---\n'
+    printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: executor, namespace: fp-workloads}\n'
+    printf 'subjects: [{kind: ServiceAccount, name: controller, namespace: fp-control}]\n'
+    printf 'roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: executor}\n---\n'
+} | kube apply -f - >/dev/null
+[[ "$(kube --as="$actor" -n fp-workloads auth can-i get secrets || true)" == no ]] || fail 'the controller may read Secrets'
+[[ "$(kube --as="$actor" -n fp-workloads auth can-i list secrets || true)" == no ]] || fail 'the controller may list Secrets'
+head -c 32 /dev/urandom >"$root/config/database-key"
+printf '{"egressProfiles":{}}' >"$root/config/kube-inputs.json"
+printf 'postgresql://fp_provisioner:%s@postgres/fp_provisioner?sslrootcert=/trust/ca.crt' \
+    "$(fixture_secret provisioner-password)" >"$root/config/kube-provisioner-url"
+kube -n fp-control create secret generic controller --from-file=ca.crt=/dev/stdin <"$root/config/ca.crt" >/dev/null
+for file in database-key input-key.der kube-inputs.json kube-provisioner-url; do
+    kube -n fp-control patch secret controller --type=json -p "[{\"op\":\"add\",\"path\":\"/data/${file}\",\"value\":\"$(base64 -w0 <"$root/config/$file")\"}]" >/dev/null
+done
+# SNAPSHOT-FILE NAME: provision-snapshot kubernetes in a controller Pod as the controller's service account.
+kube_provision() {
+    local overrides
+    overrides=$(jq -cn --arg image "$FP_TEST_CONTROLLER_IMAGE" '{spec:{serviceAccountName:"controller",
+        securityContext:{runAsNonRoot:true,runAsUser:999,runAsGroup:999,fsGroup:999,seccompProfile:{type:"RuntimeDefault"}},
+        containers:[{name:"controller",image:$image,imagePullPolicy:"Never",args:["provision-snapshot","kubernetes"],
+        stdin:true,stdinOnce:true,
+        securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}},
+        env:[{name:"FP_WORKLOAD_NAMESPACE",value:"fp-workloads"},
+             {name:"FP_PROVISIONER_URL_FILE",value:"/trust/kube-provisioner-url"},
+             {name:"FP_APPLICATION_INPUT_POLICY",value:"/trust/kube-inputs.json"},
+             {name:"FP_CONTROLLER_INPUT_KEY_FILE",value:"/trust/input-key.der"},
+             {name:"FP_CONTROLLER_DATABASE_KEY_FILE",value:"/trust/database-key"}],
+        volumeMounts:[{name:"trust",mountPath:"/trust",readOnly:true}]}],
+        volumes:[{name:"trust",secret:{secretName:"controller",defaultMode:288}}]}}')
+    kube -n fp-control run "$2" -i --quiet --rm --restart=Never --image="$FP_TEST_CONTROLLER_IMAGE" \
+        --overrides="$overrides" <"$1"
+}
+jq '.fence = "fence-kube" | .sealed.target = "kubernetes" | .snapshot.provisioning.api.generatedSecrets = ["sealing-key"]
+    | .snapshot.inputs.secrets["sealing-key"] = "generated"' "$root/work/administrator.json" >"$root/work/kube.json"
+output=$(kube_provision "$root/work/kube.json" kube-provision-1) || fail "K3s provisioning: $output"
+reported <(printf '%s\n' "$output") done done || fail "K3s provisioning did not complete: $output"
+generated="$(controller application-scope "$admin_org" "$admin_plugin" | tr -d '\r')"
+generated="fp-generated-${generated#fp-application-}"
+kube_secret() { kube -n fp-workloads get secret "$generated" -o json; }
+kube_secret | jq -e --arg token "$(standard plaintext)" '.type == "Opaque"
+    and .metadata.labels["fuzzypeanut.io/enrolled-by"] == "controller"
+    and (.data | keys) == ["secret.api-token", "secret.sealing-key"] and .data["secret.api-token"] == $token
+    and (.data["secret.sealing-key"] | length) == 44' >/dev/null || fail 'the provisioned-secret Secret'
+sealing=$(kube_secret | jq -r '.data["secret.sealing-key"]')
+[[ -z "$(kube -n fp-workloads get pods -o name)" ]] || fail 'a migration Pod remains'
+password=$(docker run --rm --network none -v "$root/config/database-key:/key:ro" "$python" python -I -c '
+import hashlib, hmac, sys
+print(hmac.new(open("/key", "rb").read(), b"fp.database-runtime.v1\0" + sys.argv[1].encode(), hashlib.sha256).hexdigest())' "$admin_plugin")
+admin_db=$(names "$admin_plugin")
+client "postgresql://${admin_db}_r:$password@postgres/$admin_db?sslrootcert=/ca.crt&sslmode=verify-full" \
+    -c 'SELECT count(*) FROM fixture_migration_run' >/dev/null || fail 'the derived runtime password does not connect'
+# A rerun keeps the generated value and the derived password; a Secret the controller did not label is refused.
+output=$(kube_provision "$root/work/kube.json" kube-provision-2) || fail "K3s reprovisioning: $output"
+[[ "$(kube_secret | jq -r '.data["secret.sealing-key"]')" == "$sealing" ]] || fail 'the generated secret changed on rerun'
+client "postgresql://${admin_db}_r:$password@postgres/$admin_db?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT 1' >/dev/null ||
+    fail 'the derived runtime password changed on rerun'
+zeros=000000000000000000000000000000000000000000000000
+if kube --as="$actor" -n fp-workloads create secret generic "fp-generated-$zeros" --from-literal=secret.x=y \
+    >"$root/work/unlabelled" 2>&1; then fail 'admission admitted an unlabelled provisioned-secret Secret'; fi
+grep -q 'may write and delete only' "$root/work/unlabelled" || fail "unexpected refusal: $(cat "$root/work/unlabelled")"
+pass 'Restricted K3s: provisioning without Secret get set the derived runtime password, ran the admitted migration Pod and wrote generated and administrator secrets to the labelled Secret, kept on rerun'

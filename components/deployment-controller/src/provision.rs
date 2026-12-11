@@ -746,15 +746,17 @@ async fn runtime_credential(
     plan: &Plan,
     names: &Names,
 ) -> Result<()> {
-    let Target::Compose = adapter.target else {
-        // On Kubernetes the controller cannot read Secrets back; storing the password there waits for increment 3.
-        eprintln!("the runtime credential on Kubernetes requires controller workload enrollment");
-        return Err(DATABASE_FAILED);
+    let password = match adapter.target {
+        Target::Compose => runtime_password(&input_root().map_err(|_| DATABASE_FAILED)?, names)?,
+        // The controller cannot read a Secret back, so the password is derived, never stored, and workload enrollment
+        // writes the same URL into each workload's application.json (`kubernetes_database_url`).
+        Target::Kubernetes { .. } => derived_runtime_password(&plan.plugin)?,
     };
-    let root = input_root().map_err(|_| DATABASE_FAILED)?;
-    let password = runtime_password(&root, names)?;
     let verifier = scram_verifier(&password, &random::<16>()?);
     execute(session, &sql::set_password(&names.runtime, &verifier)?).await?;
+    if !matches!(adapter.target, Target::Compose) {
+        return Ok(());
+    }
     let url = provisioner.url(&names.runtime, &password, &names.database, None);
     for (service, _) in plan.services.iter().filter(|(_, s)| s.database) {
         let identity = plan
@@ -764,6 +766,25 @@ async fn runtime_credential(
         deliver_database_url(adapter, identity, &url).await?;
     }
     Ok(())
+}
+
+/// Kubernetes: the plugin's runtime password, HMAC-SHA256 of the plugin ID under the controller's database key
+/// (`FP_CONTROLLER_DATABASE_KEY_FILE`, 32 bytes), as 64 hex digits. Every organization's workloads of the plugin get
+/// the same password, and a reprovisioning sets the same one again.
+fn derived_runtime_password(plugin: &str) -> Result<String> {
+    let path = env::var("FP_CONTROLLER_DATABASE_KEY_FILE").map_err(|_| DATABASE_FAILED)?;
+    let key = fs::read(path).map_err(|_| DATABASE_FAILED)?;
+    if key.len() != 32 || !identifier(plugin) {
+        return Err(DATABASE_FAILED);
+    }
+    let tag = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &key), format!("fp.database-runtime.v1\0{plugin}").as_bytes());
+    Ok(tag.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Kubernetes: the `databaseUrl` workload enrollment writes for a service of `plugin` that uses its database.
+pub(crate) fn kubernetes_database_url(plugin: &str) -> Result<String> {
+    let names = names(plugin);
+    Ok(Provisioner::load()?.url(&names.runtime, &derived_runtime_password(plugin)?, &names.database, None))
 }
 
 /// Writes `databaseUrl` into the fence's `application.json`.
@@ -915,8 +936,10 @@ pub(crate) fn runtime_password(root: &Path, names: &Names) -> Result<String> {
 }
 
 /// The Kubernetes Secret holding a plugin's generated secrets within an organization.
+const CONTROLLER_LABEL: &str = "fuzzypeanut.io/enrolled-by";
+
 pub(crate) fn generated_secret_name(organization: &str, plugin: &str) -> String {
-    application::scope(organization, plugin).replacen("fp-application-", "fp-generated-", 1)
+    application::generated_scope(&application::scope(organization, plugin))
 }
 
 /// The secrets step: administrator-entered secrets are taken from the Registry, opened and written with the
@@ -988,41 +1011,59 @@ async fn generated_secrets(adapter: &Adapter, plan: &Plan, inputs: &[sealed_inpu
             installation,
             ..
         } => {
-            // Without read access the controller creates the Secret once; a conflict means it exists and is kept.
-            // Operator secrets are checked by kubelet, which refuses to start a Pod without them.
-            if !administrator.is_empty() || plan.bindings.secrets.values().any(|source| source == "administrator") {
-                eprintln!("administrator secrets on Kubernetes require the controller's labelled input Secret");
-                return Err(INPUT_REQUIRED);
-            }
-            if generated.is_empty() {
-                return Ok(());
-            }
+            // The controller's own Secret of this scope's provisioned secrets, which the Pod projects beside the
+            // operator's application Secret. Without read access, it creates the Secret with fresh generated values;
+            // when it exists, a JSON Patch `test` of the controller label guards every change, administrator values
+            // are replaced, and a generated value is added only where none exists (a `move` onto itself fails
+            // exactly when the key is absent), so sealing keys survive reinstallation and upgrade.
             let mut data = Map::new();
             for name in &generated {
-                data.insert(
-                    format!("secret.{name}"),
-                    json!(STANDARD.encode(random::<32>()?)),
-                );
+                data.insert(format!("secret.{name}"), json!(STANDARD.encode(random::<32>()?)));
+            }
+            for (name, value) in &administrator {
+                data.insert(format!("secret.{name}"), json!(STANDARD.encode(value)));
+            }
+            if data.is_empty() {
+                return Ok(());
             }
             let mut labels = Map::new();
+            labels.insert(CONTROLLER_LABEL.into(), json!("controller"));
             if let Some(id) = installation {
                 labels.insert("fuzzypeanut.io/installation".into(), json!(id));
             }
-            let body = json!({"apiVersion":"v1","kind":"Secret","type":"Opaque","immutable":true,
-                "metadata":{"name":generated_secret_name(&plan.organization, &plan.plugin),"labels":labels},
-                "data":data});
-            let (status, _) = adapter
-                .call(
-                    Method::POST,
-                    &format!("/api/v1/namespaces/{namespace}/secrets"),
-                    &[],
-                    Some(&body),
-                )
-                .await?;
+            let name = generated_secret_name(&plan.organization, &plan.plugin);
+            let collection = format!("/api/v1/namespaces/{namespace}/secrets");
+            let body = json!({"apiVersion":"v1","kind":"Secret","type":"Opaque",
+                "metadata":{"name":name,"labels":labels},"data":data});
+            let (status, _) = adapter.call(Method::POST, &collection, &[], Some(&body)).await?;
             match status {
-                StatusCode::CREATED | StatusCode::CONFLICT => Ok(()),
-                _ => Err(INPUT_REQUIRED),
+                StatusCode::CREATED => return Ok(()),
+                StatusCode::CONFLICT => {}
+                _ => return Err(INPUT_REQUIRED),
             }
+            let resource = format!("{collection}/{name}");
+            let ours = json!({"op":"test","path":"/metadata/labels/fuzzypeanut.io~1enrolled-by","value":"controller"});
+            let path = |name: &str| format!("/data/secret.{name}");
+            let mut replace = vec![ours.clone()];
+            replace.extend(administrator.iter().map(|(name, value)|
+                json!({"op":"add","path":path(name),"value":STANDARD.encode(value)})));
+            if replace.len() > 1 {
+                let (status, _) = adapter.patch(&resource, &json!(replace)).await?;
+                if status != StatusCode::OK {
+                    return Err(INPUT_REQUIRED);
+                }
+            }
+            for name in &generated {
+                let present = json!([ours, {"op":"move","from":path(name),"path":path(name)}]);
+                if adapter.patch(&resource, &present).await?.0 == StatusCode::OK {
+                    continue;
+                }
+                let add = json!([ours, {"op":"add","path":path(name),"value":STANDARD.encode(random::<32>()?)}]);
+                if adapter.patch(&resource, &add).await?.0 != StatusCode::OK {
+                    return Err(INPUT_REQUIRED);
+                }
+            }
+            Ok(())
         }
     }
 }
