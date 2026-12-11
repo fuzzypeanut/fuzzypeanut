@@ -206,7 +206,12 @@ case "${1:-}" in
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     # The synthetic workload, staged as digest-bound OCI blobs like a verified package.
     fixture_image=fuzzypeanut/prd0003-app-readiness:ingress
-    docker build -t "$fixture_image" -f components/deployment-controller/tests/Readiness.Dockerfile \
+    # On Compose the image keeps BuildKit's attestation index, so the controller loads an index from the package
+    # store. The K3s fixture imports the image into containerd under the approved digest only, which must then be
+    # the image manifest itself.
+    attestations=()
+    if [[ "$default_app" == k3s ]]; then attestations=(--provenance=false --sbom=false); fi
+    docker build "${attestations[@]}" -t "$fixture_image" -f components/deployment-controller/tests/Readiness.Dockerfile \
       components/deployment-controller/tests
     mkdir "$work/oci" "$work/wheels"
     docker image inspect "$fixture_image" --format 'docker.io/{{index .RepoDigests 0}}' >"$work/oci/image"
