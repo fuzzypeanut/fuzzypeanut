@@ -100,7 +100,7 @@ for service, runtime in (("identity","identity"),("fp_auth","fp-auth"),("authori
             put(f"operator/{service}-runtime-password",password)
 
 for name in ("owner-app","owner-admin","owner-accounts","owner-registry","owner-controller",
-             "owner-activator","owner-delegate","owner-identity","owner-auth","fp.local.provider"):
+             "owner-activator","owner-delegate","owner-identity","owner-auth","owner-registry-audit","fp.local.provider"):
     openssl("genpkey","-algorithm","ED25519","-out",f"operator/{name}.pem")
     openssl("pkey","-in",f"operator/{name}.pem","-pubout","-out",f"operator/{name}.pub")
     if name in ("owner-app","owner-admin","owner-accounts","owner-registry"):
@@ -116,6 +116,8 @@ copy("operator/owner-delegate.pem","identity/delegate.key")
 copy("operator/owner-identity.pem","identity/audit.key")
 for service in ("fp-auth","admin-auth"):
     copy("operator/owner-auth.pem",f"{service}/audit.key")
+# The Registry signs source and publisher-trust administration events with its own writer key (PRD 0031).
+copy("operator/owner-registry-audit.pem","registry/audit.key")
 totp_key=secrets.token_urlsafe(32)
 for service in ("fp-auth","admin-auth"):
     copy("operator/fp.local.provider.pem",f"{service}/proof.key")
@@ -140,12 +142,16 @@ trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-a
     "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
-trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"]})
+trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
+               "owner-registry-audit":["audit:write"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
          "platform.organizations.members.add","platform.organizations.members.remove","platform.application-access.manage",
          "platform.organizations.authentication.manage",*["platform.plugins."+action for action in
-         ("admit","install","upgrade","rollback","enable","disable","uninstall","purge")],"org.example.calendar.read"]
+         ("admit","install","upgrade","rollback","enable","disable","uninstall","purge")],
+         # Installation-wide sources and publisher trust (PRD 0031 D-2): the first administrator holds it (Q9);
+         # every other administrator needs an explicit grant, since no other action implies it.
+         "platform.sources.manage","org.example.calendar.read"]
 put("authorization/ceiling.json",{"allow":actions})
 put("operator/actions.json",actions)
 for role, port in ports.items():

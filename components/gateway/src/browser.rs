@@ -904,6 +904,11 @@ const INSTALL_PLUGIN: &str = "platform.plugins.install";
 const UPGRADE_PLUGIN: &str = "platform.plugins.upgrade";
 const ROLLBACK_PLUGIN: &str = "platform.plugins.rollback";
 const ENABLE_PLUGIN: &str = "platform.plugins.enable";
+/// Sources and publisher trust are installation-wide (PRD 0031 D-2): only an administrator the operator granted this
+/// action, which no other permission implies, may change them.
+const MANAGE_SOURCES: &str = "platform.sources.manage";
+const SOURCES: &str = "/api/v1/admin/sources";
+const PUBLISHERS: &str = "/api/v1/admin/publishers";
 
 fn release_operation(action: &str) -> Option<&'static str> {
     match action {
@@ -922,6 +927,27 @@ struct InstallPluginInput {
     architecture: String,
     grants: Vec<String>,
     frontend: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct SourceInput {
+    operation: Option<String>,
+    name: String,
+    fingerprint: String,
+    url: Option<String>,
+    private_network: Option<bool>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct PublisherInput {
+    operation: String,
+    key_id: String,
+    fingerprint: String,
+    publisher: Option<String>,
+    namespace: Option<String>,
+    public_key: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1012,6 +1038,11 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             ("/internal/v1/registry/catalog/install", ENABLE_PLUGIN),
         ("/api/v1/admin/plugins/install" | "/api/v1/admin/plugins/upgrade" | "/api/v1/admin/plugins/rollback"
             | "/api/v1/admin/plugins/enable", _) => return Err(StatusCode::NOT_FOUND),
+        (SOURCES, "GET" | "PUT" | "DELETE") if app.registry_catalog_key.is_some() =>
+            ("/internal/v1/registry/sources/administration", MANAGE_SOURCES),
+        (PUBLISHERS, "GET" | "PUT") if app.registry_catalog_key.is_some() =>
+            ("/internal/v1/registry/publishers/administration", MANAGE_SOURCES),
+        (SOURCES | PUBLISHERS, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/organization-appearance", "GET" | "PUT") =>
             ("/internal/v1/authorization/organization-appearance", "platform.organizations.profile.manage"),
         ("/api/v1/admin/organization-profile", "GET" | "PUT") =>
@@ -1056,7 +1087,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else { 1024 };
+            let limit = if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
             let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
@@ -1076,6 +1107,27 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 object.insert("generation".into(),json!(revision));
                 object.insert("requestId".into(),json!(request_id.to_string()));
                 Some(command)
+            } else if action==MANAGE_SOURCES && route==SOURCES {
+                let value: SourceInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                // DELETE removes the named source; PUT adds, enables or disables one.
+                let operation = match (parts.method.as_str(), value.operation.as_deref()) {
+                    ("DELETE", None) if value.url.is_none() && value.private_network.is_none() => "remove",
+                    ("PUT", Some(operation @ ("add" | "enable" | "disable"))) => operation,
+                    _ => return Err(INVALID),
+                };
+                let mut change = json!({"operation":operation,"name":value.name,"fingerprint":value.fingerprint,
+                    "revision":revision,"requestId":request_id.to_string()});
+                if let Some(url) = value.url { change["url"] = json!(url); }
+                if let Some(private) = value.private_network { change["privateNetwork"] = json!(private); }
+                Some(change)
+            } else if action==MANAGE_SOURCES {
+                let value: PublisherInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                let mut change = json!({"operation":value.operation,"keyId":value.key_id,"fingerprint":value.fingerprint,
+                    "revision":revision,"requestId":request_id.to_string()});
+                for (name, field) in [("publisher",value.publisher),("namespace",value.namespace),("publicKey",value.public_key)] {
+                    if let Some(field) = field { change[name] = json!(field); }
+                }
+                Some(change)
             } else if matches!(action, DISABLE_PLUGIN | UNINSTALL_PLUGIN) {
                 let plugin: DisablePluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 if !super::identifier(&plugin.plugin_id) { return Err(INVALID); }
@@ -1120,7 +1172,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             .bearer_auth(proof).json(&delegation)).await?;
         let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let peer = &app.authorization;
-        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN) || release.is_some() {
+        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() {
             let resource = json!({"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                 "id":organization,"capabilityVersion":"1.0.0"});
             let decision = super::json_reply(peer.client.post(peer.url("/api/v1/authorization/check",None))
@@ -1165,7 +1217,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     json!({"organization":organization,"actor":actor,"manifest":mutation})
                 } else if let Some(operation) = release {
                     json!({"organization":organization,"actor":actor,"operation":operation,"change":mutation})
-                } else if action==PURGE_PLUGIN {
+                } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES) {
                     json!({"organization":organization,"actor":actor,"change":mutation})
                 } else if action==UNINSTALL_PLUGIN {
                     json!({"organization":organization,"actor":actor,"uninstall":{
@@ -1181,6 +1233,8 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     json!({"org":organization,"request":match action {
                         ADMIT_PLUGIN => "catalog-admission",
                         PURGE_PLUGIN => "catalog-purge",
+                        MANAGE_SOURCES if route==SOURCES => "source-admin",
+                        MANAGE_SOURCES => "publisher-admin",
                         INSTALL_PLUGIN | UPGRADE_PLUGIN | ROLLBACK_PLUGIN | ENABLE_PLUGIN => "catalog-install",
                         _ => "catalog-admin"
                     },"fence":hash}))?;

@@ -99,6 +99,11 @@ services:
     command: [serve-handoff]
     environment:
       <<: *db
+      # Source and publisher-trust administration events go to the acting administrator's organization ledger.
+      FP_AUDIT_ORIGIN: https://audit:8443
+      FP_AUDIT_CA_FILE: /run/fp/ca.crt
+      FP_AUDIT_ISSUER: owner-registry-audit
+      FP_AUDIT_KEY_FILE: /run/fp/audit.key
       FP_REGISTRY_PACKAGE_BLOBS: /packages
       FP_REGISTRY_PACKAGE_ARCH: amd64
       FP_REGISTRY_NATIVE_INSTALL_TARGET: compose

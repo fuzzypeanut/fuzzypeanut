@@ -670,6 +670,8 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/plugins/uninstall", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/purge", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/admission", axum::routing::post(browser::admin_policy))
+        .route("/api/v1/admin/sources", axum::routing::get(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
+        .route("/api/v1/admin/publishers", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/install", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/upgrade", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/rollback", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
