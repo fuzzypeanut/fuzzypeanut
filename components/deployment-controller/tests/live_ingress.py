@@ -152,7 +152,8 @@ def workspace(route, origin):
 def enrollment_trust():
     """PRD 0031 increment 3: the controller may admit workload readiness keys, and no workload key is projected."""
     identity = database("identity", "migration", "third")
-    shutil.copy("/live/controller.pem", STATE / "controller.pem")
+    from cryptography.hazmat.primitives.serialization import load_der_private_key
+    public_key(load_der_private_key((STATE / "controller.key").read_bytes(), None), STATE / "controller.pem")
     cli("identity", identity, "workload-key", "admit", "fixture", "controller", STATE / "controller.pem")
     trust = json.loads((STATE / "identity-trust.json").read_text())
     assert not any(issuer.startswith("fp.workload.") for issuer in trust), "no workload key may be preconfigured"
