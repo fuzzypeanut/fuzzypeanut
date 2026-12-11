@@ -503,7 +503,7 @@ fn log(what: &str, subject: &str, code: &str) {
 
 /// Refreshes one queued source index. True when there was one.
 async fn refresh_once(db: &PgPool, settings: &Settings) -> bool {
-    let claimed: std::result::Result<Option<(String, String, String, bool, Option<i64>, i32)>, _> = sqlx::query_as(
+    let claimed: std::result::Result<Option<RefreshClaim>, _> = sqlx::query_as(
         "SELECT source,url,fingerprint,private_network,last_serial,attempts FROM registry_claim_source_refresh($1)")
         .bind(LEASE_SECONDS).fetch_optional(db).await;
     let Ok(Some((name, url, fingerprint, private, last, attempt))) = claimed else { return false };
@@ -525,6 +525,8 @@ async fn refresh_once(db: &PgPool, settings: &Settings) -> bool {
     true
 }
 
+type RefreshClaim = (String, String, String, bool, Option<i64>, i32);
+type FinishedInstall = (String, String, String, Option<String>);
 type ManifestClaim = (String, String, String, String, String, String, bool, Option<Vec<u8>>, Option<i64>, i32);
 
 /// Downloads the manifest the index entry names for review, checking its digest and size. Nothing else is fetched.
@@ -633,7 +635,7 @@ async fn continue_install(db: &PgPool, org: &str, request: &str) {
 
 /// Continues the source installations whose fetch finished. One that cannot continue yet stays for the next pass.
 async fn continue_installs(db: &PgPool) {
-    let finished: std::result::Result<Vec<(String, String, String, Option<String>)>, _> = sqlx::query_as(
+    let finished: std::result::Result<Vec<FinishedInstall>, _> = sqlx::query_as(
         "SELECT organization,request_id::text,job_state,job_code FROM registry_finished_source_installs()")
         .fetch_all(db).await;
     let Ok(finished) = finished else { return };

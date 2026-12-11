@@ -1,0 +1,153 @@
+// PRD 0031 increment 6: one-click installation from a local directory source in the administrative Shell, against
+// real Identity, Authorization, Registry (serving and fetcher) and Audit (run-browser.sh with FP_TEST_ADMIN_SHELL=1
+// FP_TEST_SOURCE_INSTALL=1). The deployment controller is not part of this harness: the activation is written by the
+// harness's test adapter (source_fixture.py), and the installed page opening requires increments 3 and 4.
+import assert from 'node:assert/strict'
+import {createHmac} from 'node:crypto'
+import {readFile, unlink, writeFile} from 'node:fs/promises'
+import {chromium} from 'playwright-core'
+
+const origin = 'https://localhost:8446'
+const credentials = JSON.parse(await readFile('/fixture-ready/credentials.json', 'utf8'))
+function totp() {
+  const time = Buffer.alloc(8)
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const hmac = createHmac('sha1', Buffer.from(credentials.seed, 'hex')).update(time).digest()
+  return String((hmac.readUInt32BE(hmac.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+async function harness(command) {
+  await writeFile(`/fixture-ready/${command}`, '')
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { await readFile(`/fixture-ready/${command}-complete`); return } catch { await sleep(250) }
+  }
+  throw new Error(`harness command ${command} did not complete`)
+}
+/** [source installations, fetch jobs, Notes candidates] as the harness reads them from the Registry database. */
+async function unstaged() {
+  await unlink('/fixture-ready/source-unstaged.json').catch(() => {})
+  await writeFile('/fixture-ready/source-unstaged', '')
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { return JSON.parse(await readFile('/fixture-ready/source-unstaged.json', 'utf8')) } catch { await sleep(250) }
+  }
+  throw new Error('harness did not report staged state')
+}
+
+const browser = await chromium.launch({args:['--no-sandbox']})
+try {
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:1280, height:900}})
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(origin)
+  if (Date.now() % 30_000 > 27_000) await sleep(3100)
+  await page.getByLabel('Sign-in name').fill(credentials.login)
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await page.getByLabel('Verification code').fill(totp())
+  const signedIn = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/login'))
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  assert.equal((await signedIn).status(), 200)
+  const nav = page.getByRole('navigation', {name:'Workspace'})
+  async function openAvailable() {
+    await nav.getByRole('combobox', {name:'Organization'}).selectOption('org-household')
+    await nav.getByRole('button', {name:'Available plugins', exact:true}).click()
+  }
+  await openAvailable()
+
+  // Opening the view asks the fetcher to refresh; the list comes only from the verified index.
+  const table = page.getByRole('table', {name:'Available plugins'})
+  const notes = table.getByRole('row').filter({has:page.getByRole('rowheader', {name:/^Notes/})})
+  await notes.getByRole('button', {name:'Install Notes 1.0.0'}).waitFor({timeout:60_000})
+  await notes.getByText('org.example', {exact:true}).waitFor()
+  console.log('PASS the Available view lists the verified index of the enabled source after refreshing on open')
+
+  // Acceptance 2: refusals carry stable codes and nothing is recorded, fetched or staged.
+  await table.getByRole('button', {name:'Install Forged notes 1.0.0'}).click()
+  let dialog = page.getByRole('dialog', {name:'Review plugin installation'})
+  await dialog.getByText('The package signature does not match a trusted publisher key.').waitFor({timeout:30_000})
+  await page.keyboard.press('Escape')
+  const api = await page.evaluate(async () => {
+    const headers = {'X-FP-Organization':'org-household'}
+    const listed = await (await fetch('/api/v1/admin/plugins/available', {headers})).json()
+    const put = async (path, body) => {
+      const response = await fetch(path, {method:'PUT', headers:{...headers, 'If-Match':`"${listed.revision}"`,
+        'Idempotency-Key':crypto.randomUUID(), 'Content-Type':'application/json'}, body:JSON.stringify(body)})
+      return [response.status, await response.json().catch(() => null)]
+    }
+    const selection = {source:'household', pluginId:'org.example.notes', version:'1.0.0', architecture:'amd64'}
+    let review
+    for (let attempt = 0; attempt < 60; attempt++) {
+      review = await put('/api/v1/admin/plugins/available', {operation:'review', ...selection})
+      if (review[0] !== 200 || review[1].state === 'ready') break
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    const digest = review[1].manifestDigest
+    return {
+      review: [review[0], review[1].state, review[1].permissions?.map(item => item.id), review[1].frontend],
+      grants: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection, manifestDigest:digest,
+        grants:[], frontend:true}),
+      frontend: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection, manifestDigest:digest,
+        grants:['org.example.notes.read'], frontend:false}),
+      unknown: await put('/api/v1/admin/plugins/available', {operation:'review', ...selection, version:'9.9.9'}),
+      stale: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection,
+        manifestDigest:'sha256:' + '0'.repeat(64), grants:['org.example.notes.read'], frontend:true}),
+      upgrade: await put('/api/v1/admin/plugins/available/upgrade', {operation:'install', ...selection}),
+      sealedWithoutProvisioning: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection,
+        manifestDigest:digest, grants:['org.example.notes.read'], frontend:true, secrets:{token:'operator'}}),
+    }
+  })
+  assert.deepEqual(api.review, [200, 'ready', ['org.example.notes.read'], true])
+  assert.deepEqual(api.grants, [409, {code:'GRANT_REQUIRED'}])
+  assert.deepEqual(api.frontend, [409, {code:'FRONTEND_UNAPPROVED'}])
+  assert.deepEqual(api.unknown, [409, {code:'VERSION_UNKNOWN'}])
+  assert.deepEqual(api.stale, [409, {code:'STALE_GENERATION'}])
+  assert.equal(api.upgrade[0], 400)
+  assert.deepEqual(api.sealedWithoutProvisioning, [409, {code:'PROVISIONING_UNAVAILABLE'}])
+  assert.deepEqual(await unstaged(), [0, 0, 0])
+  console.log('PASS refusals return stable codes and record, fetch and stage nothing')
+
+  // One confirmation, with "Allow members to open Notes".
+  await notes.getByRole('button', {name:'Install Notes 1.0.0'}).click()
+  dialog = page.getByRole('dialog', {name:'Review plugin installation'})
+  await dialog.getByText('org.example.notes.read', {exact:true}).waitFor({timeout:30_000})
+  const confirm = dialog.getByRole('button', {name:'Confirm installation'})
+  assert.equal(await confirm.isDisabled(), true, 'the frontend needs consent')
+  await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+  await dialog.getByLabel('Allow members to open Notes').check()
+  assert.equal(await dialog.getByLabel('Group').inputValue(), 'household-members')
+  await confirm.click()
+  await dialog.waitFor({state:'hidden'})
+  console.log('PASS one confirmation recorded the installation request')
+
+  // A reload while it progresses resumes from the Registry's state by request ID.
+  await page.reload()
+  await openAvailable()
+  const progress = page.getByRole('table', {name:'Installation progress'})
+  const installing = progress.getByRole('row').filter({hasText:'1.0.0'}).filter({hasText:'org.example.notes'})
+  await installing.getByText('Waiting for deployment and readiness').waitFor({timeout:90_000})
+  console.log('PASS after a reload, progress resumed and reached approval and intent without another confirmation')
+
+  // TEST ADAPTER activation (the deployment controller's report); the page opening needs increments 3 and 4.
+  await harness('source-activate')
+  await installing.getByText('Installed').waitFor({timeout:30_000})
+  await notes.getByRole('cell', {name:'1.0.0'}).last().waitFor()
+  console.log('NOT RUN opening the installed Notes page: requires enrollment and provisioning (PRD 0031 increments 3 and 4)')
+
+  // The source revokes 1.0.0 and offers 1.1.0: the installed version is flagged and an upgrade is offered.
+  await harness('source-second-index')
+  await page.getByRole('button', {name:'Check sources for updates'}).click()
+  await notes.getByText('Revoked by its source').waitFor({timeout:60_000})
+  await notes.getByRole('button', {name:'Upgrade Notes 1.1.0'}).waitFor()
+  console.log('PASS the revoked installed version is flagged and the newer version is offered')
+
+  await notes.getByRole('button', {name:'Upgrade Notes 1.1.0'}).click()
+  dialog = page.getByRole('dialog', {name:'Review plugin upgrade'})
+  await dialog.getByText('Current release 1.0.0', {exact:false}).waitFor({timeout:30_000})
+  await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+  await dialog.getByRole('button', {name:'Confirm upgrade'}).click()
+  await dialog.waitFor({state:'hidden'})
+  const upgrading = progress.getByRole('row').filter({hasText:'1.1.0'})
+  await upgrading.getByText('Waiting for deployment and readiness').waitFor({timeout:90_000})
+  console.log('PASS the upgrade was confirmed once and continued to approval and intent for 1.1.0')
+  assert.deepEqual(errors, [])
+} finally { await browser.close() }

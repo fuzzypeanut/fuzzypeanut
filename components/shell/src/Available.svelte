@@ -41,7 +41,7 @@
     VERSION_REVOKED: 'The source revoked this version.',
     WORKLOAD_POLICY: 'This version cannot run on this installation.',
     SIGNATURE_INVALID: 'The package signature does not match a trusted publisher key.',
-    UNTRUSTED_PUBLISHER: 'No trusted publisher key covers this plugin. Trust its publisher under Publishers first.',
+    PUBLISHER_UNTRUSTED: 'No trusted publisher key covers this plugin. Trust its publisher under Publishers first.',
     ARTIFACT_MISMATCH: 'The downloaded package does not match its index entry.',
     GRANT_REQUIRED: 'Approve every required permission.',
     FRONTEND_UNAPPROVED: 'Allow the signed frontend to run.',

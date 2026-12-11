@@ -163,6 +163,9 @@ def policy(organization, actor, group):
     ceiling_path = root / "authorization" / "ceiling.json"
     ceiling = json.loads(ceiling_path.read_text())
     ceiling["allow"] = list(dict.fromkeys(ceiling["allow"] + applications))
+    # Holders of platform.plugins.install may admit the plugin.* actions of a plugin installed from a source and
+    # grant a group its routes (PRD 0031 increment 6); platform actions stay limited to the allow list.
+    ceiling["applicationActions"] = "administrator-approved"
     secure(ceiling_path, ceiling)
     entitlements = []
     for name in platform:

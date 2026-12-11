@@ -85,19 +85,19 @@ def write_index(packages, *, serial, revoked=()):
     (directory / "index.json").write_bytes(signed.strip())
 
 
-def proof(body, kind="source-install"):
+def proof(body, kind="source-install", organization=ORG):
     now = int(time.time())
     claims = {"iss": "fixture-install-admin", "sub": "fixture-install-admin", "aud": "fp.registry",
-              "scope": "registry:catalog-admin", "org": ORG, "request": kind,
+              "scope": "registry:catalog-admin", "org": organization, "request": kind,
               "fence": hashlib.sha256(body).hexdigest(), "iat": now, "exp": now + 4}
     content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
     return content + "." + s.encoded(ADMIN.sign(content.encode()))
 
 
-def call(change=None, *, kind="source-install"):
-    body = json.dumps({"organization": ORG, "actor": ACTOR, "change": change}).encode()
+def call(change=None, *, kind="source-install", organization=ORG):
+    body = json.dumps({"organization": organization, "actor": ACTOR, "change": change}).encode()
     request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/sources/install", body, {
-        "Authorization": "Bearer " + proof(body, kind), "Content-Type": "application/json"})
+        "Authorization": "Bearer " + proof(body, kind, organization), "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, context=client, timeout=5) as response:
             return response.status, json.load(response)
@@ -205,6 +205,7 @@ else:
 try:
     # Only the admitted administrative key, for this exact command and request kind.
     assert call(kind="source-admin")[0] == 403
+    assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
     # The Available view lists only what the fetcher verified: nothing before the first refresh.
     view = listed()
     assert [item["name"] for item in view["sources"]] == [SOURCE] and view["plugins"] == [], view
@@ -240,7 +241,7 @@ try:
     # Refusals: stable codes, nothing recorded, nothing staged.
     before = unchanged()
     status, refusal = review(forged)
-    assert status == 409 and refusal["code"] in ("SIGNATURE_INVALID", "UNTRUSTED_PUBLISHER"), refusal
+    assert (status, refusal) == (409, {"code": "SIGNATURE_INVALID"}), refusal
     assert call(change("review", withdrawn)) == (409, {"code": "VERSION_REVOKED"})
     assert call(dict(change("review", notes), version="9.9.9")) == (409, {"code": "VERSION_UNKNOWN"})
     status, refusal = call(dict(change("review", notes), architecture="arm64"))
@@ -319,6 +320,16 @@ try:
     assert sql("SELECT count(*) FROM registry_release_transition WHERE organization=%s AND plugin='org.example.notes'",
                (ORG,)) == [(1,)]
     print("PASS an upgrade is recorded with operation upgrade and continues to an intent for the new version")
+
+    # A refused refresh keeps the last verified index and shows its code.
+    (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert call({"operation": "refresh", "revision": 0, "requestId": str(uuid.uuid4())}) == (200, {"queued": [SOURCE]})
+    source = until(lambda: next((item for item in listed()["sources"] if item["refresh"]["state"] == "refused"), None),
+                   "the refused refresh")
+    assert source["serial"] == 2 and source["refresh"]["code"], source
+    assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
+    print("PASS a refused refresh keeps the previous verified index and shows its code")
 
     # The runtime role reaches the new tables only through the functions.
     with connect(s.urls["runtime"]) as db:
