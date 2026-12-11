@@ -37,10 +37,6 @@ use std::{
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-/// Whether the platform provisions databases, secrets and egress bindings from the manifest. Increment 4 adds that
-/// provisioning; until it is integrated here, a manifest that needs any of them is refused before anything is
-/// recorded, and integration passes the recorded inputs to the approval.
-pub(crate) const PROVISIONING: bool = false;
 const LEASE_SECONDS: i32 = 30;
 const MAX_REVISION: i64 = 9_007_199_254_740_991;
 /// Most bytes of administrator-entered secrets one request may carry, sealed.
@@ -239,7 +235,7 @@ fn review(manifest: &Value) -> Value {
         "secrets": declared(manifest, "secretRefs").into_iter()
             .map(|reference| json!({"reference": reference, "generated": generated.contains(reference)}))
             .collect::<Vec<_>>(),
-        "provisioning": {"required": needs_provisioning(manifest), "available": PROVISIONING},
+        "provisioning": {"required": needs_provisioning(manifest), "available": true},
     })
 }
 
@@ -351,11 +347,7 @@ async fn confirm(db: &PgPool, org: &str, actor: &str, signer: &Signer, expiry: i
     if change.manifest_digest.as_deref() != Some(digest_reviewed) {
         return refused("STALE_GENERATION");
     }
-    let inputs_given = !change.egress.is_empty() || !change.secrets.is_empty() || !change.sealed.is_empty();
-    if !PROVISIONING && (needs_provisioning(manifest) || inputs_given) {
-        return refused("PROVISIONING_UNAVAILABLE");
-    }
-    if PROVISIONING && let Err(code) = check_inputs(manifest, &change.egress, &change.secrets, &change.sealed) {
+    if let Err(code) = check_inputs(manifest, &change.egress, &change.secrets, &change.sealed) {
         return refused(code);
     }
     let (Some(grants), Some(frontend)) = (&change.grants, change.frontend) else { return invalid("INVALID_REQUEST") };
@@ -571,6 +563,13 @@ async fn manifest_once(db: &PgPool, settings: &Settings) -> bool {
     true
 }
 
+/// The input bindings the approval records: the confirmed egress bindings and secret sources, for a manifest whose
+/// services need platform provisioning. The controller then provisions the fence before reconciling it.
+fn approval_inputs(manifest: &Value, command: &Value) -> Option<Value> {
+    let object = |field: &str| command.get(field).filter(|value| value.is_object()).cloned().unwrap_or(json!({}));
+    needs_provisioning(manifest).then(|| json!({"egress": object("egress"), "secrets": object("secrets")}))
+}
+
 /// The intent plan of a staged source installation, built like the Shell install's from the current state.
 fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
     let manifest = state["manifest"].clone();
@@ -585,7 +584,7 @@ fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
     let grants: BTreeSet<String> = serde_json::from_value(state["command"]["grants"].clone())
         .map_err(|_| "CATALOG_UNAVAILABLE")?;
     let frontend = state["command"]["frontend"].as_bool().ok_or("CATALOG_UNAVAILABLE")?;
-    let approval = Approval { grants, frontend, inputs: None };
+    let approval = Approval { grants, frontend, inputs: approval_inputs(&manifest, &state["command"]) };
     catalog::check_grants(&manifest, &approval)?;
     let release = if state["operation"] == "upgrade" { ReleaseApproval::Upgrade } else { ReleaseApproval::Install };
     let prior = serde_json::from_value(state["priorRelease"].clone()).map_err(|_| "CATALOG_UNAVAILABLE")?;
@@ -759,8 +758,19 @@ mod tests {
         assert_eq!(summary["egress"], json!([{"profile": "mail", "binding": "mail"}]));
         assert_eq!(summary["secrets"], json!([{"reference": "key", "generated": true}]));
         assert_eq!(summary["services"][0]["audit"], true);
-        assert_eq!(summary["provisioning"], json!({"required": true, "available": PROVISIONING}));
+        assert_eq!(summary["provisioning"], json!({"required": true, "available": true}));
         let plain = json!({"services": [{"id": "api", "storage": {"database": false}}]});
         assert!(!needs_provisioning(&plain));
+    }
+
+    #[test]
+    fn source_approvals_carry_the_confirmed_inputs_only_when_provisioning_is_needed() {
+        let manifest = json!({"services": [{"id": "api", "storage": {"database": true}, "secretRefs": ["api-token"]}]});
+        let command = json!({"egress": {}, "secrets": {"api-token": "administrator"}, "sealed": ["api-token"]});
+        let inputs = approval_inputs(&manifest, &command).unwrap();
+        assert_eq!(inputs, json!({"egress": {}, "secrets": {"api-token": "administrator"}}));
+        assert_eq!(crate::catalog::check_inputs(&manifest, &inputs), Ok(()));
+        let plain = json!({"services": [{"id": "api", "storage": {"database": false}}]});
+        assert_eq!(approval_inputs(&plain, &command), None);
     }
 }

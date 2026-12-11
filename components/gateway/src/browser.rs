@@ -1185,10 +1185,11 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 Some(command)
             } else if action==MANAGE_SOURCES && route==SOURCES {
                 let value: SourceInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
-                // DELETE removes the named source; PUT adds, enables or disables one.
+                // DELETE removes the named source; PUT adds, enables, disables or refreshes one. A refresh is only a
+                // request: the fetcher refreshes the index, never the serving Registry.
                 let operation = match (parts.method.as_str(), value.operation.as_deref()) {
                     ("DELETE", None) if value.url.is_none() && value.private_network.is_none() => "remove",
-                    ("PUT", Some(operation @ ("add" | "enable" | "disable"))) => operation,
+                    ("PUT", Some(operation @ ("add" | "enable" | "disable" | "refresh"))) => operation,
                     _ => return Err(INVALID),
                 };
                 let mut change = json!({"operation":operation,"name":value.name,"fingerprint":value.fingerprint,

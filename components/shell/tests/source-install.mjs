@@ -92,7 +92,7 @@ try {
       stale: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection,
         manifestDigest:'sha256:' + '0'.repeat(64), grants:['org.example.notes.read'], frontend:true}),
       upgrade: await put('/api/v1/admin/plugins/available/upgrade', {operation:'install', ...selection}),
-      sealedWithoutProvisioning: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection,
+      undeclaredSecret: await put('/api/v1/admin/plugins/available', {operation:'install', ...selection,
         manifestDigest:digest, grants:['org.example.notes.read'], frontend:true, secrets:{token:'operator'}}),
     }
   })
@@ -102,7 +102,7 @@ try {
   assert.deepEqual(api.unknown, [409, {code:'VERSION_UNKNOWN'}])
   assert.deepEqual(api.stale, [409, {code:'STALE_GENERATION'}])
   assert.equal(api.upgrade[0], 400)
-  assert.deepEqual(api.sealedWithoutProvisioning, [409, {code:'PROVISIONING_UNAVAILABLE'}])
+  assert.deepEqual(api.undeclaredSecret, [409, {code:'INVALID_INPUTS'}])
   assert.deepEqual(await unstaged(), [0, 0, 0])
   console.log('PASS refusals return stable codes and record, fetch and stage nothing')
 
@@ -131,7 +131,7 @@ try {
   await harness('source-activate')
   await installing.getByText('Installed').waitFor({timeout:30_000})
   await notes.getByRole('cell', {name:'1.0.0'}).last().waitFor()
-  console.log('NOT RUN opening the installed Notes page: requires enrollment and provisioning (PRD 0031 increments 3 and 4)')
+  console.log('NOT RUN opening the installed Notes page here: this fixture has no deployment controller; PRD 0031 IN-8 covers it')
 
   // The source revokes 1.0.0 and offers 1.1.0: the installed version is flagged and an upgrade is offered.
   await harness('source-second-index')

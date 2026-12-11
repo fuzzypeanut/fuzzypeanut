@@ -88,7 +88,8 @@ fn source_change(change: &SourceChange, root: &Path) -> Result<Value, &'static s
                 "privateNetwork": change.private_network.unwrap_or(false)}),
             )
         }
-        "enable" | "disable" | "remove"
+        // refresh asks the fetcher to refresh the source's index; the serving Registry only records the request.
+        "enable" | "disable" | "remove" | "refresh"
             if change.url.is_none() && change.private_network.is_none() =>
         {
             Ok(

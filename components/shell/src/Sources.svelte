@@ -28,6 +28,38 @@
     SOURCE_UNKNOWN: 'This source no longer exists.',
     SOURCE_BUSY: 'A download from this source is in progress. Remove it when the download ends.',
     STALE_GENERATION: 'The sources changed meanwhile. Review the current list and try again.',
+    SOURCE_DISABLED: 'Enable the source before refreshing it.',
+  }
+  const refreshStates: Record<string, string> = {queued: 'Refresh requested', refreshing: 'Refreshing', done: 'Refreshed',
+    refused: 'Last refresh refused'}
+
+  /** Asks the fetcher to refresh one source's index. It changes no configuration, so it needs no confirmation. */
+  async function refresh(source: ConfiguredSource) {
+    if (!catalog || busy) return
+    const org = organization
+    const signal = scope.signal
+    busy = true
+    error = ''
+    message = ''
+    try {
+      const result = await administration.refreshSource(org, source.name, source.fingerprint, catalog.revision,
+        crypto.randomUUID(), signal)
+      if (signal.aborted) return
+      message = result.queued ? `A refresh of ${source.name} was requested. The list updates when it completes.`
+        : `A refresh of ${source.name} was requested recently. A source is refreshed at most once an hour.`
+      await load(org, signal)
+      busy = false
+      // The fetcher completes the refresh shortly; show its outcome without another click.
+      for (let attempt = 0; attempt < 30 && !signal.aborted
+        && catalog?.sources.some(item => item.name === source.name && ['queued', 'refreshing'].includes(item.refresh?.state ?? '')); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        await load(org, signal)
+      }
+    } catch (failure) {
+      if (signal.aborted) return
+      error = failure instanceof ApiError && failure.code && codes[failure.code] ? codes[failure.code]
+        : 'The refresh could not be requested.'
+    } finally { if (!signal.aborted) busy = false }
   }
 
   async function load(org: string, signal: AbortSignal) {
@@ -115,9 +147,11 @@
           <th scope="row">{source.name}<br><code>{source.url}</code></th>
           <td><code class="fingerprint">{source.fingerprint}</code></td>
           <td>{source.enabled ? 'Enabled' : 'Disabled'}{source.privateNetwork ? ', private network' : ''}
-            {#if source.serial != null}<br>Index serial {source.serial}{source.expired ? ' (expired)' : ''}{:else}<br>Not yet refreshed{/if}</td>
+            {#if source.serial != null}<br>Index serial {source.serial}{source.expired ? ' (expired)' : ''}{:else}<br>Not yet refreshed{/if}
+            {#if source.refresh}<br>{refreshStates[source.refresh.state] ?? source.refresh.state}{#if source.refresh.code} (<code>{source.refresh.code}</code>){/if}{/if}</td>
           <td class="fp-actions">
             {#if source.enabled}
+              <Button disabled={busy} aria-label={`Refresh source ${source.name}`} onclick={() => refresh(source)}>Refresh</Button>
               <Button disabled={busy} aria-label={`Disable source ${source.name}`} onclick={() => prepare('disable', source)}>Disable</Button>
             {:else}
               <Button disabled={busy} aria-label={`Enable source ${source.name}`} onclick={() => prepare('enable', source)}>Enable</Button>

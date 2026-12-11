@@ -15,7 +15,7 @@
 //! organization never breaks a running workload.
 
 use crate::executor::{Adapter, Target, application, fingerprint, identifier};
-use crate::{handoff, migration};
+use crate::{handoff, migration, sealed_input};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Method, StatusCode, Url};
 use ring::{
@@ -350,13 +350,55 @@ impl Plan {
     }
 }
 
-/// Where provisioning reports its steps: the Registry, or standard output for an operator run.
+/// Where provisioning reports its steps: the Registry, or standard output for an operator run. An operator run may
+/// carry sealed administrator inputs in the shape the Registry hands them over.
 pub(crate) enum Report<'a> {
     Registry { target: &'a str },
-    Output,
+    Output { sealed: Option<Value> },
 }
 
 impl Report<'_> {
+    /// The fence's administrator-entered secrets, opened with their binding. A value that does not open, or a missing
+    /// or invalid input key, is `INPUT_REQUIRED`; an unavailable Registry is transient.
+    async fn administrator_inputs(&self, adapter: &Adapter, plan: &Plan) -> Result<Vec<sealed_input::Input>> {
+        if !plan.bindings.secrets.values().any(|source| source == "administrator") {
+            return Ok(Vec::new());
+        }
+        let target = match adapter.target {
+            Target::Compose => "compose",
+            Target::Kubernetes { .. } => "kubernetes",
+        };
+        let opened = match self {
+            Report::Registry { target } => {
+                sealed_input::take(&plan.organization, &plan.request, &plan.fence, target).await
+            }
+            Report::Output { sealed: Some(reply) } => {
+                sealed_input::open_inputs(&plan.organization, &plan.request, target, reply)
+            }
+            Report::Output { sealed: None } => Ok(Vec::new()),
+        };
+        opened.map_err(|code| match code {
+            "INPUT_KEY_UNCONFIGURED" | "INPUT_KEY_INVALID" | "INPUT_INVALID" => {
+                eprintln!("administrator secrets could not be opened: {code}");
+                INPUT_REQUIRED
+            }
+            transient => transient,
+        })
+    }
+
+    /// Reports the administrator inputs written, so that the Registry deletes their ciphertext.
+    async fn delivered(&self, plan: &Plan) -> Result<()> {
+        match self {
+            Report::Registry { target } => {
+                sealed_input::delivered(&plan.organization, &plan.request, &plan.fence, target).await
+            }
+            Report::Output { .. } => {
+                println!("{}", json!({"step":"generated-secrets","inputs":"delivered"}));
+                Ok(())
+            }
+        }
+    }
+
     async fn send(&self, plan: &Plan, step: &str, state: &str, code: Option<&str>) -> Result<()> {
         match self {
             Report::Registry { target } => {
@@ -371,7 +413,7 @@ impl Report<'_> {
                 )
                 .await
             }
-            Report::Output => {
+            Report::Output { .. } => {
                 println!("{}", json!({"step":step,"state":state,"code":code}));
                 Ok(())
             }
@@ -606,7 +648,7 @@ pub(crate) async fn run(adapter: &Adapter, plan: &Plan, report: &Report<'_>) -> 
             ("runtime-credential", Some(provisioner), Some(session)) => {
                 runtime_credential(adapter, provisioner, session, plan, &names).await
             }
-            ("generated-secrets", _, _) => generated_secrets(adapter, plan).await,
+            ("generated-secrets", _, _) => secrets(adapter, plan, report).await,
             ("egress", _, _) => egress(adapter, plan),
             ("done", _, _) => Ok(()),
             (migration, Some(provisioner), Some(session))
@@ -877,16 +919,47 @@ pub(crate) fn generated_secret_name(organization: &str, plugin: &str) -> String 
     application::scope(organization, plugin).replacen("fp-application-", "fp-generated-", 1)
 }
 
+/// The secrets step: administrator-entered secrets are taken from the Registry, opened and written with the
+/// generated ones, then reported delivered so that the Registry deletes their ciphertext. A retry after a crash
+/// before the report takes and writes the same values again.
+async fn secrets(adapter: &Adapter, plan: &Plan, report: &Report<'_>) -> Result<()> {
+    let inputs = report.administrator_inputs(adapter, plan).await?;
+    generated_secrets(adapter, plan, &inputs).await?;
+    if inputs.is_empty() {
+        Ok(())
+    } else {
+        report.delivered(plan).await
+    }
+}
+
+/// The opened administrator secrets as (reference, value), each for this plugin and bound as an administrator
+/// secret. Anything else is refused.
+fn administrator_values<'a>(plan: &Plan, inputs: &'a [sealed_input::Input]) -> Result<BTreeMap<&'a str, &'a [u8]>> {
+    let mut values = BTreeMap::new();
+    for input in inputs {
+        let bound = plan.bindings.secrets.get(&input.reference).map(String::as_str) == Some("administrator");
+        if input.plugin != plan.plugin || !bound || values.insert(input.reference.as_str(), input.value.as_slice()).is_some() {
+            return Err(INPUT_REQUIRED);
+        }
+    }
+    Ok(values)
+}
+
 /// Generates each declared secret as 32 random bytes, only where none exists, so sealing keys survive
-/// reinstallation and upgrade. Secrets an administrator or the operator supplies must already be present.
-async fn generated_secrets(adapter: &Adapter, plan: &Plan) -> Result<()> {
+/// reinstallation and upgrade. Administrator secrets are written from the opened values, replacing an earlier value;
+/// one with neither a value nor an earlier one is `INPUT_REQUIRED`. Operator secrets must already be present.
+async fn generated_secrets(adapter: &Adapter, plan: &Plan, inputs: &[sealed_input::Input]) -> Result<()> {
     let generated = plan.generated();
+    let administrator = administrator_values(plan, inputs)?;
     match &adapter.target {
         Target::Compose => {
             if plan.bindings.secrets.is_empty() {
                 return Ok(());
             }
             let directory = input_directory(plan)?;
+            for (name, value) in &administrator {
+                replace(&directory.join(format!("secret.{name}")), value, INPUT_REQUIRED)?;
+            }
             for (name, source) in &plan.bindings.secrets {
                 let path = directory.join(format!("secret.{name}"));
                 let present = fs::symlink_metadata(&path).map(|m| m.is_file());
@@ -916,7 +989,11 @@ async fn generated_secrets(adapter: &Adapter, plan: &Plan) -> Result<()> {
             ..
         } => {
             // Without read access the controller creates the Secret once; a conflict means it exists and is kept.
-            // Administrator and operator secrets are checked by kubelet, which refuses to start a Pod without them.
+            // Operator secrets are checked by kubelet, which refuses to start a Pod without them.
+            if !administrator.is_empty() || plan.bindings.secrets.values().any(|source| source == "administrator") {
+                eprintln!("administrator secrets on Kubernetes require the controller's labelled input Secret");
+                return Err(INPUT_REQUIRED);
+            }
             if generated.is_empty() {
                 return Ok(());
             }
@@ -1237,6 +1314,26 @@ mod tests {
         fs::write(directory.join("runtime-password"), "short").unwrap();
         assert_eq!(runtime_password(&root, &n), Err(DATABASE_FAILED));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_this_plugins_administrator_secrets_are_written() {
+        let mut value = snapshot();
+        value["inputs"]["secrets"]["api-token"] = json!("administrator");
+        value["inputs"]["secrets"]["storage"] = json!("operator");
+        let plan = Plan::from_snapshot(&value).unwrap();
+        let input = |plugin: &str, reference: &str| sealed_input::Input {
+            plugin: plugin.into(), reference: reference.into(), value: b"correct horse".to_vec() };
+        let written = [input("org.example.mail", "api-token")];
+        let values = administrator_values(&plan, &written).unwrap();
+        assert_eq!(values.get("api-token"), Some(&&b"correct horse"[..]));
+        for refused in [input("org.example.other", "api-token"), input("org.example.mail", "storage"),
+            input("org.example.mail", "sealing-key"), input("org.example.mail", "undeclared")]
+        {
+            assert_eq!(administrator_values(&plan, &[refused]).err(), Some(INPUT_REQUIRED));
+        }
+        let twice = [input("org.example.mail", "api-token"), input("org.example.mail", "api-token")];
+        assert_eq!(administrator_values(&plan, &twice).err(), Some(INPUT_REQUIRED));
     }
 
     #[test]

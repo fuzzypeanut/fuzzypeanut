@@ -208,6 +208,36 @@ try:
     assert call("sources", change("disable", revision)) == (200, {"revision": revision + 1})
     assert call("sources", change("enable", revision + 1)) == (200, {"revision": revision + 2})
     revision += 2
+    # Refresh (PRD 0031 IN-6): adding and enabling queued the source's first refresh for the fetcher. A refresh needs
+    # the shown fingerprint and an enabled source, changes no revision, is journaled only when queued and is neither
+    # audited nor given a receipt; it is queued at most hourly, or a minute apart while the source has no index.
+    def refresh_state():
+        return sql("SELECT state,code FROM registry_source_refresh WHERE source='admin-mirror'")
+    assert refresh_state() == [("queued", None)]
+    audited = sql("SELECT count(*) FROM registry_audit_outbox")
+    assert call("sources", change("refresh", revision)) == (200, {"revision": revision, "queued": False}), \
+        "a queued refresh is not queued again"
+    sql("UPDATE registry_source_refresh SET state='refused',code='INDEX_UNREACHABLE',completed_at=clock_timestamp() "
+        "WHERE source='admin-mirror'")
+    entry = next(source for source in call("sources")[1]["sources"] if source["name"] == "admin-mirror")
+    assert entry["refresh"] == {"state": "refused", "code": "INDEX_UNREACHABLE"}, entry
+    assert call("sources", change("refresh", revision)) == (200, {"revision": revision, "queued": False}), \
+        "a minute apart without a verified index"
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 minutes' WHERE source='admin-mirror'")
+    assert call("sources", change("refresh", revision, fingerprint="0" * 64)) == (409, {"code": "SOURCE_CONFLICT"})
+    assert call("sources", change("refresh", revision, url="https://x.example.org/")) == \
+        (400, {"code": "INVALID_REQUEST"})
+    assert call("sources", change("refresh", revision)) == (200, {"revision": revision, "queued": True})
+    assert refresh_state() == [("queued", None)]
+    assert next(source for source in call("sources")[1]["sources"]
+                if source["name"] == "admin-mirror")["refresh"] == {"state": "queued", "code": None}
+    assert call("sources", change("refresh", revision + 5)) == (409, {"code": "STALE_GENERATION"})
+    assert call("sources", change("disable", revision)) == (200, {"revision": revision + 1})
+    assert call("sources", change("refresh", revision + 1)) == (409, {"code": "SOURCE_DISABLED"})
+    assert call("sources", change("enable", revision + 1)) == (200, {"revision": revision + 2})
+    revision += 2
+    assert sql("SELECT count(*) FROM registry_audit_outbox") == [(audited[0][0] + 2,)], "only disable and enable"
+    print("PASS a refresh needs the shown fingerprint and an enabled source, changes nothing else and is rate limited")
     # An operator change through the CLI moves the revision too.
     catalog("source", "add", "admin-cli", "https://cli.example.org/", "b" * 64)
     assert call("sources", change("disable", revision)) == (409, {"code": "STALE_GENERATION"})
@@ -226,7 +256,8 @@ try:
                   (ACTOR,))
     assert journal == [("source-add", f"admin-mirror https://mirror.example.org/stable/ {key}"),
                        ("source-disable", f"admin-mirror {key}"), ("source-enable", f"admin-mirror {key}"),
-                       ("source-remove", f"admin-mirror {key}")], journal
+                       ("source-refresh", f"admin-mirror {key}"), ("source-disable", f"admin-mirror {key}"),
+                       ("source-enable", f"admin-mirror {key}"), ("source-remove", f"admin-mirror {key}")], journal
     print("PASS disable, enable and remove need the shown fingerprint, refuse a busy source and are journaled")
 
     # Publisher trust: list with fingerprints, trust for a namespace, carry unaffected approvals forward, revoke.

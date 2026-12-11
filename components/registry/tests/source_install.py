@@ -5,7 +5,8 @@ fetches) and `fp-registry watch-fetches` (the fetcher) run as the Registry runti
 under the sources root serves the signed index and packages. The administrative Gateway is represented by proofs
 signed exactly as it signs them. The deployment controller is NOT exercised: a test adapter, marked below, writes the
 running observation and activation the controller would report, so that the upgrade and the revoked flag can be
-checked against an installed release. Run by run-sources.sh as `source_install.py`.
+checked against an installed release, and a controller key takes and delivers sealed administrator inputs as the
+controller's provisioning does (live_provisioning.sh opens them). Run by run-sources.sh as `source_install.py`.
 """
 import base64
 import copy
@@ -33,6 +34,7 @@ SOURCE = "household"
 KEY_ID = "org.example.install-key"
 ADMIN = Ed25519PrivateKey.generate()
 ACTIVATOR = Ed25519PrivateKey.generate()
+CONTROLLER = Ed25519PrivateKey.generate()
 WORK = s.WORK / "install"
 WORK.mkdir(exist_ok=True)
 
@@ -48,13 +50,15 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, key=None):
+def package(plugin, version, *, database=False, secrets=(), key=None):
     def mutate(manifest):
         manifest["integrity"]["keyId"] = KEY_ID
         for service in manifest["services"]:
             service["storage"]["database"] = database
             if not database:
                 service.pop("migration", None)
+        if secrets:
+            manifest["services"][0]["secretRefs"] = list(secrets)
     return s.Package(version, plugin=plugin, key=key or s.PUBLISHER, mutate=mutate)
 
 
@@ -100,6 +104,25 @@ def call(change=None, *, kind="source-install", organization=ORG):
         "Authorization": "Bearer " + proof(body, kind, organization), "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, context=client, timeout=5) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as failure:
+        return failure.code, json.load(failure)
+
+
+def controller(path, organization, request, fence, *, key=None, scope=None):
+    """A deployment controller handoff call, signed as the controller signs it."""
+    now = int(time.time())
+    claims = {"iss": "fixture-install-controller", "sub": "fixture-install-controller", "aud": "fp.registry",
+              "scope": scope or f"registry:{path}:compose", "org": organization, "request": request, "fence": fence,
+              "iat": now, "exp": now + 4}
+    content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
+    token = content + "." + s.encoded((key or CONTROLLER).sign(content.encode()))
+    route = {"take-inputs": "inputs", "deliver-inputs": "inputs-delivered"}[path]
+    body = json.dumps({"organization": organization, "request": request, "fence": fence}).encode()
+    http = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/execution/{route}/compose", body, {
+        "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(http, context=client, timeout=5) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as failure:
         return failure.code, json.load(failure)
@@ -157,6 +180,13 @@ def confirm(operation, item, summary, **fields):
     return change(operation, item, **dict(defaults, **fields))
 
 
+def sealed_token():
+    # Shape only: the Registry stores and returns the ciphertext without opening it; only the controller holds the
+    # key (live_provisioning.sh exercises the opening with the HPKE vectors).
+    return {"reference": "api-token", "encapsulated": base64.b64encode(s.os.urandom(32)).decode(),
+            "ciphertext": base64.b64encode(s.os.urandom(48)).decode()}
+
+
 def unchanged():
     """What a refused confirmation must not have touched."""
     return (sql("SELECT count(*) FROM registry_source_install WHERE organization=%s", (ORG,)),
@@ -186,12 +216,13 @@ s.catalog("migrate")
 s.catalog("controller-key", "admit-admin", "fixture-install-admin", ORG, "default", pem(ADMIN, WORK / "admin.pub"))
 s.catalog("controller-key", "admit-activator", "fixture-install-activator", ORG, "default",
           pem(ACTIVATOR, WORK / "activator.pub"))
+s.catalog("controller-key", "admit", "fixture-install-controller", ORG, "default", pem(CONTROLLER, WORK / "controller.pub"))
 generation, trust = sql("SELECT generation,trust FROM registry_authority")[0]
 (WORK / "trust.json").write_text(json.dumps(dict(trust, **{KEY_ID: s.trust_entry(s.PUBLISHER)})))
 s.catalog("trust", generation, WORK / "trust.json")
 
 notes = package("org.example.notes", "1.0.0")
-heavy = package("org.example.ledger", "1.0.0", database=True)
+heavy = package("org.example.ledger", "1.0.0", database=True, secrets=["api-token"])
 forged = package("org.example.forged", "1.0.0", key=Ed25519PrivateKey.generate())
 withdrawn = package("org.example.withdrawn", "1.0.0")
 write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.withdrawn", "1.0.0")})
@@ -246,7 +277,7 @@ try:
     assert summary["manifestDigest"] == notes.entry["manifest"]["digest"] and summary["frontend"] is True
     assert summary["permissions"] == [{"id": "org.example.notes.read", "optional": False,
                                        "description": "Read calendars"}], summary["permissions"]
-    assert summary["provisioning"] == {"required": False, "available": False}
+    assert summary["provisioning"] == {"required": False, "available": True}
     assert summary["routes"] and summary["egress"] == [] and summary["secrets"] == []
     assert sorted(path.name for path in s.STORE.iterdir()) == files, "review stages nothing"
     assert notes.candidate not in s.candidates()
@@ -267,11 +298,17 @@ try:
         (409, {"code": "STALE_GENERATION"})
     assert call(dict(confirm("install", notes, summary), revision=99)) == (409, {"code": "STALE_GENERATION"})
     assert call(confirm("install", notes, summary, secrets={"x": "administrator"})) == \
-        (409, {"code": "PROVISIONING_UNAVAILABLE"})
+        (409, {"code": "INVALID_INPUTS"}), "only declared secret references are accepted"
     assert call(confirm("upgrade", notes, summary)) == (409, {"code": "OPERATION_CONFLICT"})
     status, ledger = review(heavy)
-    assert status == 200 and ledger["provisioning"] == {"required": True, "available": False}, ledger
-    assert call(confirm("install", heavy, ledger)) == (409, {"code": "PROVISIONING_UNAVAILABLE"})
+    assert status == 200 and ledger["provisioning"] == {"required": True, "available": True}, ledger
+    assert call(confirm("install", heavy, ledger)) == (409, {"code": "INPUT_REQUIRED"}), "every reference names a source"
+    assert call(confirm("install", heavy, ledger, secrets={"api-token": "administrator"})) == \
+        (409, {"code": "INPUT_REQUIRED"}), "an administrator secret arrives sealed"
+    assert call(confirm("install", heavy, ledger, secrets={"api-token": "generated"})) == \
+        (409, {"code": "INVALID_INPUTS"}), "only declared generated secrets are generated"
+    assert call(confirm("install", heavy, ledger, secrets={"api-token": "operator"}, sealed=[sealed_token()])) == \
+        (409, {"code": "INPUT_REQUIRED"}), "a sealed value is accepted only for an administrator secret"
     assert unchanged() == before
     print("PASS refusals return stable codes and record, fetch and stage nothing")
 
@@ -334,6 +371,45 @@ try:
     assert sql("SELECT count(*) FROM registry_release_transition WHERE organization=%s AND plugin='org.example.notes'",
                (ORG,)) == [(1,)]
     print("PASS an upgrade is recorded with operation upgrade and continues to an intent for the new version")
+
+    # A plugin with a database and an administrator secret installs through provisioning (PRD 0031 IN-1, IN-2): the
+    # approval carries the confirmed inputs, and the sealed value waits for the controller holding this fence.
+    status, ledger = review(heavy)
+    assert status == 200, ledger
+    assert ledger["secrets"] == [{"reference": "api-token", "generated": False}], ledger["secrets"]
+    token = sealed_token()
+    provisioned = confirm("install", heavy, ledger, secrets={"api-token": "administrator"}, sealed=[token])
+    assert call(provisioned) == (200, {"requestId": provisioned["requestId"], "accepted": True})
+    state = until(lambda: (request_state(provisioned["requestId"]) or {}).get("state") in ("pending", "refused")
+                  and request_state(provisioned["requestId"]), "the provisioned installation")
+    assert state["state"] == "pending", state
+    assert sql("SELECT inputs FROM registry_approval WHERE organization=%s AND plugin='org.example.ledger'", (ORG,)) \
+        == [({"egress": {}, "secrets": {"api-token": "administrator"}},)]
+    intent = sql("SELECT snapshot FROM registry_intent WHERE organization=%s AND request_id=%s",
+                 (ORG, provisioned["requestId"]))[0][0]
+    assert intent["inputs"] == {"egress": {}, "secrets": {"api-token": "administrator"}}, intent
+    assert intent["provisioning"] and all(service["database"] for service in intent["provisioning"].values()), intent
+    assert sql("SELECT inputs FROM registry_approval WHERE organization=%s AND plugin='org.example.notes'", (ORG,)) \
+        == [(None,)], "a plugin without provisioning declarations keeps an approval without inputs"
+    assert sql("SELECT count(*) FROM registry_pending_input WHERE organization=%s AND request_id=%s",
+               (ORG, provisioned["requestId"])) == [(1,)]
+    fence = sql("SELECT nonce::text FROM registry_execution_fence WHERE organization=%s AND request_id=%s",
+                (ORG, provisioned["requestId"]))[0][0]
+    request_id = provisioned["requestId"]
+    assert controller("take-inputs", ORG, request_id, fence, key=Ed25519PrivateKey.generate())[0] == 403, \
+        "an unadmitted key takes nothing"
+    assert controller("take-inputs", ORG, request_id, str(uuid.uuid4()))[0] == 403, "a stale fence takes nothing"
+    assert controller("take-inputs", ORG, request_id, fence, scope="registry:take-inputs:kubernetes")[0] == 403
+    assert controller("take-inputs", ORG, request_id, fence) == (200, {"target": "compose", "inputs": [
+        {"pluginId": "org.example.ledger", **token}]})
+    assert controller("deliver-inputs", ORG, request_id, fence) == (200, {"target": "compose", "delivered": 1})
+    assert sql("SELECT count(*) FROM registry_pending_input WHERE organization=%s AND request_id=%s",
+               (ORG, request_id)) == [(0,)]
+    assert sql("SELECT count(*) FROM registry_journal WHERE operator='fixture-install-controller' "
+               "AND action='deliver-inputs' AND subject=%s", (f"{ORG}/{request_id}/1",)) == [(1,)]
+    assert controller("take-inputs", ORG, request_id, fence) == (200, {"target": "compose", "inputs": []})
+    print("PASS a plugin needing a database and an administrator secret is approved with its inputs; only the "
+          "admitted controller holding the fence takes the sealed value, and delivery deletes it")
 
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")

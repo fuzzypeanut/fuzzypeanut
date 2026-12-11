@@ -4,7 +4,9 @@
 # credential refused by every other database), the provisioner's limits, one runtime password per plugin shared by
 # every organization that installs it, acceptance 4's provisioning half
 # (interrupted after the roles, after the database and mid-migration, then retried), generated secrets, egress
-# bindings, the drop used by retained-data purge, and the Registry's provisioning records and queue gating.
+# bindings, administrator-entered secrets opened with the controller's input key (PRD 0031 IN-4), the drop used by
+# retained-data purge, the Registry's provisioning records and queue gating, and the drop of a shared database only
+# after the last organization purged (IN-5).
 #
 # Disposable fixture only. Requires Docker's containerd image store, so that locally built fixture images carry
 # repository digests as signed images do.
@@ -155,7 +157,8 @@ controller() {
         -v "$root/inputs:$root/inputs" -v "$root/credentials:$root/credentials" \
         -e FP_PROVISIONER_URL_FILE=/config/provisioner-url -e FP_APPLICATION_INPUT_POLICY=/config/application-inputs.json \
         -e FP_APPLICATION_INPUT_ROOT="$root/inputs" -e FP_CONNECTED_CREDENTIAL_ROOT="$root/credentials" \
-        -e FP_POSTGRES_DOCKER_NETWORK="$network" "$FP_TEST_CONTROLLER_IMAGE" "$@"
+        -e FP_POSTGRES_DOCKER_NETWORK="$network" -e FP_CONTROLLER_INPUT_KEY_FILE="${input_key:-/config/input-key.der}" \
+        "$FP_TEST_CONTROLLER_IMAGE" "$@"
 }
 provision() { snapshot "$@" | controller provision-snapshot compose; }
 names() {
@@ -176,6 +179,11 @@ inputs() {
 leftovers() {
     [[ -z "$(docker ps -aq --filter label=fuzzypeanut.io/migration)" ]] || fail 'a migration container remains'
     if inputs | grep -q '^fp-migrate-'; then fail 'a migration credential directory remains'; fi
+}
+# FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
+reported() {
+    jq -Rne --arg step "$2" --arg state "$3" '[inputs | fromjson? | select(.step == $step and .state == $state)] | length > 0' \
+        <"$1" >/dev/null
 }
 objects() {
     admin postgres -c "SELECT (SELECT count(*) FROM pg_roles WHERE rolname LIKE '$1\\_%'),
@@ -233,6 +241,55 @@ docker run --rm --network none -v "$root/inputs:/inputs:ro" -v "$root/config:/co
     -ec 'cmp "/inputs/$1/egress.destinations.json" /config/destinations.json' sh "$scope" || fail 'egress document'
 pass 'generated secret written once (0440, 32 bytes) and kept on rerun; egress binding resolved to the operator profile'
 
+# Administrator-entered secrets (IN-4): the sealed value the Registry hands over is opened with the controller's input
+# key under its organization, plugin, reference and request binding, and written as the workload input. Uses the
+# test-only HPKE vector (contracts/fixtures/sealed-input-vectors.json), whose private key is public.
+vectors=contracts/fixtures/sealed-input-vectors.json
+standard() { local value; value=$(jq -r ".$1" "$vectors" | tr '_-' '/+'); while (( ${#value} % 4 )); do value+='='; done; printf '%s' "$value"; }
+{ printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x6e\x04\x22\x04\x20'; standard privateKey | base64 -d; } >"$root/config/input-key.der"
+chmod 0644 "$root/config/input-key.der"
+[[ $(stat -c %s "$root/config/input-key.der") == 48 ]] || fail 'fixture input key encoding'
+admin_plugin=$(jq -r .plugin "$vectors") admin_org=$(jq -r .organization "$vectors") admin_request=$(jq -r .request "$vectors")
+# [CIPHERTEXT] [REQUEST]: a snapshot of the vector's plugin with its api-token bound as an administrator secret.
+administrator_snapshot() {
+    jq -n --arg plugin "$admin_plugin" --arg organization "$admin_org" --arg request "${2:-$admin_request}" \
+        --arg identity "fp.workload.$(printf '%s' "$admin_plugin/${2:-$admin_request}/fence-admin" | sha256sum | cut -c1-64)" \
+        --arg image "$fast" --arg encapsulated "$(standard encapsulated)" --arg ciphertext "${1:-$(standard ciphertext)}" \
+        '{fence:"fence-admin",snapshot:{organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
+        executionPlans:{api:{cpuMillis:250,memoryMiB:128}},workloadIdentities:{api:$identity},
+        provisioning:{api:{database:true,migration:{targetRevision:"1",mode:"expand"},generatedSecrets:[]}},
+        inputs:{egress:{},secrets:{"api-token":"administrator"}}},
+        sealed:{target:"compose",inputs:[{pluginId:$plugin,reference:"api-token",encapsulated:$encapsulated,ciphertext:$ciphertext}]}}'
+}
+admin_scope=$(controller application-scope "$admin_org" "$admin_plugin" | tr -d '\r')
+token() {
+    docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint sh "$postgres" -ec \
+        'printf "%s %s" "$(stat -c %a "/inputs/$1/secret.api-token")" "$(base64 -w0 < "/inputs/$1/secret.api-token")"' \
+        sh "$admin_scope"
+}
+# REASON SNAPSHOT-FILE [INPUT KEY]: provisioning stops at the secrets step with INPUT_REQUIRED and writes nothing.
+refused_input() {
+    local output
+    if output=$(input_key=${3:-} controller provision-snapshot compose <"$2" 2>&1); then fail "$1 was accepted"; fi
+    grep -q '"code":"INPUT_REQUIRED","state":"failed","step":"generated-secrets"' <<<"$output" || fail "$1: $output"
+    if inputs | grep -qx "$admin_scope" && token >/dev/null 2>&1; then fail "$1 wrote a secret"; fi
+}
+tampered=$(standard ciphertext | sed 's/^..../AAAA/')
+administrator_snapshot "$tampered" >"$root/work/tampered.json"
+refused_input 'a tampered ciphertext' "$root/work/tampered.json"
+administrator_snapshot "" 00000000-0000-4000-8000-000000000000 >"$root/work/rebound.json"
+refused_input 'a value sealed for another request' "$root/work/rebound.json"
+administrator_snapshot >"$root/work/administrator.json"
+refused_input 'a controller without its input key' "$root/work/administrator.json" /config/absent.der
+jq 'del(.sealed)' "$root/work/administrator.json" >"$root/work/unsealed.json"
+refused_input 'a missing administrator secret' "$root/work/unsealed.json"
+output=$(controller provision-snapshot compose <"$root/work/administrator.json")
+reported <(printf '%s\n' "$output") done done || fail "administrator secret provisioning: $output"
+jq -Rne '[inputs | fromjson? | select(.inputs == "delivered")] | length == 1' <<<"$output" >/dev/null ||
+    fail 'delivery was not reported'
+[[ "$(token)" == "440 $(standard plaintext)" ]] || fail "administrator secret mode and value: $(token)"
+pass 'an administrator secret opens only with the controller key and its exact binding, is written 0440 and reported delivered; tampered, rebound, keyless or missing inputs stop at INPUT_REQUIRED'
+
 # A second organization installing the same plugin shares its database and roles. The runtime password is the
 # plugin's stored one, so the first organization's running workload keeps connecting.
 second_scope=$(controller application-scope org-second "$plugin" | tr -d '\r')
@@ -270,11 +327,6 @@ admin postgres -c 'ALTER ROLE fp_provisioner CONNECTION LIMIT 4' >/dev/null
 snapshot "$plugin" req-4 fence-4 "$slow" >"$root/work/interrupted.json"
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/killed.log" 2>&1 &
 killed=$!
-# FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
-reported() {
-    jq -Rne --arg step "$2" --arg state "$3" '[inputs | fromjson? | select(.step == $step and .state == $state)] | length > 0' \
-        <"$1" >/dev/null
-}
 # Kill only once the migration runs and the controller has reported it.
 mid_migration() {
     [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] &&
@@ -357,3 +409,52 @@ record 'done' 'done' NULL >/dev/null
 [[ "$(queue | jq -c '[.[].requestId]|sort')" == "$(jq -cn --arg a "$request" --arg b "$legacy" '[$a,$b]|sort')" ]] ||
     fail 'reconcile queue did not release the provisioned fence'
 pass 'Registry records provisioning steps for the controller key only, journals changes once, and releases a fence for reconcile only once provisioning is done'
+
+# A shared plugin database is dropped only after the last organization that installed the plugin purged its
+# retained data (PRD 0031 IN-5): eligibility, the claim that blocks provisioning while the drop runs, and the record.
+drop() {
+    client "$runtime" -c "SELECT coalesce(registry_database_drop('org-live','compose','$1','${2:-}','${3:-ctl}','k','${4:-pem}',
+        clock_timestamp()+interval '5 seconds')::text,'denied')"
+}
+listed() { drop list | jq -c .plugins; }
+candidate="sha256:$(printf 'a%.0s' {1..64})"
+client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_organization VALUES ('org-other-live',1);
+INSERT INTO registry_intent VALUES
+    ('org-other-live','$request','org.example.fixture','$candidate','amd64',1,0,'{"provisioning":{"api":{"database":true}},"inputs":{}}');
+SQL
+# UNINSTALL ORGANIZATION REQUEST GENERATION: a completed uninstallation and its completed retained-data purge.
+purged() {
+    client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_uninstall (organization,request_id,plugin,target,generation,completed_at)
+    VALUES ('$1','$2','org.example.fixture','compose',$3,clock_timestamp());
+INSERT INTO registry_purge (organization,request_id,plugin,uninstall,plan,confirmation_hash,confirmed_at,completed_at)
+    VALUES ('$1','purge-$2','org.example.fixture','$2','{}','fixture',clock_timestamp(),clock_timestamp());
+SQL
+}
+[[ "$(listed)" == '[]' ]] || fail 'a database still installed by two organizations was eligible'
+[[ "$(drop list x act pem-a)" == denied ]] || fail 'the activator key listed database drops'
+purged org-live uninstall-old 0
+[[ "$(listed)" == '[]' ]] || fail 'a purge of an uninstallation older than the last intent made the database eligible'
+purged org-live uninstall-1 1
+[[ "$(listed)" == '[]' ]] || fail 'the database became eligible while another organization still had it'
+[[ "$(drop claim org.example.fixture | jq -c .claimed)" == false ]] || fail 'claimed a database still in use'
+purged org-other-live uninstall-2 1
+[[ "$(listed)" == '["org.example.fixture"]' ]] || fail 'the database was not eligible after the last organization purged'
+client "$owner_url" -c "INSERT INTO registry_approval VALUES ('org-other-live','org.example.fixture','$candidate','amd64',0,'[]',false)" >/dev/null
+[[ "$(listed)" == '[]' ]] || fail 'an organization approving the plugin again left the database eligible'
+client "$owner_url" -c "DELETE FROM registry_approval WHERE organization='org-other-live'" >/dev/null
+[[ "$(drop claim org.example.fixture | jq -c .claimed)" == true ]] || fail 'claim'
+[[ "$(record roles running NULL)" == denied ]] || fail 'a provisioning step started while the database was being dropped'
+[[ "$(listed)" == '["org.example.fixture"]' ]] || fail 'an unfinished drop is listed again so that it is retried'
+[[ "$(drop dropped org.example.fixture | jq -c .dropped)" == true ]] || fail 'dropped'
+[[ "$(listed)" == '[]' ]] || fail 'a dropped database was listed'
+[[ "$(client "$owner_url" -c "SELECT string_agg(action,',' ORDER BY id) FROM registry_journal WHERE action LIKE 'database-%'")" == \
+    database-drop-claimed,database-dropped ]] || fail 'database drop journal'
+[[ "$(record roles running NULL)" == *'"state": "running"'* ]] || fail 'reinstalling after the drop was refused'
+[[ "$(client "$owner_url" -c "SELECT state FROM registry_provisioned_database WHERE plugin='org.example.fixture'")" == provisioned ]] ||
+    fail 'reinstallation did not record the database as provisioned again'
+if client "$runtime" -c 'SELECT * FROM registry_provisioned_database' >/dev/null 2>&1; then
+    fail 'runtime role read provisioned databases'
+fi
+pass 'a shared database is dropped only after every organization that installed it purged; the claim blocks provisioning until the drop is recorded, and reinstallation provisions it again'

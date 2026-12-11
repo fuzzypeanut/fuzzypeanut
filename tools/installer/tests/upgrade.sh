@@ -157,6 +157,7 @@ browser "$PWD" signin
 browser "$PWD" apps
 verify_all "$PWD"
 pass "update to $new kept the account and every write, and every application opens"
+bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
 bash "$suite" update | grep -q 'Already up to date'
 pass 'rerunning update on an updated installation changed nothing'
 seed "$PWD"

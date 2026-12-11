@@ -366,6 +366,38 @@ async fn provisioned(State(db): State<PgPool>, Path(target): Path<String>, heade
     }
 }
 
+/// `POST /internal/v1/registry/execution/database-drop/{target}`: the controller's drop of provisioned databases
+/// (migration 0031). The signed request names the operation (`list`, `claim` or `dropped`) and, as its fence, the
+/// plugin (`queue` for `list`).
+async fn database_drop(State(db): State<PgPool>, Path(target): Path<String>, headers: HeaderMap,
+    body: Result<Json<Request>, JsonRejection>) -> Response
+{
+    let denied = || reply(StatusCode::FORBIDDEN, json!({"code":"HANDOFF_DENIED"}));
+    let Ok(Json(request)) = body else { return denied() };
+    let listing = request.request == "list";
+    if !matches!(target.as_str(), "compose" | "kubernetes")
+        || !matches!(request.request.as_str(), "list" | "claim" | "dropped")
+        || listing != (request.fence == "queue")
+    {
+        return denied();
+    }
+    let scope = format!("registry:drop-databases:{target}");
+    let result = async {
+        let Some(signer) = authenticate(&db, &headers, &request, &scope).await? else { return Ok(None) };
+        let Ok(expiry) = i64::try_from(signer.expires) else { return Ok(None) };
+        sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT registry_database_drop($1,$2,$3,$4,$5,$6,$7,to_timestamp($8::bigint))")
+            .bind(&request.organization).bind(&target).bind(&request.request)
+            .bind((!listing).then_some(&request.fence)).bind(signer.issuer).bind(signer.key_id)
+            .bind(signer.public_key).bind(expiry).fetch_one(&db).await
+    };
+    match tokio::time::timeout(Duration::from_millis(1250), result).await {
+        Ok(Ok(Some(result))) => reply(StatusCode::OK, result),
+        Ok(Ok(None)) => denied(),
+        _ => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"CATALOG_UNAVAILABLE"})),
+    }
+}
+
 pub async fn serve() -> Result<(), &'static str> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| "TLS_UNAVAILABLE")?;
     let db = connect().await?;
@@ -384,6 +416,7 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/execution/cleaned/{target}", post(cleaned))
         .route("/internal/v1/registry/execution/activated/{target}", post(activate))
         .route("/internal/v1/registry/execution/provisioned/{target}", post(provisioned))
+        .route("/internal/v1/registry/execution/database-drop/{target}", post(database_drop))
         .route("/internal/v1/registry/routes/resolve", post(crate::routing::resolve))
         .route("/internal/v1/registry/applications", post(crate::routing::applications))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
