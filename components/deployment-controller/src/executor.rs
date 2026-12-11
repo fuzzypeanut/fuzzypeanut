@@ -514,7 +514,9 @@ impl Adapter {
             if let Target::Kubernetes { installation: Some(id), .. } = &self.target {
                 item["metadata"]["labels"][INSTALLATION] = json!(id);
             }
-            let resource = format!("{path}/{}", workload.name);
+            // Each object by its own name: the platform egress policy is not named after the workload.
+            let name = item["metadata"]["name"].as_str().filter(|name| dns_label(name)).ok_or("INVALID_WORKLOAD")?;
+            let resource = format!("{path}/{name}");
             let (mut status, mut live) = self.call(Method::GET, &resource, &[], None).await?;
             if status == StatusCode::NOT_FOUND {
                 fence.current().await?;
@@ -534,8 +536,8 @@ impl Adapter {
             }
             if !status.is_success() || !contains(&live, &item) || !safe_runtime_shape(&live, workload.connected.is_some()) {
                 // Names the object and the first differing field, never a value.
-                eprintln!("{} {} differs from the requested object at {}", item["kind"].as_str().unwrap_or("object"),
-                    workload.name, first_difference(&live, &item, String::new()).unwrap_or_else(|| "its runtime shape".into()));
+                eprintln!("{} {name} differs from the requested object at {}", item["kind"].as_str().unwrap_or("object"),
+                    first_difference(&live, &item, String::new()).unwrap_or_else(|| "its runtime shape".into()));
                 return Err("ADAPTER_WORKLOAD_MISMATCH");
             }
         }
