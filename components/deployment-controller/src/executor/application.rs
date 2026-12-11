@@ -70,6 +70,9 @@ struct Approval {
 pub(crate) struct Inputs {
     scope: String,
     secrets: Vec<String>,
+    /// Secrets the platform provisions (generated or administrator-entered). On Kubernetes they come from the
+    /// controller's `fp-generated-*` Secret rather than the operator's application Secret.
+    provisioned: Vec<String>,
     /// Requested profile and the operator profile that enforces it.
     egress: Vec<(String, String)>,
     networks: Vec<String>,
@@ -91,6 +94,11 @@ pub fn scope(organization: &str, plugin: &str) -> String {
     let framed = ["fp.application.v1", organization, plugin].join("\0");
     let hash: String = digest(&SHA256, framed.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect();
     format!("fp-application-{}", &hash[..48])
+}
+
+/// The controller's Secret of provisioned secrets for an application scope (PRD 0031 IN-7).
+pub(crate) fn generated_scope(scope: &str) -> String {
+    scope.replacen("fp-application-", "fp-generated-", 1)
 }
 
 pub(crate) fn policy() -> Result<Policy> {
@@ -151,7 +159,9 @@ impl Inputs {
             }
         }
         let scope = scope(organization, plugin);
-        let mut inputs = Self { scope, secrets: secrets.to_vec(), egress: bound, networks, directory: None };
+        let provisioned = secrets.iter().filter(|name| bindings.and_then(|b| b.secrets.get(*name))
+            .is_some_and(|source| matches!(source.as_str(), "generated" | "administrator"))).cloned().collect();
+        let mut inputs = Self { scope, secrets: secrets.to_vec(), provisioned, egress: bound, networks, directory: None };
         if matches!(target, Target::Compose) {
             let root = env::var("FP_APPLICATION_INPUT_ROOT").unwrap_or_else(|_| "/run/fp/application-inputs".into());
             let root = Path::new(&root);
@@ -185,9 +195,23 @@ impl Inputs {
         &self.networks
     }
 
+    /// The Pod volume at [`MOUNT`]: the operator's application Secret, and, for provisioned secrets, a projection
+    /// that adds the controller's `fp-generated-*` Secret of the same scope.
     pub(super) fn kubernetes_volume(&self) -> Value {
-        let items: Vec<_> = self.files().map(|(key, path)| json!({"key":key,"path":path})).collect();
-        json!({"name":"application-inputs","secret":{"secretName":self.scope,"defaultMode":288,"items":items}})
+        let item = |(key, path): (String, String)| json!({"key":key,"path":path});
+        let (provisioned, operator): (Vec<_>, Vec<_>) = self.files()
+            .partition(|(key, _)| key.strip_prefix("secret.").is_some_and(|name| self.provisioned.iter().any(|p| p == name)));
+        if provisioned.is_empty() {
+            return json!({"name":"application-inputs","secret":{"secretName":self.scope,"defaultMode":288,
+                "items":operator.into_iter().map(item).collect::<Vec<_>>()}});
+        }
+        let mut sources = Vec::new();
+        if !operator.is_empty() {
+            sources.push(json!({"secret":{"name":self.scope,"items":operator.into_iter().map(item).collect::<Vec<_>>()}}));
+        }
+        sources.push(json!({"secret":{"name":generated_scope(&self.scope),
+            "items":provisioned.into_iter().map(item).collect::<Vec<_>>()}}));
+        json!({"name":"application-inputs","projected":{"defaultMode":288,"sources":sources}})
     }
 
     /// Pod labels selected by operator-installed egress NetworkPolicies, one per enforcing operator profile.
@@ -208,6 +232,25 @@ mod tests {
         for invalid in ["", "Mail", "1a", "a-", "a--b", "a_b", "a.b", &"a".repeat(64)] {
             assert!(!key(invalid), "{invalid}");
         }
+    }
+
+    #[test]
+    fn provisioned_secrets_are_projected_from_the_controller_secret() {
+        let inputs = |provisioned: &[&str]| Inputs { scope: scope("org-a", "org.example.notes"),
+            secrets: vec!["api-token".into(), "storage".into()], provisioned: provisioned.iter().map(|s| s.to_string()).collect(),
+            egress: vec![("out".into(), "out".into())], networks: Vec::new(), directory: None };
+        let plain = inputs(&[]).kubernetes_volume();
+        assert_eq!(plain["secret"]["items"].as_array().unwrap().len(), 3);
+        let projected = inputs(&["api-token"]).kubernetes_volume();
+        let sources = projected["projected"]["sources"].as_array().unwrap();
+        assert_eq!(projected["projected"]["defaultMode"], 288);
+        assert_eq!(sources[0]["secret"]["name"], json!(scope("org-a", "org.example.notes")));
+        assert_eq!(sources[0]["secret"]["items"], json!([{"key":"secret.storage","path":"secrets/storage"},
+            {"key":"egress.out.json","path":"egress/out.json"}]));
+        assert_eq!(sources[1]["secret"]["name"], json!(generated_scope(&scope("org-a", "org.example.notes"))));
+        assert_eq!(sources[1]["secret"]["items"], json!([{"key":"secret.api-token","path":"secrets/api-token"}]));
+        let only = Inputs { secrets: vec!["api-token".into()], egress: Vec::new(), ..inputs(&["api-token"]) }.kubernetes_volume();
+        assert_eq!(only["projected"]["sources"].as_array().unwrap().len(), 1);
     }
 
     #[test]

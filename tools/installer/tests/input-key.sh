@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The installer gives the deployment controller an X25519 input key (PKCS#8 DER) and the administrative Gateway its
 # raw public half (base64url, controllerInputKey), so administrator-entered plugin secrets sealed by the Gateway open
-# only in the controller (PRD 0031 IN-3). Usage: input-key.sh SECRETS_DIR IMAGE. Reads the installation's files in a
+# only in the controller (PRD 0031 IN-3), and the 32-byte key from which the controller derives plugin database
+# passwords on Kubernetes (IN-7). Usage: input-key.sh SECRETS_DIR IMAGE. Reads the installation's files in a
 # network-less container and changes nothing.
 set -euo pipefail
 secrets=${1:?secrets directory} image=${2:?image with python and openssl}
@@ -18,5 +19,8 @@ public = base64.urlsafe_b64encode(spki[12:]).rstrip(b"=").decode()
 admin = json.load(open("/admin/gateway.json"))
 assert admin.get("controllerInputKey") == public, "the administrative Gateway does not hold the controller public key"
 assert "controllerInputKey" not in json.load(open("/app/gateway.json")), "the application Gateway must not seal inputs"
-print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway only")
+import os
+assert os.stat("/controller/database-key").st_size == 32, "the controller database key is not 32 bytes"
+print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway only;"
+      " 32-byte database key in the controller")
 '

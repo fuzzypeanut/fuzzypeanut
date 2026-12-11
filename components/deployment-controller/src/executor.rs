@@ -38,6 +38,9 @@ struct Snapshot {
     /// Platform-provisioned installations record their input bindings in the approval (handoff 1.12).
     #[serde(default)]
     inputs: Option<application::Bindings>,
+    /// What the controller provisioned for each service (handoff 1.12); only `database` matters here.
+    #[serde(default)]
+    provisioning: BTreeMap<String, Value>,
 }
 
 /// The node architecture as OCI platforms name it.
@@ -90,6 +93,8 @@ pub(crate) struct ConnectedWorkload {
     application_config: bool,
     inputs: Option<application::Inputs>,
     audit: bool,
+    /// Kubernetes: the provisioned database's runtime URL, which enrollment writes into `application.json`.
+    database_url: Option<String>,
 }
 
 impl ConnectedWorkload {
@@ -138,7 +143,8 @@ impl ConnectedWorkload {
                 identities.split_ascii_whitespace().any(|approved| approved == identity)
             })
         };
-        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit })
+        Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit,
+            database_url: None })
     }
 
     fn credential_files(&self) -> impl Iterator<Item = &'static str> {
@@ -270,7 +276,7 @@ impl Adapter {
     }
 
     /// A JSON Patch (RFC 6902) of one Kubernetes object.
-    async fn patch(&self, path: &str, operations: &Value) -> Result<(StatusCode, Value)> {
+    pub(crate) async fn patch(&self, path: &str, operations: &Value) -> Result<(StatusCode, Value)> {
         self.send(Method::PATCH, path, &[], Some(operations), "application/json-patch+json").await
     }
 
@@ -853,7 +859,15 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
                             fence.organization, audit).await?;
                     }
-                    Some(ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit)?)
+                    let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit)?;
+                    // On Kubernetes the workload's database URL reaches it only through enrollment, which writes
+                    // the complete application.json without reading the Secret.
+                    if matches!(adapter.target, Target::Kubernetes { .. })
+                        && snapshot.provisioning.get(&service).is_some_and(|plan| plan["database"] == true)
+                    {
+                        profile.database_url = Some(crate::provision::kubernetes_database_url(&snapshot.plugin)?);
+                    }
+                    Some(profile)
                 } else if inputs.is_some() {
                     // Isolated workloads have no network or mounts to carry approved inputs.
                     return Err("WORKLOAD_POLICY");

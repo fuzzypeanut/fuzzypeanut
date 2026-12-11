@@ -79,6 +79,18 @@ spec:
            v.secret.items.all(i,
              (i.key.matches('^secret[.][a-z][a-z0-9-]{0,62}$') && i.path == 'secrets/' + i.key.substring(7)) ||
              (i.key.matches('^egress[.][a-z][a-z0-9-]{0,62}[.]json$') && i.path == 'egress/' + i.key.substring(7)))) ||
+           (v.name == 'application-inputs' && has(v.projected) && size(v.projected.sources) in [1, 2] &&
+           v.projected.sources.all(s, has(s.secret) && !has(s.configMap) && !has(s.downwardAPI) &&
+             !has(s.serviceAccountToken) && (!has(s.secret.optional) || !s.secret.optional) &&
+             has(s.secret.items) && size(s.secret.items) > 0 &&
+             ((s.secret.name.matches('^fp-application-[a-f0-9]{48}$') && s.secret.items.all(i,
+               (i.key.matches('^secret[.][a-z][a-z0-9-]{0,62}$') && i.path == 'secrets/' + i.key.substring(7)) ||
+               (i.key.matches('^egress[.][a-z][a-z0-9-]{0,62}[.]json$') && i.path == 'egress/' + i.key.substring(7)))) ||
+              (s.secret.name.matches('^fp-generated-[a-f0-9]{48}$') && s.secret.items.all(i,
+               i.key.matches('^secret[.][a-z][a-z0-9-]{0,62}$') && i.path == 'secrets/' + i.key.substring(7))))) &&
+           v.projected.sources.exists(s, s.secret.name.startsWith('fp-generated-')) &&
+           v.projected.sources.all(s, s.secret.name.substring(s.secret.name.lastIndexOf('-') + 1) ==
+             v.projected.sources[0].secret.name.substring(v.projected.sources[0].secret.name.lastIndexOf('-') + 1))) ||
            (v.name == 'workload-credentials' && has(v.secret) &&
            v.secret.secretName.matches('^fp-workload-[a-f0-9]{48}$') &&
            (!has(v.secret.optional) || !v.secret.optional) &&
@@ -102,6 +114,8 @@ spec:
            c.volumeMounts.all(m, has(m.readOnly) && m.readOnly && !has(m.subPath) && !has(m.subPathExpr) &&
              ((m.name == 'workload-credentials' && m.mountPath == '/run/fp/workload') ||
               (m.name == 'application-inputs' && m.mountPath == '/run/fp/application')))))
+      # application-inputs may also be a projection of the operator's application Secret and the controller's
+      # provisioned-secret Secret of the same scope (PRD 0031 IN-7).
       message: A connected workload may mount only its scoped read-only credential and application input secrets.
     - expression: >-
         request.resource.resource != 'networkpolicies' || variables.operatorEgress || variables.profileEgress ||
@@ -164,21 +178,32 @@ spec:
          size(object.spec.ports) == 1 && object.spec.ports.all(p, !has(p.nodePort)))
       message: Connected workloads may have only an internal ClusterIP Service.
     # --- PRD 0031 increment 3, workload enrollment only ---
-    # The controller writes and deletes only the credential Secrets it enrolled. Operator Secrets, including
-    # application inputs and installer-written credentials, are outside its reach even though it may patch Secrets.
+    # The controller writes and deletes only the credential Secrets it enrolled, the provisioned-secret Secrets it
+    # labelled (PRD 0031 IN-7) and its migration URL Secrets. Operator Secrets, including application inputs and
+    # installer-written credentials, are outside its reach even though it may patch Secrets.
     - expression: >-
         request.resource.resource != 'secrets' || !variables.controller ||
         (request.operation == 'DELETE' ?
-          (has(oldObject.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
-           oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller') :
-          (object.metadata.name.matches('^fp-workload-[a-f0-9]{48}$') && object.type == 'Opaque' &&
-           has(object.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in object.metadata.labels &&
-           object.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller' &&
-           (request.operation == 'CREATE' ||
-            (has(oldObject.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
-             oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller')) &&
-           has(object.data) && size(object.data) == 5 &&
-           ['tls.crt', 'tls.key', 'gateway-ca.crt', 'readiness.pk8', 'application.json'].all(k, k in object.data)))
+          (has(oldObject.metadata.labels) &&
+           (('fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
+             oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller') ||
+            (oldObject.metadata.name.matches('^fp-migration-[a-f0-9]{32}$') &&
+             'fuzzypeanut.io/migration' in oldObject.metadata.labels))) :
+          (object.type == 'Opaque' && has(object.metadata.labels) &&
+           ((object.metadata.name.matches('^fp-migration-[a-f0-9]{32}$') && request.operation == 'CREATE' &&
+             'fuzzypeanut.io/migration' in object.metadata.labels &&
+             object.metadata.labels['fuzzypeanut.io/migration'].matches('^[a-f0-9]{32}$') &&
+             has(object.data) && size(object.data) == 2 && ['url', 'ca.crt'].all(k, k in object.data)) ||
+            ('fuzzypeanut.io/enrolled-by' in object.metadata.labels &&
+             object.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller' &&
+             (request.operation == 'CREATE' ||
+              (has(oldObject.metadata.labels) && 'fuzzypeanut.io/enrolled-by' in oldObject.metadata.labels &&
+               oldObject.metadata.labels['fuzzypeanut.io/enrolled-by'] == 'controller')) &&
+             has(object.data) &&
+             ((object.metadata.name.matches('^fp-workload-[a-f0-9]{48}$') && size(object.data) == 5 &&
+               ['tls.crt', 'tls.key', 'gateway-ca.crt', 'readiness.pk8', 'application.json'].all(k, k in object.data)) ||
+              (object.metadata.name.matches('^fp-generated-[a-f0-9]{48}$') && size(object.data) >= 1 && size(object.data) <= 64 &&
+               object.data.all(k, k.matches('^secret[.][a-z][a-z0-9-]{0,62}$'))))))))
       message: The controller may write and delete only the workload credential Secrets it enrolled.
     - expression: >-
         !variables.platformEgress ||
