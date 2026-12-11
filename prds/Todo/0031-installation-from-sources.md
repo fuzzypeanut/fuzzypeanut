@@ -1,6 +1,6 @@
 # PRD — One-click installation from configured sources
 
-Status: **Approved; implementation in progress (increments 2 and 5 of 7 in review; increment 1 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
+Status: **Approved; implementation in progress (increment 4 of 7 in review; increments 1, 2 and 5 merged).** The owner approved the PRD and its decisions D-1 to D-5 on 2026-12-10, and the implementation plan with decisions Q1 to Q9 the same day.
 
 ## Decision
 
@@ -80,7 +80,7 @@ Each increment is one pull request from its own worktree, carries its own accept
 3. **Workload enrollment and runtime delivery by the controller** (Q1). Per-fence credentials from a controller-held workload intermediate CA, readiness and audit key admission, dynamic Gateway routing, the `administrator-approved` ceiling mode, and image delivery on Compose and Helm.
 4. **Manifest-driven provisioning in the controller** (D-1). Databases, roles, migrations, generated secrets and egress bindings.
 5. **Source and publisher-trust administration** (D-2, D-3). `platform.sources.manage`, the admin API and Shell views, audited.
-6. **One-click Shell flow.** Available plugins, the install review, one confirmation, progress and resume, upgrades, and administrator-entered secrets.
+6. **One-click Shell flow.** Available plugins, the install review, one confirmation, progress and resume, upgrades, administrator-entered secrets, and the drop of a provisioned database once the last organization holding the plugin has purged it (deferred from increment 4).
 7. **`suite.sh` through a local source.** The installer, contributor path and CI qualify through sources.
 
 Increment 5 depends only on increment 2.
@@ -143,6 +143,34 @@ Increment 2 notes:
 - Documents the manifest references but the index does not size (contracts) are fetched with the 256 KiB manifest limit as their maximum.
 - Where the store refuses a hard link to an existing blob, the fetcher copies it into the job directory; the copy is verified like a download.
 
+## Increment 4 acceptance
+
+Manifest-driven provisioning in the deployment controller (D-1). The live checks run in the `provisioning` CI job (`tools/distribution/qualify-ci.sh provisioning`, which runs `components/deployment-controller/tests/live_provisioning.sh` on Compose with a real Docker Engine). None is claimed until it has run.
+
+| ID | Criterion | Check |
+| --- | --- | --- |
+| I4-1 | `provision-provisioner.sh` creates `fp_provisioner` with LOGIN, CREATEDB and CREATEROLE, and without SUPERUSER, REPLICATION, BYPASSRLS or INHERIT. A rerun converges. It refuses PostgreSQL before 16 and a foreign owner of the provisioner database. | `live_provisioning.sh` ("fp_provisioner is not a superuser") |
+| I4-2 | The provisioner cannot alter, grant, assume or drop platform roles or databases, and cannot connect to platform databases. | `live_provisioning.sh` ("the provisioner cannot alter, grant, assume or drop") |
+| I4-3 | Names are `fp_a<16 hex>`, `_m` and `_r`, from the plugin ID. SQL builders quote only validated identifiers and set passwords only as SCRAM-SHA-256 verifiers computed in the controller. | `cargo test` in `components/deployment-controller` (`names_are_derived_from_the_plugin_within_postgres_limits`, `only_derived_and_plain_role_names_are_quoted`, `statements_create_owned_isolated_objects`, `passwords_reach_postgres_only_as_scram_verifiers`, `the_plan_orders_steps_and_repeats_every_step_on_retry`); the migration container and Pod shape tests |
+| I4-4 | Acceptance 3: the database, owned by `_m`, and its two roles exist; the migration ran under the hardened profile with argv `["migrate"]` and `FP_DATABASE_URL_FILE`; the migration login is disabled afterwards; the runtime credential is refused by `fp_identity`, `fp_registry`, `fp_provisioner`, `postgres` and another plugin's database. | `live_provisioning.sh` ("acceptance 3") |
+| I4-5 | A generated secret is 32 random bytes, written once with mode 0440 and kept on rerun. An egress binding resolves to the operator profile and delivers its destination document. | `live_provisioning.sh` ("generated secret written once") |
+| I4-6 | A failing migration records `MIGRATION_FAILED`, disables the migration login and leaves no container, Pod or credential behind; a successful one is removed the same way. | `live_provisioning.sh` ("a failing migration"); review of `migration::remove` |
+| I4-7 | Acceptance 4, provisioning half: provisioning is interrupted after the roles, after the database and with SIGKILL mid-migration. Each retry completes with exactly 2 roles, 1 database, one migration run and no stray migration container. | `live_provisioning.sh` ("acceptance 4") |
+| I4-8 | `drop-provisioned` removes the database, roles and stored runtime password, is idempotent, requires the derived database name as confirmation and never adopts foreign objects. | `live_provisioning.sh` ("drop-provisioned") |
+| I4-9 | Registry migration `0029_provisioning.sql` stores approval `inputs`, adds the `provisioning` snapshot, and records steps only for the controller key with scope `registry:record-provisioning:{target}`. It journals non-running changes once. The reconcile queue releases a provisioned fence only when `done` is recorded. | `live_provisioning.sh` ("Registry records provisioning steps"); `cargo test` in `components/registry` (`provisioning_reports_name_known_steps_and_codes`) |
+| I4-10 | Approval refuses a missing egress binding (`EGRESS_BINDING_REQUIRED`) or secret source (`INPUT_REQUIRED`), a `generated` source for an undeclared name and `generatedSecrets` outside `secretRefs`. | `cargo test` in `components/registry` (`inputs_bind_every_egress_profile_and_name_every_secret_source`, `only_declared_generated_secrets_are_generated`, `inputs_refuse_undeclared_names_and_malformed_profiles`, `generated_secrets_are_a_subset_of_the_service_references`) |
+| I4-11 | Helm grants the controller Pod create, get and delete in the workload namespace as a separate rule, and renders the `fp-egress-profile-migration-database` policy. `fp-migration-pods` admits only the migration Pod shape. | `helm lint --strict` and `helm template` with sources off and on; review of `connected-admission.yaml` |
+| I4-12 | Installer-provisioned fences, which have no `inputs`, keep the operator-file approval path and are not provisioned. | Review of `executor/application.rs` (`Inputs::resolve`); the existing installer CI |
+| I4-13 | The runtime password is one per plugin: generated once (64 hex digits, mode 0440, outside every organization's input scope), reused for every organization and fence and never rotated by a fence. A second organization installing the same plugin shares its database and roles, receives the same runtime URL, and the first organization's credential still connects. | `cargo test` in `components/deployment-controller` (`every_organization_gets_the_plugins_one_stored_runtime_password`, `a_damaged_stored_runtime_password_is_refused`); `live_provisioning.sh` ("a second organization installing the same plugin") |
+
+Increment 4 notes:
+
+- **Depends on increment 3 for Kubernetes.** Kubernetes provisioning is written but not run live, and is not implemented against increment 3's unmerged code (branch `prd/0031-workload-enrollment`). The `runtime-credential` step fails closed on Kubernetes with `DATABASE_PROVISIONING_FAILED`: the controller has no Secret `get`, so the stored per-plugin runtime password and its delivery into `application.json` need increment 3's controller enrollment. Creating the migration and generated Secrets needs increment 3's Secret RBAC. The K3s variant of `live_provisioning.sh` follows increment 3.
+- On Compose, `databaseUrl` is merged into the fence's `application.json` in the workload credential directory: the file is read, the one key set and every other key kept, then replaced atomically. Increment 3 also writes this file and must likewise merge rather than overwrite, so that neither writer drops the other's keys. The directory must be mounted read-write into the controller, which increment 3 does.
+- The database and roles are per plugin and shared by every organization that installs it. The runtime password is therefore one per plugin, stored by the controller in `fp-database-<16 hex>/runtime-password` under the application input root (beside the generated secrets, outside every organization's scope) and delivered unchanged to every fence (I4-13). Each pass sets the role's verifier again from that password with a fresh salt, which never invalidates a running workload. No rotation is offered in this increment; an operator-driven rotation would need every organization's workloads redelivered and is not a current requirement.
+- A retry uses a new fence and so a new migration name. Every finished migration run is removed with its credential; the step record keeps the failure code. Its output is not retained.
+- **Purge is deferred to increment 6.** `drop-provisioned` stays an operator command and the Registry purge does not call it. The existing retained-data purge (`fp.retained-purge.v1`, `components/registry/src/purge.rs`) is per organization and carried out by the application's purge owner, which signs a receipt; the controller takes no part in it. The plugin database is shared by every organization, so dropping it on one organization's purge would destroy the others' data. Increment 6 wires uninstall and purge into the Shell flow and calls the drop only when the last organization holding the plugin has completed its purge.
+
 ## Increment 5 acceptance
 
 Source and publisher-trust administration in the administrative Shell (D-2, D-3, Q9). The Registry checks run in the `sources` CI job (`components/registry/tests/source_admin.py`, the last phase of `run-sources.sh`); the Chromium checks run in the `shell-browser` job (`run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1`, which runs `components/shell/tests/sources-trust.mjs`). None is claimed until it has run.
@@ -185,6 +213,10 @@ Increment 5 notes:
 | `INVALID_SOURCE` | A source location that is not an HTTPS host URL or a directory directly under the sources root | 2 |
 | `SOURCE_UNKNOWN`, `SOURCE_CONFLICT`, `SOURCE_DISABLED`, `SOURCE_BUSY` | No such source; a different source with that name or URL exists; the source is disabled; a fetch from it is queued or running | 2 |
 | `ARTIFACT_MISMATCH`, `SIGNATURE_INVALID`, `PUBLISHER_UNTRUSTED`, `NAMESPACE_VIOLATION`, `WORKLOAD_POLICY`, `VERSION_CONFLICT` | Existing admission codes, shared by staging | 2 |
+| `DATABASE_PROVISIONING_FAILED` | A database, role, grant or runtime-credential step failed, or a database or role exists that the provisioner did not create | 4 |
+| `MIGRATION_FAILED` | The migration exited non-zero, ran past 15 minutes or could not start | 4 |
+| `INPUT_REQUIRED` | A secret reference has no source, or a provisioned input is missing | 4 |
+| `EGRESS_BINDING_REQUIRED` | A requested egress profile has no operator profile bound to it | 4 |
 | `KEY_FINGERPRINT_MISMATCH` | A publisher key does not have the fingerprint the administrator confirmed or was shown | 5 |
 | `PUBLISHER_KEY_CONFLICT`, `PUBLISHER_UNKNOWN` | The key ID or key is already trusted; no trusted key has that ID | 5 |
 
@@ -196,7 +228,7 @@ Increment 5 notes:
 | S-2 | 2, 5, 7 | Source tables and CLI (`0026_sources.sql`, `staging.rs`); Shell source administration (`0028_source_trust_administration.sql`, `source_admin.rs`, `Sources.svelte`); local and official source configuration (Q7) | I2-1 to I2-3; I5-1 to I5-3, I5-6; `sources-trust.mjs`; offline source (acceptance 7, I2-11) |
 | S-3 | 1, 5 | The index never feeds trust (I1-9); publisher trust with namespace and fingerprint, ADR 008 revocation (`source_admin.rs`, `Publishers.svelte`) | Unknown-publisher and namespace refusals (acceptance 2); I5-4 to I5-7; Chromium and Audit record |
 | S-4 | 2 | `fetch.rs` (HTTPS, OCI, local), `staging.rs` (verify, job-directory staging, resume, shared codes), `watch-fetches` | I2-4 to I2-9; `sources.py` refusals (acceptance 2), fetch kill (acceptance 4) |
-| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1); administrator-entered secrets | `live_provisioning.sh` (acceptance 3, 4) |
+| S-5 | 3, 4, 6 | Credentials; database, roles, migrations, generated secrets and bindings (D-1: `provision.rs`, `migration.rs`, `0029_provisioning.sql`, `provision-provisioner.sh`); administrator-entered secrets; purge of the shared database (increment 6) | I4-1 to I4-13; `live_provisioning.sh` (acceptance 3, 4) |
 | S-6 | 6 | Available view, review, one confirmation, progress and resume, upgrade | `source-install.mjs` on Compose and K3s, AMD64 and ARM64 (acceptance 1) |
 | S-7 | 2 | `fetch.rs` client without identifiers, cookies or proxy | I2-10; captured requests (acceptance 5) |
 | S-8 | 1, 2, 6 | `revoked` field and `VERSION_REVOKED` (I1-2); fetch refusal (I2-4); installed-revoked flag | `revoked` vector; `sources.py`; `source-install.mjs` |

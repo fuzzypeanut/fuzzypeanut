@@ -43,6 +43,7 @@
       "args" (list "watch-native-installs" "kubernetes" .Values.organization)
       "env" (merge (dict "FP_CONNECTED_GATEWAY_NAMESPACE" "fuzzypeanut-system"
         "FP_APPLICATION_INPUT_POLICY" "/run/fp/application-inputs.json"
+        "FP_PROVISIONER_URL_FILE" "/run/fp/provisioner-url"
         "FP_KUBERNETES_APPLICATION_CONFIG" .Values.applicationConfigIdentities) $controller))
   (dict "name" "activator" "image" "deployment-controller" "component" "activator" "noPort" true
       "args" (list "watch-native-activation" "kubernetes" .Values.organization)

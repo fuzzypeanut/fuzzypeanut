@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# PRD 0031 increment 4, Compose: controller provisioning (decision D-1) against the platform PostgreSQL
+# configuration and a real Docker Engine. Checks acceptance 3 (database, roles, migration, and the runtime
+# credential refused by every other database), the provisioner's limits, one runtime password per plugin shared by
+# every organization that installs it, acceptance 4's provisioning half
+# (interrupted after the roles, after the database and mid-migration, then retried), generated secrets, egress
+# bindings, the drop used by retained-data purge, and the Registry's provisioning records and queue gating.
+#
+# Disposable fixture only. Requires Docker's containerd image store, so that locally built fixture images carry
+# repository digests as signed images do.
+set -euo pipefail
+: "${FP_TEST_CONTROLLER_IMAGE:?Set FP_TEST_CONTROLLER_IMAGE to the deployment controller image under test}"
+: "${FP_TEST_REGISTRY_IMAGE:?Set FP_TEST_REGISTRY_IMAGE to the Registry image under test}"
+root=$(mktemp -d /tmp/fp-provisioning.XXXXXXXX)
+chmod 755 "$root"
+project="fp-provisioning-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
+export FP_SECRETS_DIR="$root"
+postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+fixture_repository=registry.fixture.test/fp/provisioning-fixture
+compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
+cleanup() {
+    status=$?
+    if ((status)); then
+        compose logs postgres 2>&1 | tail -n 40 || true
+        docker ps -a --filter label=fuzzypeanut.io/migration --format '{{.Names}} {{.Status}}' || true
+    fi
+    docker rm -f "$project-controller" >/dev/null 2>&1 || true
+    docker ps -aq --filter label=fuzzypeanut.io/migration | xargs -r docker rm -f >/dev/null 2>&1 || true
+    compose down --volumes >/dev/null 2>&1 || true
+    for mode in fast slow fail; do docker image rm "$fixture_repository:$mode" >/dev/null 2>&1 || true; done
+    docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
+    rmdir "$root"
+}
+trap cleanup EXIT
+pass() { printf 'PASS %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+
+docker run --rm --network none -v "$root:/fixtures" -v "$PWD/components/deploy/tests:/tests:ro" \
+    --entrypoint sh "$postgres" /tests/make-fixtures.sh
+docker run --rm --network none -v "$root:/fixtures" --entrypoint sh "$postgres" -ec '
+    openssl rand -hex 32 > /fixtures/client/provisioner-password
+    mkdir -p /fixtures/config /fixtures/inputs /fixtures/credentials /fixtures/image /fixtures/work
+    cp /fixtures/client/ca.crt /fixtures/config/ca.crt
+    chmod 0644 /fixtures/config/ca.crt
+    chown 999:999 /fixtures/client/provisioner-password /fixtures/inputs /fixtures/credentials
+    chmod 0770 /fixtures/inputs /fixtures/credentials
+    chown -R "$1" /fixtures/config /fixtures/image /fixtures/work' sh "$(id -u):$(id -g)"
+compose up -d --wait postgres
+network=$(docker network inspect "${project}_postgres" --format '{{.Id}}')
+# Fixture client secrets are owned by the PostgreSQL user (999); read them as that user, not the runner.
+fixture_secret() {
+    docker run --rm --network none -v "$root/client:/client:ro" --user 999:999 --entrypoint cat "$postgres" "/client/$1"
+}
+admin() {
+    local database=$1
+    shift
+    compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+        database=$1; shift; exec psql -X -At -v ON_ERROR_STOP=1 -d "$database" "$@"' sh "$database" "$@"
+}
+# Platform databases provisioned by the installer with the administrator credential, as today.
+compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+    sh /etc/fp/provision-db.sh registry /fixture/first-migration /fixture/first-runtime >/dev/null
+    sh /etc/fp/provision-db.sh identity /fixture/second-migration /fixture/second-runtime >/dev/null'
+admin fp_identity -c "SET ROLE fp_identity_migration; CREATE TABLE secret_note (body text);
+    INSERT INTO secret_note VALUES ('identity data'); GRANT SELECT ON secret_note TO fp_identity_runtime;" >/dev/null
+
+# The installer's one-time bootstrap; a rerun converges.
+bootstrap() {
+    compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+        exec sh -s /fixture/provisioner-password' <components/deploy/helm/fuzzypeanut/provision-provisioner.sh >/dev/null
+}
+bootstrap
+bootstrap
+[[ "$(admin postgres -c "SELECT rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit
+    FROM pg_roles WHERE rolname = 'fp_provisioner'")" == "f|t|t|f|f|f" ]] || fail 'provisioner attributes'
+pass 'fp_provisioner is not a superuser and holds only CREATEDB and CREATEROLE'
+printf 'postgresql://fp_provisioner:%s@postgres/fp_provisioner?sslrootcert=/config/ca.crt' \
+    "$(fixture_secret provisioner-password)" >"$root/config/provisioner-url"
+
+# Every statement must fail when run as the provisioner (acceptance 3 and S-10).
+client() {
+    docker run --rm -i --network "${project}_postgres" -v "$root/client/ca.crt:/ca.crt:ro" --entrypoint psql "$postgres" \
+        -X -At -v ON_ERROR_STOP=1 "$@"
+}
+provisioner_url="postgresql://fp_provisioner:$(fixture_secret provisioner-password)@postgres/fp_provisioner?sslrootcert=/ca.crt&sslmode=verify-full"
+for statement in "ALTER ROLE fp_identity_runtime PASSWORD 'stolen-password-0123456789'" \
+    "ALTER ROLE fp_identity_runtime CONNECTION LIMIT 1" "GRANT fp_identity_migration TO fp_provisioner" \
+    "GRANT fp_registry_runtime TO fp_provisioner" "SET ROLE fp_identity_migration" "ALTER ROLE postgres NOLOGIN" \
+    "DROP ROLE fp_registry_runtime" "DROP DATABASE fp_identity" "ALTER DATABASE fp_registry OWNER TO fp_provisioner" \
+    "ALTER ROLE fp_provisioner SUPERUSER" "CREATE ROLE fp_escalate SUPERUSER" "ALTER ROLE fp_provisioner BYPASSRLS"; do
+    if client "$provisioner_url" -c "$statement" >/dev/null 2>&1; then fail "provisioner ran: $statement"; fi
+done
+for database in fp_identity fp_registry postgres; do
+    if client "postgresql://fp_provisioner:$(fixture_secret provisioner-password)@postgres/$database?sslrootcert=/ca.crt&sslmode=verify-full" \
+        -c 'SELECT 1' >/dev/null 2>&1; then
+        fail "provisioner connected to $database"
+    fi
+done
+pass 'the provisioner cannot alter, grant, assume or drop platform roles or databases, or connect to them'
+
+# Fixture migration images: the platform's migration invocation (argument migrate, FP_DATABASE_URL_FILE), from an
+# image that declares no volumes, as the controller requires. psycopg comes from a hash-locked install.
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/image:/image" \
+    -v "$PWD/components/identity/tests/requirements.lock:/requirements.lock:ro" "$python" \
+    python -m pip install --disable-pip-version-check --no-cache-dir --require-hashes -r /requirements.lock --target /image/deps >/dev/null
+cat >"$root/image/migrate.py" <<'SCRIPT'
+import os, sys
+import psycopg
+assert sys.argv[1:] == ["migrate"], sys.argv
+mode = open("/fixture-mode").read()
+if mode == "fail":
+    sys.exit(3)
+url = open(os.environ["FP_DATABASE_URL_FILE"]).read().strip()
+with psycopg.connect(url + "&sslmode=verify-full") as db:
+    db.execute("CREATE TABLE IF NOT EXISTS fixture_note (id serial PRIMARY KEY, body text NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS fixture_migration_run (run serial PRIMARY KEY)")
+    db.execute("INSERT INTO fixture_migration_run DEFAULT VALUES")
+    if mode == "slow":
+        db.execute("SELECT pg_sleep(20)")
+SCRIPT
+image() {
+    printf '%s' "$1" >"$root/image/fixture-mode"
+    printf 'FROM %s\nENV PYTHONPATH=/deps PYTHONDONTWRITEBYTECODE=1\nCOPY deps /deps\nCOPY --chmod=0444 migrate.py fixture-mode /\nENTRYPOINT ["python","-B","/migrate.py"]\n' \
+        "$python" >"$root/image/Dockerfile"
+    docker build -q --provenance=false --sbom=false -t "$fixture_repository:$1" "$root/image" >/dev/null
+    docker image inspect "$fixture_repository:$1" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+        grep -m1 "^$fixture_repository@sha256:" || fail 'fixture image has no repository digest (enable the containerd image store)'
+}
+fast=$(image fast)
+slow=$(image slow)
+failing=$(image fail)
+
+cat >"$root/config/destinations.json" <<'JSON'
+{"destinations":[{"host":"mail.example.net","port":993}]}
+JSON
+printf '{"egressProfiles":{"fixture-out":{"description":"Fixture destinations","composeNetwork":"%s","destinationFile":"/config/destinations.json"}}}' \
+    "$network" >"$root/config/application-inputs.json"
+
+# PLUGIN REQUEST FENCE IMAGE [ORGANIZATION]: an adapter-scoped handoff snapshot for provision-snapshot.
+snapshot() {
+    local identity
+    identity="fp.workload.$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-64)"
+    jq -n --arg plugin "$1" --arg request "$2" --arg fence "$3" --arg image "$4" --arg identity "$identity" \
+        --arg organization "${5:-org-live}" '{fence:$fence,snapshot:{
+        organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
+        executionPlans:{api:{cpuMillis:250,memoryMiB:128}},workloadIdentities:{api:$identity},
+        provisioning:{api:{database:true,migration:{targetRevision:"1",mode:"expand"},generatedSecrets:["sealing-key"]}},
+        inputs:{egress:{destinations:"fixture-out"},secrets:{"sealing-key":"generated"}}}}'
+}
+controller() {
+    docker run --rm -i --name "$project-controller" --network "${project}_postgres" --user 999:999 \
+        --group-add "$(stat -c '%g' /var/run/docker.sock)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+        -v /var/run/docker.sock:/run/fp/docker.sock -v "$root/config:/config:ro" \
+        -v "$root/inputs:$root/inputs" -v "$root/credentials:$root/credentials" \
+        -e FP_PROVISIONER_URL_FILE=/config/provisioner-url -e FP_APPLICATION_INPUT_POLICY=/config/application-inputs.json \
+        -e FP_APPLICATION_INPUT_ROOT="$root/inputs" -e FP_CONNECTED_CREDENTIAL_ROOT="$root/credentials" \
+        -e FP_POSTGRES_DOCKER_NETWORK="$network" "$FP_TEST_CONTROLLER_IMAGE" "$@"
+}
+provision() { snapshot "$@" | controller provision-snapshot compose; }
+names() {
+    local hash
+    hash=$(printf '%s' "$1" | sha256sum | cut -c1-16)
+    printf 'fp_a%s' "$hash"
+}
+runtime_url() {
+    local identity
+    identity="fp.workload.$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-64)"
+    docker run --rm --network none -v "$root/credentials:/credentials:ro" --user 999:999 --entrypoint sh "$postgres" \
+        -c 'cat "/credentials/$1/application.json"' sh "$identity" | jq -er .databaseUrl
+}
+# Lists the input root as the controller's user, which owns it with mode 0770.
+inputs() {
+    docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint ls "$postgres" -A /inputs
+}
+leftovers() {
+    [[ -z "$(docker ps -aq --filter label=fuzzypeanut.io/migration)" ]] || fail 'a migration container remains'
+    if inputs | grep -q '^fp-migrate-'; then fail 'a migration credential directory remains'; fi
+}
+objects() {
+    admin postgres -c "SELECT (SELECT count(*) FROM pg_roles WHERE rolname LIKE '$1\\_%'),
+        (SELECT count(*) FROM pg_database WHERE datname = '$1')"
+}
+
+# Acceptance 3: a provisioned database, its two roles and migrations; the runtime credential works only there.
+plugin=org.example.fixture
+db=$(names "$plugin")
+output=$(provision "$plugin" req-1 fence-1 "$fast")
+[[ "$(jq -sc 'map(select(.state=="done")|.step)' <<<"$output")" == \
+    '["roles","database","grants","migration:api","generated-secrets","egress","runtime-credential","done"]' ]] ||
+    fail "unexpected steps: $output"
+[[ "$(objects "$db")" == "2|1" ]] || fail 'expected two roles and one database'
+[[ "$(admin postgres -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$db'")" == "${db}_m" ]] ||
+    fail 'database owner'
+[[ "$(admin postgres -c "SELECT rolname || ':' || (rolpassword IS NULL) FROM pg_authid WHERE rolname LIKE '${db}\\_%' ORDER BY 1")" == \
+    "${db}_m:true"$'\n'"${db}_r:false" ]] || fail 'the migration login must be disabled and the runtime login set'
+[[ "$(admin "$db" -c 'SELECT count(*) FROM fixture_migration_run')" == 1 ]] || fail 'migration did not run once'
+leftovers
+url=$(runtime_url "$plugin" req-1 fence-1)
+[[ "$url" == "postgresql://${db}_r:"*"@postgres:5432/$db" ]] || fail 'runtime URL shape'
+client "$url?sslrootcert=/ca.crt&sslmode=verify-full" -c "INSERT INTO fixture_note (body) VALUES ('mine'); SELECT body FROM fixture_note" |
+    grep -qx mine || fail 'the runtime credential cannot use its own database'
+if client "$url?sslrootcert=/ca.crt&sslmode=verify-full" -c 'CREATE TABLE intruder (x int)' >/dev/null 2>&1; then
+    fail 'the runtime credential created a table'
+fi
+other=$(names org.example.other)
+provision org.example.other req-2 fence-2 "$fast" >/dev/null
+for database in fp_identity fp_registry fp_provisioner postgres "$other"; do
+    if client "${url%/*}/$database?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT 1' >/dev/null 2>&1; then
+        fail "the runtime credential reached $database"
+    fi
+done
+other_url=$(runtime_url org.example.other req-2 fence-2)
+if client "${other_url%/*}/$db?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT 1' >/dev/null 2>&1; then
+    fail 'another plugin reached this database'
+fi
+if client "postgresql://fp_identity_runtime:$(fixture_secret second-runtime)@postgres/$db?sslrootcert=/ca.crt&sslmode=verify-full" \
+    -c 'SELECT 1' >/dev/null 2>&1; then fail 'a platform runtime role reached the plugin database'; fi
+pass "acceptance 3: $db and its roles exist, migrations ran, and its runtime credential is refused by fp_identity, fp_registry, fp_provisioner, postgres and $other"
+
+# Generated secrets are 32 random bytes, written once and kept; the egress binding delivers the operator's document.
+scope=$(controller application-scope org-live "$plugin" | tr -d '\r')
+key_hash() {
+    docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint sh "$postgres" -ec \
+        'stat -c "%a %s" "/inputs/$1/secret.sealing-key"; sha256sum < "/inputs/$1/secret.sealing-key"' sh "$scope"
+}
+first=$(key_hash)
+[[ "$first" == "440 32"* ]] || fail "generated secret mode and size: $first"
+provision "$plugin" req-1 fence-1 "$fast" >/dev/null
+[[ "$(key_hash)" == "$first" ]] || fail 'the generated secret changed on rerun'
+[[ "$url" == "$(runtime_url "$plugin" req-1 fence-1)" ]] || fail 'a rerun changed the runtime credential'
+docker run --rm --network none -v "$root/inputs:/inputs:ro" -v "$root/config:/config:ro" --user 999:999 --entrypoint sh "$postgres" \
+    -ec 'cmp "/inputs/$1/egress.destinations.json" /config/destinations.json' sh "$scope" || fail 'egress document'
+pass 'generated secret written once (0440, 32 bytes) and kept on rerun; egress binding resolved to the operator profile'
+
+# A second organization installing the same plugin shares its database and roles. The runtime password is the
+# plugin's stored one, so the first organization's running workload keeps connecting.
+second_scope=$(controller application-scope org-second "$plugin" | tr -d '\r')
+provision "$plugin" req-6 fence-6 "$fast" org-second >/dev/null
+[[ "$(objects "$db")" == "2|1" ]] || fail 'a second organization duplicated the roles or database'
+[[ "$(runtime_url "$plugin" req-6 fence-6)" == "$url" ]] || fail 'the second organization received a different runtime password'
+client "$url?sslrootcert=/ca.crt&sslmode=verify-full" -c 'SELECT body FROM fixture_note' | grep -qx mine ||
+    fail 'the first organization lost its database connection after the second installed the plugin'
+[[ "$(docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint sh "$postgres" -ec \
+    'stat -c "%a %s" "/inputs/fp-database-$1/runtime-password"' sh "${db#fp_a}")" == "440 64" ]] ||
+    fail 'stored runtime password mode and size'
+[[ "$second_scope" != "$scope" ]] || fail 'organizations share an input scope'
+pass 'a second organization installing the same plugin shares its database; the first organization still connects with the one stored runtime password'
+
+# A failed migration records MIGRATION_FAILED, disables the login and leaves no container or credential behind.
+failed_db=$(names org.example.failing)
+if output=$(provision org.example.failing req-3 fence-3 "$failing" 2>&1); then fail 'failing migration succeeded'; fi
+grep -q '"code":"MIGRATION_FAILED"' <<<"$output" || fail "failing migration code: $output"
+[[ "$(admin postgres -c "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = '${failed_db}_m'")" == t ]] ||
+    fail 'the migration login stayed enabled after a failure'
+leftovers
+pass 'a failing migration reports MIGRATION_FAILED, removes its container and credential, and disables the migration login'
+
+# Acceptance 4, provisioning half. Interrupted after the roles (the database cannot be created), after the
+# database (the second connection is refused), and by SIGKILL mid-migration; each retry converges.
+plugin=org.example.interrupted
+db=$(names "$plugin")
+admin postgres -c 'ALTER ROLE fp_provisioner NOCREATEDB' >/dev/null
+if provision "$plugin" req-4 fence-4 "$slow" >/dev/null 2>&1; then fail 'provisioning without CREATEDB succeeded'; fi
+[[ "$(objects "$db")" == "2|0" ]] || fail 'interrupted after the roles'
+admin postgres -c 'ALTER ROLE fp_provisioner CREATEDB CONNECTION LIMIT 1' >/dev/null
+if provision "$plugin" req-4 fence-4 "$slow" >/dev/null 2>&1; then fail 'provisioning with one connection succeeded'; fi
+[[ "$(objects "$db")" == "2|1" ]] || fail 'interrupted after the database'
+admin postgres -c 'ALTER ROLE fp_provisioner CONNECTION LIMIT 4' >/dev/null
+snapshot "$plugin" req-4 fence-4 "$slow" >"$root/work/interrupted.json"
+controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/killed.log" 2>&1 &
+killed=$!
+# FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
+reported() {
+    jq -Rne --arg step "$2" --arg state "$3" '[inputs | fromjson? | select(.step == $step and .state == $state)] | length > 0' \
+        <"$1" >/dev/null
+}
+# Kill only once the migration runs and the controller has reported it.
+mid_migration() {
+    [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] &&
+        reported "$root/work/killed.log" migration:api running
+}
+for _ in $(seq 1 60); do
+    mid_migration && break
+    sleep 1
+done
+mid_migration || fail 'controller was not mid-migration'
+docker kill "$project-controller" >/dev/null
+wait "$killed" || true
+controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/resumed.log"
+reported "$root/work/resumed.log" done done || fail 'retry did not complete'
+[[ "$(objects "$db")" == "2|1" ]] || fail 'retry left duplicate or missing roles or databases'
+[[ "$(admin "$db" -c 'SELECT count(*) FROM fixture_migration_run')" == 1 ]] || fail 'the interrupted migration ran twice'
+[[ "$(admin postgres -c "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = '${db}_m'")" == t ]] ||
+    fail 'migration login enabled after resume'
+leftovers
+pass 'acceptance 4: interrupted after roles, after database and mid-migration; the retry left 2 roles, 1 database, one migration run and no stray container'
+
+# Retained-data purge drops the database and both roles through the provisioner, and refuses another owner's.
+if controller drop-provisioned "$plugin" fp_identity >/dev/null 2>&1; then fail 'drop accepted a mismatched name'; fi
+controller drop-provisioned "$plugin" "$db" >/dev/null
+controller drop-provisioned "$plugin" "$db" >/dev/null
+[[ "$(objects "$db")" == "0|0" ]] || fail 'drop left objects'
+if inputs | grep -qx "fp-database-${db#fp_a}"; then fail 'drop left the stored runtime password'; fi
+admin postgres -c "CREATE ROLE ${db}_m" -c "CREATE DATABASE $db OWNER ${db}_m" >/dev/null
+if controller drop-provisioned "$plugin" "$db" >/dev/null 2>&1; then fail 'dropped a database the provisioner did not create'; fi
+if provision "$plugin" req-5 fence-5 "$fast" >/dev/null 2>&1; then fail 'adopted a foreign database'; fi
+pass 'drop-provisioned removes the database and roles, is idempotent, and never adopts or drops foreign objects'
+
+# Registry: provisioning records and queue gating (migration 0029), as the Registry runtime role.
+printf 'postgresql://fp_registry_migration:%s@postgres/fp_registry?sslrootcert=/fixture/ca.crt' \
+    "$(fixture_secret first-migration)" >"$root/work/registry-url"
+docker run --rm --network "${project}_postgres" -v "$root/client:/fixture:ro" -v "$root/work/registry-url:/registry-url:ro" \
+    -e FP_DATABASE_URL_FILE=/registry-url "$FP_TEST_REGISTRY_IMAGE" catalog migrate >/dev/null
+owner_url="postgresql://fp_registry_migration:$(fixture_secret first-migration)@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
+runtime="postgresql://fp_registry_runtime:$(fixture_secret first-runtime)@postgres/fp_registry?sslrootcert=/ca.crt&sslmode=verify-full"
+request=11111111-1111-4111-8111-111111111111
+legacy=22222222-2222-4222-8222-222222222222
+fence=33333333-3333-4333-8333-333333333333
+legacy_fence=44444444-4444-4444-8444-444444444444
+client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_candidate VALUES ('sha256:$(printf 'a%.0s' {1..64})','amd64','org.example.fixture','1.0.0','{}','{}');
+INSERT INTO registry_organization VALUES ('org-live',1);
+INSERT INTO registry_intent VALUES
+    ('org-live','$request','org.example.fixture','sha256:$(printf 'a%.0s' {1..64})','amd64',1,0,'{"provisioning":{"api":{"database":true}},"inputs":{}}'),
+    ('org-live','$legacy','org.example.legacy','sha256:$(printf 'a%.0s' {1..64})','amd64',1,0,'{}');
+INSERT INTO registry_execution_fence (organization,request_id,nonce) VALUES
+    ('org-live','$request','$fence'),('org-live','$legacy','$legacy_fence');
+INSERT INTO registry_install_receipt VALUES
+    ('org-live','$request','55555555-5555-4555-8555-555555555555','{"target":"compose"}'),
+    ('org-live','$legacy','55555555-5555-4555-8555-555555555555','{"target":"compose"}');
+INSERT INTO registry_controller_key (issuer,organization,key_id,public_key) VALUES ('ctl','org-live','k','pem');
+INSERT INTO registry_controller_key (issuer,organization,key_id,public_key,allow_activation) VALUES ('act','org-live','k','pem-a',true);
+SQL
+queue() { client "$runtime" -c "SELECT registry_native_controller_queue('org-live','compose',false,'ctl','k','pem',clock_timestamp()+interval '5 seconds')->'installations'"; }
+pending() { client "$runtime" -c "SELECT registry_native_provisioning_queue('org-live','compose','ctl','k','pem',clock_timestamp()+interval '5 seconds')->'installations'"; }
+record() {
+    client "$runtime" -c "SELECT coalesce(registry_record_provisioning('org-live','$request','$fence','compose','$1','$2',$3,
+        '${4:-ctl}','k','${5:-pem}',clock_timestamp()+interval '5 seconds')::text,'denied')"
+}
+[[ "$(queue | jq -c '[.[].requestId]')" == "[\"$legacy\"]" ]] || fail 'reconcile queue released an unprovisioned fence'
+[[ "$(pending | jq -c '[.[]|[.requestId,.completed]]')" == "[[\"$request\",[]]]" ]] || fail 'provisioning queue'
+[[ "$(record roles running NULL)" == *'"state": "running"'* ]] || fail 'record running'
+[[ "$(record roles 'done' NULL)" == *'"state": "done"'* ]] || fail 'record done'
+[[ "$(record roles 'done' NULL)" == *'"state": "done"'* ]] || fail 'repeat record'
+[[ "$(record roles 'done' NULL act pem-a)" == denied ]] || fail 'the activator key recorded provisioning'
+[[ "$(record roles failed NULL)" == denied ]] || fail 'a failure without a code was recorded'
+if record nonsense 'done' NULL >/dev/null 2>&1; then fail 'an unknown step was recorded'; fi
+[[ "$(client "$owner_url" -c "SELECT count(*) FROM registry_journal WHERE action = 'provisioning'")" == 1 ]] ||
+    fail 'a repeated record appended a journal entry'
+if client "$runtime" -c 'SELECT * FROM registry_provisioning' >/dev/null 2>&1; then fail 'runtime role read provisioning rows'; fi
+[[ "$(pending | jq -c '.[0].completed')" == '["roles"]' ]] || fail 'completed steps'
+[[ "$(record migration:api failed "'MIGRATION_FAILED'")" == *'"state": "failed"'* ]] || fail 'record failure'
+[[ "$(queue | jq -c '[.[].requestId]')" == "[\"$legacy\"]" ]] || fail 'a failed provisioning was released'
+record 'done' 'done' NULL >/dev/null
+[[ "$(pending)" == '[]' ]] || fail 'provisioned fence still pending'
+[[ "$(queue | jq -c '[.[].requestId]|sort')" == "$(jq -cn --arg a "$request" --arg b "$legacy" '[$a,$b]|sort')" ]] ||
+    fail 'reconcile queue did not release the provisioned fence'
+pass 'Registry records provisioning steps for the controller key only, journals changes once, and releases a fence for reconcile only once provisioning is done'
