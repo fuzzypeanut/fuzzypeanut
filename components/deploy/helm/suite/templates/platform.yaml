@@ -48,9 +48,17 @@
         "FP_ACTIVATION_PRIVATE_KEY_FILE" "/run/fp/activator.key" "FP_CONNECTED_PROBE_CA_FILE" "/run/fp/ca.crt"
         "FP_CONNECTED_PROBE_IDENTITY_FILE" "/run/fp/client.pem") $controller))
 }}
+{{- /* The fetcher (PRD 0031) runs from the Registry image with the Registry's runtime Secret and is the only
+    platform service that writes the package store. It has no Service, no service account and no Docker or
+    database administrator credential; fetcher-egress (access.yaml) is its only route out of the cluster. */}}
+{{- if .Values.sources.enabled }}
+{{- $services = append $services (dict "name" "fetcher" "image" "registry" "secret" "registry" "noPort" true
+    "packages" true "packagesWritable" true "localSources" (ne .Values.sources.localStorage "")
+    "args" (list "watch-fetches") "env" (merge (dict "FP_REGISTRY_PACKAGE_BLOBS" "/packages" "FP_SOURCES_ROOT" "/sources") $db)) }}
+{{- end }}
 {{- /* The installer starts PostgreSQL and storage alone (platform=false) to create and migrate the databases. */}}
 {{- range (ternary $services (list) .Values.platform) }}
-{{- $service := merge (dict "root" $ "secret" .name "image" (include "fp.image" (dict "root" $ "name" (.image | default .name)))) . }}
+{{- $service := merge (dict "root" $ "secret" (.secret | default .name) "image" (include "fp.image" (dict "root" $ "name" (.image | default .name)))) . }}
 ---
 {{ include "fp.deployment" $service }}
 {{- if not .noPort }}

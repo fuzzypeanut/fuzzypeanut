@@ -134,3 +134,21 @@ spec:
   storageClassName: {{ . }}
   {{- end }}
   resources: {requests: {storage: {{ .Values.persistence.packages }}}}
+{{- if and .Values.sources.enabled .Values.sources.localStorage }}
+---
+# Local directory sources (file:///sources/<name>/): written by the operator, read by the fetcher.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sources
+  labels:
+    {{- include "fp.labels" "sources" | nindent 4 }}
+    fuzzypeanut.io/installation: {{ include "fp.installation" . | quote }}
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $class }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: {requests: {storage: {{ .Values.sources.localStorage }}}}
+{{- end }}

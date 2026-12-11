@@ -39,7 +39,8 @@ spec:
   ports:
     - {name: {{ .portName | default "https" }}, port: {{ .port | default 8443 }}, targetPort: {{ .targetPort | default 8443 }}}
 {{- end }}
-{{- /* One platform service: dict root, name, image, args, env (map), component, serviceAccount, packages, port. */ -}}
+{{- /* One platform service: dict root, name, image, secret, args, env (map), component, serviceAccount, packages,
+    packagesWritable, localSources, port. */ -}}
 {{- define "fp.deployment" -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -90,12 +91,19 @@ spec:
           volumeMounts:
             {{- include "fp.mounts" . | nindent 12 }}
             {{- if .packages }}
-            - {name: packages, mountPath: /packages, readOnly: true}
+            - {name: packages, mountPath: /packages, readOnly: {{ not .packagesWritable }}}
+            {{- end }}
+            {{- if .localSources }}
+            - {name: sources, mountPath: /sources, readOnly: true}
             {{- end }}
       volumes:
         {{- include "fp.runtime" .secret | nindent 8 }}
         {{- if .packages }}
         - name: packages
-          persistentVolumeClaim: {claimName: packages, readOnly: true}
+          persistentVolumeClaim: {claimName: packages, readOnly: {{ not .packagesWritable }}}
+        {{- end }}
+        {{- if .localSources }}
+        - name: sources
+          persistentVolumeClaim: {claimName: sources, readOnly: true}
         {{- end }}
 {{- end }}

@@ -108,6 +108,13 @@ case "${1:-}" in
     # Generator check and HTTPS conformance for all three SDKs, then each SDK's wire fixtures and
     # local release packaging (publication is a separate, owner-authorized release gate).
     bash contracts/conformance/run-sdk-https.sh
+    # Contract schemas, fixtures and vectors (contracts/conformance/validate.py), offline after a hash-locked install.
+    mkdir -p "$work/conformance"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/contracts/conformance/requirements.lock:/requirements.lock:ro" \
+      -v "$work/conformance:/deps" "$python" python -m pip install --disable-pip-version-check --no-cache-dir \
+      --require-hashes -r /requirements.lock --target /deps
+    docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/deps -v "$work/conformance:/deps:ro" \
+      -v "$PWD/contracts:/contracts:ro" "$python" python -B /contracts/conformance/validate.py
     docker run --rm --network none --user "$(id -u):$(id -g)" -e PYTHONPATH=/work/components/sdk-python \
       -v "$PWD:/work:ro" -w /work "$python" python -B -m unittest discover -s components/sdk-python/tests -p test_wire.py
     mkdir -p "${RUNNER_TEMP:?}/fp-npm" "$work/packages"
@@ -172,11 +179,16 @@ case "${1:-}" in
     done
     if ((${#failed[@]})); then printf 'Browser suite failed: %s\n' "${failed[@]}" >&2; exit 1; fi
     ;;
+  sources)
+    # PRD 0031 source fetching: the Registry fetcher against HTTPS, OCI Distribution and local directory sources.
+    build . components/registry/Dockerfile fp-ci-registry:local
+    FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local bash components/registry/tests/run-sources.sh
+    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | signed-compose' >&2; exit 2 ;;
 esac

@@ -5,9 +5,11 @@ mod catalog_admin;
 mod purge;
 mod handoff;
 mod dependency;
+mod fetch;
 mod manifest;
 mod signature;
 mod source;
+mod staging;
 mod strict_json;
 mod version;
 
@@ -108,6 +110,7 @@ fn validator() -> Result<jsonschema::Validator, &'static str> {
 async fn run(args: &[String]) -> Result<(), &'static str> {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["serve-handoff"] => handoff::serve().await,
+        ["watch-fetches"] => staging::watch().await,
         ["catalog", rest @ ..] => {
             println!("{}", catalog::run(rest).await?);
             Ok(())
@@ -144,7 +147,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             }
             Ok(())
         }
-        _ => Err("USAGE: fp-registry validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
+        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
     }
 }
 

@@ -46,7 +46,7 @@ Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. T
 | --- | --- | --- |
 | `psycopg`, `psycopg-binary` | LGPL-3.0-only | Test harnesses only. Never installed in a shipped image. |
 | Redis 8.6.8 (operator alternative overlay only) | RSALv2 / SSPLv1 / AGPLv3 (tri-licensed) | Resolved on 2026-12-08: no longer bundled. Valkey (BSD-3-Clause) is the default cache. Operators who choose Redis accept its terms. |
-| Playwright image, cross-compilation image, GreenMail | Apache-2.0 | Test and development tooling only. Not distributed. |
+| Playwright image, cross-compilation image, GreenMail, CNCF Distribution 3.0.0 (`registry@sha256:6c5666b8…`, the OCI registry in the source-fetching tests) | Apache-2.0 | Test and development tooling only. Not distributed. |
 
 ## Dependency licensing policy
 

@@ -31,6 +31,10 @@ services:
   registry:
     image: "fuzzypeanut-registry:${FP_SUITE_TAG}"
     restart: unless-stopped
+  # Not started by suite.sh until it installs through sources (PRD 0031 increment 7).
+  fetcher:
+    image: "fuzzypeanut-registry:${FP_SUITE_TAG}"
+    restart: unless-stopped
   app:
     image: "fuzzypeanut-shell:${FP_SUITE_TAG}"
     restart: unless-stopped

@@ -549,10 +549,12 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             id(org)?;
             crate::routing::optional_diagnostics(&db, org).await.map_err(unavailable)
         }
+        ["source", rest @ ..] => crate::staging::source_command(&db, rest).await,
+        ["source-fetch", rest @ ..] => crate::staging::request_fetch(&db, rest).await,
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch"),
     }
 }

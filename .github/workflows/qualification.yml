@@ -76,6 +76,7 @@ jobs:
       oidc: ${{ steps.paths.outputs.oidc }}
       audit: ${{ steps.paths.outputs.audit }}
       browser: ${{ steps.paths.outputs.browser }}
+      sources: ${{ steps.paths.outputs.sources }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -104,6 +105,7 @@ jobs:
           choose oidc 'oidc-wrapper|identity'
           choose audit 'audit'
           choose browser 'shell|gateway|fp-auth|identity|authorization|registry|oidc-wrapper|audit|design-system|sdk-typescript'
+          choose sources 'registry|identity'
           cat "$GITHUB_OUTPUT"
   sdk:
     needs: changes
@@ -159,6 +161,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh browser
+  sources:
+    needs: changes
+    if: needs.changes.outputs.sources == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/qualify-ci.sh sources
   unit:
     strategy:
       fail-fast: false

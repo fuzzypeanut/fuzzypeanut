@@ -3,10 +3,10 @@ use ring::digest::{Context, SHA256};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::Read, path::Path};
 
-const MAX_CONTENT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const IMAGE: &str = "application/vnd.oci.image.manifest.v1+json";
-const DOCKER_IMAGE: &str = "application/vnd.docker.distribution.manifest.v2+json";
-const INDEX: &str = "application/vnd.oci.image.index.v1+json";
+pub(crate) const MAX_CONTENT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const IMAGE: &str = "application/vnd.oci.image.manifest.v1+json";
+pub(crate) const DOCKER_IMAGE: &str = "application/vnd.docker.distribution.manifest.v2+json";
+pub(crate) const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 
 fn blob(root: &Path, digest: &str, remaining: &mut u64, metadata: bool, expected: Option<u64>) -> Result<Vec<u8>, &'static str> {
     let hex = digest.strip_prefix("sha256:").ok_or("ARTIFACT_MISMATCH")?;
@@ -55,7 +55,7 @@ fn document(root: &Path, digest: &str, remaining: &mut u64, expected: Option<u64
     strict_json::parse(&blob(root, digest, remaining, true, expected)?).map_err(|_| "ARTIFACT_MISMATCH")
 }
 
-fn references<'a>(node: &'a Value, references: &mut BTreeMap<&'a str, &'a str>) -> Result<(), &'static str> {
+pub(crate) fn references<'a>(node: &'a Value, references: &mut BTreeMap<&'a str, &'a str>) -> Result<(), &'static str> {
     match node {
         Value::Array(array) => {
             for item in array {
