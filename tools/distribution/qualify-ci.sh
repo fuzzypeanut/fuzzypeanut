@@ -171,6 +171,7 @@ case "${1:-}" in
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1'; do
       echo "::group::Browser suite ${modes:-default}"
       # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
@@ -183,6 +184,14 @@ case "${1:-}" in
     # PRD 0031 source fetching: the Registry fetcher against HTTPS, OCI Distribution and local directory sources.
     build . components/registry/Dockerfile fp-ci-registry:local
     FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local bash components/registry/tests/run-sources.sh
+    ;;
+  provisioning)
+    # PRD 0031 increment 4: controller provisioning against PostgreSQL and the Docker Engine, and the Registry's
+    # provisioning records. Requires Docker's containerd image store.
+    build components/deployment-controller components/deployment-controller/Dockerfile fp-ci-deployment-controller:local
+    build . components/registry/Dockerfile fp-ci-registry:local
+    FP_TEST_CONTROLLER_IMAGE=fp-ci-deployment-controller:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
+      bash components/deployment-controller/tests/live_provisioning.sh
     ;;
   enrollment)
     # PRD 0031 increment 3: a browser-requested install that the unattended controller enrolls itself (workload CA
@@ -220,5 +229,5 @@ case "${1:-}" in
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
 esac

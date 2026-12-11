@@ -1355,6 +1355,175 @@ paths:
         '409': {description: 'Stale generation, replayed confirmation, or ineligible scope'}
         '428': {description: Expected catalog generation required}
         '503': {description: Catalog authority unavailable}
+  /api/v1/admin/sources:
+    get:
+      operationId: readSourceAdministration
+      security: [{platformSession: []}]
+      description: Lists the installation's configured plugin sources with the fingerprint of each source's index key. Requires platform.sources.manage, which no other permission implies.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Configured sources and their revision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, sources]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, url, fingerprint, enabled, privateNetwork, busy]
+                      properties:
+                        name: {type: string, maxLength: 63}
+                        url: {type: string, maxLength: 256}
+                        fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+                        enabled: {type: boolean}
+                        privateNetwork: {type: boolean}
+                        serial: {type: [integer, 'null']}
+                        indexDigest: {type: [string, 'null']}
+                        expired: {type: [boolean, 'null']}
+                        fetchedAt: {type: [string, 'null']}
+                        busy: {type: boolean}
+        '401': {description: Browser session required}
+        '403': {description: platform.sources.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: changeSource
+      security: [{platformSession: []}]
+      description: Adds a source as an HTTPS base URL or a directory under the sources root plus the fingerprint of its index key, or enables or disables one. An index never grants publisher trust. Every change is audited.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, name, fingerprint]
+              properties:
+                operation: {enum: [add, enable, disable]}
+                name: {type: string, maxLength: 63}
+                fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+                url: {type: string, maxLength: 256}
+                privateNetwork: {type: boolean}
+      responses: &source_change_responses
+        '200':
+          description: Committed source revision, or the original revision on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+        '400': {description: Invalid source location or command}
+        '401': {description: Browser session required}
+        '403': {description: platform.sources.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'Stale revision, unknown, conflicting or busy source, or changed replay'}
+        '428': {description: Expected revision required}
+        '503': {description: Catalog authority unavailable}
+    delete:
+      operationId: removeSource
+      security: [{platformSession: []}]
+      description: Removes a source whose index key still has the fingerprint shown. Refused while a fetch from it is queued or running.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, fingerprint]
+              properties:
+                name: {type: string, maxLength: 63}
+                fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses: *source_change_responses
+  /api/v1/admin/publishers:
+    get:
+      operationId: readPublisherTrust
+      security: [{platformSession: []}]
+      description: Lists the installation's trusted publisher keys, each with its namespace, status and fingerprint. Requires platform.sources.manage.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Publisher keys and the trust generation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision, publishers]
+                properties:
+                  revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+                  publishers:
+                    type: array
+                    items:
+                      type: object
+                      required: [keyId, publisher, namespace, status, publicKey, fingerprint]
+                      properties:
+                        keyId: {type: string}
+                        publisher: {type: string}
+                        namespace: {type: string}
+                        status: {enum: [active, revoked]}
+                        publicKey: {type: string}
+                        fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+        '401': {description: Browser session required}
+        '403': {description: platform.sources.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: changePublisherTrust
+      security: [{platformSession: []}]
+      description: Trusts a publisher key for one namespace after the administrator confirmed its fingerprint, or revokes a trusted key (ADR 008). Trusted publishers' plugins run with full trust. Packages signed by a revoked key lose their approvals; others keep theirs. Every change is audited.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, keyId, fingerprint]
+              properties:
+                operation: {enum: [trust, revoke]}
+                keyId: {type: string, maxLength: 128}
+                fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+                publisher: {type: string, maxLength: 128}
+                namespace: {type: string, maxLength: 128}
+                publicKey: {type: string, maxLength: 64}
+      responses:
+        '200':
+          description: Committed trust generation, or the original generation on exact replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: platform.sources.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'Stale generation, fingerprint mismatch, unknown or conflicting key, or changed replay'}
+        '428': {description: Expected generation required}
+        '503': {description: Catalog authority unavailable}
   /api/v1/admin/authentication-providers:
     parameters:
       - &providerOrganization {name: X-FP-Organization, in: header, required: true, schema: {type: string, maxLength: 128}}

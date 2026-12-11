@@ -1,5 +1,6 @@
 mod routing;
 mod artifact;
+mod audit;
 mod catalog;
 mod catalog_admin;
 mod purge;
@@ -9,6 +10,7 @@ mod fetch;
 mod manifest;
 mod signature;
 mod source;
+mod source_admin;
 mod staging;
 mod strict_json;
 mod version;

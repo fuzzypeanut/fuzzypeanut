@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.12.0
+  version: 1.13.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -165,6 +165,45 @@ paths:
           description: Invalid proof or scope, unknown fence, or a current nonquarantined operation
         '503':
           description: Authoritative registry unavailable
+  /internal/v1/registry/execution/provisioned/{target}:
+    post:
+      operationId: recordProvisioningStep
+      description: Records one provisioning step of a fence whose snapshot includes `provisioning` (1.12).
+      security:
+        - controllerProof: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            enum: [compose, kubernetes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProvisioningReport'
+      responses:
+        '200':
+          description: Step recorded, or the same step already recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [target, step, state]
+                properties:
+                  target:
+                    enum: [compose, kubernetes]
+                  step:
+                    $ref: '#/components/schemas/ProvisioningStep'
+                  state:
+                    enum: [running, done, failed]
+        '400':
+          description: Invalid request, adapter, step, state or code
+        '403':
+          description: Invalid proof or scope, a stale or observed fence, or a fence without provisioning
+        '503':
+          description: Authoritative registry unavailable
   /internal/v1/registry/execution/activated/{target}:
     post:
       operationId: activateObservedWorkload
@@ -245,11 +284,11 @@ paths:
                         type: string
                         pattern: '^sha256:[a-f0-9]{64}$'
                       host:
-                        description: The controller's workload name for the service (1.12); see handoff-v1.md.
+                        description: The controller's workload name for the service (1.13); see handoff-v1.md.
                         type: string
                         pattern: '^fp-[a-f0-9]{32}$'
                       port:
-                        description: The service's approved workload port (1.12).
+                        description: The service's approved workload port (1.13).
                         type: integer
                         minimum: 1024
                         maximum: 65535
@@ -283,6 +322,27 @@ components:
           $ref: '#/components/schemas/Identifier'
         fence:
           $ref: '#/components/schemas/Identifier'
+    ProvisioningStep:
+      type: string
+      pattern: '^(roles|database|grants|generated-secrets|egress|runtime-credential|done|migration:[a-z][a-z0-9-]{0,62})$'
+    ProvisioningReport:
+      type: object
+      additionalProperties: false
+      required: [organization, request, fence, step, state]
+      properties:
+        organization:
+          $ref: '#/components/schemas/Identifier'
+        request:
+          $ref: '#/components/schemas/Identifier'
+        fence:
+          $ref: '#/components/schemas/Identifier'
+        step:
+          $ref: '#/components/schemas/ProvisioningStep'
+        state:
+          enum: [running, done, failed]
+        code:
+          description: Required when, and only when, state is failed
+          enum: [DATABASE_PROVISIONING_FAILED, MIGRATION_FAILED, INPUT_REQUIRED, EGRESS_BINDING_REQUIRED]
     Identifier:
       type: string
       pattern: '^[A-Za-z0-9_.:-]{1,128}$'
@@ -352,7 +412,7 @@ components:
               type: string
         workloadAudit:
           type: object
-          description: Services whose signed definition declares `audit` true (1.12). Other services are omitted.
+          description: Services whose signed definition declares `audit` true (1.13). Other services are omitted.
           additionalProperties: {const: true}
         workloadIndexes:
           description: >-
@@ -363,6 +423,38 @@ components:
           additionalProperties:
             type: string
             pattern: '^sha256:[0-9a-f]{64}$'
+        inputs:
+          description: >-
+            Administrator input bindings from Shell installation (1.12). Absent for operator-approved intents, which
+            are not provisioned.
+          type: object
+          additionalProperties: false
+          properties:
+            egress:
+              description: Requested egress profile to the operator profile bound to it
+              type: object
+              additionalProperties:
+                type: string
+            secrets:
+              description: Secret reference to its value source
+              type: object
+              additionalProperties:
+                enum: [generated, administrator, operator]
+        provisioning:
+          description: What the controller provisions per manifest service, present exactly when `inputs` is (1.12)
+          type: object
+          additionalProperties:
+            type: object
+            required: [database, migration, generatedSecrets]
+            properties:
+              database:
+                type: boolean
+              migration:
+                description: The service's signed migration declaration, or null
+              generatedSecrets:
+                type: array
+                items:
+                  type: string
         routingPlans:
           description: Approved pending logical route declarations ordered by the signed manifest
           type: array

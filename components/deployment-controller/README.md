@@ -188,6 +188,65 @@ replacing it in place (Compose files keep their inode) or updating the
 Secret, then restart the workload. Withdraw an approval to stop the next
 reconcile; the controller removes the fence-owned workload on refusal.
 
+### Provisioning (PRD 0031)
+
+An intent approved through Shell installation (Registry handoff 1.12)
+carries `inputs` and `provisioning`. For such a fence, the administrator's
+bindings replace the operator file's `approvals`. The operator file then
+needs only `egressProfiles`, whose entries may also name `destinationFile`,
+an absolute path to the destination document delivered for that profile.
+Fences without `inputs` keep the operator-file path described above, which
+installer-provisioned applications use. `watch-native-installs` provisions
+pending fences from the Registry's `provision` queue before reconciling
+them. Reconciliation of a provisioned fence waits until its `done` step is
+recorded.
+
+Provisioning connects as `fp_provisioner` with the URL in
+`FP_PROVISIONER_URL_FILE`, which must name database `fp_provisioner` and
+`sslrootcert`. `provision-provisioner.sh PASSWORD_FILE` (beside
+`provision-db.sh`, run by the PostgreSQL administrator, PostgreSQL 16 or
+later) creates the role with CREATEDB and CREATEROLE but not superuser.
+`configure.py provisioner` writes the password and the controller URL. The
+steps are `roles`, `database`, `grants`, `migration:<service>`,
+`generated-secrets`, `egress`, `runtime-credential` and `done`. Each step is
+recorded at the Registry and repeats safely under an advisory lock. The
+database is created with connection limit 0 and opened only after its
+grants. The migration runs as described in
+[the manifest contract](../../contracts/plugin-manifest.md#provisioning-and-migration-invocation):
+
+- Compose: a container `fp-migrate-<32 hex>` on the PostgreSQL network
+  `FP_POSTGRES_DOCKER_NETWORK`, with its URL and CA in a directory under
+  `FP_APPLICATION_INPUT_ROOT`, which the controller mounts read-write.
+- Kubernetes: a Pod of the same name in the workload namespace, its URL in
+  Secret `fp-migration-<32 hex>`. `fp-migration-pods` in
+  `kubernetes/connected-admission.yaml` admits only that shape. Its only
+  egress is the `fp-egress-profile-migration-database` NetworkPolicy.
+
+The migration container or Pod and its credential are removed after every
+run, successful or failed; the step record keeps `MIGRATION_FAILED`. The
+runtime password is one per plugin, because the database and roles are
+shared by every organization that installs the plugin. It is generated
+once into `fp-database-<16 hex>/runtime-password` under
+`FP_APPLICATION_INPUT_ROOT`, outside every organization's input scope, and
+delivered unchanged to every fence. It is not rotated. Generated secrets are written only when absent:
+as `secret.<name>` files on Compose, and as immutable Secrets
+`fp-generated-<hash>` on Kubernetes, where 409 keeps the existing value.
+Delivering the runtime credential on Kubernetes needs controller workload
+enrollment (increment 3) and until then fails with
+`DATABASE_PROVISIONING_FAILED`.
+
+Operator commands:
+
+- `provision TARGET ORG REQUEST FENCE` provisions one fence and reports to
+  the Registry.
+- `provision-snapshot TARGET` provisions from a JSON snapshot on standard
+  input and reports to standard output. Tests use it.
+- `drop-provisioned PLUGIN DATABASE` drops the plugin's database and roles
+  for a retained-data purge. `DATABASE` must repeat the derived
+  `fp_a<16 hex>` name as confirmation. It also removes the stored runtime
+  password. The Registry purge does not call it (see PRD 0031, increment 4
+  notes).
+
 Run `activate-connected TARGET ORG REQUEST FENCE` as the separate activator
 with no daemon socket. Set `FP_CONNECTED_PROBE_CA_FILE` and
 `FP_CONNECTED_PROBE_IDENTITY_FILE` to the private CA and mTLS identity.

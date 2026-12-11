@@ -1035,6 +1035,15 @@
             "$ref": "#/$defs/key"
           }
         },
+        "generatedSecrets": {
+          "description": "Secret references, each also listed in secretRefs, whose value the platform generates as 32 random bytes when the plugin is installed and keeps across reinstallation and upgrade.",
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/key"
+          }
+        },
         "egressProfiles": {
           "type": "array",
           "maxItems": 32,

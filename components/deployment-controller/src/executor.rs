@@ -1,4 +1,4 @@
-mod application;
+pub(crate) mod application;
 mod enroll;
 mod image_load;
 mod runtime_observation;
@@ -35,10 +35,13 @@ struct Snapshot {
     /// Services whose signed definition declares `audit: true` (PRD 0031 Q2).
     #[serde(default, rename = "workloadAudit")]
     audit: BTreeMap<String, bool>,
+    /// Platform-provisioned installations record their input bindings in the approval (handoff 1.12).
+    #[serde(default)]
+    inputs: Option<application::Bindings>,
 }
 
 /// The node architecture as OCI platforms name it.
-fn node_architecture() -> Result<&'static str> {
+pub(crate) fn node_architecture() -> Result<&'static str> {
     match std::env::consts::ARCH {
         "x86_64" => Ok("amd64"),
         "aarch64" => Ok("arm64"),
@@ -52,7 +55,7 @@ fn node_architecture() -> Result<&'static str> {
 /// `reference` among its repository digests. For an image addressed through its signed index, the engine must also
 /// list exactly one locally available image manifest for this node's platform, and that manifest must be the
 /// approved one. Images that declare volumes are never approved.
-fn engine_image_approved(image: &Value, reference: &str, platform: Option<&str>, architecture: &str) -> bool {
+pub(crate) fn engine_image_approved(image: &Value, reference: &str, platform: Option<&str>, architecture: &str) -> bool {
     // Docker reports Docker Hub references without its default registry prefix.
     let short = reference.strip_prefix("docker.io/").unwrap_or(reference);
     let listed = image["RepoDigests"].as_array()
@@ -193,36 +196,36 @@ fn installation_id(value: &str) -> bool {
     (1..=63).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
-pub fn workload_name(organization: &str, request: &str, fence: &str, service: &str) -> String {
+pub(crate) fn workload_name(organization: &str, request: &str, fence: &str, service: &str) -> String {
     let owner = fingerprint(&[organization, request, fence]);
     format!("fp-{}", fingerprint(&[&owner, service]))
 }
 
-fn fingerprint(parts: &[&str]) -> String {
+pub(crate) fn fingerprint(parts: &[&str]) -> String {
     let framed = parts.join("/");
     digest(&SHA256, framed.as_bytes()).as_ref().iter()
         .take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= 128
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
 }
 
-enum Target {
+pub(crate) enum Target {
     Compose,
     /// `installation` labels every object the controller creates, so an operator can remove exactly its own.
     Kubernetes { namespace: String, token: String, installation: Option<String> },
 }
 
-struct Adapter {
-    target: Target,
+pub(crate) struct Adapter {
+    pub(crate) target: Target,
     origin: Url,
     client: Client,
 }
 
 impl Adapter {
-    fn new(target: &str) -> Result<Self> {
+    pub(crate) fn new(target: &str) -> Result<Self> {
         let builder = Client::builder().no_proxy().redirect(Policy::none())
             .timeout(Duration::from_secs(3));
         let (target, origin, builder): (_, String, _) = match target {
@@ -260,7 +263,7 @@ impl Adapter {
         })
     }
 
-    async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<&Value>)
+    pub(crate) async fn call(&self, method: Method, path: &str, query: &[(&str, &str)], body: Option<&Value>)
         -> Result<(StatusCode, Value)>
     {
         self.send(method, path, query, body, "application/json").await
@@ -304,7 +307,9 @@ impl Adapter {
         Ok((status, value))
     }
 
-    async fn docker_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
+    /// The engine's record of the workload's approved image, with the reference to run it by. A missing image is
+    /// loaded from the package store first; with a fence, only while that fence is current.
+    pub(crate) async fn docker_image(&self, workload: &Workload, fence: Option<&Fence<'_>>) -> Result<(String, Value)> {
         let architecture = node_architecture()?;
         let reference = workload.engine_image();
         let platform = workload.index.as_ref().map(|_| workload.platform_digest());
@@ -319,13 +324,22 @@ impl Adapter {
             if !store.is_absolute() {
                 return Err("ADAPTER_CONFIGURATION");
             }
-            fence.current().await?;
+            if let Some(fence) = fence {
+                fence.current().await?;
+            }
             image_load::load(DOCKER_SOCKET, store, workload, architecture).await?;
             (status, image) = self.call(Method::GET, &inspect, manifests, None).await?;
             if !status.is_success() || !engine_image_approved(&image, &reference, platform, architecture) {
                 return Err("ADAPTER_IMAGE_UNAVAILABLE");
             }
         }
+        Ok((reference, image))
+    }
+
+    async fn docker_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
+        let architecture = node_architecture()?;
+        let platform = workload.index.as_ref().map(|_| workload.platform_digest());
+        let (reference, image) = self.docker_image(workload, Some(fence)).await?;
         let mode = if let Some(connected) = &workload.connected {
             let (status, network) = self.call(Method::GET, &format!("/networks/{}", connected.network), &[], None).await?;
             if !status.is_success() || network["Id"] != connected.network || network["Internal"] != true
@@ -707,7 +721,7 @@ fn docker_connection_matches(container: &Value, workload: &Workload) -> bool {
         })
 }
 
-fn docker_id(id: &str) -> bool {
+pub(crate) fn docker_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -720,7 +734,7 @@ fn contains(observed: &Value, requested: &Value) -> bool {
     }
 }
 
-struct Fence<'a> {
+pub(crate) struct Fence<'a> {
     organization: &'a str,
     request: &'a str,
     nonce: &'a str,
@@ -807,7 +821,8 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                 let none = Vec::new();
                 let secrets = snapshot.secrets.get(&service).unwrap_or(&none);
                 let egress = snapshot.egress.get(&service).unwrap_or(&none);
-                let inputs = application::Inputs::resolve(&adapter.target, fence.organization, &snapshot.plugin, secrets, egress)?;
+                let inputs = application::Inputs::resolve(&adapter.target, fence.organization, &snapshot.plugin, secrets, egress,
+                    snapshot.inputs.as_ref())?;
                 if connected {
                     let identity = snapshot.identities.get(&service).ok_or("HANDOFF_RESPONSE_INVALID")?;
                     let port = *snapshot.ports.get(&service).ok_or("HANDOFF_RESPONSE_INVALID")?;

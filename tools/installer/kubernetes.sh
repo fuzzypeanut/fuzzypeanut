@@ -164,11 +164,14 @@ metadata:
   labels: {pod-security.kubernetes.io/enforce: restricted, $owned: "$FP_INSTALLATION"}
 MANIFEST
     fi
-    local existed=0
+    local existed=0 migration=0
     owner_of validatingadmissionpolicy/fp-connected-workloads >/dev/null && existed=1
+    owner_of validatingadmissionpolicy/fp-migration-pods >/dev/null && migration=1
     kubectl apply -f "$admission" >/dev/null
     ((existed)) || kubectl label validatingadmissionpolicy/fp-connected-workloads \
         validatingadmissionpolicybinding/fp-connected-workloads "$owned=$FP_INSTALLATION" >/dev/null
+    ((migration)) || kubectl label validatingadmissionpolicy/fp-migration-pods \
+        validatingadmissionpolicybinding/fp-migration-pods "$owned=$FP_INSTALLATION" >/dev/null
     sync_runtime postgres postgres-config storage
 }
 
@@ -339,20 +342,22 @@ start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
     if done_stage inputs; then approve_inputs; fi
-    # As in suite.sh: Identity's and fp_auth's Audit writer keys (existing keys stay) and Audit's trust in them.
+    # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
+    # trust in them.
     configure audit-writers
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"
     sync_inputs
     database_up
-    if ! done_stage audit-writers; then
+    if ! done_stage audit-writers-registry; then
         # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
+        # Admission is idempotent, so an installation that admitted the first two keys admits them again.
         local key
-        for key in owner-identity owner-auth; do
+        for key in owner-identity owner-auth owner-registry-audit; do
             operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
-        mark audit-writers
+        mark audit-writers-registry
     fi
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null

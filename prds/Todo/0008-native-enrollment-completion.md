@@ -64,4 +64,11 @@ Implementation choices made while building, recorded here because they differ fr
 
 ## Verification status
 
-The first administrator and an ordinary user passed the shared QR invitation path on Compose. Results for organization invitations and authenticator reset are recorded in the [verification record](../../docs/verification-prd-0008.md). [Original acceptance](../Done/0004-shell-design-sdks.md) · [PRD 0004 verification record](../../docs/verification-prd-0004.md)
+The first administrator and an ordinary user passed the shared QR invitation path on Compose. Results for organization invitations and authenticator reset are recorded in the [verification record](../../docs/verification-prd-0008.md).
+
+**Release-gate runs on main `7ee047e` (2026-12-11).** The installer Chromium `members` phase passed on Compose, Helm on Restricted K3s and the 4 GiB host, on AMD64 and ARM64. `platform-auth`, `platform-authorization` and `shell-browser` passed too. Runs: [48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453), [48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764) and [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928). [Evidence](../../docs/verification-prd-0008.md#release-gate-runs-on-main-7ee047e)
+
+Still open:
+
+- AC7 federation in Chromium. No browser case exists yet, so test code is needed before it can run.
+- The manual screen-reader review. [Original acceptance](../Done/0004-shell-design-sdks.md) · [PRD 0004 verification record](../../docs/verification-prd-0004.md)

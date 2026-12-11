@@ -2,9 +2,9 @@
 # Complete-suite qualification of the Helm path (FP_TARGET=helm) on a disposable Restricted K3s node in Docker, on a
 # hosted CI runner. Installs from this checkout, enrolls the administrator in Chromium through suite.sh forward, opens
 # all seven applications, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster
-# binding, an interrupted update, update and rollback across a chart change, and backup, removal and restore with
-# synthetic data, while a foreign Deployment and Service in fp-workloads must survive every one of them. Destroys the
-# node and installation it creates.
+# binding, an interrupted update, update and rollback across a chart change, backup, removal and restore with
+# synthetic data, and operator recovery of the first administrator, while a foreign Deployment and Service in
+# fp-workloads must survive every one of them. Destroys the node and installation it creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -226,4 +226,28 @@ browser apps
 browser verify
 foreign_intact
 pass 'restore from the backup recovered the account and data on a cluster without the installation'
+
+# Operator recovery of the first administrator after losing every browser-held factor (AR-3), on Helm. Audit, Identity
+# and both fp_auth instances are stopped while recover-administrator runs, so its metadata-only events must persist in
+# the services' outboxes and reach Audit only after they restart (AR-5).
+recovery_services=(audit identity fp-auth admin-auth)
+kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=0 >/dev/null
+selector="app.kubernetes.io/name in ($(IFS=,; echo "${recovery_services[*]}"))"
+for _ in $(seq 1 180); do [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]] && break; sleep 1; done
+[[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]]
+bash "$suite" recover-administrator | tee "$work/recover.out"
+grep -q 'The first administrator is contained' "$work/recover.out"
+kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=1 >/dev/null
+for service in "${recovery_services[@]}"; do
+    kubectl -n fuzzypeanut-system rollout status "deployment/$service" --timeout=300s >/dev/null
+done
+bash "$suite" health
+install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+browser recover
+browser apps
+browser verify
+bash "$suite" recover-administrator >/dev/null
+bash "$suite" recover-administrator >/dev/null
+foreign_intact
+pass 'on Helm, recover-administrator contained the administrator while Audit, Identity and fp_auth were stopped; re-enrollment restored the same account with its data, the events reached Audit after restart, and reruns are safe'
 echo 'PASS complete-suite Helm qualification on Restricted K3s' | tee -a "$results"

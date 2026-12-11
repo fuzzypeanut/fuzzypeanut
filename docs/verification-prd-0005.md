@@ -160,13 +160,38 @@ The full service suite was not run locally because the local Docker address pool
 
 The CI results are recorded in the PR.
 
+### Release-gate runs on main (7ee047e)
+
+On 2026-12-11 the owner authorized the automatable release-gate runs. All three workflows were dispatched on `main` at `7ee047e726e1bfa575b3ac7ce3f95b27430113c1` on GitHub-hosted runners. That revision pins Contacts `1.0.0-dev.23` in `tools/installer/suite.sh`.
+
+| Run | Job | Architecture | Result |
+|---|---|---|---|
+| [Complete-suite installer 48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453) | `clean-install` (Compose) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665511)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665540)) | Passed, 76 PASS lines each, 0 FAIL |
+| same | `helm` (Restricted K3s) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665476)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665002)) | Passed, 73 PASS lines each, 0 FAIL |
+| same | `upgrade` from `1ab014b` (Compose) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665681)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665499)) | Passed, 39 PASS lines each, 0 FAIL |
+| [Small-host 48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764) | `install-4gib` (Compose, Docker capped at 4 GiB) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764/job/149693675277)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764/job/149693674846)) | Passed, 77 PASS lines each, 0 OOM kills |
+| [Native qualification 48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928) | `service (contacts-starter)` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149693686830)) | AMD64 | Passed, including all 13 CardDAV conformance cases (AC1–AC11) |
+| same | `unit (contacts-starter)`, `unit (gateway)`, `frontend (contacts-starter)` | AMD64 | Passed |
+
+What these runs show for Contacts dev.23:
+
+- On Compose, Helm on Restricted K3s and the 4 GiB host, on both AMD64 and ARM64, the signed Contacts workload installed with the suite. It mounted in the workspace for the administrator and a member, and answered its live API through the Gateway. Its sharing directory found the member, and removal from `members` revoked access on the next request.
+- The seeded contact survived a no-op reinstall, stop and start, a Docker daemon restart, backup, `remove --delete-data` and restore. The Helm job ran the same stages.
+- In the upgrade run, the seeded contact survived a failed update with automatic rollback, an interrupted update, the update to `7ee047e`, refused rollback and restore, and the rollback to `1ab014b`.
+- An administrator reset revoked the member's devices (`fp.identity.account.devices.revoke` in Audit).
+
+What these runs do not show:
+
+- The installer browser test makes no CardDAV request and creates no connected device. CardDAV discovery, device credentials, book selection and suspension, and Gateway forwarding of the new DAV methods and headers, did not run on either complete-suite target. The CardDAV conformance cases ran only in the `service` fixture on AMD64.
+- In the same Native qualification run, `signed-compose` and `restricted-k3s-probe` failed. Neither one exercises Contacts. See the PRD 0005 gate table for the details.
+
 ### Not claimed
 
 - Thunderbird, Apple Contacts and DAVx5 interoperability, including the Thunderbird re-run against unconditional PUT.
-- End-to-end Gateway forwarding.
-- The complete-suite Compose and Kubernetes repeat for dev.23. Its prerequisite, PR #48, has merged, but the runs have not been performed.
+- End-to-end Gateway forwarding of the new DAV methods and headers. No complete-suite test sends a DAV request.
+- Connected-device and CardDAV scope through the complete Compose and Kubernetes installations. The dev.23 complete-suite repeat above covers the Contacts application, but not CardDAV.
 - Signed dev.23 in owner-dev.
-- ARM64 runtime.
+- CardDAV on ARM64. The Contacts workload ran on ARM64 in the runs above, but the CardDAV cases did not.
 - Release accessibility and security.
 
 Known behaviors for client qualification:

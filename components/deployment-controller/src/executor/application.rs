@@ -1,10 +1,14 @@
-//! Operator-approved application inputs named by signed service declarations.
+//! Approved application inputs named by signed service declarations.
 //!
 //! A manifest names secret references and egress profiles but never supplies
-//! values or destinations. The operator approves each name for an exact
-//! organization and plugin, provisions the values in an application-scoped
-//! directory or Secret, and defines how each egress profile is enforced.
-//! The controller never reads secret contents.
+//! values or destinations. The operator defines how each egress profile is
+//! enforced. A platform-provisioned installation records, in its Registry
+//! approval, the operator profile each requested profile is bound to and the
+//! source of each secret; the handoff carries those bindings (handoff 1.12).
+//! An operator-provisioned installation instead relies on the operator file's
+//! legacy `approvals` list for the exact organization and plugin. Values live
+//! in an application-scoped directory or Secret. The controller never reads
+//! secret contents.
 
 use super::{Result, Target, docker_id};
 use ring::digest::{SHA256, digest};
@@ -19,18 +23,37 @@ const EGRESS_LABEL: &str = "egress.fuzzypeanut.io";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Policy {
+pub(crate) struct Policy {
     #[serde(default)]
-    egress_profiles: BTreeMap<String, Profile>,
+    pub(crate) egress_profiles: BTreeMap<String, Profile>,
+    /// Operator approvals for installations made before platform provisioning. Fences whose handoff carries
+    /// `inputs` ignore them.
     #[serde(default)]
     approvals: Vec<Approval>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Profile {
+pub(crate) struct Profile {
+    /// What the profile reaches, shown to administrators who bind a requested profile to it.
+    #[allow(dead_code)]
+    description: Option<String>,
     /// Immutable ID of the operator-owned Docker bridge that implements this profile.
-    compose_network: Option<String>,
+    pub(crate) compose_network: Option<String>,
+    /// Absolute path of the operator-written destination document delivered as each bound profile's
+    /// `egress/<name>.json` on Compose.
+    pub(crate) destination_file: Option<String>,
+}
+
+/// The input bindings a platform-provisioned approval recorded: requested egress profile to operator profile,
+/// and secret reference to its source (`generated`, `administrator` or `operator`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Bindings {
+    #[serde(default)]
+    pub(crate) egress: BTreeMap<String, String>,
+    #[serde(default)]
+    pub(crate) secrets: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -47,13 +70,14 @@ struct Approval {
 pub(crate) struct Inputs {
     scope: String,
     secrets: Vec<String>,
-    egress: Vec<String>,
+    /// Requested profile and the operator profile that enforces it.
+    egress: Vec<(String, String)>,
     networks: Vec<String>,
     directory: Option<String>,
 }
 
 /// Manifest key: lowercase words separated by single hyphens, at most 63 bytes.
-pub(super) fn key(value: &str) -> bool {
+pub(crate) fn key(value: &str) -> bool {
     (1..=63).contains(&value.len())
         && value.as_bytes()[0].is_ascii_lowercase()
         && !value.ends_with('-')
@@ -69,7 +93,7 @@ pub fn scope(organization: &str, plugin: &str) -> String {
     format!("fp-application-{}", &hash[..48])
 }
 
-fn policy() -> Result<Policy> {
+pub(crate) fn policy() -> Result<Policy> {
     let path = env::var("FP_APPLICATION_INPUT_POLICY").map_err(|_| "WORKLOAD_POLICY")?;
     let mut bytes = Vec::new();
     fs::File::open(path).map_err(|_| "ADAPTER_CONFIGURATION")?
@@ -79,7 +103,8 @@ fn policy() -> Result<Policy> {
     }
     let policy: Policy = serde_json::from_slice(&bytes).map_err(|_| "ADAPTER_CONFIGURATION")?;
     if !policy.egress_profiles.keys().all(|name| key(name))
-        || !policy.egress_profiles.values().all(|p| p.compose_network.as_deref().is_none_or(docker_id))
+        || !policy.egress_profiles.values().all(|p| p.compose_network.as_deref().is_none_or(docker_id)
+            && p.destination_file.as_deref().is_none_or(|file| Path::new(file).is_absolute()))
     {
         return Err("ADAPTER_CONFIGURATION");
     }
@@ -87,8 +112,8 @@ fn policy() -> Result<Policy> {
 }
 
 impl Inputs {
-    pub(super) fn resolve(target: &Target, organization: &str, plugin: &str, secrets: &[String], egress: &[String])
-        -> Result<Option<Self>>
+    pub(super) fn resolve(target: &Target, organization: &str, plugin: &str, secrets: &[String], egress: &[String],
+        bindings: Option<&Bindings>) -> Result<Option<Self>>
     {
         if secrets.is_empty() && egress.is_empty() {
             return Ok(None);
@@ -97,23 +122,36 @@ impl Inputs {
             return Err("HANDOFF_RESPONSE_INVALID");
         }
         let policy = policy()?;
-        let approval = policy.approvals.iter()
-            .find(|a| a.organization == organization && a.plugin == plugin)
-            .ok_or("WORKLOAD_POLICY")?;
-        if !secrets.iter().all(|s| approval.secret_refs.contains(s))
-            || !egress.iter().all(|p| approval.egress_profiles.contains(p))
-        {
-            return Err("WORKLOAD_POLICY");
-        }
+        let bound = match bindings {
+            // The Registry checked the approval's bindings against the signed declarations; every name must be bound.
+            Some(bindings) => {
+                if !secrets.iter().all(|s| bindings.secrets.contains_key(s)) {
+                    return Err("WORKLOAD_POLICY");
+                }
+                egress.iter().map(|p| bindings.egress.get(p).filter(|op| key(op)).map(|op| (p.clone(), op.clone())))
+                    .collect::<Option<Vec<_>>>().ok_or("WORKLOAD_POLICY")?
+            }
+            None => {
+                let approval = policy.approvals.iter()
+                    .find(|a| a.organization == organization && a.plugin == plugin)
+                    .ok_or("WORKLOAD_POLICY")?;
+                if !secrets.iter().all(|s| approval.secret_refs.contains(s))
+                    || !egress.iter().all(|p| approval.egress_profiles.contains(p))
+                {
+                    return Err("WORKLOAD_POLICY");
+                }
+                egress.iter().map(|p| (p.clone(), p.clone())).collect()
+            }
+        };
         let mut networks = Vec::new();
-        for profile in egress {
+        for (_, profile) in &bound {
             let definition = policy.egress_profiles.get(profile).ok_or("WORKLOAD_POLICY")?;
             if matches!(target, Target::Compose) {
                 networks.push(definition.compose_network.clone().ok_or("WORKLOAD_POLICY")?);
             }
         }
         let scope = scope(organization, plugin);
-        let mut inputs = Self { scope, secrets: secrets.to_vec(), egress: egress.to_vec(), networks, directory: None };
+        let mut inputs = Self { scope, secrets: secrets.to_vec(), egress: bound, networks, directory: None };
         if matches!(target, Target::Compose) {
             let root = env::var("FP_APPLICATION_INPUT_ROOT").unwrap_or_else(|_| "/run/fp/application-inputs".into());
             let root = Path::new(&root);
@@ -136,7 +174,7 @@ impl Inputs {
     /// Provisioned key and its read-only path below [`MOUNT`].
     pub(super) fn files(&self) -> impl Iterator<Item = (String, String)> + '_ {
         self.secrets.iter().map(|name| (format!("secret.{name}"), format!("secrets/{name}")))
-            .chain(self.egress.iter().map(|name| (format!("egress.{name}.json"), format!("egress/{name}.json"))))
+            .chain(self.egress.iter().map(|(name, _)| (format!("egress.{name}.json"), format!("egress/{name}.json"))))
     }
 
     pub(super) fn source(&self, name: &str) -> Option<String> {
@@ -152,9 +190,9 @@ impl Inputs {
         json!({"name":"application-inputs","secret":{"secretName":self.scope,"defaultMode":288,"items":items}})
     }
 
-    /// Pod labels selected by operator-installed egress NetworkPolicies.
+    /// Pod labels selected by operator-installed egress NetworkPolicies, one per enforcing operator profile.
     pub(super) fn kubernetes_labels(&self, labels: &mut Map<String, Value>) {
-        for profile in &self.egress {
+        for (_, profile) in &self.egress {
             labels.insert(format!("{EGRESS_LABEL}/{profile}"), json!("approved"));
         }
     }

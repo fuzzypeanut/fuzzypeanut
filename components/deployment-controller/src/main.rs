@@ -1,6 +1,8 @@
 mod executor;
 mod handoff;
+mod migration;
 mod native_install;
+mod provision;
 mod readiness;
 
 use serde::Deserialize;
@@ -118,6 +120,29 @@ async fn run() -> Result<(), &'static str> {
     if let [command,target,organization] = args.as_slice()
         && matches!(command.as_str(),"watch-native-installs" | "watch-native-activation") {
         return native_install::watch(target,organization,command=="watch-native-activation").await;
+    }
+    if let [command, target, organization, request, fence] = args.as_slice()
+        && command == "provision"
+    {
+        return native_install::provision_fence(target, organization, request, fence).await;
+    }
+    if let [command, target] = args.as_slice()
+        && command == "provision-snapshot"
+    {
+        // Operator qualification: provision from an adapter-scoped handoff snapshot read from standard input,
+        // reporting each step on standard output instead of to the Registry.
+        let mut bytes = Vec::new();
+        stdin().take(256 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| "INVALID_REQUEST")?;
+        let input: Value = serde_json::from_slice(&bytes).map_err(|_| "INVALID_REQUEST")?;
+        let mut plan = provision::Plan::from_snapshot(&input["snapshot"])?;
+        plan.fence = input["fence"].as_str().filter(|fence| executor::identifier(fence)).ok_or("INVALID_REQUEST")?.to_owned();
+        let adapter = executor::Adapter::new(target)?;
+        return provision::run(&adapter, &plan, &provision::Report::Output).await;
+    }
+    if let [command, plugin, database] = args.as_slice()
+        && command == "drop-provisioned"
+    {
+        return provision::drop_database(plugin, database).await;
     }
     if let [command, organization, plugin] = args.as_slice()
         && command == "application-scope"

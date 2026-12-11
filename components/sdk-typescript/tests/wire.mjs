@@ -171,7 +171,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 67, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 72, appearance: 5, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -201,6 +201,12 @@ test('facades keep their established wire requests', async () => {
     await readAudit('org-household', 7)
     await administration.inviteAccount('a1', 't1', 'k3', undefined, 'org-household')
     await administration.resetAccountAuthenticator({login: 'admin', password: 'p', code: '123456', accountId: 'a2', token: 't2'}, 'k4')
+    const fingerprint = 'a'.repeat(64)
+    await administration.addSource('org-household', {name: 'mirror', url: 'file:///sources/mirror/', fingerprint, privateNetwork: false}, 0, 'k5')
+    await administration.setSourceEnabled('org-household', 'mirror', fingerprint, false, 1, 'k6')
+    await administration.removeSource('org-household', 'mirror', fingerprint, 2, 'k7')
+    await administration.trustPublisher('org-household', {keyId: 'net.example.key', publisher: 'net.example', namespace: 'net.example', publicKey: 'p', fingerprint}, 3, 'k8')
+    await administration.revokePublisher('org-household', 'net.example.key', fingerprint, 4, 'k9')
   } finally {
     globalThis.fetch = previous
   }
@@ -214,5 +220,12 @@ test('facades keep their established wire requests', async () => {
     ['/api/v1/admin/accounts/invitations', 'POST', null, null, 'k3', '{"accountId":"a1","token":"t1","organizationId":"org-household"}'],
     ['/api/v1/admin/accounts/authenticator-reset', 'POST', null, null, 'k4',
       '{"login":"admin","password":"p","code":"123456","accountId":"a2","token":"t2"}'],
+    ['/api/v1/admin/sources', 'PUT', 'org-household', '"0"', 'k5',
+      `{"operation":"add","name":"mirror","url":"file:///sources/mirror/","fingerprint":"${'a'.repeat(64)}","privateNetwork":false}`],
+    ['/api/v1/admin/sources', 'PUT', 'org-household', '"1"', 'k6', `{"operation":"disable","name":"mirror","fingerprint":"${'a'.repeat(64)}"}`],
+    ['/api/v1/admin/sources', 'DELETE', 'org-household', '"2"', 'k7', `{"name":"mirror","fingerprint":"${'a'.repeat(64)}"}`],
+    ['/api/v1/admin/publishers', 'PUT', 'org-household', '"3"', 'k8',
+      `{"operation":"trust","keyId":"net.example.key","publisher":"net.example","namespace":"net.example","publicKey":"p","fingerprint":"${'a'.repeat(64)}"}`],
+    ['/api/v1/admin/publishers', 'PUT', 'org-household', '"4"', 'k9', `{"operation":"revoke","keyId":"net.example.key","fingerprint":"${'a'.repeat(64)}"}`],
   ])
 })

@@ -47,9 +47,12 @@ export FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock)
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 network="${project}_postgres"
-export FP_CONNECTED_ID
+export FP_CONNECTED_ID FP_POSTGRES_ID
 set_connected_id() {
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null ||
+        printf '%064d' 0)
+    # Controller-owned migrations run on the PostgreSQL network (PRD 0031).
+    FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null ||
         printf '%064d' 0)
 }
 set_connected_id
@@ -90,14 +93,15 @@ build_image() {
     rm -f "$copy"
     return "$status"
 }
-# Identity's and fp_auth's Audit writer keys; an installation bootstrapped before they existed gains them here.
+# Identity's, fp_auth's and the Registry's Audit writer keys; an installation bootstrapped before they existed gains
+# them here.
 # Audit accepts a writer only for a key admitted in its database as well as listed in its trust; admission is idempotent.
 audit_writers() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py audit-writers
     dc up -d --wait postgres
     local key
-    for key in owner-identity owner-auth; do
+    for key in owner-identity owner-auth owner-registry-audit; do
         operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
     done
 }

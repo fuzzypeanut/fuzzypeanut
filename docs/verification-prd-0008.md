@@ -69,6 +69,27 @@ On `5cdef27`, the `clean-install` runs failed before the browser phase with `ART
 
 The final results of the complete browser phase are on pull request #57.
 
+## Release-gate runs on main (7ee047e)
+
+On 2026-12-11 the owner authorized these runs. They were dispatched on `main` at `7ee047e726e1bfa575b3ac7ce3f95b27430113c1` on GitHub-hosted runners.
+
+| Run | Job | Architecture | Result |
+|---|---|---|---|
+| [Complete-suite installer 48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453) | `clean-install` (Compose) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665511)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665540)) | Passed |
+| same | `helm` (Restricted K3s) | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665476)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453/job/149693665002)) | Passed |
+| [Small-host 48699049764](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764) | `install-4gib` | AMD64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764/job/149693675277)), ARM64 ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699049764/job/149693674846)) | Passed, 0 OOM kills |
+| [Native qualification 48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928) | `platform-auth` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149693686555)), `platform-authorization` ([job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928/job/149693686695)), `platform-identity`, `shell-browser` (including the `FP_TEST_ACCOUNT_ADMIN` and enrollment modes) | AMD64 | Passed |
+
+All six installer jobs passed every Chromium `members` assertion for this PRD, with no failures:
+
+- unknown and consumed invitations and a replayed setup were refused;
+- passkey enrollment worked, and the passkey survived self-service authenticator replacement;
+- the administrator reset refused a wrong password, then succeeded. The member's session and old factors were refused, and the answer carried only the invitation expiry;
+- the member re-enrolled through the reset invitation as the same account, with a new passkey. Organization membership was kept, Audit attributed the reset to the administrator, and the old passkey was refused;
+- an organization invitation enrolled a new account that joined as a plain member, with the invitation and admission attributed to the administrator.
+
+That covers AC2, AC4, AC5, AC6, AC8 (the browser response) and AC10 on Compose, Helm and the 4 GiB host, on both AMD64 and ARM64. The `platform-auth` service suite passed the `FP_TEST_ADMIN_RESET` matrix (AC2–AC5, AC7–AC9 at service level). `platform-authorization` passed invited-member admission (AC1, AC9).
+
 ## Local checks
 
 Run in containers:
@@ -82,5 +103,5 @@ Run in containers:
 
 ## Open
 
-- **Federation in Chromium (AC7).** Federated sign-in after a reset, and native enrollment of a federated-only account, are verified at the service level with a signed OIDC fixture proof, not in a browser. The installer has no OIDC provider, and the Shell's Dex browser suite does not run in CI yet. PRD 0008 stays in Todo until a Chromium run against Dex passes.
+- **Federation in Chromium (AC7).** Federated sign-in after a reset, and native enrollment of a federated-only account, are verified at the service level with a signed OIDC fixture proof, not in a browser. The installer has no OIDC provider. The Shell's Dex browser suite now runs in CI (`shell-browser`), but none of its modes covers a reset or a federated-only invitation. So no Chromium case for AC7 exists to run. Test code is needed before this gate can run. PRD 0008 stays in Todo until a Chromium run against Dex passes.
 - Manual screen-reader verification of the reset dialog and the invite section remains part of the release gate, as for PRD 0004.

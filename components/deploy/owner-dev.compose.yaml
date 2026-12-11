@@ -99,6 +99,11 @@ services:
     command: [serve-handoff]
     environment:
       <<: *db
+      # Source and publisher-trust administration events go to the acting administrator's organization ledger.
+      FP_AUDIT_ORIGIN: https://audit:8443
+      FP_AUDIT_CA_FILE: /run/fp/ca.crt
+      FP_AUDIT_ISSUER: owner-registry-audit
+      FP_AUDIT_KEY_FILE: /run/fp/audit.key
       FP_REGISTRY_PACKAGE_BLOBS: /packages
       FP_REGISTRY_PACKAGE_ARCH: amd64
       FP_REGISTRY_NATIVE_INSTALL_TARGET: compose
@@ -148,13 +153,19 @@ services:
       # PRD 0031 increment 3: missing workload images load from the verified package store. Enrollment of workload
       # credentials starts only when the controller is also given the workload CA (FP_WORKLOAD_CA_KEY_FILE).
       FP_PACKAGE_BLOBS: /packages
+      # Provisioning (PRD 0031 increment 4): the fp_provisioner URL that `configure.py provisioner` writes, and the
+      # PostgreSQL network that controller-owned migration containers join.
+      FP_PROVISIONER_URL_FILE: /run/fp/provisioner-url
+      FP_POSTGRES_DOCKER_NETWORK: ${FP_POSTGRES_ID:-}
     volumes:
       - "${FP_SECRETS_DIR}/controller:/run/fp:ro"
       - /var/run/docker.sock:/run/fp/docker.sock
-      # Writable so the controller can enroll bundles; it already holds the Docker socket, so it gains no privilege.
+      # Writable so the controller can enroll bundles and merge runtime credentials into their application.json; it
+      # already holds the Docker socket, so it gains no privilege.
       - "${FP_SECRETS_DIR}/workload-credentials:${FP_SECRETS_DIR}/workload-credentials"
       - "${FP_SECRETS_DIR}/packages:/packages:ro"
-      - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs:ro"
+      # Read-write: provisioning writes generated secrets, egress destination documents and migration credentials.
+      - "${FP_SECRETS_DIR}/application-inputs:${FP_SECRETS_DIR}/application-inputs"
   activator:
     <<: *runtime
     image: fuzzypeanut-deployment-controller:owner-dev

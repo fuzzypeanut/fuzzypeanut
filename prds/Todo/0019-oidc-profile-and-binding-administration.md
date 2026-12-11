@@ -41,4 +41,14 @@ Traceability and results: [verification record](../../docs/verification-prd-0019
 
 ## Verification status
 
-Dex discovery, pre-activation testing, activation of a deployment-managed profile, organization policy, linking and unlinking passed browser verification under PRD 0004. Multi-profile selection, profile-bound activation and browser migration are implemented on `prd/0019-oidc-profile-binding-administration`; their hosted CI results are in the [verification record](../../docs/verification-prd-0019.md). [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+Dex discovery, pre-activation testing, activation of a deployment-managed profile, organization policy, linking and unlinking passed browser verification under PRD 0004. Multi-profile selection, profile-bound activation and browser migration are implemented on `prd/0019-oidc-profile-binding-administration`; their hosted CI results are in the [verification record](../../docs/verification-prd-0019.md).
+
+**Release-gate run on main `7ee047e` (2026-12-11).** `platform-identity`, `platform-oidc-wrapper`, `unit (gateway)`, `sdk` and `shell-browser` passed on AMD64 in [48699052928](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699052928).
+
+Still open:
+
+- The Chromium migration cases. CI never sets `FP_TEST_PROVIDER_MIGRATION=1`, so they have not run.
+- ARM64 and Restricted K3s runs of the new browser cases. The installer configures no OIDC adapter.
+- The manual screen-reader review.
+
+[Evidence](../../docs/verification-prd-0019.md#release-gate-run-on-main-7ee047e) [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
