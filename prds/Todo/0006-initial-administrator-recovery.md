@@ -16,24 +16,46 @@ Reuse the authorization, rate limits, enrollment, canonical binding and session 
 
 No recovery endpoint may permit an unauthenticated MFA bypass, redisplay an active seed, or expose stored recovery codes. Do not add a deployment backdoor. The complete-suite installer will retain only the operator documentation and tooling entry point needed to invoke qualified recovery.
 
+## Acceptance criteria
+
+Each criterion is met only by a named check that ran and passed. "Reused" means the evidence comes from the shared PRD 0002 mechanism, not from a recovery-specific run.
+
+| ID | Measurable criterion | Check |
+| --- | --- | --- |
+| AC-1 | Starting a replacement needs the current session, the exact browser origin, the password and a current TOTP code or unused recovery code. Cross-account, cross-session, superseded, cancelled, expired and replayed ceremonies are refused. | fp-auth conformance `FP_TEST_REPLACE_AUTHENTICATOR=1` (CI `platform-auth`) |
+| AC-2 | In Chromium, the Shell Account screen verifies the password and a current code, shows a new setup key, confirms a code from it and lists new recovery codes. Afterwards the old seed is refused, the new one signs in, the session that performed it stays signed in and an earlier passkey still works. | Installer browser phase `members` on Compose and Helm |
+| AC-3 | Of concurrent confirmations, exactly one succeeds. Success rejects the old seed and every prior recovery code, and discloses new codes once. Cancelled or expired attempts leave the current authenticator usable. | fp-auth conformance `FP_TEST_REPLACE_AUTHENTICATOR=1` |
+| AC-4 | `suite.sh recover-administrator` contains the account in one Identity transaction: binding retired, sessions and device credentials revoked, generation advanced, open invitations withdrawn. It issues a single-use invitation that expires after one hour. fp_auth retires the old password, authenticator, recovery codes and passkeys. Both steps are safe to rerun. | fp-auth conformance `FP_TEST_ACCOUNT_RECOVERY=1`; installer `qualify.sh` and `helm.sh` run the command three times |
+| AC-5 | A browser holding no cookies or factors re-enrolls with the invitation. Enrollment verifies a new authenticator code and requires saving fresh recovery codes. Sign-in reaches the same canonical actor ID. The administrator still reads the administrative Audit API, opens all seven applications and finds the seeded data. | Installer browser phases `recover`, `apps` and `verify` on Compose (`qualify.sh`) and Helm (`helm.sh`) |
+| AC-6 | After containment, the sessions held before recovery at both Shell origins answer 401, the old administrative session cannot read Audit, and the old password and authenticator answer 401. | Installer browser phase `recover` on Compose and Helm |
+| AC-7 | Previously issued scoped proofs stop working within their four-second lifetime (`exp = iat + 4`, `components/gateway/src/main.rs`). Session validity is checked against PostgreSQL on each request, so every replica sees the revocation at commit. | Reused: PRD 0002 I4 (existing proof denial at most 4.602 s after native recovery on Compose and Helm) |
+| AC-8 | Audit, read through `GET /api/v1/admin/audit`, holds the recovery request, containment, session revocation, credential retirement, re-enrollment and completion for the canonical target. The installer is the actor for the first three and the session revocation, `operator` for the retirement, and the account itself for re-enrollment and completion. Each event carries only the eight metadata fields. | Installer browser phase `recover` on Compose and Helm |
+| AC-9 | On Helm, the recovery events persist while Audit, Identity and both fp_auth instances are stopped during `recover-administrator`, and reach Audit after those services restart. | `helm.sh` recovery stage |
+| AC-10 | No invitation token, password, seed or recovery code appears in a service log or in an Audit or membership outbox record. | fp-auth conformance log and outbox scan |
+
+## Traceability
+
+| Requirement | Criteria | Implementation | Evidence |
+| --- | --- | --- | --- |
+| AR-1 | AC-1, AC-2 | `components/fp-auth/src/authenticator.rs` and `main.rs` (`/api/v1/auth/local/authenticator/replace`, `/confirm`, `/cancel`); Gateway allow-list in `components/gateway/src/browser.rs` and `main.rs`; Shell `components/shell/src/RecoveryCodes.svelte` | `platform-auth`; installer `members` phase |
+| AR-2 | AC-3, AC-2 | `components/fp-auth/src/authenticator.rs` | `platform-auth`; installer `members` phase |
+| AR-3 | AC-4, AC-5 | Identity `recover-account` in `components/identity/src/operator.rs`; fp_auth `retire-account` in `components/fp-auth/src/credentials.rs`; `recover-administrator` in `tools/installer/suite.sh` (Helm through `operator_file` and `operator` in `tools/installer/kubernetes.sh`); [INSTALL.md](../../INSTALL.md#recovering-the-first-administrator) | `platform-auth`; `qualify.sh`; `helm.sh` |
+| AR-4 | AC-6, AC-7, AC-4 | Identity `sessions/revoke-others` and the session generation in `recover-account` | Installer `recover` phase; PRD 0002 I4 (reused) |
+| AR-5 | AC-8, AC-9, AC-10 | `components/identity/src/audit.rs` (`identity_audit_outbox`, writer `owner-identity`); `components/fp-auth/src/audit.rs` (writer `owner-auth`); Helm delivery in `components/deploy/helm/suite/templates/platform.yaml` (PR #66) | Installer `recover` phase on Compose and Helm; `platform-auth` |
+
 ## Implementation status
 
-Self-service authenticator replacement (AR-1, AR-2 and the session-revocation part of AR-4) is implemented in fp_auth, Identity (`sessions/revoke-others`), Gateway and the Shell Account screen. The native TLS conformance suite (`FP_TEST_REPLACE_AUTHENTICATOR=1` in `components/fp-auth/tests/rust-conformance.py`) passed against fresh PostgreSQL: fresh password plus TOTP or recovery-code verification, exact-origin denial, cross-account and cross-session denial, superseded, cancelled, expired and replayed ceremonies, one winner among concurrent confirmations, old seed and recovery-code rejection, new seed and code acceptance, revocation of the account's other sessions only, and metadata-only `credential_event` rows. Shell browser verification, multi-replica and cross-origin revocation measurement, previously issued scoped proofs, Audit service events (AR-5) and Helm qualification remain open.
+Status on 2026-12-10, from `origin/main` at `7ee047e` plus this branch.
 
-Operator recovery of the initial administrator (AR-3) is implemented as `suite.sh recover-administrator` ([INSTALL.md](../../INSTALL.md#recovering-the-first-administrator)):
-- **Containment.** Identity's `recover-account` operator command, at the database-owner operator boundary, contains the account in one transaction. It retires the provider binding, revokes every platform session and device credential, advances the session generation, and withdraws open invitations. It then issues a single-use, one-hour recovery invitation.
-- **Credential retirement.** fp_auth's `retire-account` disables the old credential, deletes its recovery codes, passkeys and replacement ceremonies, and frees the sign-in name. Rerunning it is safe.
-- **Re-enrollment.** The owner enrolls through the ordinary ceremony, which verifies the new authenticator and issues fresh recovery codes. The canonical account, its operator-managed administrator role, memberships and grants are unchanged.
-- **Conformance.** `FP_TEST_ACCOUNT_RECOVERY=1` covers:
-  - containment of a live session, and refusal of an unknown account;
-  - old-factor rejection, and safe retry;
-  - wrong-code rejection, single use, and fresh recovery codes;
-  - preservation of the administrator role, and journal entries.
-- **Installer qualification.** The installer qualification runs the procedure on Compose after every browser-held factor is discarded.
+**Already on main and verified in CI** (native qualification `platform-auth`, run 48655650769; complete-suite installer, run 48672456568, Compose on AMD64 and ARM64):
+- Self-service authenticator replacement (AR-1, AR-2) in fp_auth, Gateway and the Shell Account screen. The Shell browser check runs in the installer's `members` phase on Compose and Helm (AC-2).
+- Operator recovery `suite.sh recover-administrator` (AR-3): Identity `recover-account` containment, fp_auth `retire-account`, then ordinary re-enrollment with a single-use one-hour invitation. The Compose qualification runs it after restore, discards every browser-held factor, and re-enrolls the same canonical administrator with its data (AC-4, AC-5). Session revocation at both Shell origins (AC-6).
+- Audit events (AR-5) from Identity (`owner-identity`) and fp_auth (`owner-auth`), read back through the administrative Audit API in the Compose qualification (AC-8). Log and outbox secret scan in conformance (AC-10).
+- Helm delivery of Identity and fp_auth events to Audit (PR #66). Before this branch it was configured but not exercised by any recovery check on Helm.
 
-Audit events (AR-5, Identity part): Identity records metadata-only account security events in `identity_audit_outbox` and delivers them to the installation organization's Audit ledger with its own signed writer key (`owner-identity`). The events are:
-- the recovery request, containment and session revocation of `recover-account`;
-- recovery completion;
-- self-service revocation of other sessions.
+**Added on this branch:** the Helm qualification (`tools/installer/tests/helm.sh`) now runs operator recovery on Restricted K3s after restore. It stops Audit, Identity and both fp_auth instances while `recover-administrator` runs, restarts them, then runs the browser `recover`, `apps` and `verify` phases and two more reruns. This verifies AR-3, AC-6 and AC-8 on Helm, the delivery configured by PR #66 and AR-5's restart persistence (AC-9). INSTALL.md already listed `recover-administrator` among the commands that work on Helm; this is the first check of that claim.
 
-Audit accepts identical replays, so retries and replicas are safe. The fp-auth conformance checks the outbox rows; the installer qualification reads the events back through the administrative Audit API after recovery. fp_auth delivers its credential changes the same way, with its own writer key (`owner-auth`): enrollment, authenticator replacement, password change, recovery-code rotation, passkey removal, operator retirement, and incomplete session revocation. They target the canonical account, which fp_auth learns from Identity when it establishes a session. owner-dev and the installer configure both writers; `owner-dev.sh start` and `update`, and `suite.sh` install and start, create any missing writer key first, so existing installations keep starting. Still open: Helm. The Helm chart deploys infrastructure only, so this depends on the complete-suite Helm deployment.
+**Still open:**
+- AR-4 multi-replica measurement specific to recovery. The chart and Compose run one replica of each platform service. AC-7 relies on PRD 0002's evidence for the same session and proof mechanism, not on a recovery-specific run.
+- Production release gates: owner acceptance, production qualification and the PRD 0002 production blockers. This PRD stays a production release blocker until the owner accepts it.
+
