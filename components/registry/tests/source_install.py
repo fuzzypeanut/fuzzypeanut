@@ -396,10 +396,12 @@ try:
     fence = sql("SELECT nonce::text FROM registry_execution_fence WHERE organization=%s AND request_id=%s",
                 (ORG, provisioned["requestId"]))[0][0]
     request_id = provisioned["requestId"]
-    assert controller("take-inputs", ORG, request_id, fence, key=Ed25519PrivateKey.generate())[0] == 403, \
-        "an unadmitted key takes nothing"
-    assert controller("take-inputs", ORG, request_id, str(uuid.uuid4()))[0] == 403, "a stale fence takes nothing"
-    assert controller("take-inputs", ORG, request_id, fence, scope="registry:take-inputs:kubernetes")[0] == 403
+    for refused, why in ((controller("take-inputs", ORG, request_id, fence, key=Ed25519PrivateKey.generate()),
+                          "an unadmitted key takes nothing"),
+                         (controller("take-inputs", ORG, request_id, str(uuid.uuid4())), "a stale fence takes nothing"),
+                         (controller("take-inputs", ORG, request_id, fence, scope="registry:take-inputs:kubernetes"),
+                          "a key signing for another target takes nothing")):
+        assert refused == (403, {"code": "HANDOFF_DENIED"}), (why, refused)
     assert controller("take-inputs", ORG, request_id, fence) == (200, {"target": "compose", "inputs": [
         {"pluginId": "org.example.ledger", **token}]})
     assert controller("deliver-inputs", ORG, request_id, fence) == (200, {"target": "compose", "delivered": 1})
