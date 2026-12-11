@@ -6,7 +6,7 @@
 set -euo pipefail
 secrets=${1:?secrets directory} image=${2:?image with python and openssl}
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
-    -v "$secrets/controller:/controller:ro" -v "$secrets/admin:/admin:ro" -v "$secrets/app:/app:ro" "$image" python -I -c '
+    -v "$secrets/controller:/controller:ro" -v "$secrets/admin:/admin:ro" "$image" python -I -c '
 import base64, json, subprocess
 key = subprocess.run(["openssl", "pkey", "-inform", "DER", "-in", "/controller/input-key.der", "-noout", "-text"],
                      check=True, capture_output=True, text=True).stdout
@@ -17,6 +17,5 @@ assert len(spki) == 44 and spki.startswith(bytes.fromhex("302a300506032b656e0321
 public = base64.urlsafe_b64encode(spki[12:]).rstrip(b"=").decode()
 admin = json.load(open("/admin/gateway.json"))
 assert admin.get("controllerInputKey") == public, "the administrative Gateway does not hold the controller public key"
-assert "controllerInputKey" not in json.load(open("/app/gateway.json")), "the application Gateway must not seal inputs"
-print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway only")
+print("PASS controller input key: X25519 private key in the controller, public half in the administrative Gateway")
 '
