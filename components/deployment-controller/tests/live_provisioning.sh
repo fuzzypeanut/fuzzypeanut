@@ -489,11 +489,12 @@ sed "s/system:serviceaccount:fuzzypeanut-system:controller/$actor/" \
     components/deployment-controller/kubernetes/connected-admission.yaml | kube apply -f - >/dev/null
 postgres_ip=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${project}_postgres\").IPAddress}}" \
     "$(compose ps -q postgres)")
-endpoint() {
-    printf 'apiVersion: v1\nkind: Service\nmetadata: {name: postgres, namespace: %s}\nspec: {ports: [{port: 5432}]}\n---\n' "$1"
-    printf 'apiVersion: discovery.k8s.io/v1\nkind: EndpointSlice\nmetadata: {name: fixture-postgres, namespace: %s, labels: {kubernetes.io/service-name: postgres}}\n' "$1"
-    printf 'addressType: IPv4\nports: [{port: 5432, protocol: TCP}]\nendpoints: [{addresses: ["%s"]}]\n---\n' "$postgres_ip"
-}
+# Cluster DNS answers the bare name `postgres` from every namespace, as the fixture certificate names it; admission
+# admits no Service in the connected namespace. k3s CoreDNS serves its NodeHosts file; restarted Pods mount it current.
+hosts="$(kube -n kube-system get configmap coredns -o jsonpath='{.data.NodeHosts}')"$'\n'"$postgres_ip postgres"
+kube -n kube-system patch configmap coredns --type=merge -p "$(jq -cn --arg hosts "$hosts" '{data:{NodeHosts:$hosts}}')" >/dev/null
+kube -n kube-system rollout restart deployment/coredns >/dev/null
+kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
 {
     printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: fp-control, labels: {pod-security.kubernetes.io/enforce: restricted}}\n---\n'
     printf 'apiVersion: v1\nkind: Namespace\nmetadata: {name: fp-workloads, labels: {pod-security.kubernetes.io/enforce: restricted, fuzzypeanut.io/connected-workloads: "true"}}\n---\n'
@@ -505,8 +506,6 @@ endpoint() {
     printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: executor, namespace: fp-workloads}\n'
     printf 'subjects: [{kind: ServiceAccount, name: controller, namespace: fp-control}]\n'
     printf 'roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: executor}\n---\n'
-    endpoint fp-control
-    endpoint fp-workloads
 } | kube apply -f - >/dev/null
 [[ "$(kube --as="$actor" -n fp-workloads auth can-i get secrets || true)" == no ]] || fail 'the controller may read Secrets'
 [[ "$(kube --as="$actor" -n fp-workloads auth can-i list secrets || true)" == no ]] || fail 'the controller may list Secrets'
