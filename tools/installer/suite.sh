@@ -4,7 +4,7 @@
 #   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
-#            | remove [--delete-data]
+#            | remove [--delete-data] | build-images
 #
 # Configuration (environment, all optional):
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
@@ -17,6 +17,8 @@
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
+#   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
+#                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
 #   FP_TARGET        compose (default) or helm: the complete suite on a Restricted Kubernetes cluster (INSTALL.md,
 #                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH
 #   FP_KUBE_CONTEXT  helm only: the kubeconfig context to install on       default: KUBECONFIG's current context;
@@ -167,8 +169,13 @@ build() {
     copy=$(mktemp "$home/.Dockerfile.XXXXXX")
     awk -v jobs="${FP_CARGO_JOBS:-2}" -f tools/installer/rust-build.awk "$dockerfile" >"$copy" ||
         { rm -f "$copy"; fail 'FP_CARGO_JOBS must be a positive integer.'; }
+    local cache=()
+    if [[ -n ${FP_BUILD_CACHE:-} ]]; then
+        local scope="${tag%%:*}-$(architecture)"
+        cache=(--cache-from "$FP_BUILD_CACHE,scope=$scope" --cache-to "$FP_BUILD_CACHE,scope=$scope")
+    fi
     printf '    %s\n' "$tag"
-    DOCKER_BUILDKIT=1 docker build -q "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
+    DOCKER_BUILDKIT=1 docker build -q "${cache[@]}" "$@" -f "$copy" -t "$tag" "$context" >/dev/null || { rm -f "$copy"; fail "Building $tag failed."; }
     rm -f "$copy"
 }
 
@@ -989,6 +996,12 @@ case "${1:-}" in
         fail 'Mail did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
     echo 'Mail restarted with the approved servers.'
+    ;;
+  build-images)
+    # Only build (or keep) this checkout's images, as install would, for example to share them between CI jobs.
+    preflight
+    install -d -m 700 "$home"
+    build_images
     ;;
   forward) forward ;;
   update) update ;;

@@ -33,7 +33,76 @@ jobs:
             --mount "type=bind,source=$PWD/components/deploy/helm/suite,target=/chart,readonly" \
             alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 \
             lint --strict /chart --namespace fuzzypeanut-system --set tag=preflight --set installation=preflight
+  images:
+    # Builds this revision's suite images once per architecture with suite.sh's own build path (the same Dockerfile
+    # transform, Rust jobs and tags as install), and hands them to the install jobs, whose builds then find every image
+    # present. BuildKit layers are cached in this repository's Actions cache, one scope per image and architecture.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          # The installer signs locally built images by digest, which requires the containerd image store.
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          # Reclaim only the unused Android SDK and .NET on this disposable runner.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h "$RUNNER_TEMP"
+      # BuildKit's gha cache backend reads the Actions runtime token and cache URLs from the environment of the build;
+      # only JavaScript actions receive them, so export them to the following steps of this job.
+      - name: Expose the Actions cache service to BuildKit
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            for (const [name, value] of Object.entries(process.env)) {
+              if (!name.startsWith('ACTIONS_')) continue;
+              if (name === 'ACTIONS_RUNTIME_TOKEN') core.setSecret(value);
+              core.exportVariable(name, value);
+            }
+      - name: Build the suite images as install does
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_CARGO_JOBS: '4'
+          FP_BUILD_CACHE: type=gha
+        run: |
+          started=$(date +%s)
+          bash tools/installer/suite.sh build-images
+          echo "MEASURE suite images built in $(( $(date +%s) - started )) s"
+      - name: Save the images and record the digests signing will use
+        run: |
+          set -o pipefail
+          tag=$(git rev-parse --short=12 HEAD)
+          mapfile -t images < <(docker image ls --filter "reference=fuzzypeanut-*:$tag" --format '{{.Repository}}:{{.Tag}}' | sort)
+          (( ${#images[@]} > 0 )) || { echo "No images tagged $tag." >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/suite-images"
+          for image in "${images[@]}"; do
+            digest=$(docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -m1 "^${image%%:*}@sha256:") ||
+              { echo "The image store recorded no digest for $image." >&2; exit 1; }
+            printf '%s %s\n' "$image" "$digest"
+          done | tee "$RUNNER_TEMP/suite-images/digests.txt"
+          started=$(date +%s)
+          docker save "${images[@]}" | zstd -q -T0 -3 -o "$RUNNER_TEMP/suite-images/images.tar.zst"
+          echo "MEASURE ${#images[@]} images saved in $(( $(date +%s) - started )) s: $(du -h "$RUNNER_TEMP/suite-images/images.tar.zst" | cut -f1)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
   clean-install:
+    needs: images
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +125,22 @@ jobs:
           # Reclaim only the unused Android SDK and .NET on this disposable runner.
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+      - name: Load the shared suite images and check signing still finds their digests
+        run: |
+          set -o pipefail
+          started=$(date +%s)
+          zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
+          rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+          while read -r image digest; do
+            docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$digest" ||
+              { echo "$image lost its digest $digest in save and load." >&2; exit 1; }
+            echo "loaded $image with $digest"
+          done < "$RUNNER_TEMP/suite-images/digests.txt"
+          echo "MEASURE suite images loaded in $(( $(date +%s) - started )) s"
       - name: Build the browser test image
         run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
       - name: Install, enroll, operate, back up and restore
@@ -88,6 +173,8 @@ jobs:
   upgrade:
     # Install the previous revision (the pull request's base, or main's previous commit when dispatched) and seed data,
     # then qualify a failed update, an interrupted update, the update, refused rollback and restore, and rollback.
+    # It builds both revisions itself, without the images job or a cache: the earlier installation must keep serving
+    # while update builds the new images.
     strategy:
       fail-fast: false
       matrix:
@@ -136,6 +223,7 @@ jobs:
           path: ${{ runner.temp }}/evidence
           retention-days: 14
   helm:
+    needs: images
     # The Helm path (FP_TARGET=helm) on a disposable Restricted K3s node: the same stages and browser qualification.
     strategy:
       fail-fast: false
@@ -159,6 +247,32 @@ jobs:
           kubectl version --client
           helm version
           df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+      - name: Load the shared suite images and check signing still finds their digests
+        run: |
+          set -o pipefail
+          started=$(date +%s)
+          zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
+          rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+          while read -r image digest; do
+            docker image inspect "$image" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -qxF "$digest" ||
+              { echo "$image lost its digest $digest in save and load." >&2; exit 1; }
+            echo "loaded $image with $digest"
+          done < "$RUNNER_TEMP/suite-images/digests.txt"
+          echo "MEASURE suite images loaded in $(( $(date +%s) - started )) s"
+      # The newer revision's build in helm.sh reads the layers the images job cached (see there).
+      - name: Expose the Actions cache service to BuildKit
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            for (const [name, value] of Object.entries(process.env)) {
+              if (!name.startsWith('ACTIONS_')) continue;
+              if (name === 'ACTIONS_RUNTIME_TOKEN') core.setSecret(value);
+              core.exportVariable(name, value);
+            }
       - name: Build the browser test image
         run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
       - name: Install with Helm on Restricted K3s, enroll, operate, back up and restore
@@ -167,6 +281,7 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_CARGO_JOBS: '4'
+          FP_BUILD_CACHE: type=gha
         run: bash tools/installer/tests/helm.sh
       - name: Collect diagnostics
         if: failure()
