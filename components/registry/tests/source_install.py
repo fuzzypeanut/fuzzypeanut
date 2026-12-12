@@ -14,6 +14,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -117,7 +118,7 @@ def controller(path, organization, request, fence, *, key=None, scope=None):
               "iat": now, "exp": now + 4}
     content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
     token = content + "." + s.encoded((key or CONTROLLER).sign(content.encode()))
-    route = {"take-inputs": "inputs", "deliver-inputs": "inputs-delivered"}[path]
+    route = {"take-inputs": "inputs", "deliver-inputs": "inputs-delivered", "inspect-execution": "inspect"}[path]
     body = json.dumps({"organization": organization, "request": request, "fence": fence}).encode()
     http = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/execution/{route}/compose", body, {
         "Authorization": "Bearer " + token, "Content-Type": "application/json"})
@@ -210,6 +211,22 @@ def activate(request):
                  "AND organization=%s", (ORG,))[0][0]
     assert sql("SELECT registry_activate_runtime(%s,%s,%s,'compose','fixture-install-activator','default',%s,%s)",
                (ORG, request, fence, public, int(time.time()) + 5)) == [(True,)]
+
+
+def executable(request):
+    """Whether the deployment controller may still inspect, and so reconcile, REQUEST's fence (handoff 1.x)."""
+    fence = sql("SELECT nonce::text FROM registry_execution_fence WHERE organization=%s AND request_id=%s",
+                (ORG, request))[0][0]
+    status, reply = controller("inspect-execution", ORG, request, fence)
+    assert (status, reply.get("code")) in ((200, None), (403, "HANDOFF_DENIED")), (status, reply)
+    return status == 200
+
+
+def current(request):
+    """REQUEST's intent is at the organization's generation, in the row and in its snapshot."""
+    return sql("SELECT i.organization_generation=o.generation AND (i.snapshot->>'generation')::bigint=o.generation "
+               "FROM registry_intent i JOIN registry_organization o USING (organization) "
+               "WHERE i.organization=%s AND i.request_id=%s", (ORG, request)) == [(True,)]
 
 
 s.catalog("migrate")
@@ -413,6 +430,53 @@ try:
     print("PASS a plugin needing a database and an administrator secret is approved with its inputs; only the "
           "admitted controller holding the fence takes the sealed value, and delivery deletes it")
 
+    # Owner decision 2026-12-12: advancing the organization generation carries the intents of every plugin whose
+    # approval did not change. The upgrade of Notes stays executable after Ledger's install advanced the generation;
+    # Notes 1.0.0, whose own approval the upgrade replaced, stays fenced.
+    assert executable(upgrade["requestId"]) and current(upgrade["requestId"]), "another plugin's install fences nothing"
+    assert executable(request_id) and current(request_id)
+    assert not executable(request), "a replaced approval leaves the earlier intent stale"
+    # Concurrent installs of two plugins: each confirmation is continued against the generation the other advanced,
+    # and every untouched intent ends at the final generation.
+    alpha = package("org.example.alpha", "1.0.0")
+    beta = package("org.example.beta", "1.0.0")
+    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta], serial=3,
+                revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.alpha") and offer("org.example.beta"), "the third index", timeout=240)
+    pair = [confirm("install", item, review(item)[1]) for item in (alpha, beta)]
+    replies = [None, None]
+
+    def send(index):
+        replies[index] = call(pair[index])
+    threads = [threading.Thread(target=send, args=(index,)) for index in (0, 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for index, confirmed in enumerate(pair):
+        if replies[index][0] == 409 and replies[index][1] == {"code": "STALE_GENERATION"}:
+            # The other confirmation advanced the Available view's revision first; the Shell reloads and confirms.
+            pair[index] = confirmed = dict(confirmed, revision=listed()["revision"], requestId=str(uuid.uuid4()))
+            replies[index] = call(confirmed)
+        assert replies[index] == (200, {"requestId": confirmed["requestId"], "accepted": True}), replies[index]
+    for confirmed in pair:
+        state = until(lambda: (request_state(confirmed["requestId"]) or {}).get("state") in ("pending", "refused")
+                      and request_state(confirmed["requestId"]), "the concurrent installation")
+        assert state["state"] == "pending", state
+    for each in [confirmed["requestId"] for confirmed in pair] + [upgrade["requestId"], request_id]:
+        assert executable(each) and current(each), each
+    print("PASS installing other plugins, concurrently too, carries every unchanged plugin's intent to the new "
+          "generation; the intent of a replaced approval stays fenced")
+    # Withdrawing Ledger's approval fences Ledger's intent and nothing else.
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    s.catalog("revoke-approval", ORG, "org.example.ledger", generation)
+    assert not executable(request_id), "a withdrawn approval fences its intent"
+    for each in [confirmed["requestId"] for confirmed in pair] + [upgrade["requestId"]]:
+        assert executable(each) and current(each), each
+    print("PASS withdrawing one plugin's approval fences its intent and carries the others")
+
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
@@ -420,7 +484,7 @@ try:
     source = until(lambda: next((item for item in listed()["sources"] if item["name"] == SOURCE
                                          and item["refresh"]["state"] == "refused"), None),
                    "the refused refresh", timeout=240)
-    assert source["serial"] == 2 and source["refresh"]["code"], source
+    assert source["serial"] == 3 and source["refresh"]["code"], source
     assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
     print("PASS a refused refresh keeps the previous verified index and shows its code")
 

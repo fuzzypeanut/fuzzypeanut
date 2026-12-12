@@ -45,6 +45,15 @@ browser() {
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
+# The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
+# Ledger, or approving anything else, leaves the earlier installations' intents executable).
+workloads_running() {
+    local running
+    running=$(docker ps -q --filter label=fuzzypeanut.io/execution --filter status=running \
+        --filter "network=${project}_connected" | wc -l)
+    [[ "$running" == 8 ]] || { bash "$suite" status; echo "Expected 8 running workloads, found $running" >&2; exit 1; }
+    pass "$1: all seven applications and the Ledger plugin are running"
+}
 memory() { free -m | awk '/^Mem:/ {print $3}'; }
 cgroup=${FP_MEMORY_CGROUP:+/sys/fs/cgroup/$FP_MEMORY_CGROUP}
 cgroup_memory() {
@@ -176,6 +185,7 @@ jq -n --rawfile ca "$work/mailserver/ca.crt" '{servers: [{id: "household", name:
     domains: ["example.test"]}]}' >"$work/mail-servers.json"
 bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
+workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 docker rm -f "$mail_server" >/dev/null
 browser carddav
@@ -188,6 +198,7 @@ pass 'rerunning install on a finished installation changed nothing'
 
 bash "$suite" stop
 bash "$suite" start
+workloads_running 'after stop and start'
 browser verify
 pass 'stop and start preserved the account, session and data'
 
