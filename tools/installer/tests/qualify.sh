@@ -80,6 +80,17 @@ service_container() {
     docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" \
         --filter label=com.docker.compose.oneoff=False "${@:2}"
 }
+# PostgreSQL connections by role and database, and any backend the kernel or PostgreSQL ended, recorded before the
+# database is deleted (memory evidence for the 4 GiB qualification).
+postgres_evidence() {
+    local container
+    container=$(service_container postgres)
+    [[ -n "$container" ]] || return 0
+    measure "PostgreSQL connections $1: $(docker exec "$container" sh -c 'PGPASSWORD="$(cat /run/fp/admin-password)" \
+        psql -U postgres -AtF= -c "SELECT usename, count(*) FROM pg_stat_activity WHERE backend_type='"'client backend'"' GROUP BY 1 ORDER BY 2 DESC"' \
+        2>/dev/null | tr '\n' ' ')"
+    docker logs "$container" 2>&1 | grep -A3 -E 'terminated by signal|out of memory' >>"$evidence/postgres-crashes.txt" || true
+}
 # A provisioning or migration container (anything on the database network but PostgreSQL itself) is running.
 database_work() {
     local running postgres
@@ -212,6 +223,7 @@ bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the backup directory is 0700 and every backup file is 0600'
+postgres_evidence "before remove"
 bash "$suite" remove --delete-data
 [[ ! -e "$FP_HOME" ]]
 [[ -z $(docker volume ls -q --filter label=com.docker.compose.project=fuzzypeanut) ]]
