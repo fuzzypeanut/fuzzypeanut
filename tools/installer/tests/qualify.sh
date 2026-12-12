@@ -219,6 +219,7 @@ pass 'remove --delete-data deleted the installation and its volumes'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
 bash "$suite" health
+workloads_running 'after restore'
 browser signin
 browser apps
 browser verify

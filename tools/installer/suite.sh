@@ -694,14 +694,25 @@ source_applications() {
     directory
 }
 
+# Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
+# whose fence may still run, so that start and restore bring back the whole installation.
 reconcile_applications() {
-    local app fence host request
+    local app fence host request plugin
+    local -A seen=()
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
         { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        seen[$request]=1
         controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
     done
+    [[ "$fp_target" == compose ]] || return 0
+    while read -r request fence plugin; do
+        [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
+        controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
+    done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
+        jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
 }
 
 # Stops APP's running workload, if it is the installation's current fence; reconcile starts it again.
@@ -713,9 +724,14 @@ stop_workload() {
     actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
     if [[ "$actual" == "$expected" ]]; then docker stop "$host" >/dev/null; fi
 }
+# Stops the default applications and every plugin installed in the Administrative Shell (all workloads the controller
+# runs on the connected network).
 stop_applications() {
-    local app
+    local app container
     for app in "${apps[@]}"; do stop_workload "$app"; done
+    for container in $(docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker stop "$container" >/dev/null
+    done
 }
 
 enrollment_notice() {
