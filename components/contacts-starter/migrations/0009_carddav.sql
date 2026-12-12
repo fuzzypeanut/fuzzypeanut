@@ -17,7 +17,15 @@ CREATE TABLE dav_change (
     PRIMARY KEY (organization,owner,book,counter)
 );
 CREATE INDEX dav_change_by_name ON dav_change (organization,owner,book,name,counter DESC);
-REVOKE UPDATE, DELETE ON dav_change FROM fp_contacts_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE UPDATE, DELETE ON dav_change FROM %1$I', runtime);
+END $$;
 
 INSERT INTO dav_change (organization,owner,book,counter,name,deleted)
 SELECT organization,actor,coalesce(book_id::text,'personal'),
@@ -58,4 +66,12 @@ CREATE TABLE dav_mutation (
     operation text NOT NULL,
     occurred_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-REVOKE UPDATE, DELETE ON dav_mutation FROM fp_contacts_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE UPDATE, DELETE ON dav_mutation FROM %1$I', runtime);
+END $$;

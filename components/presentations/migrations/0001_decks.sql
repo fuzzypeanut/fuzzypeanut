@@ -40,3 +40,14 @@ CREATE TABLE deck_mutation (
 );
 CREATE INDEX deck_pending_audit ON deck_mutation (organization, occurred_at) WHERE audit_delivered_at IS NULL;
 CREATE INDEX deck_history ON deck_mutation (organization, actor, deck_id, revision DESC);
+-- The mutation journal is append-only for the runtime role, except for recording Audit delivery.
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE UPDATE, DELETE ON deck_mutation FROM %1$I', runtime);
+    EXECUTE format('GRANT UPDATE (audit_delivered_at) ON deck_mutation TO %1$I', runtime);
+END $$;

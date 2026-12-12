@@ -209,7 +209,7 @@ The steps:
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
 
-An installation made before applications were installed from the local source cannot be updated this way. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
+An installation made before applications were installed from the local source cannot be updated this way. That includes the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 

@@ -23,6 +23,14 @@ CREATE TABLE workbook_reply (
     PRIMARY KEY (organization,workbook_id,thread_id,id),
     FOREIGN KEY (organization,workbook_id,thread_id) REFERENCES workbook_thread (organization,workbook_id,id)
 );
-REVOKE ALL ON workbook_thread, workbook_reply FROM PUBLIC, fp_spreadsheets_runtime;
-GRANT SELECT, INSERT, UPDATE (resolved) ON workbook_thread TO fp_spreadsheets_runtime;
-GRANT SELECT, INSERT ON workbook_reply TO fp_spreadsheets_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE ALL ON workbook_thread, workbook_reply FROM PUBLIC, %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE (resolved) ON workbook_thread TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT ON workbook_reply TO %1$I', runtime);
+END $$;
