@@ -61,8 +61,8 @@ project=${FP_PROJECT:-fuzzypeanut}
 interrupted=$work/interrupted.out
 interruptions=(postgres databases storage staging activation)
 declare -A interruption=([postgres]='PostgreSQL start' [databases]='database provisioning and migration'
-    [storage]='object storage and platform start' [staging]='package staging (Documents)'
-    [activation]='activation (Spreadsheets)')
+    [storage]='object storage and platform start' [staging]='publishing to the local source (Documents)'
+    [activation]='installation from the local source (Spreadsheets)')
 logged() { grep -qF "$1" "$interrupted"; }
 service_container() {
     docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" \
@@ -80,16 +80,16 @@ stage_started() {
       postgres) logged 'Starting PostgreSQL' && [[ -n $(service_container postgres -a) ]] ;;
       databases) logged 'Creating databases and running migrations' && database_work ;;
       storage) logged 'Starting the platform' && [[ -n $(service_container storage) ]] ;;
-      staging) [[ -e $FP_HOME/state/candidate/contacts ]] && compgen -G "$FP_HOME/.artifact.*" >/dev/null ;;
-      activation) [[ -e $FP_HOME/state/workload-spreadsheets ]] ;;
+      staging) [[ -e $FP_HOME/state/published/contacts ]] && compgen -G "$FP_HOME/runtime/sources/.incoming-*" >/dev/null ;;
+      activation) [[ -e $FP_HOME/state/request/spreadsheets ]] ;;
     esac
 }
 stage_finished() {
     case $1 in
       postgres) logged 'Creating databases and running migrations' ;;
       databases) [[ -e $FP_HOME/state/databases ]] ;;
-      storage) logged 'Signing and staging the seven applications' ;;
-      staging) [[ -e $FP_HOME/state/candidate/documents ]] ;;
+      storage) logged 'Publishing the seven applications to the local source' ;;
+      staging) [[ -e $FP_HOME/state/published/documents ]] ;;
       activation) [[ -e $FP_HOME/state/active/spreadsheets ]] ;;
     esac
 }

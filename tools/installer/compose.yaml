@@ -31,7 +31,8 @@ services:
   registry:
     image: "fuzzypeanut-registry:${FP_SUITE_TAG}"
     restart: unless-stopped
-  # Not started by suite.sh until it installs through sources (PRD 0031 increment 7).
+  # Fetches and verifies the packages of configured sources; suite.sh installs the default applications through the
+  # installation's local directory source (PRD 0031 increment 7).
   fetcher:
     image: "fuzzypeanut-registry:${FP_SUITE_TAG}"
     restart: unless-stopped
@@ -47,6 +48,18 @@ services:
     image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
     restart: unless-stopped
     command: [watch-native-installs, compose, "${FP_ORGANIZATION}"]
+    environment:
+      # Workload enrollment (PRD 0031 increment 3): the controller issues each application workload's credentials
+      # from the workload intermediate CA and admits its readiness and Audit writer keys through the signed APIs.
+      FP_WORKLOAD_CA_CERT_FILE: /run/fp/workload-ca.crt
+      FP_WORKLOAD_CA_KEY_FILE: /run/fp/workload-ca.key
+      FP_WORKLOAD_TRUST_CA_FILE: /run/fp/ca.crt
+      FP_WORKLOAD_AUTHORIZATION_ORIGIN: https://authorization:8443
+      FP_IDENTITY_ORIGIN: https://identity:8443
+      FP_IDENTITY_CA_FILE: /run/fp/ca.crt
+      FP_AUDIT_ORIGIN: https://audit:8443
+      FP_AUDIT_CA_FILE: /run/fp/ca.crt
+      FP_WORKLOAD_AUDIT_ORIGIN: https://audit:8443
   activator:
     image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
     restart: unless-stopped

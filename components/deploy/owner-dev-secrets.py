@@ -115,6 +115,14 @@ for directory in (*directories[:10], "activator"):
         tls(directory, hosts.get(directory,directory))
     put(f"{directory}/ca.crt",ca)
 tls("activator","owner-activator","clientAuth")
+# The workload intermediate CA (pathlen:0) the deployment controller issues workload TLS certificates from when it
+# enrolls an application workload (PRD 0031 increment 3, owner decision Q1). Only the controller holds its key.
+openssl("genpkey","-algorithm","EC","-pkeyopt","ec_paramgen_curve:P-256","-out","controller/workload-ca.key")
+openssl("req","-new","-key","controller/workload-ca.key","-subj","/CN=FuzzyPeanut Workload CA","-out","ca/request")
+put("ca/extensions","basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n"
+    "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
+openssl("x509","-req","-in","ca/request","-CA","ca/cert.crt","-CAkey","ca/private.key","-CAcreateserial","-days",365,
+        "-extfile","ca/extensions","-out","controller/workload-ca.crt")
 if os.environ.get("FP_BOOTSTRAP_GATEWAY_CLIENT") == "1":
     # The Gateway needs a client certificate for signed native workloads before any app starts.
     (root/"ca/app-client").mkdir()
@@ -187,11 +195,13 @@ def trust(service, entries):
 session_scopes=["identity:inspect","identity:appearance","identity:revoke","identity:delegate"]
 trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-admin":session_scopes,
     "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy"],
-    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]})
+    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"],
+    # The controller admits the readiness key of each workload it enrolls, and nothing else (PRD 0031 Q1).
+    "owner-controller":["identity:workload-admission"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
 trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
-               "owner-registry-audit":["audit:write"]})
+               "owner-registry-audit":["audit:write"],"owner-controller":["audit:workload-admission"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
          "platform.organizations.members.add","platform.organizations.members.remove","platform.application-access.manage",
@@ -220,6 +230,10 @@ for role, port in ports.items():
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
             registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose",
             controllerInputKey=input_key_public(root))
+    if role=="app" and os.environ.get("FP_BOOTSTRAP_GATEWAY_CLIENT") == "1":
+        # Workloads the controller enrolled are reached through the Registry's route resolution, with no entry here
+        # and no restart (PRD 0031 increment 3): their certificates chain to the installation CA.
+        config.update(workloadCaFile="/run/fp/ca.crt", workloadClientIdentityFile="/run/fp/client.pem")
     put(f"{role}/gateway.json",config)
 
 for owner_dir in (*directories,"operator","credentials","ca"):

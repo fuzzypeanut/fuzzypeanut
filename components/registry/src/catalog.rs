@@ -639,11 +639,20 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         }
         ["source", rest @ ..] => crate::staging::source_command(&db, rest).await,
         ["source-fetch", rest @ ..] => crate::staging::request_fetch(&db, rest).await,
+        ["source-install", rest @ ..] => crate::source_install::install_command(&db, rest).await,
+        ["source-install-status", rest @ ..] => crate::source_install::status_command(&db, rest).await,
+        ["generation", org] => {
+            id(org)?;
+            let generation: Option<i64> = sqlx::query_scalar(
+                "SELECT generation FROM registry_organization WHERE organization=$1 AND NOT pg_is_in_recovery()")
+                .bind(org).fetch_optional(&db).await.map_err(unavailable)?;
+            Ok(json!({"generation": generation.unwrap_or(0)}))
+        }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|generation"),
     }
 }
 
