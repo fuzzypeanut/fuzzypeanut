@@ -96,7 +96,8 @@ if ! git show "$base:$suite" | grep -q '^source_applications()'; then
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"
     base=HEAD
     git worktree add -q --detach "$target" HEAD
-    release=$(sed -n 's/.*\[contacts\]=\([^ ]*\).*/\1/p' "$suite" | head -1)
+    release=$(sed -n 's/^declare -A release=.*\[contacts\]=\([^ ]*\).*/\1/p' "$suite")
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || { echo "Cannot read the Contacts release from $suite" >&2; exit 1; }
     sed -i "s/\[contacts\]=$release/[contacts]=${release%.*}.$(( ${release##*.} + 1 ))/" "$target/$suite"
     git -C "$target" -c user.name=qualification -c user.email=qualification@invalid commit -q -a -m 'Qualification: bump the Contacts release'
     current=$target
