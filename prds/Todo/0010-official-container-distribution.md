@@ -1,13 +1,154 @@
-# Official container distribution
+# PRD — Official container distribution: published development releases
 
-Owner authorization covers local artifacts and CI review. GHCR publication requires separate owner approval and resolution of the applicable binary release gates.
+Status: **Planned; owner decisions D-A to D-C approved 2026-12-12. Implementation not started.** Increment 1 can start now. Increments 2 onward wait for [PRD 0031](0031-installation-from-sources.md) increment 7 (PR #83 and its PR B).
 
-| Gate | Acceptance |
+## Decision (owner, 2026-12-12)
+
+The owner's words: "Every module should be building a release for hosting on GH. The installer should just be grabbing finished releases." These decisions are recorded in the [decision register](../../docs/decisions.md). They replace the earlier gates D-1 to D-5, which R-1 to R-5 carry forward.
+
+- **D-A Public development releases.** On each merge to `main`, CI publishes a signed development release of every first-party component to public GHCR packages under the `fuzzypeanut` organization, tagged `-dev.N`. That covers the platform service images, the seven native application packages and images, and the signed source index. SBOMs, license notices and vulnerability scan results are attached. Each release is marked not for production. Production release stays blocked by the [PRD 0009](0009-foundation-release-qualification.md) gates and owner production approval.
+- **D-B Signing.** A dedicated release key, held as a GitHub Actions secret and usable only by a protected release job on `main` (a GitHub environment restricted to `main`). The owner can rotate or revoke it. Installations trust its public key. The release uses the existing scheme: publisher signing of packages, and `fp-registry sign-index` for the source index (PRD 0031), with a publisher key and an index key. No new scheme.
+- **D-C The installer installs finished releases.** `suite.sh install` (Compose and Helm) installs from the published official source index and pulls images by digest instead of building. Building from source remains the contributor and offline path (the local directory source of PRD 0031 increment 7). This ends PRD 0031 Q7's interim.
+
+## Problem
+
+Every installation builds all fifteen images from source and signs the applications with a key local to the installation (`org.example`). `container-candidates.yml` already builds the image inventory on AMD64 and ARM64 and scans it with Trivy. But nothing is published, no official key exists, images carry no per-artifact license notices, and PRD 0031 has no official source to configure. Installs are slow, differ from host to host, and are too heavy for Raspberry Pi-class hardware.
+
+## Goal
+
+Each merge to `main` produces one signed, verifiable development release. A new installation installs it by digest, without a build toolchain.
+
+## Requirements
+
+| ID | Requirement |
 | --- | --- |
-| D-1 | Build the same first-party image inventory for Linux AMD64 and ARM64 from digest-pinned inputs and locked dependencies, with Cargo limited to four jobs. |
-| D-2 | Produce a digest-indexed suite candidate, preserving independent application versions and validating that each architecture has the exact same component set. |
-| D-3 | Verify Registry compatibility and provenance and attach SBOMs, complete approved per-image license notices, and vulnerability results to the exact candidate digests. Fail the release when required evidence is missing. |
-| D-4 | Sign the assembled release contract using externally established release trust. Verify the signature before deployment consumes any reference. |
-| D-5 | Publish to GHCR only through a separately reviewed release job after the owner authorizes distribution. No package write permissions are needed for the candidate workflow. |
+| R-1 | **Build.** The release builds the `tools/distribution/images.tsv` inventory and the seven frontend bundles for AMD64 and ARM64. It builds from digest-pinned inputs and locked dependencies, with Cargo limited to four jobs, and both architectures have the same component set. Build jobs have `contents: read` only. |
+| R-2 | **Versions.** N is the release workflow's `github.run_number`. Each component keeps its own base version and is released as `<base>-dev.N`. N is also the index `source.serial`, so it only increases. Images are pushed as multi-architecture image indexes to `ghcr.io/fuzzypeanut/<image>`, tagged `<base>-dev.N`. A tag that already exists is never overwritten. |
+| R-3 | **Evidence.** Every image carries its BuildKit SPDX SBOM and provenance attestations, and the PRD 0009 N-1 to N-5 notice bundle inside the image. The notice bundle and the Trivy JSON are also attached to the image index digest as OCI referrers (`oras attach`). The release fails, and publishes nothing, when any of these is missing or the scan fails the existing `scan-image.sh` threshold. |
+| R-4 | **Signing (D-B).** Each application package is signed by its existing packager with the official publisher key under the official namespace (R-12), and passes Registry admission through `verify-packages.sh`. The index is signed with `fp-registry sign-index` and the official index key. The platform pin list is signed with the publisher key, in the existing `sign-suite-candidate.sh` format. The pin list is the `assemble-suite.py` output: core and infrastructure image digests per architecture, the seven package versions and digests, and the source revision. The job verifies every signature against the public keys committed in the repository before anything is pushed. |
+| R-5 | **Key custody (D-B).** There are two Ed25519 keys, because PRD 0031 D-5 requires an index key separate from publisher keys: `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY`. Both are secrets of the `release` environment, which deploys only from `main`. Only the publish job names that environment and holds `packages: write`. A key exists only as a mode-0600 file under `RUNNER_TEMP` during signing. It is removed in an `always()` step and never enters an artifact, log or OCI layout. |
+| R-6 | **Publication.** The source tree is pushed as an OCI artifact, `ghcr.io/fuzzypeanut/source`, tagged `dev.N` and `dev`. The same tree is deployed unchanged to GitHub Pages at `https://fuzzypeanut.github.io/fuzzypeanut/`, the official HTTPS source. The tree holds `index.json`, `suite.json` and `suite.sig`, and `blobs/sha256/` with manifests and frontend assets, as `contracts/sources/v1` requires. The index lists the latest release of each plugin and names its images by `ghcr.io` repository and digest. It lists `pkg-containers.githubusercontent.com` in `hosts` for GHCR blob redirects, and expires 30 days after signing. A weekly scheduled run re-signs the current index with a new serial, without rebuilding. |
+| R-7 | **Not for production.** Image labels (`org.opencontainers.image.description`), the index `source.name`, `suite.json` (`"channel": "development"`) and the installer's output each say "development release, not for production". |
+| R-8 | **Compose installer (D-C).** `suite.sh install` fetches `suite.json` and `suite.sig` from the official source and verifies them with the committed publisher key. It pulls the core and infrastructure images by digest. It configures the official source with the committed index key fingerprint and trusts the official publisher key for the official namespace. It then installs the seven applications at the versions `suite.json` pins, through PRD 0031's fetch, provisioning and activation, and builds nothing. It refuses a release whose `revision` differs from the checkout's `HEAD`, and prints that revision and the `FP_SOURCE=local` alternative. `suite.sh update` follows the same path. |
+| R-9 | **Helm (D-C).** `FP_TARGET=helm` takes the core image digests from the verified `suite.json`. Kubelet pulls application images by digest from GHCR or from an operator containerd mirror (PRD 0031 Q5). No image pull secret is needed, because the packages are public. |
+| R-10 | **Source and offline path.** `FP_SOURCE=local` keeps PRD 0031 increment 7's behaviour. It builds from the checkout, signs with the installation's local publisher key and installs from the local directory source, without network access. That installation trusts its local key for the official namespace. PR CI keeps qualifying this path. |
+| R-11 | **Rotation and revocation.** Each key has a documented, tested procedure. **Rotation:** store a new secret and commit the new public key beside the old one. Publish an overlap release in which installations trust both, then remove the old key. **Revocation:** delete the secret, remove the key from the committed trust, mark affected versions `revoked`, and apply ADR 008's emergency trust removal on installations. A new index key changes the source fingerprint, and `suite.sh update` updates it. |
+| R-12 | **Official namespace.** First-party plugins move from `org.example.*` to `org.fuzzypeanut.*`, as PRD 0031 D-3 left the choice to this PRD. `org.example` stays for test fixtures only. Pre-release installations reinstall (PRD 0031 Q8). |
+| R-13 | **Production stays blocked.** No step tags, labels or documents a release as production. PRD 0009 gates, [PRD 0007](0007-installation-complete-suite.md) criteria and owner production approval are unchanged. |
 
-The foundation [binary qualification gates](0009-foundation-release-qualification.md) and [complete-suite installation criteria](0007-installation-complete-suite.md) remain applicable.
+## Non-goals
+
+- Production releases, release candidates and a stable channel.
+- Cosign, Sigstore or any new signature format. Images are bound to signatures by digest, through the signed manifest or the signed `suite.json`.
+- Publishing the Helm chart, the SDKs (PRD 0030 D-3) or the installer itself.
+- Installing any development release other than the latest from the HTTPS source. Earlier releases stay in GHCR by tag.
+- Rebuilding only changed components. Every release rebuilds everything.
+- fuzzypeanut.org hosting. A custom domain can replace the github.io URL later. If a custom domain is ever set on an organization site, the github.io URLs start redirecting and index fetches are refused (PRD 0031 I2-7). The configured URL must change at the same time.
+
+## Plan decisions (routine; no owner approval needed)
+
+- **P-1 Source location: GitHub Pages, not a GitHub Release asset.** The fetcher accepts only `https://host/path/` sources and never follows a redirect for an index (PRD 0031 I2-2, I2-7). Release asset downloads redirect to another host and cannot hold the `blobs/sha256/<hex>` paths the contract requires. A GHCR artifact alone is not an HTTPS source. Pages serves the tree as plain static files. The GHCR `source` artifact is the immutable per-release copy D-A asks for, and costs one `oras push`.
+- **P-2 Superseded merges.** The release workflow uses one concurrency group and never cancels a running release. A merge whose pending release is superseded is covered by the next release.
+- **P-3 The platform pin list is signed with the publisher key,** not a third key (D-B). Its bytes are not a manifest and fail manifest schema validation, so a pin-list signature cannot be passed off as a package.
+- **P-4 Exact revision match** between the installer checkout and the release (R-8), instead of a compatibility matrix.
+
+## Owner actions (manual)
+
+An agent must not do these. Run them in `bash` as `trollboy`.
+
+1. **Create the `release` environment, restricted to `main`, with yourself as required reviewer.**
+
+   ```bash
+   id=$(gh api users/trollboy --jq .id)
+   jq -n --argjson id "$id" '{reviewers:[{type:"User",id:$id}],can_admins_bypass:false,
+     deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' \
+     | gh api -X PUT repos/fuzzypeanut/fuzzypeanut/environments/release --input -
+   gh api -X POST repos/fuzzypeanut/fuzzypeanut/environments/release/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
+2. **Generate both keys straight into the environment's secrets.** The private key exists only in the pipe. Only the public half reaches the disk.
+
+   ```bash
+   set -o pipefail
+   for name in publisher index; do
+     secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
+     openssl genpkey -algorithm ED25519 \
+       | tee >(openssl pkey -pubout -out "release-$name.pub") \
+       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+   done
+   sleep 1
+   for name in publisher index; do     # print each public key's fingerprint
+     printf '%s ' "$name"; openssl pkey -pubin -in "release-$name.pub" -outform DER | tail -c 32 | sha256sum
+   done
+   gh secret list --env release --repo fuzzypeanut/fuzzypeanut
+   ```
+
+   Give `release-publisher.pub` and `release-index.pub` to increment 3; they are public. To rotate a key, run the loop body for that key only. To revoke one, run `gh secret delete FP_RELEASE_<NAME>_KEY --env release --repo fuzzypeanut/fuzzypeanut`, then follow R-11.
+3. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
+4. **Approve the first publish.** The first release run after increment 3 merges waits for your review: open the run in Actions and choose Review deployments.
+5. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
+6. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
+
+## Increments
+
+Each increment is one PR from its own worktree, carries its own acceptance rows, and keeps `suite.sh install` working. No check is claimed until it has run.
+
+1. **Notice bundles and SBOM coverage** (R-3; PRD 0009 N-1 to N-5). Each image and frontend bundle carries a notice bundle. The bundle is generated from the locked dependency graph and the built artifact by a mature generator such as `cargo-about`, not from hand lists. The candidate workflow fails without the bundle or with an unapproved license. The increment checks whether BuildKit SBOMs cover static Rust crates and bundled npm packages, and fills any gaps from the same inputs. Independent of PR #83; can start now.
+2. **Official namespace** (R-12). Rename the first-party plugins to `org.fuzzypeanut.*` in manifests, packagers, installer policy, fixtures and documentation. Starts after PR #83 and its PR B merge.
+3. **Release workflow** (R-1 to R-7). `.github/workflows/release.yml` has three stages:
+   - a read-only build matrix, reusing `build-image.sh` and `scan-image.sh`;
+   - a `publish` job in the `release` environment, which creates the multi-architecture indexes and referrers, packages and indexes through a generalized `tools/installer/publish.py` (both architectures per entry), assembles the pin list with `assemble-suite.py`, then signs, verifies and pushes to GHCR;
+   - a Pages deployment.
+
+   The increment commits `tools/installer/official-release.json` with the official source URL, the namespace, the publisher public key and the index key fingerprint. Owner actions 1 to 3 must be done before it can run, and 4 and 5 afterwards.
+4. **Compose installer installs releases** (R-8, R-10). `suite.sh install` and `update` take the release path by default, and `FP_SOURCE=local` keeps the build path. A `release-smoke` job in `release.yml` runs a clean Compose install of the just-pushed release on AMD64 and ARM64. It installs from the source tree as a local directory and pulls images anonymously from GHCR. Pages deploys only if it passes. INSTALL.md and the PRD 0031 Q7 text are updated.
+5. **Helm installs releases** (R-9). `FP_TARGET=helm` uses the same release, and `release-smoke` adds Restricted K3s on both architectures.
+6. **Rotation and revocation** (R-11). The procedure is written in `docs/release-keys.md`. A CI test with test-only keys checks four cases:
+   - during an overlap, installations trust both the old and the new key;
+   - after the old key is removed, a package it signed is refused;
+   - an index signed by a new index key is refused with `INDEX_KEY_MISMATCH` until `suite.sh update` changes the fingerprint;
+   - a revoked version is refused with `VERSION_REVOKED`.
+
+## Acceptance
+
+| ID | Inc. | Criterion | Check |
+| --- | --- | --- | --- |
+| A-1 | 1 | Every image of the inventory, on both architectures, contains a notice bundle. It lists every crate, npm package and font in the image's locked graph with its license text, plus the FuzzyPeanut `LICENSE` and `NOTICE`. A seeded crate with an unapproved license fails the build. | `container-candidates.yml`; negative fixture |
+| A-2 | 1 | For one Rust image and one frontend, the SBOM's package set equals the locked dependency set of the binary or bundle. | Comparison script in CI |
+| A-3 | 2 | `git grep org.example` matches only test fixtures and the recorded history in `docs/evidence`. The PR's installer qualifications pass. | `installer.yml`; review of the grep |
+| A-4 | 3 | One run on `main` publishes all 15 images as two-platform indexes tagged `<base>-dev.N`, plus `source:dev.N`. Each index has, per platform, an SPDX SBOM, provenance, a notice-bundle referrer and a Trivy referrer. | `docker buildx imagetools inspect` and `oras discover` in the run's verify step |
+| A-5 | 3 | The deployed `index.json` passes `fp-registry verify-index` against the committed fingerprint, with serial N. Every manifest verifies with the committed publisher key, and `suite.sig` verifies over `suite.json`. The Pages URL serves `index.json` with status 200 and no redirect. | Post-deploy verify step |
+| A-6 | 3 | A pull request, or a run from any branch other than `main`, cannot reach the environment: the publish job is refused and no secret is exposed. A second run cannot overwrite an existing tag. | One dispatch from a branch, observed refused; unit check of the tag-exists guard |
+| A-7 | 3 | No key material appears in the artifacts, the OCI layouts or the logs. | Search of the run's artifacts and the source tree for `PRIVATE KEY`; review |
+| A-8 | 4 | A clean `suite.sh install` from the release on fresh Compose hosts (AMD64, ARM64) runs no `docker build` and pulls each image by digest, and all seven applications open in Chromium. | `release-smoke` job; `suite-browser.mjs apps` |
+| A-9 | 4 | A tampered `suite.json`, a mismatched revision, and an index signed by another key are each refused before any image is pulled. | `qualify.sh` refusal phases |
+| A-10 | 4 | `FP_SOURCE=local` installs offline (PRD 0031 I7-4) and passes the existing PR qualifications. | `installer.yml` |
+| A-11 | 5 | `FP_TARGET=helm` from the release on Restricted K3s (AMD64, ARM64): the core pods run the `suite.json` digests, and the applications install from the official source. | `release-smoke` K3s legs |
+| A-12 | 6 | Each rotation and revocation case of increment 6 yields its expected outcome. | Rotation test in CI |
+| A-13 | all | No image label, tag or document calls a development release production-ready. | Review; label check in the verify step |
+
+## Traceability
+
+| Requirement | Increment | Implementation | Acceptance |
+| --- | --- | --- | --- |
+| R-1 Build | 3 | `release.yml` build matrix; `build-image.sh` | A-4 |
+| R-2 Versions | 3 | Version and serial from `run_number`; tag guard | A-4, A-6 |
+| R-3 Evidence | 1, 3 | Notice generator; BuildKit attestations; `oras attach` | A-1, A-2, A-4 |
+| R-4 Signing | 3 | Packagers, `verify-packages.sh`, `sign-index`, `sign-suite-candidate.sh` format | A-5 |
+| R-5 Custody | 3 | `release` environment; job permissions; key cleanup | A-6, A-7 |
+| R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5 |
+| R-7 Marking | 3 | Labels, index name, `suite.json` channel | A-13 |
+| R-8 Compose | 4 | `suite.sh` release path | A-8, A-9 |
+| R-9 Helm | 5 | Chart values from `suite.json` | A-11 |
+| R-10 Local path | 4 | `FP_SOURCE=local` | A-10 |
+| R-11 Keys | 6 | `docs/release-keys.md`; rotation test | A-12 |
+| R-12 Namespace | 2 | Rename | A-3 |
+| R-13 Production blocked | all | No production channel | A-13 |
+
+## Dependencies
+
+- [PRD 0031](0031-installation-from-sources.md) increment 7 (PR #83 and PR B): the local source, `publish.py`, and the installer's install-from-source path.
+- [PRD 0009](0009-foundation-release-qualification.md): notice gates N-1 to N-5, and the production gates, which stay open.
+- [PRD 0030](0030-component-repositories.md) R-5 and R-6: moved components later publish through this same scheme from their own repositories.
+- ADR 008: key custody, overlap rotation and emergency trust removal.
