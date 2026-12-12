@@ -112,7 +112,9 @@ operator() {
         -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
 }
 registry() { operator registry registry catalog "$@"; }
-# Source commands run in the fetcher's container, the only one that can read the source directories.
+# Source administration (add, refresh) runs in the fetcher's container, the only one that can read the source
+# directories. Installation confirmations run in the Registry's, whose native-install target queues the confirmed
+# install for the controller; a confirmation recorded without that target is never provisioned.
 sources() { operator fetcher registry catalog "$@"; }
 configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
@@ -633,7 +635,7 @@ source_install() {
         # copies it into the workload's inputs when it provisions Files.
         configure inputs files "$(controller application-scope "$FP_ORGANIZATION" "$plugin" | tr -d '\r')" "$(id -u)"
     fi
-    sources source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
+    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
@@ -645,7 +647,8 @@ source_install() {
         sleep 2
     done
     [[ "$outcome" == active ]] || {
-        dc logs --tail 30 fetcher controller activator >&2 || true
+        printf 'Last %s install status: %s\n' "$app" "$status" >&2
+        dc logs --tail 30 registry fetcher controller activator >&2 || true
         fail "$app did not become active ($outcome). Rerun install to retry; see suite.sh status."
     }
     fence=$(jq -er .fence <<<"$status")
