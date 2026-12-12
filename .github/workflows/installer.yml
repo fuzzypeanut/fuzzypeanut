@@ -68,6 +68,7 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_CARGO_JOBS: '4'
+          FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
       - name: Collect diagnostics
         if: failure()

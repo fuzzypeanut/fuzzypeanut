@@ -5,6 +5,9 @@
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
 #
+# FP_TEST_OFFLINE=1 ends with a second clean install while every container's traffic to public addresses is rejected
+# (PRD 0031 acceptance 7); it needs passwordless sudo for iptables.
+#
 # Optional: FP_MEMORY_CGROUP names a cgroup v2 path under /sys/fs/cgroup that holds Docker and every container (the
 # small-host workflow caps it); its peak memory and OOM kills are then recorded, and any OOM kill fails the run.
 # FP_TEST_BROWSER_CGROUP_PARENT runs the browser, which stands in for the user's own device, outside that cgroup.
@@ -145,6 +148,10 @@ bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$python_image" | tee
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
 browser apps
+# PRD 0031 acceptance 1 (IN-8): a second local source offers a plugin that needs a database and an administrator
+# secret; the administrator adds and installs it in the Shells only.
+bash tools/installer/tests/fixture-source.sh "$FP_HOME" "$work" >/dev/null
+browser plugin
 # Mail shares a connected mailbox, so the member qualification needs a mail server: a disposable GreenMail on
 # Mail's internal egress network with a certificate authority made for this run, approved with mail-servers.
 mail_server=fp-qual-mailserver
@@ -215,6 +222,31 @@ browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
+if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
+    # PRD 0031 acceptance 7: with this host's images present, a clean install through the local directory source
+    # needs no outbound network. DOCKER-USER sees every packet a container sends off its bridge; everything but
+    # private addresses is rejected. The engine itself (image pulls) is the host's, so pulls are checked separately.
+    bash "$suite" remove --delete-data >/dev/null
+    offline_rules=('-d 10.0.0.0/8 -j ACCEPT' '-d 172.16.0.0/12 -j ACCEPT' '-d 192.168.0.0/16 -j ACCEPT'
+        '-j REJECT --reject-with icmp-port-unreachable')
+    online() { local rule; for rule in "${offline_rules[@]}"; do sudo iptables -D DOCKER-USER $rule 2>/dev/null || true; done; }
+    trap online EXIT
+    for (( index=${#offline_rules[@]} - 1; index >= 0; index-- )); do sudo iptables -I DOCKER-USER 1 ${offline_rules[$index]}; done
+    probe='import socket; socket.create_connection(("1.1.1.1", 443), timeout=5)'
+    ! docker run --rm "$python_image" python -c "$probe" 2>/dev/null || { echo 'a container reached the internet' >&2; exit 1; }
+    since=$(date +%s)
+    bash "$suite" install | tee "$work/offline.out"
+    grep -q 'installed with all seven applications' "$work/offline.out"
+    ! docker run --rm --network "${project}_sources" "$python_image" python -c "$probe" 2>/dev/null ||
+        { echo 'the fetcher network reached the internet' >&2; exit 1; }
+    pulls=$(docker events --since "$since" --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
+    [[ -z "$pulls" ]] || { printf 'pulled during the offline install: %s\n' "$pulls" >&2; exit 1; }
+    bash "$suite" health
+    bash "$suite" status | tee -a "$results"
+    online
+    trap - EXIT
+    pass 'with outbound traffic rejected for every container and no image pulled, a clean install completed through the local directory source'
+fi
 if [[ -n "$cgroup" ]]; then
     cgroup_memory 'Docker and all containers over the whole qualification'
     [[ $(awk '$1 == "oom_kill" {print $2}' "$cgroup/memory.events") == 0 ]]

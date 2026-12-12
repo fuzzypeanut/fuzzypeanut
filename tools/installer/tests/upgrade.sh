@@ -12,6 +12,11 @@
 #
 #   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION
 #
+# Decision Q8 (PRD 0031): an installation made before the default applications were installed from the local source is
+# not updated in place, so when BASE_REVISION predates that switch the qualification is rebaselined: the earlier
+# revision is this checkout and the update target is a disposable commit on top of it that only bumps the Contacts
+# release. The results then say REBASELINED; such a run is not evidence of upgrading from BASE_REVISION.
+#
 # Destroys the installation it creates; never run it against an installation you want to keep.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -82,12 +87,25 @@ await() {
 }
 expect_tag() { [[ $(cat "$FP_HOME/tag") == "$1" ]] || { echo "The installation runs $(cat "$FP_HOME/tag"), not $1." >&2; exit 1; }; }
 
-old=$(git rev-parse --short=12 "$base")
-new=$(git rev-parse --short=12 HEAD)
-[[ "$old" != "$new" ]] || { echo 'The base revision is this checkout; there is nothing to upgrade.' >&2; exit 2; }
+current=$PWD
 earlier="$work/earlier"
+target="$work/target"
+trap 'git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
+if ! git show "$base:$suite" | grep -q '^source_applications()'; then
+    printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
+        "$(git rev-parse --short=12 "$base")" | tee -a "$results"
+    base=HEAD
+    git worktree add -q --detach "$target" HEAD
+    release=$(sed -n 's/.*\[contacts\]=\([^ ]*\).*/\1/p' "$suite" | head -1)
+    sed -i "s/\[contacts\]=$release/[contacts]=${release%.*}.$(( ${release##*.} + 1 ))/" "$target/$suite"
+    git -C "$target" -c user.name=qualification -c user.email=qualification@invalid commit -q -a -m 'Qualification: bump the Contacts release'
+    current=$target
+    suite="$target/$suite"
+fi
+old=$(git rev-parse --short=12 "$base")
+new=$(git -C "$current" rev-parse --short=12 HEAD)
+[[ "$old" != "$new" ]] || { echo 'The base revision is this checkout; there is nothing to upgrade.' >&2; exit 2; }
 git worktree add --detach "$earlier" "$base" >/dev/null
-trap 'git worktree remove --force "$earlier" >/dev/null 2>&1 || true' EXIT
 
 started=$(date +%s)
 bash "$earlier/tools/installer/suite.sh" install >"$work/install.out"
@@ -153,14 +171,18 @@ measure "update $old -> $new: $(( $(date +%s) - started )) s"
 expect_tag "$new"
 grep -q "Updated to $new" "$evidence/update.out"
 bash "$suite" health
-browser "$PWD" signin
-browser "$PWD" apps
-verify_all "$PWD"
+browser "$current" signin
+browser "$current" apps
+verify_all "$current"
 pass "update to $new kept the account and every write, and every application opens"
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
+if [[ "$current" == "$target" ]]; then
+    grep -q 'contacts' "$evidence/update.out" || { echo 'The update did not reinstall Contacts from the source.' >&2; exit 1; }
+    pass 'update fetched the new Contacts release from the local source and replaced its fence with data retained'
+fi
 bash "$suite" update | grep -q 'Already up to date'
 pass 'rerunning update on an updated installation changed nothing'
-seed "$PWD"
+seed "$current"
 
 # 4. A refused rollback or restore changes nothing.
 before=$(snapshot)
@@ -192,7 +214,7 @@ grep -q "fuzzypeanut-identity:$new" "$evidence/restore-refused-images.out"
 [[ "$(snapshot)" == "$before" ]] || { echo 'The refused restore changed the running installation.' >&2; exit 1; }
 pass 'restore refused a backup of another revision and a backup whose images are missing before stopping anything'
 bash "$suite" health
-verify_all "$PWD"
+verify_all "$current"
 pass "after the refused rollback and restores, $new runs with every write"
 
 # 5. Rollback to the earlier revision. The write made after the update is lost by design.
@@ -203,4 +225,8 @@ bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
 pass "rollback returned the installation to $old with the account and data from before the update"
-echo 'PASS complete-suite upgrade, failure, interruption and rollback qualification' | tee -a "$results"
+if [[ "$current" == "$target" ]]; then
+    echo 'REBASELINED complete-suite upgrade, failure, interruption and rollback qualification (decision Q8: from this checkout, not from the base revision)' | tee -a "$results"
+else
+    echo 'PASS complete-suite upgrade, failure, interruption and rollback qualification' | tee -a "$results"
+fi

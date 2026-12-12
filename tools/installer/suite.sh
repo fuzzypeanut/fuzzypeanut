@@ -112,6 +112,8 @@ operator() {
         -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
 }
 registry() { operator registry registry catalog "$@"; }
+# Source commands run in the fetcher's container, the only one that can read the source directories.
+sources() { operator fetcher registry catalog "$@"; }
 configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
@@ -613,11 +615,10 @@ configure_source() {
     local fingerprint
     fingerprint=$(cat "$state/index-fingerprint")
     if ! done_stage source; then
-        registry source add local file:///sources/local/ "$fingerprint" >/dev/null
+        sources source add local file:///sources/local/ "$fingerprint" >/dev/null
         mark source
     fi
-    # The fetcher's container is the one that reads the source directory.
-    operator fetcher registry catalog source refresh local >/dev/null || fail 'The platform could not read the local source. See suite.sh status.'
+    sources source refresh local >/dev/null || fail 'The platform could not read the local source. See suite.sh status.'
 }
 
 # Installs APP from the local source the way an administrator confirms it in the Shell: the Registry fetches and
@@ -632,7 +633,7 @@ source_install() {
         # copies it into the workload's inputs when it provisions Files.
         configure inputs files "$(controller application-scope "$FP_ORGANIZATION" "$plugin" | tr -d '\r')" "$(id -u)"
     fi
-    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
+    sources source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
@@ -899,7 +900,7 @@ source_upgrade_app() {
     printf '    %s -> %s\n' "$app" "$version"
     fetch=$(cat /proc/sys/kernel/random/uuid)
     for attempt in $(seq 1 300); do
-        status=$(operator fetcher registry catalog source-fetch local "$plugin" "$version" "$(architecture)" "$fetch")
+        status=$(sources source-fetch local "$plugin" "$version" "$(architecture)" "$fetch")
         case $(jq -r .state <<<"$status") in
           staged) break ;;
           refused) fail "$app $version was refused by the source: $(jq -r .code <<<"$status")" ;;
@@ -966,7 +967,7 @@ update() {
     # Decision Q8: an installation whose applications were staged directly, before the local source, is not
     # migrated. Back it up, remove it and install this release, then restore the applications' data.
     [[ "$FP_TARGET" == helm || -f "$state/source" ]] ||
-        fail 'This installation predates installing applications from a source and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 13). Nothing was changed.'
+        fail 'This installation predates installing applications from a source and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
     # A failed update returns to revision $old with its own installer and images, so both must be here first.
     git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
         fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."

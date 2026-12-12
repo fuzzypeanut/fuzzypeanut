@@ -207,7 +207,7 @@ def index(serial, uid):
 def install_index(uid):
     uid = int(uid)
     directories(uid)
-    signed = sys.stdin.buffer.read()
+    signed = sys.stdin.buffer.read().strip()
     document = json.loads(signed)
     if not document.get("integrity", {}).get("signature"):
         raise SystemExit("the index is not signed")
