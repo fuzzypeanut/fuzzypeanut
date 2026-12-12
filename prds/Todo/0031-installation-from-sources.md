@@ -290,6 +290,14 @@ Increment 7 is split into two sequential pull requests, each green on its own: *
 | I7-8 | A | INSTALL.md says that the installation's only source is the local one signed with the `org.example` key until PRD 0010 supplies the official source (Q7). | Review |
 | I7-9 | B | `FP_TARGET=helm` installs through the same path; acceptance 1 on Restricted K3s with the fixture plugin reading the projected input volume and the `databaseUrl` enrollment writes; the drop path deletes the plugin's `fp-generated-*` Secrets. | `installer.yml` `helm` (AMD64 and ARM64) |
 
+Increment 7 notes:
+
+- **Update path (deviation from "operation: upgrade").** The Registry refuses an in-place upgrade or rollback of any plugin with a database or migration (`STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY`), and all seven defaults have databases. `registry_record_source_install` also refuses a second `install` of a plugin that has ever had an intent. `suite.sh update` therefore fetches the new release from the local source (`catalog source-fetch`) and replaces the fence with data retained, as the operator retained reinstall did before. The controller provisions the new fence against the existing database and migrates it.
+- **Installer CLI.** `fp-registry catalog source-install` and `source-install-status` drive the same review, confirmation and progress as the Shell. They sign with the installer's catalog-administration key, `owner-registry`. The installer confirms every requested permission and the signed frontend, binds each egress profile to the operator profile of the same name, and generates the secrets the manifest marks `generatedSecrets`. Every other secret reference is operator-supplied (Files' object-storage credential). `catalog generation` prints the organization's approval generation for the update path.
+- **Manifests.** Documents, Spreadsheets, Presentations and Calendar declare `audit: true` (Q2), so the controller admits their Audit writer keys. Mail declares its credential key in `generatedSecrets`.
+- **Interruption markers.** The `staging` and `activation` interruptions of `qualify.sh` now stop the install while it publishes Documents to the local source and while it installs Spreadsheets from it.
+- **Helm** keeps the direct staging path until PR B; `FP_TARGET=helm` is unchanged by PR A.
+
 ## Error codes
 
 | Code | Raised by | Increment |
