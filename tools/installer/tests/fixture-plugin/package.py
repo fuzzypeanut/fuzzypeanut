@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -75,8 +76,11 @@ signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", publisher, "-in", "/
 manifest["integrity"]["signature"] = base64.urlsafe_b64encode(signature).decode().rstrip("=")
 manifest_blob = put(json.dumps(manifest).encode())
 index_bytes = (blobs / digest.removeprefix("sha256:")).read_bytes()
+# An image index names one manifest per platform; a single-platform image is its own platform manifest.
 platforms = [child["digest"] for child in json.loads(index_bytes).get("manifests", [])
              if child.get("platform", {}).get("os") == "linux" and child.get("platform", {}).get("architecture") == arch]
+if "manifests" not in json.loads(index_bytes):
+    platforms = [digest]
 if len(platforms) != 1:
     raise SystemExit(f"the fixture image has no single linux/{arch} manifest")
 now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -101,9 +105,12 @@ for directory in (source, source / "blobs", store):
 for blob in blobs.iterdir():
     if "sha256:" + sha256(blob.read_bytes()).hexdigest() != "sha256:" + blob.name:
         raise SystemExit(f"blob {blob.name} does not match its digest")
-    os.chown(blob, uid, 999)
-    blob.chmod(0o440)
-    blob.replace(store / blob.name)
+    # The incoming directory is another mount: copy beside the store, then rename into place.
+    partial = store / f".{blob.name}.partial"
+    shutil.copyfile(blob, partial)
+    os.chown(partial, uid, 999)
+    partial.chmod(0o440)
+    partial.replace(store / blob.name)
 for path in keys.iterdir():
     os.chown(path, uid, -1)
 encoded = base64.urlsafe_b64encode(publisher_public).decode().rstrip("=")
