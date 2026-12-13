@@ -40,7 +40,8 @@ spec:
             periodSeconds: 5
           resources:
             requests: {cpu: 20m, memory: 64Mi}
-            limits: {memory: 512Mi}
+            # One PostgreSQL serves every service and application database, as on Compose (768 MiB there too).
+            limits: {memory: 768Mi}
           {{- include "fp.containerSecurity" . | nindent 10 }}
           volumeMounts:
             {{- include "fp.mounts" . | nindent 12 }}

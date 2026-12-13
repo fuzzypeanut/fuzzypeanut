@@ -7,7 +7,11 @@
 # controller's admission policy. Each service's private files become one Secret (<directory>-runtime); operator
 # procedures run as one-shot Pods made from the service's own Pod template, as Compose runs them with `run`.
 # The cluster's node must be this host's Kubernetes (single-node K3s): images built here are loaded into its
-# containerd with FP_CTR.
+# containerd with FP_CTR, and each application's image is named there under the digest reference its signed release
+# approves, which the kubelet then runs (PRD 0031 decision Q5). The seven applications are installed from the local
+# source as on Compose; the fetcher reads a copy of FP_HOME/runtime/sources in the `sources` claim, and the
+# controller provisions, enrolls and starts each workload. The secrets it generates live only in its fp-generated-*
+# Secrets, so backups carry them.
 #
 # The installation is bound to one cluster: install records its identifier, the kubeconfig and context it used, and
 # that cluster's API server and kube-system namespace UID in FP_HOME/cluster. Every later command uses exactly that
@@ -19,7 +23,7 @@ namespace=fuzzypeanut-system
 workloads=fp-workloads
 chart=components/deploy/helm/suite
 runtime_dirs=(postgres postgres-config identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
-deployments=(identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
+deployments=(identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
 
 cluster_file="$home/cluster"
 owned="fuzzypeanut.io/installation"
@@ -176,16 +180,12 @@ MANIFEST
 }
 
 chart_values() {
-    local identities app
-    identities=$(for app in "${apps[@]}"; do
-        if [[ -f "$state/workload-$app" ]]; then sed -n 4p "$state/workload-$app"; fi
-    done | tr '\n' ' ')
     chart_args=(--set-string "tag=$FP_SUITE_TAG" --set-string "organization=$FP_ORGANIZATION"
         --set-string "architecture=$(architecture)" --set-string "appOrigin=https://$FP_APP_HOST:$FP_APP_PORT"
         --set-string "adminOrigin=https://$FP_ADMIN_HOST:$FP_ADMIN_PORT" --set-string "expose.type=$(exposure)"
         --set "expose.appPort=$FP_APP_PORT" --set "expose.adminPort=$FP_ADMIN_PORT" --set-string "podCidr=$FP_POD_CIDR"
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
-        --set-string "applicationConfigIdentities=${identities% }" --set-string "installation=$FP_INSTALLATION")
+        --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
 }
 # Installs or upgrades the release; PLATFORM=false runs only PostgreSQL, storage and the access policies.
 release() {
@@ -245,7 +245,8 @@ run_pod() {
 operator_pod() {
     local service=$1 database=$2 extra=$3
     shift 3
-    sync_runtime operator "$service"
+    # The fetcher runs with the Registry's runtime Secret.
+    sync_runtime operator "${service/#fetcher/registry}"
     service_pod "$service" | jq -c --arg db "$database" --argjson extra "$extra" '
         .containers[0] |= (del(.readinessProbe, .ports) | .args = $ARGS.positional
             | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")] + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/\($db)-url"}])
@@ -274,13 +275,14 @@ operator_file() {
 controller() { ns exec deploy/controller -- /usr/local/bin/fp-deployment-controller "$@"; }
 activator() { ns exec deploy/activator -- /usr/local/bin/fp-deployment-controller "$@"; }
 
-# The Service's endpoints follow PostgreSQL's readiness with a short delay, so the Pod first waits until it answers.
-provision() {
+# Runs SCRIPT ARGS... in a Pod as the PostgreSQL administrator. The Service's endpoints follow PostgreSQL's readiness
+# with a short delay, so the Pod first waits until it answers.
+postgres_pod() {
     local spec
     sync_runtime operator postgres-config
     spec=$(jq -cn --arg image "$postgres_image" --argjson base "$pod_security" --argjson security "$container_security" '$base + {
         containers: [{name: "provision", image: "docker.io/library/\($image)", imagePullPolicy: "IfNotPresent",
-            command: (["sh", "-ec", "export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt PGUSER=postgres PGPASSWORD=\"$(cat /bootstrap/admin-password)\"; i=0; until pg_isready -q -t 2; do i=$((i + 1)); [ $i -lt 90 ] || exit 1; sleep 1; done; for service in \"$@\"; do sh /etc/fp/provision-db.sh \"$service\" \"/bootstrap/$service-migration-password\" \"/bootstrap/$service-runtime-password\" >/dev/null; done", "sh"] + $ARGS.positional),
+            command: (["sh", "-ec", "export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt PGUSER=postgres PGPASSWORD=\"$(cat /bootstrap/admin-password)\"; i=0; until pg_isready -q -t 2; do i=$((i + 1)); [ $i -lt 90 ] || exit 1; sleep 1; done; \"$@\"", "sh"] + $ARGS.positional),
             securityContext: $security,
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}, {name: "config", mountPath: "/etc/fp", readOnly: true},
                            {name: "tmp", mountPath: "/tmp"}]}],
@@ -289,18 +291,14 @@ provision() {
                   {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args "$@")
     run_pod "$spec" >/dev/null
 }
-migrate_app() {
-    local spec
-    sync_runtime operator
-    spec=$(jq -cn --arg image "docker.io/library/fuzzypeanut-$1:$FP_SUITE_TAG" --arg app "$1" --argjson base "$pod_security" \
-        --argjson security "$container_security" '$base + {
-        containers: [{name: "migrate", image: $image, imagePullPolicy: "Never", args: ["migrate"], securityContext: $security,
-            env: [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/\($app)-url"}],
-            volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}, {name: "tmp", mountPath: "/tmp"}]}],
-        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}},
-                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}')
-    run_pod "$spec" >/dev/null
+provision() {
+    local service
+    for service in "$@"; do
+        postgres_pod sh /etc/fp/provision-db.sh "$service" "/bootstrap/$service-migration-password" "/bootstrap/$service-runtime-password"
+    done
 }
+# Creates fp_provisioner, which can create databases and roles but is not the administrator (PRD 0031 D-1).
+provision_provisioner() { postgres_pod sh /etc/fp/provision-provisioner.sh /bootstrap/provisioner-password; }
 
 # Runs a helper Pod (PostgreSQL's image, which has tar) with claim CLAIM at /data until stop_helper deletes it.
 start_helper() {
@@ -327,6 +325,15 @@ secure_packages() {
         ns exec -i fp-packages -- tar -xf - -C /data --skip-old-files --no-same-owner --no-same-permissions
     stop_helper fp-packages
 }
+# Copies the local directory sources (FP_HOME/runtime/sources/NAME) into the claim the fetcher reads as
+# file:///sources/NAME/. Blobs are named by digest; each index replaces the earlier one.
+secure_sources() {
+    start_helper fp-sources sources false
+    docker run --rm --network none -v "$FP_SECRETS_DIR/sources:/sources:ro" --entrypoint sh "$postgres_image" -ec \
+        'cd /sources && find . -mindepth 1 -name ".*" -prune -o -type f -print | tar -cf - -T -' |
+        ns exec -i fp-sources -- sh -ec 'umask 027; tar -xf - -C /data --no-same-owner --no-same-permissions'
+    stop_helper fp-sources
+}
 
 database_up() {
     if helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1; then
@@ -341,7 +348,7 @@ database_up() {
 start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
-    if done_stage inputs; then approve_inputs; fi
+    approve_inputs
     # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
     # trust in them.
     configure audit-writers
@@ -391,7 +398,8 @@ approve_inputs() { configure approvals "$FP_ORGANIZATION"; }
 platform_restart() {
     local services=("$@") service
     ((${#services[@]})) || services=("${deployments[@]}")
-    sync_runtime "${services[@]}"
+    # The fetcher runs with the Registry's runtime Secret.
+    sync_runtime "${services[@]/#fetcher/registry}"
     ns rollout restart "${services[@]/#/deployment/}" >/dev/null
     for service in "${services[@]}"; do ns rollout status "deployment/$service" --timeout=10m >/dev/null; done
 }
@@ -401,71 +409,85 @@ platform_stop() {
     ns scale statefulset -l "$selector" --replicas=0 >/dev/null
     ns wait --for=delete pod -l "$selector" --timeout=5m >/dev/null 2>&1 || true
 }
-# The controller reads its approval file and, for the installed fences, projects application.json.
-refresh_controller() {
-    sync_runtime controller
-    sync_inputs
-    release true
-    ns rollout restart deployment/controller >/dev/null
-    ns rollout status deployment/controller --timeout=10m >/dev/null
+# Names this build's image of APP in the node under REFERENCE (default: the platform manifest its source entry
+# publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
+# image index or one of that index's manifests, is ever named, so the node never runs an image under another's digest.
+prepare_image() {
+    local app=$1 reference=${2:-} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
+    if [[ -z "$reference" ]]; then
+        [[ -f "$entry" ]] || return 0
+        reference=$(jq -er --arg arch "$(architecture)" '.version.images[0] | "\(.repository)@\(.platforms[$arch])"' "$entry")
+    fi
+    built="docker.io/library/fuzzypeanut-$app:$FP_SUITE_TAG"
+    target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
+    [[ -n "$target" ]] || return 0
+    if [[ "${reference##*@}" == "$target" ]] ||
+        node_ctr content get "$target" | jq -e --arg digest "${reference##*@}" '[.manifests[]?.digest] | index($digest)' >/dev/null; then
+        node_ctr images tag --force "$built" "$(node_reference "$reference")" >/dev/null
+    fi
 }
-
-# Before the controller reconciles APP: its signed image under the approved reference on the node, its credential
-# Secret, and the operator's egress policy for exactly this workload (DNS, PostgreSQL, Authorization and Audit).
-prepare_workload() {
-    provision_workload "$@"
-    refresh_controller
-    # The controller's watcher may have started this new fence before it knew the fence receives application.json;
-    # such a Deployment would never match, so remove it and let the reconcile below create the approved one.
-    kubectl -n "$workloads" delete deployment "$3" --ignore-not-found --wait=true >/dev/null
-}
-provision_workload() {
-    local app=$1 principal=$2 host=$3 approved=$4 reference hash
-    reference=${approved#docker.io/}
-    [[ "$reference" == */* ]] || reference="library/$reference"
-    node_ctr images tag --force "docker.io/library/fuzzypeanut-$app:$FP_SUITE_TAG" "docker.io/$reference" >/dev/null
-    hash=${principal#fp.workload.}
-    sync_secret "$workloads" "fp-workload-${hash:0:48}" "workload-credentials/$principal"
-    kubectl apply -f - >/dev/null <<MANIFEST
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: fp-egress-${host#fp-}, namespace: $workloads, labels: {$owned: "$FP_INSTALLATION"}}
-spec:
-  podSelector: {matchLabels: {fuzzypeanut.io/workload: $host}}
-  policyTypes: [Egress]
-  egress:
-  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
-    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-  - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $namespace}}, podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}}]
-    ports: [{protocol: TCP, port: 5432}]
-  - to:
-    - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $namespace}}, podSelector: {matchLabels: {app.kubernetes.io/name: authorization}}}
-    - {namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $namespace}}, podSelector: {matchLabels: {app.kubernetes.io/name: audit}}}
-    ports: [{protocol: TCP, port: 8443}]
-MANIFEST
-}
-# Every start re-provisions the installed workloads, so a restored installation also runs on a new cluster.
-eval "compose_$(declare -f reconcile_applications)"
-reconcile_applications() {
-    local app fence host request principal approved
-    for app in "${apps[@]}"; do
-        [[ -f "$state/workload-$app" ]] || continue
-        approved=
-        { read -r fence; read -r host; read -r request; read -r principal; read -r approved || true; } <"$state/workload-$app"
-        if [[ -n "$approved" ]]; then provision_workload "$app" "$principal" "$host" "$approved"; fi
-    done
-    refresh_controller
-    compose_reconcile_applications
-    for app in "${apps[@]}"; do
-        [[ -f "$state/workload-$app" ]] || continue
-        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
-        observe_running "$host" "$request" "$fence" || printf 'Warning: %s did not start. See suite.sh status.\n' "$app" >&2
-    done
+# The fully qualified name the kubelet looks up for REFERENCE.
+node_reference() {
+    local name=${1#docker.io/}
+    [[ "${name%%/*}" == *[.:]* && "$name" == */* ]] && { printf '%s' "$1"; return; }
+    [[ "${name%%@*}" == */* ]] || name="library/$name"
+    printf 'docker.io/%s' "$name"
 }
 # The controller records a workload running only when its Pod is ready, which comes after reconcile creates it; once
 # it is, reconcile again so the Registry sees it running (activation and routing require that).
 observe_running() {
     workload_ready "$1" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
+}
+# Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
+# controller enrolls each anew.
+stop_applications() {
+    kubectl -n "$workloads" delete deployment -l "$owned=$FP_INSTALLATION" --wait=true --ignore-not-found >/dev/null
+}
+platform_logs() {
+    local service
+    for service in "$@"; do ns logs "deployment/$service" --tail 30 >&2 || true; done
+}
+# The controller enrolls a workload whenever it creates its Deployment, with new keys. The sharing directory admits
+# each default application's readiness key, so a changed key is recorded and admitted again.
+workload_keys() {
+    local app principal public
+    for app in "${apps[@]}"; do
+        [[ -f "$state/workload-$app" ]] || continue
+        principal=$(sed -n 4p "$state/workload-$app")
+        public=$(kubectl -n "$workloads" get secret "fp-workload-${principal:12:48}" -o jsonpath='{.data.readiness\.pk8}' |
+            base64 -d | docker run --rm -i --network none "$python_image" openssl pkey -inform DER -pubout) ||
+            fail "The credential Secret of $app has no readiness key. See suite.sh status."
+        if [[ "$(printf '%s\n' "$public" | docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
+            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py workload-key "$principal")" == changed ]]
+        then
+            rm -f "$state/directory" "$state/directory-admitted/$principal"
+        fi
+    done
+}
+# What exists only in the cluster: the controller's generated secrets (fp-generated-*), such as Mail's sealing key and
+# plugins' administrator secrets, and the package store the fetcher fills. A backup carries both, and a restore
+# writes them back before the platform starts.
+archive_cluster() {
+    kubectl -n "$workloads" get secrets -l "fuzzypeanut.io/enrolled-by=controller,$owned=$FP_INSTALLATION" -o json |
+        jq -c '[.items[] | select(.metadata.name | startswith("fp-generated-")) | {name: .metadata.name, data}]' \
+        >"$1/generated-secrets.json"
+    start_helper fp-packages packages true
+    ns exec fp-packages -- sh -ec 'cd /data && find . -mindepth 1 | tar -czf - --no-recursion -T -' >"$1/packages.tar.gz"
+    stop_helper fp-packages
+}
+restore_cluster() {
+    if [[ -f "$1/packages.tar.gz" ]]; then
+        start_helper fp-packages packages false
+        ns exec -i fp-packages -- sh -ec 'umask 027; tar -xzf - -C /data --no-same-owner --no-same-permissions' \
+            <"$1/packages.tar.gz"
+        stop_helper fp-packages
+    fi
+    [[ -f "$1/generated-secrets.json" ]] && jq -e 'length > 0' "$1/generated-secrets.json" >/dev/null || return 0
+    jq -c --arg owner "$FP_INSTALLATION" --arg space "$workloads" '{apiVersion: "v1", kind: "List", items: [.[] |
+        {apiVersion: "v1", kind: "Secret", type: "Opaque", data, metadata: {name, namespace: $space,
+         labels: {"fuzzypeanut.io/enrolled-by": "controller", "fuzzypeanut.io/installation": $owner}}}]}' \
+        "$1/generated-secrets.json" |
+        kubectl apply --server-side --force-conflicts --field-manager fuzzypeanut-installer -f - >/dev/null
 }
 workload_logs() {
     kubectl -n "$workloads" get pods,services,endpoints,networkpolicies -o wide >&2 || true
@@ -494,6 +516,8 @@ show_status() {
             printf '%-14s %s\n' "$app" 'not installed'
         fi
     done
+    # Every workload of the installation, including plugins installed in the Administrative Shell.
+    kubectl -n "$workloads" get deployments -l "$owned=$FP_INSTALLATION"
 }
 
 # Forwards both Shells to FP_BIND until interrupted. kubectl runs as the background job itself, not inside the

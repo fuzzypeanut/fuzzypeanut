@@ -59,6 +59,7 @@ async fn drop_purged(target: &str, organization: &str) {
         let result = async {
             if !handoff::database_drop(organization,target,"claim",&plugin).await? { return Ok(()); }
             provision::drop_database(&plugin,&provision::names(&plugin).database).await?;
+            provision::drop_generated_secrets(&executor::Adapter::new(target)?,organization,&plugin).await?;
             if handoff::database_drop(organization,target,"dropped",&plugin).await? { Ok(()) } else { Err("HANDOFF_DENIED") }
         }.await;
         if let Err(error) = result { eprintln!("{error} dropping the database of {plugin}"); }

@@ -234,6 +234,9 @@ for role, port in ports.items():
         # Workloads the controller enrolled are reached through the Registry's route resolution, with no entry here
         # and no restart (PRD 0031 increment 3): their certificates chain to the installation CA.
         config.update(workloadCaFile="/run/fp/ca.crt", workloadClientIdentityFile="/run/fp/client.pem")
+        if kubernetes:
+            # The Gateway runs in fuzzypeanut-system and reaches each workload Service by its cluster name.
+            config.update(workloadDomain="fp-workloads.svc.cluster.local")
     put(f"{role}/gateway.json",config)
 
 for owner_dir in (*directories,"operator","credentials","ca"):

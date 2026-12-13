@@ -1068,6 +1068,30 @@ async fn generated_secrets(adapter: &Adapter, plan: &Plan, inputs: &[sealed_inpu
     }
 }
 
+/// Kubernetes: once a purged plugin's database is dropped, deletes the controller's Secret of its generated and
+/// administrator secrets in `organization`, so a later installation starts from fresh values. A JSON Patch `test` of
+/// the controller label tells it from an operator's Secret of the same name, which stays; the delete is bound to the
+/// UID that test saw. Compose keeps these values in the scope's input directory, which stays with the operator's.
+pub(crate) async fn drop_generated_secrets(adapter: &Adapter, organization: &str, plugin: &str) -> Result<()> {
+    let Target::Kubernetes { namespace, .. } = &adapter.target else {
+        return Ok(());
+    };
+    let resource = format!("/api/v1/namespaces/{namespace}/secrets/{}", generated_secret_name(organization, plugin));
+    let ours = json!([{"op":"test","path":"/metadata/labels/fuzzypeanut.io~1enrolled-by","value":"controller"}]);
+    let (status, object) = adapter.patch(&resource, &ours).await?;
+    let uid = match status {
+        StatusCode::OK => object["metadata"]["uid"].as_str().ok_or(DATABASE_FAILED)?.to_owned(),
+        // None, or the operator's own Secret: nothing of the controller's to delete.
+        StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => return Ok(()),
+        _ => return Err(DATABASE_FAILED),
+    };
+    let options = json!({"preconditions":{"uid":uid}});
+    match adapter.call(Method::DELETE, &resource, &[], Some(&options)).await?.0 {
+        status if status.is_success() || status == StatusCode::NOT_FOUND => Ok(()),
+        _ => Err(DATABASE_FAILED),
+    }
+}
+
 /// Resolves each recorded egress binding against the operator's profiles. On Compose each bound profile's
 /// destination document is delivered as the requested profile's `egress.<name>.json`.
 fn egress(adapter: &Adapter, plan: &Plan) -> Result<()> {
