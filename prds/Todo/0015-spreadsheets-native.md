@@ -1,6 +1,6 @@
 # Native Spreadsheets
 
-Baseline `e621a79`. Adopt the owner-supplied Svelte 5 and TypeScript editor, sparse workbook model and canvas grid. Keep the workbook computation engine separate from the UI. Increment 1 delivers private personal workbooks with independent Rust persistence. No external Office service, cross-app storage or production release.
+Baseline `e621a79`. Adopt the owner-supplied Svelte 5 and TypeScript editor, sparse workbook model and canvas grid. Keep the workbook computation engine separate from the UI. Increment 1 delivers private personal workbooks with independent Rust persistence. No external Office service, cross-app storage or production release. *Superseded (see [amendment](#amendment-2026-12-13-spreadsheets-requires-files)):* later increments keep workbooks in Files.
 
 | Gate | Acceptance and verification |
 | --- | --- |
@@ -16,6 +16,23 @@ Increment 2 adds real server-enforced sharing, scoped groups, comments and revie
 The current 4 MiB Gateway request limit is accepted temporarily for private Increment 1. Verify the editor visibly reports an oversized snapshot, retains a complete local recovery copy, and leaves the previous server revision and history intact. Keep the shared Gateway limit in place. Coordinated integration, when authorized, will use the existing unified owner-contacts organization.
 
 The [engineering assessment](../../docs/verification-spreadsheets.md) traces prototype checks to these gates.
+
+## Amendment (2026-12-13): Spreadsheets requires Files
+
+The owner decided on 2026-12-12 ([decision register](../../docs/decisions.md#product-architecture-directive-answers-owner-directed-2026-12-12)): "Documents, Spreadsheets and Presentations keep their documents in Files and share through it. Installing an editor installs Files. Files still works on its own." This reverses the direction this PRD was written with. Before, Spreadsheets worked with Files absent and Files optionally consumed Spreadsheets' resources ([Files capabilities](../Done/files-capabilities.md)). The statements marked *Superseded* in this PRD no longer apply.
+
+From now on:
+
+- Spreadsheets requires Files. Installing Spreadsheets installs Files first, or is refused with `DEPENDENCY_MISSING` when Files is unavailable. Files can't be removed while Spreadsheets is installed.
+- Its files are kept in Files and shared through Files' sharing. Spreadsheets itself is the editor.
+- Files keeps working with no editor installed.
+
+Changes needed elsewhere. This amendment changes no code.
+
+- **Manifest.** `components/spreadsheets/package.py` declares `"dependencies": []` and only provides `org.example.spreadsheets.resources`. It needs a required dependency on Files (`optional: false`). Its `navigation` parent stays Files.
+- **Cycle.** The manifest contract adds an optional binding only where it is acyclic ([`DEPENDENCY_CYCLE`](../../contracts/plugin-manifest.md)). Once Spreadsheets requires Files, Files' optional consumption of `org.example.spreadsheets.resources` would close a cycle, which the contract resolves by dropping the optional binding, so Files would lose its Spreadsheets view. The Files-side entry points (create, open with) should become contributions from Spreadsheets to a Files extension point under [PRD 0032](0032-cross-app-contextual-actions.md). A contribution adds no dependency edge.
+- **Installer.** `DEPENDENCIES` in `tools/installer/plan.py` lists Files as depending on the editors. It must be inverted, which falls under [PRD 0022](0022-ecosystem-follow-ons.md) INST-01 in the [gap analysis](../../docs/architecture-gap-analysis.md).
+- **Open owner question.** What "keep their documents in Files" means for data ownership. [Files capabilities](../Done/files-capabilities.md) and [PRD 0013](0013-files-native.md) say Files never stores editable Office content and each application keeps its own data. Until the owner answers, Spreadsheets' existing storage and sharing evidence stands, and no data is moved.
 
 ## Approved Increments 2 and 3
 
