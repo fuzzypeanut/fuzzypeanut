@@ -14,7 +14,9 @@ services:
     hostname: postgres
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777", "/var/run/postgresql:rw,nosuid,nodev,noexec,mode=1777"]
     user: "999:999"
-    mem_limit: 512m
+    # One PostgreSQL serves every service and application database. 768 MiB leaves room for the source-installed
+    # applications' and plugins' connections; the 4 GiB small-host qualification caps the whole installation.
+    mem_limit: 768m
     command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
     environment:
       POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"

@@ -25,7 +25,7 @@ compose up -d --wait postgres
 fixture prepare
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
     sh /etc/fp/provision-db.sh authorization /fixture/first-migration /fixture/first-runtime >/dev/null
-    sh /etc/fp/provision-db.sh documents /fixture/second-migration /fixture/second-runtime >/dev/null'
+    sh /etc/fp/provision-db.sh documents /fixture/second-migration /fixture/second-runtime application >/dev/null'
 run_authority() {
     docker run --rm --network "${project}_postgres" --user 999:999 -v "$root/client:/fixture:ro" \
         -e FP_DATABASE_URL_FILE=/fixture/authorization-migration "$authorization" "$@"

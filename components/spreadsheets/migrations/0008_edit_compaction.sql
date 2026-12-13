@@ -16,10 +16,18 @@ SELECT a.organization,a.workbook_id,e.revision,e.actor,e.delta,e.changed_at
 FROM workbook_edit_archive a
 CROSS JOIN LATERAL jsonb_to_recordset(a.edits)
     AS e(revision bigint,actor uuid,delta jsonb,changed_at timestamptz);
-REVOKE ALL ON workbook_edit_archive, workbook_edit_history FROM PUBLIC, fp_spreadsheets_runtime;
-GRANT SELECT, INSERT ON workbook_edit_archive TO fp_spreadsheets_runtime;
-GRANT SELECT ON workbook_edit_history TO fp_spreadsheets_runtime;
-GRANT DELETE ON workbook_edit TO fp_spreadsheets_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE ALL ON workbook_edit_archive, workbook_edit_history FROM PUBLIC, %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT ON workbook_edit_archive TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT ON workbook_edit_history TO %1$I', runtime);
+    EXECUTE format('GRANT DELETE ON workbook_edit TO %1$I', runtime);
+END $$;
 
 CREATE FUNCTION workbook_edit_range(tenant text, book uuid, after_revision bigint, through_revision bigint)
 RETURNS TABLE(revision bigint,actor uuid,delta jsonb,changed_at timestamptz)
@@ -36,4 +44,12 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
       AND edit.revision>after_revision AND edit.revision<=through_revision
 $$;
 REVOKE ALL ON FUNCTION workbook_edit_range(text,uuid,bigint,bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION workbook_edit_range(text,uuid,bigint,bigint) TO fp_spreadsheets_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION workbook_edit_range(text,uuid,bigint,bigint) TO %1$I', runtime);
+END $$;

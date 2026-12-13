@@ -1,7 +1,7 @@
 // PRD 0031 increment 6: one-click installation from a local directory source in the administrative Shell, against
 // real Identity, Authorization, Registry (serving and fetcher) and Audit (run-browser.sh with FP_TEST_ADMIN_SHELL=1
 // FP_TEST_SOURCE_INSTALL=1). The deployment controller is not part of this harness: the activation is written by the
-// harness's test adapter (source_fixture.py), and the installed page opening requires increments 3 and 4.
+// harness's test adapter (source_fixture.py). The installed page opening is qualified by the installer (IN-8).
 import assert from 'node:assert/strict'
 import {createHmac} from 'node:crypto'
 import {readFile, unlink, writeFile} from 'node:fs/promises'
@@ -127,11 +127,12 @@ try {
   await installing.getByText('Waiting for deployment and readiness').waitFor({timeout:90_000})
   console.log('PASS after a reload, progress resumed and reached approval and intent without another confirmation')
 
-  // TEST ADAPTER activation (the deployment controller's report); the page opening needs increments 3 and 4.
+  // TEST ADAPTER activation (the deployment controller's report).
   await harness('source-activate')
   await installing.getByText('Installed').waitFor({timeout:30_000})
   await notes.getByRole('cell', {name:'1.0.0'}).last().waitFor()
-  console.log('NOT RUN opening the installed Notes page here: this fixture has no deployment controller; PRD 0031 IN-8 covers it')
+  // This harness has no deployment controller, so the installed page is not opened here. Acceptance 1 (IN-8) opens
+  // a source-installed plugin's page on a real installation: tools/installer/tests/suite-browser.mjs, phase plugin.
 
   // The source revokes 1.0.0 and offers 1.1.0: the installed version is flagged and an upgrade is offered.
   await harness('source-second-index')

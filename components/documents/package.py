@@ -48,7 +48,7 @@ manifest = {
                     "requests": [{"id":action,"optional":False}]},
     "services": [{"id":"api","image":{"repository":repository,"digest":digest},"port":8080,
                   "health":{"liveness":health,"readiness":health},"resources":{"cpuMillis":250,"memoryMiB":384},
-                  "storage":{"database":True},"migration":{"targetRevision":"0006","mode":"expand"}}],
+                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0006","mode":"expand"}}],
     "registrations": {"navigation":{"version":"1.0.0","parent":"org.example.files"},
                       "routes":[{"id":"personal","prefix":"/api/v1/plugins/" + plugin,"service":"api",
                                  "methods":["GET","POST","PUT","DELETE"],"permission":action,

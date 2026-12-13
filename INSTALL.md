@@ -66,11 +66,13 @@ bash tools/installer/suite.sh install
 `install` does the following:
 
 1. Builds every platform and application image from this checkout.
-2. Generates a local certificate authority, server certificates, database credentials, workload keys and a local publisher key.
-3. Starts PostgreSQL, provisions a separate database and roles for each service and application, and runs migrations.
+2. Generates a local certificate authority, server certificates, database credentials, platform keys, a local publisher key, a local index key and the deployment controller's workload certificate authority.
+3. Starts PostgreSQL, provisions a separate database and roles for each platform service, and runs migrations.
 4. Creates the first administrator account, the default organization and its `members` group.
-5. Signs, stages, approves and activates all seven applications, with Files object storage, the Mail and Calendar egress networks and the cross-application sharing directory.
+5. Publishes the seven applications, signed with the local publisher key, to the installation's local source, and installs each from it as an administrator would in the Shell. The platform fetches and verifies each package; the deployment controller creates its database and roles, runs its migrations, and generates its secrets and egress settings, then enrolls and starts it. Files object storage, the Mail and Calendar egress networks and the cross-application sharing directory are set up too.
 6. Prints the workspace address and a one-time enrollment invitation.
+
+**Sources.** The local source is a signed directory, `FP_HOME/runtime/sources/local`. It is the installation's only source, and its applications are signed with the local `org.example` publisher key. The official FuzzyPeanut source and its keys are configured only once [official container distribution](prds/Todo/0010-official-container-distribution.md) supplies them. In the Administrative Shell, **Sources** lists it, and **Available plugins** installs plugins from any source an administrator adds. Installing needs no network: the local source works offline.
 
 Every stage records its completion, so rerunning `install` after an interruption resumes where it stopped, and rerunning it on a finished installation changes nothing.
 
@@ -205,7 +207,9 @@ The steps:
 2. Builds the new revision's images. The installation keeps serving while it builds.
 3. Stops every application and platform service, then takes a full backup under `FP_HOME/backups/before-update-REVISION-TIME`. Nothing can write between the backup and the update, so the backup holds everything saved before the update started.
 4. Migrates the platform databases and starts the new platform.
-5. Upgrades each application whose signed release version changed. It retires the running version with its data kept, migrates, and activates the new version. Applications whose release is unchanged restart on their existing version.
+5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
+
+An installation made before applications were installed from the local source cannot be updated this way. That includes the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
@@ -219,7 +223,12 @@ To return to the revision before the last update, run `bash tools/installer/suit
 bash tools/installer/suite.sh reissue-certificates
 ```
 
-It renews every server and client certificate, and the CA itself when needed, then restarts the services and applications. Browsers that already trust the CA keep working. Nothing else changes.
+It renews every server and client certificate, the CA itself when needed, and the deployment controller's workload CA (with its existing key), then restarts the services and applications. Browsers that already trust the CA keep working. Nothing else changes. Application workload certificates are issued by the controller for each running version, not by this command.
+
+**Controller keys.** The deployment controller holds two more keys in `FP_HOME/runtime/controller`:
+
+- `input-key.der` opens the secrets an administrator enters when installing a plugin. To replace it, make sure no plugin installation is in progress (a secret sealed to the old key cannot be opened, and that installation fails with `INPUT_REQUIRED`). On Docker Compose, run `suite.sh stop`, delete the file and run `suite.sh start`: `start` generates a new key and gives its public half to the Administrative Shell. Secrets already delivered to applications are not affected. With `FP_TARGET=helm`, `start` does not yet replace a deleted key.
+- `database-key` derives the database passwords of plugins on `FP_TARGET=helm`; Compose does not use it. Do not replace it while any plugin with a database is installed on Kubernetes: every derived password would change and those plugins would lose their database. Rotating it in place is not supported yet.
 
 **Enrollment invitation.** If the first invitation expired before anyone enrolled:
 
@@ -271,6 +280,8 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 ## 14. Kubernetes and Helm
 
 `FP_TARGET=helm` installs the same complete suite on a single-node Kubernetes cluster on this host, such as K3s. The stages, configuration, signing and activation are the same as with Compose; only the runtime differs:
+
+- The applications are still signed and staged directly, not installed from the local source. That moves to the source path in a later change.
 
 - The platform runs from the [suite chart](components/deploy/helm/suite) in the `fuzzypeanut-system` namespace. Each service reads its private files from a Secret the installer creates from `FP_HOME/runtime`.
 - The applications run in `fp-workloads` through the deployment controller's Kubernetes adapter. Both namespaces enforce the Restricted Pod Security Standard, and the controller's [admission policy](components/deployment-controller/kubernetes/connected-admission.yaml) applies to the workload namespace.

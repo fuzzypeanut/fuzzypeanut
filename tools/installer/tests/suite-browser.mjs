@@ -14,6 +14,10 @@
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
+//   plugin  PRD 0031 acceptance 1 (IN-8): with no shell command, the administrator adds the "fixture" local source
+//           (tools/installer/tests/fixture-source.sh) and trusts its publisher in the Administrative Shell, installs
+//           its plugin, which needs a database and an administrator secret, with one confirmation, and its page opens
+//           in the workspace Shell showing the provisioned database role, the migration and the secret it received
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -659,6 +663,94 @@ try {
     assert.equal(refused.status(), 401, 'the old password and authenticator still sign in')
     pass('after recover-administrator the old sessions at both Shells, the old password and the old authenticator are refused')
   }
+  async function plugin() {
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const fixture = JSON.parse(await readFile('/state/fixture.json', 'utf8'))
+    const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    try {
+      const shell = await shellContext.newPage()
+      shell.setDefaultTimeout(30000)
+      shell.on('pageerror', error => failures.push(error.message))
+      await open(shell, admin)
+      await signIn(shell, administrator.login, administrator.password, administrator.key)
+      const nav = shell.getByRole('navigation', {name: 'Workspace'})
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      if (await organizations.count()) await organizations.selectOption(organization)
+
+      await nav.getByRole('button', {name: 'Sources', exact: true}).click()
+      const sources = shell.getByRole('table', {name: 'Configured sources'})
+      // The installer configured only its own local source (decision Q7).
+      await sources.getByRole('row').filter({hasText: 'file:///sources/local/'}).waitFor()
+      assert.equal(await sources.getByRole('row').filter({hasText: /https:/}).count(), 0, 'no remote source is configured')
+      await shell.getByLabel('Source name').fill('fixture')
+      await shell.getByLabel('Source address').fill('file:///sources/fixture/')
+      await shell.getByLabel('Index key fingerprint (SHA-256)').fill(fixture.indexFingerprint)
+      await shell.keyboard.press('Enter')
+      const sourceDialog = shell.getByRole('dialog', {name: 'Add source'})
+      await sourceDialog.getByText(fixture.indexFingerprint, {exact: true}).waitFor()
+      await sourceDialog.getByRole('button', {name: 'Confirm source change'}).click()
+      await shell.getByRole('status').filter({hasText: 'Added source fixture.'}).waitFor()
+      pass('the Administrative Shell added the fixture local directory source, trusted by its index key fingerprint')
+
+      await nav.getByRole('button', {name: 'Publishers', exact: true}).click()
+      await shell.getByLabel('Key ID').fill('net.example.ledger-release')
+      await shell.getByLabel('Publisher', {exact: true}).fill('net.example')
+      await shell.getByLabel('Namespace').fill('net.example')
+      await shell.getByLabel('Public key (Ed25519, base64url)').fill(fixture.publisherKey)
+      await shell.getByLabel('Key fingerprint (SHA-256)').fill(fixture.publisherFingerprint)
+      await shell.getByRole('button', {name: 'Review publisher'}).click()
+      const trustDialog = shell.getByRole('dialog', {name: 'Trust publisher'})
+      await trustDialog.getByText(fixture.publisherFingerprint, {exact: true}).waitFor()
+      await trustDialog.getByRole('checkbox').check()
+      await trustDialog.getByRole('button', {name: 'Trust publisher'}).click()
+      await shell.getByRole('status').filter({hasText: 'Trusted net.example for net.example.'}).waitFor()
+      pass('the Administrative Shell trusted the fixture publisher key for net.example by its fingerprint')
+
+      await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+      const available = shell.getByRole('table', {name: 'Available plugins'})
+      const ledger = available.getByRole('row').filter({has: shell.getByRole('rowheader', {name: /^Ledger/})})
+      const install = ledger.getByRole('button', {name: 'Install Ledger 1.0.0'})
+      await install.waitFor({timeout: 180_000})
+      await install.click()
+      const dialog = shell.getByRole('dialog', {name: 'Review plugin installation'})
+      await dialog.getByText('net.example.ledger.use', {exact: true}).waitFor({timeout: 120_000})
+      const secret = randomBytes(24).toString('base64url')
+      await dialog.getByLabel('admin-token').fill(secret)
+      await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+      await dialog.getByLabel('Allow members to open Ledger').check()
+      await dialog.getByLabel('Group').selectOption('members')
+      await dialog.getByRole('button', {name: 'Confirm installation'}).click()
+      await dialog.waitFor({state: 'hidden'})
+      const progress = shell.getByRole('table', {name: 'Installation progress'})
+      const row = progress.getByRole('row').filter({hasText: 'net.example.ledger'})
+      try {
+        await row.getByText('Installed').waitFor({timeout: 600_000})
+      } finally {
+        await shell.screenshot({path: '/evidence/plugin-install.png'})
+      }
+      pass('one confirmation installed Ledger: fetched, verified, provisioned, enrolled and activated by the platform')
+
+      const digest = createHash('sha256').update(secret).digest('hex')
+      const ready = tab.waitForResponse(response => response.url().endsWith('/api/v1/plugins/net.example.ledger/status'), {timeout: 60000})
+      await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/net.example.ledger`)
+      assert.equal((await ready).status(), 200)
+      const shown = tab.getByText(/^Ledger database role fp_a[0-9a-f]{16}_r, migration migrated; administrator secret SHA-256 [0-9a-f]{64}$/)
+      try {
+        await shown.waitFor()
+      } finally {
+        await tab.screenshot({path: '/evidence/plugin-page.png'})
+      }
+      assert.ok((await shown.textContent()).endsWith(digest), 'the page shows the secret the administrator entered')
+      const report = await api('GET', 'net.example.ledger', '/status')
+      assert.match(report.database.role, /^fp_a[0-9a-f]{16}_r$/)
+      assert.equal(report.database.migration, 'migrated')
+      assert.equal(report.adminTokenSha256, digest)
+      pass('the Ledger page opened in the workspace Shell; its workload reached its provisioned database as the runtime role after the migration ran, and holds the administrator secret entered at installation')
+    } finally {
+      await shellContext.close()
+    }
+  }
+
   if (phase === 'enroll' || phase === 'recover') {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
@@ -732,6 +824,8 @@ try {
     }
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
+  } else if (phase === 'plugin') {
+    await plugin()
   } else if (phase === 'members') {
     await members()
   } else if (phase === 'carddav') {

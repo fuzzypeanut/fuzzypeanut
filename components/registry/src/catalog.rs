@@ -567,6 +567,27 @@ async fn pending_native_install(db: &PgPool, org: &str) -> Result<Value> {
         .map(|(request,fence)| json!({"requestId":request,"fence":fence})).collect::<Vec<_>>()}))
 }
 
+/// The native installations of ORG for TARGET whose fence may still run, activated or not: what an operator
+/// reconciles after restoring an installation or restarting its applications.
+async fn native_installs(db: &PgPool, org: &str, target: &str) -> Result<Value> {
+    id(org)?;
+    if !matches!(target, "compose" | "kubernetes") { return Err("INVALID_REQUEST"); }
+    let installed = sqlx::query_as::<_,(String,String,String)>("
+        SELECT i.request_id,f.nonce::text,i.plugin FROM registry_install_receipt r
+        JOIN registry_intent i ON i.organization=r.organization AND i.request_id=r.request_id::text
+        JOIN registry_execution_fence f ON f.organization=i.organization AND f.request_id=i.request_id
+        JOIN registry_organization o ON o.organization=i.organization
+        CROSS JOIN registry_authority a
+        WHERE i.organization=$1 AND r.command->>'target'=$2 AND i.organization_generation=o.generation
+          AND i.trust_generation=a.generation AND NOT pg_is_in_recovery() AND NOT EXISTS (
+            SELECT FROM registry_execution_observation observation WHERE observation.organization=i.organization
+                AND observation.request_id=i.request_id AND observation.target=$2
+                AND observation.state IN ('quarantined','cleaned'))
+        ORDER BY i.organization_generation,i.request_id").bind(org).bind(target).fetch_all(db).await.map_err(unavailable)?;
+    Ok(json!({"organization":org,"target":target,"installations":installed.into_iter()
+        .map(|(request,fence,plugin)| json!({"requestId":request,"fence":fence,"pluginId":plugin})).collect::<Vec<_>>()}))
+}
+
 async fn observe_execution(db: &PgPool, org: &str, request: &str, fence: &str, target: &str, state: &str) -> Result<Value> {
     id(org)?;
     id(request)?;
@@ -639,11 +660,21 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         }
         ["source", rest @ ..] => crate::staging::source_command(&db, rest).await,
         ["source-fetch", rest @ ..] => crate::staging::request_fetch(&db, rest).await,
+        ["source-install", rest @ ..] => crate::source_install::install_command(&db, rest).await,
+        ["source-install-status", rest @ ..] => crate::source_install::status_command(&db, rest).await,
+        ["generation", org] => {
+            id(org)?;
+            let generation: Option<i64> = sqlx::query_scalar(
+                "SELECT generation FROM registry_organization WHERE organization=$1 AND NOT pg_is_in_recovery()")
+                .bind(org).fetch_optional(&db).await.map_err(unavailable)?;
+            Ok(json!({"generation": generation.unwrap_or(0)}))
+        }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
+        ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|generation"),
     }
 }
 
