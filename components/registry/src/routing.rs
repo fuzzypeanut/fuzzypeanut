@@ -172,6 +172,78 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProviderQuery {
+    organization: String,
+    name: String,
+    range: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct Provider {
+    plugin: String,
+    candidate: String,
+    version: String,
+    path: String,
+}
+
+/// A platform protocol's provider is the one active application that declares the capability `<its plugin ID>.<name>`
+/// at a version in `range`. Several such applications are ambiguous, and the caller must not pick one.
+fn select_provider(rows: Vec<Provider>, range: &str) -> Result<Value, &'static str> {
+    let mut matching = Vec::new();
+    for row in rows {
+        let Ok(version) = semver::Version::parse(&row.version) else { continue };
+        if crate::version::matches(range, &version)? && canonical_path(&row.path) {
+            matching.push(row);
+        }
+    }
+    match matching.as_slice() {
+        [row] => Ok(json!({"pluginId":row.plugin,"candidate":row.candidate,"version":row.version,"path":row.path})),
+        [] => Err("CAPABILITY_UNAVAILABLE"),
+        _ => Err("CAPABILITY_AMBIGUOUS"),
+    }
+}
+
+/// Handoff 1.14: the route prefix of the application that provides a platform protocol capability.
+pub(crate) async fn provider(State(db): State<PgPool>, headers: HeaderMap,
+    supplied: Result<Json<ProviderQuery>, JsonRejection>) -> Response
+{
+    let invalid = || reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"}));
+    let Ok(Json(query)) = supplied else { return invalid() };
+    let name_valid = !query.name.is_empty() && query.name.len() <= 63
+        && query.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if id(&query.organization).is_err() || !name_valid
+        || crate::version::matches(&query.range, &semver::Version::new(1, 0, 0)).is_err()
+    {
+        return invalid();
+    }
+    let request = Request { organization:query.organization, request:"capability".into(), fence:query.name };
+    let result = tokio::time::timeout(Duration::from_millis(1250), async {
+        let Some(key) = authenticate(&db, &headers, &request, "registry:resolve-capability").await?
+            else { return Ok::<_, sqlx::Error>(None) };
+        sqlx::query_as::<_, Provider>(
+            "SELECT p.plugin,p.candidate,p.version,p.path FROM registry_capability_providers p
+             JOIN registry_controller_key k ON k.organization=p.organization AND k.issuer=$3
+                AND k.key_id=$4 AND k.public_key=$5 AND k.allow_route_lookup AND NOT k.withdrawn
+             WHERE p.organization=$1 AND p.capability=p.plugin || '.' || $2
+               AND extract(epoch FROM clock_timestamp()) < $6
+             LIMIT 9")
+            .bind(&request.organization).bind(&request.fence).bind(&key.issuer).bind(&key.key_id)
+            .bind(&key.public_key).bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await.map(Some)
+    }).await;
+    match result {
+        Ok(Ok(Some(rows))) => match select_provider(rows, &query.range) {
+            Ok(provider) => reply(StatusCode::OK, provider),
+            Err(code @ "CAPABILITY_UNAVAILABLE") => reply(StatusCode::NOT_FOUND, json!({"code":code})),
+            Err(code @ "CAPABILITY_AMBIGUOUS") => reply(StatusCode::CONFLICT, json!({"code":code})),
+            Err(_) => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"CAPABILITY_AUTHORITY_UNAVAILABLE"})),
+        },
+        Ok(Ok(None)) => reply(StatusCode::FORBIDDEN, json!({"code":"CAPABILITY_LOOKUP_DENIED"})),
+        _ => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"CAPABILITY_AUTHORITY_UNAVAILABLE"})),
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct OptionalRoute {
     plugin: String,
@@ -233,7 +305,37 @@ pub(crate) async fn optional_diagnostics(db: &PgPool, organization: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::workload_name;
+    use super::{Provider, select_provider, workload_name};
+    use serde_json::json;
+
+    fn offer(plugin: &str, version: &str) -> Provider {
+        Provider { plugin: plugin.into(), candidate: format!("sha256:{}", "a".repeat(64)), version: version.into(),
+            path: format!("/api/v1/plugins/{plugin}") }
+    }
+
+    #[test]
+    fn the_one_compatible_provider_is_selected_whatever_its_plugin_id() {
+        for plugin in ["org.example.contacts", "org.fuzzypeanut.contacts", "net.household.addresses"] {
+            assert_eq!(select_provider(vec![offer(plugin, "1.0.0")], ">=1.0.0 <2.0.0").unwrap(),
+                json!({"pluginId":plugin,"candidate":format!("sha256:{}", "a".repeat(64)),"version":"1.0.0",
+                    "path":format!("/api/v1/plugins/{plugin}")}));
+        }
+        // An incompatible major version does not count, and does not make the compatible one ambiguous.
+        assert_eq!(select_provider(vec![offer("org.a.contacts", "2.0.0"), offer("org.b.contacts", "1.2.0")],
+            ">=1.0.0 <2.0.0").unwrap()["pluginId"], "org.b.contacts");
+    }
+
+    #[test]
+    fn no_provider_or_several_providers_are_refused() {
+        assert_eq!(select_provider(vec![], ">=1.0.0 <2.0.0"), Err("CAPABILITY_UNAVAILABLE"));
+        assert_eq!(select_provider(vec![offer("org.a.contacts", "2.0.0")], ">=1.0.0 <2.0.0"),
+            Err("CAPABILITY_UNAVAILABLE"));
+        assert_eq!(select_provider(vec![offer("org.a.contacts", "1.0.0"), offer("org.b.contacts", "1.1.0")],
+            ">=1.0.0 <2.0.0"), Err("CAPABILITY_AMBIGUOUS"));
+        let mut odd = offer("org.a.contacts", "1.0.0");
+        odd.path = "/api/v1/plugins/org.a.contacts/../other".into();
+        assert_eq!(select_provider(vec![odd], ">=1.0.0 <2.0.0"), Err("CAPABILITY_UNAVAILABLE"));
+    }
 
     #[test]
     fn workload_names_follow_the_shared_handoff_vector() {

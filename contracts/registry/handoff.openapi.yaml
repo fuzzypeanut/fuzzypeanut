@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.13.0
+  version: 1.14.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -304,6 +304,57 @@ paths:
           description: No eligible approved route
         '503':
           description: Route authority unavailable or inconsistent
+  /internal/v1/registry/capabilities/provider:
+    post:
+      operationId: resolveCapabilityProvider
+      description: The one active application that provides `<its plugin ID>.<name>` (1.14); see handoff-v1.md.
+      security:
+        - controllerProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization, name, range]
+              additionalProperties: false
+              properties:
+                organization:
+                  $ref: '#/components/schemas/Identifier'
+                name:
+                  type: string
+                  pattern: '^[a-z0-9-]{1,63}$'
+                range:
+                  type: string
+                  maxLength: 128
+      responses:
+        '200':
+          description: The provider and the prefix of the route that serves the capability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pluginId, candidate, version, path]
+                properties:
+                  pluginId:
+                    type: string
+                  candidate:
+                    type: string
+                    pattern: '^sha256:[a-f0-9]{64}$'
+                  version:
+                    type: string
+                  path:
+                    type: string
+        '400':
+          description: Invalid organization, name or range
+        '403':
+          description: Invalid or withdrawn gateway proof
+        '404':
+          description: No active provider (CAPABILITY_UNAVAILABLE)
+        '409':
+          description: More than one active provider (CAPABILITY_AMBIGUOUS)
+        '503':
+          description: Registry unavailable
 components:
   securitySchemes:
     controllerProof:
