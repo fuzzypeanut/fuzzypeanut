@@ -1,16 +1,16 @@
-# image              context                           Dockerfile
-identity             components/identity               components/identity/Dockerfile
-fp-auth              components/fp-auth                components/fp-auth/Dockerfile
-authorization        components/authorization          components/authorization/Dockerfile
-audit                components/audit                  components/audit/Dockerfile
-registry             .                                 components/registry/Dockerfile
-deployment-controller components/deployment-controller components/deployment-controller/Dockerfile
-gateway              components/gateway                components/gateway/Dockerfile
-shell                .                                 components/shell/Dockerfile
-contacts             .                                 components/contacts-starter/Dockerfile
-calendar             .                                 components/calendar/Dockerfile
-mail                 .                                 components/mail/Dockerfile
-documents            .                                 components/documents/Dockerfile
-spreadsheets         .                                 components/spreadsheets/Dockerfile
-presentations        .                                 components/presentations/Dockerfile
-files                .                                 components/files/Dockerfile
+# image              context                           Dockerfile                                  frontend (Vite configs, in build order)
+identity             components/identity               components/identity/Dockerfile              -
+fp-auth              components/fp-auth                components/fp-auth/Dockerfile               -
+authorization        components/authorization          components/authorization/Dockerfile         -
+audit                components/audit                  components/audit/Dockerfile                 -
+registry             .                                 components/registry/Dockerfile              -
+deployment-controller components/deployment-controller  components/deployment-controller/Dockerfile -
+gateway              components/gateway                components/gateway/Dockerfile               -
+shell                .                                 components/shell/Dockerfile                 vite.config.ts
+contacts             .                                 components/contacts-starter/Dockerfile      web/vite.config.mjs
+calendar             .                                 components/calendar/Dockerfile              web/vite.config.mjs
+mail                 .                                 components/mail/Dockerfile                  web/vite.config.mjs
+documents            .                                 components/documents/Dockerfile             vite.authority.config.ts,vite.native.config.ts
+spreadsheets         .                                 components/spreadsheets/Dockerfile          vite.worker.config.ts,vite.native.config.ts
+presentations        .                                 components/presentations/Dockerfile         vite.native.config.ts
+files                .                                 components/files/Dockerfile                 web/vite.config.mjs

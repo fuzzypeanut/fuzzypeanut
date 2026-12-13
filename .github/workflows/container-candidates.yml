@@ -11,6 +11,16 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # Negative notice-policy checks (PRD 0040 A-1): a seeded GPL-3.0-only crate must be refused.
+  notice-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Refuse unapproved licenses
+        run: bash tools/distribution/tests/notice-policy.sh
   candidate:
     strategy:
       fail-fast: false
@@ -24,6 +34,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # build-image.sh generates each image's notice bundle (tools/distribution/notices.sh) and fails when a
+      # license is unapproved; describe_image.py fails when an image lacks its bundle or its SBOM differs from it.
       - name: Build local OCI artifacts
         env:
           COMPONENT: ${{ matrix.image }}
@@ -55,7 +67,9 @@ jobs:
             echo 'Verified image manifests from this ephemeral runner'
             echo
             for digest in "$RUNNER_TEMP"/oci/*.digest; do
-              printf -- '- `%s` `%s`\n' "$(basename "$digest" .digest)" "$(cat "$digest")"
+              name=$(basename "$digest" .digest)
+              printf -- '- `%s` `%s`, notice bundle `sha256:%s`\n' "$name" "$(cat "$digest")" \
+                "$(sha256sum "$RUNNER_TEMP/oci/$name.notices.tar" | cut -d' ' -f1)"
             done
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove this job’s builder

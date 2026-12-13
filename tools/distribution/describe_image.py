@@ -1,9 +1,41 @@
-"""Identify one exact Linux OCI image and verify its attached evidence."""
+"""Identify one exact Linux OCI image and verify its attached evidence and its notice bundles."""
 import hashlib
+import io
 import json
 import re
 import sys
 import tarfile
+from urllib.parse import unquote
+
+NOTICES = "usr/share/licenses/fuzzypeanut/"
+NOTICE_FILES = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt", "components.cdx.json")
+
+
+def components(purls):
+    """Cargo crates and npm packages, the third-party components the BuildKit scanner cannot see on its own."""
+    return {unquote(p) for p in purls if p.startswith(("pkg:cargo/", "pkg:npm/"))}
+
+
+def notice_bundles(layers):
+    """Every file under the notice directory, by path, and the CycloneDX components they list."""
+    files = {}
+    for layer in layers:
+        with tarfile.open(fileobj=io.BytesIO(layer), mode="r:*") as fs:
+            for member in fs.getmembers():
+                name = member.name.removeprefix("./")
+                if member.isfile() and name.startswith(NOTICES):
+                    files[name] = fs.extractfile(member).read()
+    bundles = {name[len(NOTICES):].split("/")[0] for name in files}
+    if not bundles:
+        raise ValueError("Notice bundle missing")
+    listed = set()
+    for bundle in bundles:
+        missing = [f for f in NOTICE_FILES if f"{NOTICES}{bundle}/{f}" not in files]
+        if missing:
+            raise ValueError(f"Notice bundle {bundle} lacks {', '.join(missing)}")
+        inventory = json.loads(files[f"{NOTICES}{bundle}/components.cdx.json"])
+        listed |= components(c["purl"] for c in inventory["components"])
+    return listed
 
 def describe(archive, architecture):
     with tarfile.open(archive, "r:") as store:
@@ -31,9 +63,8 @@ def describe(archive, architecture):
         config = json.loads(blob(manifest["config"]))
         if (config["os"], config["architecture"]) != ("linux", architecture):
             raise ValueError("Image platform mismatch")
-        for layer in manifest["layers"]:
-            blob(layer)
-        predicates = set()
+        listed = notice_bundles(blob(layer) for layer in manifest["layers"])
+        predicates, scanned = set(), set()
         for record in descriptors:
             tags = record.get("annotations", {})
             if tags.get("vnd.docker.reference.type") != "attestation-manifest":
@@ -46,10 +77,17 @@ def describe(archive, architecture):
                            for s in statement["subject"]):
                     raise ValueError("Attestation does not describe the image")
                 predicates.add(statement["predicateType"])
+                if statement["predicateType"] == "https://spdx.dev/Document":
+                    scanned |= components(ref["referenceLocator"] for package in statement["predicate"]["packages"]
+                                          for ref in package.get("externalRefs", [])
+                                          if ref.get("referenceType") == "purl")
         if "https://spdx.dev/Document" not in predicates or not any(
             p.startswith("https://slsa.dev/provenance/") for p in predicates
         ):
             raise ValueError("SBOM or provenance missing")
+        if scanned != listed:
+            raise ValueError("SBOM differs from the notice bundles: not in SBOM "
+                             f"{sorted(listed - scanned)}, not in notices {sorted(scanned - listed)}")
         return image["digest"]
 
 
