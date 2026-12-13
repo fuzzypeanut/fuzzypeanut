@@ -45,9 +45,17 @@ case "${1:-}" in
         git fetch --no-tags --depth=1 origin main
         mkdir -p "$work/base"
         git archive FETCH_HEAD components/contacts-starter components/sdk-rust | tar -x -C "$work/base"
-        build "$work/base" "$work/base/components/contacts-starter/Dockerfile" fp-ci-contacts-base:local
-        FP_TEST_CONTACTS_IMAGE=fp-ci-app:local FP_TEST_CONTACTS_UPGRADE_IMAGE=fp-ci-contacts-base:local \
-          bash components/contacts-starter/tests/run.sh ;;
+        if grep -rq 'fp_contacts_runtime' "$work/base/components/contacts-starter/migrations"; then
+          # Owner decision 2026-12-12 (PRD 0031 increment 7): the migrations were edited in place to derive the
+          # runtime role, so a database migrated by main's release cannot be migrated by this one. Installations
+          # reinstall; the retained-data upgrade resumes once main carries the edited migrations.
+          echo 'NOT RUN retained-data upgrade from main: main predates the runtime-role migration change (REBASELINED, reinstall required)'
+          FP_TEST_CONTACTS_IMAGE=fp-ci-app:local bash components/contacts-starter/tests/run.sh
+        else
+          build "$work/base" "$work/base/components/contacts-starter/Dockerfile" fp-ci-contacts-base:local
+          FP_TEST_CONTACTS_IMAGE=fp-ci-app:local FP_TEST_CONTACTS_UPGRADE_IMAGE=fp-ci-contacts-base:local \
+            bash components/contacts-starter/tests/run.sh
+        fi ;;
       calendar)
         build components/audit components/audit/Dockerfile fp-ci-audit:local
         CALENDAR_IMAGE=fp-ci-app:local CALENDAR_AUTHORIZATION_IMAGE=fp-ci-authorization:local CALENDAR_AUDIT_IMAGE=fp-ci-audit:local \

@@ -8,7 +8,9 @@ Renewal keeps each existing private key, subject, subject alternative names and 
 that pin nothing but the CA keep working, and it preserves every file's owner and mode. When the CA itself is
 due, it is re-signed with its existing key and subject and every installed copy of the old CA is replaced; any
 browser or workstation that trusts the CA must import the new copy. Client identity bundles (client.pem) are
-rebuilt from their renewed certificate and key. No private key is printed or copied.
+rebuilt from their renewed certificate and key. The deployment controller's workload CA (PRD 0031) is re-signed by
+the installation CA with its existing key; the workload certificates it issues are the controller's to renew, so
+they are neither checked nor renewed here. No private key is printed or copied.
 """
 import os
 from pathlib import Path
@@ -20,6 +22,7 @@ from datetime import datetime, timezone
 root = Path("/owner")
 CA = root / "ca" / "cert.crt"
 CA_KEY = root / "ca" / "private.key"
+WORKLOAD_CA = root / "controller" / "workload-ca.crt"
 
 
 def openssl(*args, data=None):
@@ -45,7 +48,7 @@ def replace(path, data):
 def leaves():
     """Every leaf certificate issued by the installation CA, with its private key beside it."""
     for path in sorted(root.rglob("tls.crt")):
-        if "backups" in path.parts or not (path.parent / "tls.key").exists():
+        if "backups" in path.parts or "workload-credentials" in path.parts or not (path.parent / "tls.key").exists():
             continue
         yield path
 
@@ -95,13 +98,25 @@ def renew_ca(days):
     return len(copies)
 
 
+def renew_workload_ca(days):
+    subject = openssl("x509", "-in", WORKLOAD_CA, "-noout", "-subject", "-nameopt", "compat").decode().strip().split("=", 1)[1]
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        (work / "ext").write_text("basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n"
+                                  "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
+        openssl("req", "-new", "-key", WORKLOAD_CA.with_suffix(".key"), "-subj", subject, "-out", work / "csr")
+        openssl("x509", "-req", "-in", work / "csr", "-CA", CA, "-CAkey", CA_KEY, "-CAcreateserial",
+                "-CAserial", work / "serial", "-days", days, "-extfile", work / "ext", "-out", work / "crt")
+        replace(WORKLOAD_CA, (work / "crt").read_bytes())
+
+
 def main():
     command, days = sys.argv[1], int(sys.argv[2])
     now = datetime.now(timezone.utc)
     due = lambda path: (expiry(path) - now).days < days
     if command == "check":
         late = False
-        for path in [CA, *leaves()]:
+        for path in [CA, *([WORKLOAD_CA] if WORKLOAD_CA.exists() else []), *leaves()]:
             remaining = (expiry(path) - now).days
             late |= remaining < days
             print(f"{remaining:5d} days  {path.relative_to(root)}")
@@ -111,6 +126,9 @@ def main():
     if due(CA):
         print(f"Renewed the certificate authority and {renew_ca(365)} installed copies of it. "
               "Import the new development-ca.crt wherever you trusted the old one.")
+    if WORKLOAD_CA.exists() and due(WORKLOAD_CA):
+        renew_workload_ca(365)
+        print("Renewed the workload certificate authority.")
     renewed = [path for path in leaves() if due(path)]
     for path in renewed:
         renew(path, 90)

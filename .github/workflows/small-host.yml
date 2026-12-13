@@ -75,7 +75,9 @@ jobs:
           FP_HOME: ${{ runner.temp }}/fuzzypeanut
         run: |
           cat /sys/fs/cgroup/fpsmall.slice/memory.events /sys/fs/cgroup/fpsmall.slice/memory.peak || true
-          sudo dmesg | grep -iE 'oom|killed process' | tail -20 || true
+          # The whole kernel OOM report, including its per-process memory table.
+          sudo dmesg | sed -n '/invoked oom-killer/,/Killed process/p' | tail -200 || true
+          cat "${{ runner.temp }}/evidence/postgres-crashes.txt" 2>/dev/null || true
           bash tools/installer/suite.sh status || true
           for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
             echo "== $(docker inspect --format '{{.Name}} {{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}' "$c")"

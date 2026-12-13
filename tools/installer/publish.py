@@ -1,0 +1,221 @@
+"""The installation's local directory source (PRD 0031 increment 7, S-9; decision Q7).
+
+The installer publishes the default applications it builds from this checkout here, signed with the installation's
+local `org.example` publisher key, and installs them from it through the same fetch, verification, provisioning and
+activation path as a plugin an administrator installs in the Shell. Until PRD 0010 supplies the official source and
+its index key, this is the only source a new installation has.
+
+Runs as root in a disposable, network-less container with the private runtime directory at /owner and the checkout's
+components at /components (read-only). The source is /owner/sources/local, served to the fetcher as
+file:///sources/local/: `index.json` and `blobs/sha256/<hex>` in OCI image layout.
+
+  index-key UID                 create the local index key (ca/index.key) once; print its fingerprint
+  package APP DIR VERSION IMAGE ARCH UID
+                                sign APP's package from the blobs and main.js in sources/.incoming-APP, move its
+                                verified blobs into the source and record its index entry
+  index SERIAL UID              write the unsigned index of every recorded entry to sources/.index-unsigned.json,
+                                for `fp-registry sign-index`
+  install-index UID             install the signed index read from standard input as local/index.json
+"""
+import base64
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path("/owner")
+operator = root / "operator"
+sources = root / "sources"
+local = sources / "local"
+store = local / "blobs" / "sha256"
+entries = operator / "source-entries"
+KEY_ID = "org.example.fixture-key"
+OCI_INDEX = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+os.umask(0o077)
+
+
+def openssl(*args):
+    return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True).stdout
+
+
+def secure(path, data, uid, mode=0o640):
+    """Writes path atomically, owned by the installation user and readable by the fetcher's group (999)."""
+    partial = path.with_name(f".{path.name}.partial")
+    partial.write_bytes(data)
+    os.chown(partial, uid, 999)
+    partial.chmod(mode)
+    partial.replace(path)
+
+
+def directories(uid):
+    for path in (sources, local, local / "blobs", store, entries):
+        path.mkdir(exist_ok=True)
+        os.chown(path, uid, 999)
+        path.chmod(0o750)
+
+
+def index_key(uid):
+    uid = int(uid)
+    directories(uid)
+    key = root / "ca" / "index.key"
+    if not key.exists():
+        partial = key.with_name(".index.key.partial")
+        partial.unlink(missing_ok=True)
+        openssl("genpkey", "-algorithm", "ED25519", "-out", partial)
+        os.chown(partial, uid, -1)
+        partial.chmod(0o600)
+        partial.replace(key)
+    public = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")[-32:]
+    print(sha256(public).hexdigest())
+
+
+def digest_of(data):
+    return "sha256:" + sha256(data).hexdigest()
+
+
+def put(blobs, data):
+    path = blobs / sha256(data).hexdigest()
+    if not path.exists():
+        path.write_bytes(data)
+    return {"digest": digest_of(data), "size": len(data)}
+
+
+def signed_manifest(app, directory, version, image, incoming):
+    """Runs the application's own packager against the incoming blobs; returns the signed manifest."""
+    blobs = incoming / "blobs"
+    frontend = incoming / "main.js"
+    key = root / "ca" / "publisher.key"
+    work = Path(tempfile.mkdtemp())
+    (work / "packages").symlink_to(blobs)
+    (work / "ca").symlink_to(root / "ca")
+    (work / "operator").mkdir()
+    if app in ("contacts", "mail", "files"):
+        subprocess.run(["python", "-B", f"/components/{directory}/package.py", work, image, frontend,
+                        operator / "publisher-trust.json", version], check=True, stdout=subprocess.DEVNULL,
+                       env={**os.environ, "FP_PUBLISHER_KEY": str(key)})
+        return json.loads((work / "operator" / f"{app}-manifest.json").read_text())
+    if app == "calendar":
+        unsigned = subprocess.run(["python", "-B", "/components/calendar/package.py", image, frontend, blobs, KEY_ID],
+                                  check=True, capture_output=True).stdout
+        manifest = json.loads(unsigned)
+        # ASCII keys and values, booleans and bounded integers only, so sorted compact JSON is the RFC 8785 form.
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        (work / "canonical").write_bytes(canonical)
+        signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", work / "canonical")
+        manifest["integrity"]["signature"] = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+        return manifest
+    output = work / "manifest.json"
+    subprocess.run(["python", "-B", f"/components/{directory}/package.py", blobs, image, frontend, key, output,
+                    "--version", version, "--key-id", KEY_ID], check=True, stdout=subprocess.DEVNULL)
+    return json.loads(output.read_text())
+
+
+def declared(manifest, field):
+    return sorted({name for service in manifest["services"] for name in service.get(field, [])})
+
+
+def approval(manifest):
+    """What the installer confirms, as `catalog source-install` derives it: every requested permission, the signed
+    frontend, each egress profile bound to the operator profile of the same name and each secret generated where
+    the manifest declares it, otherwise supplied by the operator. `suite.sh update` approves the same."""
+    generated = set(declared(manifest, "generatedSecrets"))
+    return {"grants": [request["id"] for request in manifest["permissions"]["requests"]],
+            "frontend": "frontend" in manifest,
+            "inputs": {"egress": {profile: profile for profile in declared(manifest, "egressProfiles")},
+                       "secrets": {name: "generated" if name in generated else "operator"
+                                   for name in declared(manifest, "secretRefs")}}}
+
+
+def package(app, directory, version, image, arch, uid):
+    uid = int(uid)
+    directories(uid)
+    incoming = sources / f".incoming-{app}"
+    blobs = incoming / "blobs"
+    manifest = signed_manifest(app, directory, version, image, incoming)
+    manifest_bytes = json.dumps(manifest).encode()
+    manifest_blob = put(blobs, manifest_bytes)
+    repository, index_digest = image.split("@")
+    index_bytes = (blobs / index_digest.removeprefix("sha256:")).read_bytes()
+    document = json.loads(index_bytes)
+    if document.get("mediaType") in OCI_INDEX:
+        platforms = [child["digest"] for child in document["manifests"]
+                     if child.get("platform", {}).get("os") == "linux"
+                     and child.get("platform", {}).get("architecture") == arch]
+        if len(platforms) != 1:
+            raise SystemExit(f"{app}: the image index has no single linux/{arch} manifest")
+        platform = platforms[0]
+    else:
+        platform = index_digest
+    # Every blob must carry its digest before anything is moved into the source.
+    for blob in blobs.iterdir():
+        if digest_of(blob.read_bytes()) != "sha256:" + blob.name:
+            raise SystemExit(f"{app}: blob {blob.name} does not match its digest")
+    assets = []
+    for asset in manifest["frontend"]["assets"]:
+        size = (blobs / asset["digest"].removeprefix("sha256:")).stat().st_size
+        assets.append({"path": asset["path"], "digest": asset["digest"], "size": size})
+    entry = {"id": manifest["id"], "publisher": manifest["publisher"], "name": manifest["name"],
+             "version": {"version": version, "manifest": manifest_blob, "revoked": False,
+                         "images": [{"service": service["id"], "repository": service["image"]["repository"],
+                                     "index": {"digest": index_digest, "size": len(index_bytes)},
+                                     "platforms": {arch: platform}} for service in manifest["services"]],
+                         "frontend": assets}}
+    if any(service["image"]["digest"] != index_digest for service in manifest["services"]):
+        raise SystemExit(f"{app}: every service must run the image published with it")
+    # Each blob moves in whole, so the source never holds a partial blob under its digest.
+    for blob in blobs.iterdir():
+        target = store / blob.name
+        if target.exists():
+            blob.unlink()
+            continue
+        os.chown(blob, uid, 999)
+        blob.chmod(0o440)
+        blob.replace(target)
+    secure(operator / f"{app}-manifest.json", json.dumps(manifest).encode(), uid)
+    secure(operator / f"{app}-approval.json", json.dumps(approval(manifest)).encode(), uid)
+    secure(entries / f"{app}.json", json.dumps(entry).encode(), uid)
+
+
+def index(serial, uid):
+    uid = int(uid)
+    directories(uid)
+    plugins = []
+    for path in sorted(entries.glob("*.json")):
+        entry = json.loads(path.read_text())
+        plugins.append({"id": entry["id"], "publisher": entry["publisher"], "name": entry["name"],
+                        "versions": [entry["version"]]})
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    document = {
+        "schemaVersion": "1.0.0",
+        # A local source may serve an expired index (Q6); ten years keeps the Shell from warning in ordinary use.
+        "source": {"name": "local", "serial": int(serial), "generatedAt": now.strftime(stamp),
+                   "expiresAt": (now + timedelta(days=3650)).strftime(stamp)},
+        # sign-index sets the public key from the private key it signs with.
+        "signingKey": {"keyId": "local-index", "publicKey": "A" * 43},
+        "hosts": [],
+        "plugins": sorted(plugins, key=lambda plugin: plugin["id"]),
+        "integrity": {},
+    }
+    secure(sources / ".index-unsigned.json", json.dumps(document).encode(), uid, 0o600)
+
+
+def install_index(uid):
+    uid = int(uid)
+    directories(uid)
+    signed = sys.stdin.buffer.read().strip()
+    document = json.loads(signed)
+    if not document.get("integrity", {}).get("signature"):
+        raise SystemExit("the index is not signed")
+    secure(local / "index.json", signed, uid)
+    (sources / ".index-unsigned.json").unlink(missing_ok=True)
+
+
+COMMANDS = {"index-key": index_key, "package": package, "index": index, "install-index": install_index}
+if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+    raise SystemExit(__doc__)
+COMMANDS[sys.argv[1]](*sys.argv[2:])

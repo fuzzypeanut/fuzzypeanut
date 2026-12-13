@@ -13,5 +13,13 @@ CREATE TABLE contact_merge (
     UNIQUE (organization,owner,source_id),
     CHECK (source_id <> target_id)
 );
-REVOKE UPDATE, DELETE ON contact_merge FROM fp_contacts_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE UPDATE, DELETE ON contact_merge FROM %1$I', runtime);
+END $$;
 CREATE INDEX contact_email_matching ON contact (organization,actor,book_id,lower(email),id) WHERE email <> '';

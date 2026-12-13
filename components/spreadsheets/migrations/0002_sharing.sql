@@ -42,7 +42,15 @@ RETURNS text LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     FROM public.workbook w WHERE w.organization=tenant AND w.id=book AND w.deleted_at IS NULL
 $$;
 REVOKE ALL ON FUNCTION workbook_role(text,uuid,uuid,text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION workbook_role(text,uuid,uuid,text[]) TO fp_spreadsheets_runtime;
-REVOKE ALL ON workbook_grant, workbook_group_grant, workbook_star FROM PUBLIC, fp_spreadsheets_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON workbook_grant, workbook_group_grant TO fp_spreadsheets_runtime;
-GRANT SELECT, INSERT, DELETE ON workbook_star TO fp_spreadsheets_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('GRANT EXECUTE ON FUNCTION workbook_role(text,uuid,uuid,text[]) TO %1$I', runtime);
+    EXECUTE format('REVOKE ALL ON workbook_grant, workbook_group_grant, workbook_star FROM PUBLIC, %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON workbook_grant, workbook_group_grant TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, DELETE ON workbook_star TO %1$I', runtime);
+END $$;
