@@ -656,6 +656,127 @@ pub async fn work(db: &PgPool, settings: &Settings) -> bool {
     refreshed || reviewed
 }
 
+// The installer's part (PRD 0031 increment 7, S-9): `catalog source-install` installs a default application from a
+// configured source through the same review and confirmation the Shell sends, unattended.
+
+const INSTALL_USAGE: &str =
+    "USAGE: fp-registry catalog source-install ORG ACTOR ISSUER KEY_ID REQUEST SOURCE PLUGIN VERSION ARCH";
+/// How long the installer waits for the fetcher to download the manifest for review, in seconds.
+const REVIEW_SECONDS: u32 = 300;
+
+/// What the installer confirms for a default application: every permission the manifest requests, its signed
+/// frontend, each requested egress profile bound to the operator profile of the same name, each declared generated
+/// secret generated and every other secret reference supplied by the operator. Administrator-entered secrets need
+/// the Shell, so nothing is sealed.
+fn unattended(manifest: &Value) -> (Vec<String>, bool, BTreeMap<String, String>, BTreeMap<String, String>) {
+    let grants = items(&manifest["permissions"]["requests"])
+        .filter_map(|request| request["id"].as_str().map(str::to_owned)).collect();
+    let egress = declared(manifest, "egressProfiles").into_iter()
+        .map(|profile| (profile.to_owned(), profile.to_owned())).collect();
+    let generated = declared(manifest, "generatedSecrets");
+    let secrets = declared(manifest, "secretRefs").into_iter()
+        .map(|reference| (reference.to_owned(),
+            if generated.contains(reference) { "generated" } else { "operator" }.to_owned()))
+        .collect();
+    (grants, !manifest["frontend"].is_null(), egress, secrets)
+}
+
+/// The status and JSON body of a response the Shell's handlers built.
+async fn answer(response: Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap_or_default();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// The stable code of a refusal, as the command's error. The command ends right after printing it.
+fn refusal(body: &Value) -> &'static str {
+    body["code"].as_str()
+        .filter(|code| (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+        .map_or("CATALOG_UNAVAILABLE", |code| Box::leak(code.to_owned().into_boxed_str()))
+}
+
+/// `catalog source-install`: the operator, signing as a key admitted for catalog administration in the organization
+/// and acting for ACTOR, reviews the version the source offers and confirms it once, as an administrator does in the
+/// Shell. The fetcher then fetches, stages and approves it, and the deployment controller provisions, enrolls and
+/// activates it. A request already recorded is reported rather than confirmed again, so a rerun is safe.
+pub async fn install_command(db: &PgPool, args: &[&str]) -> Result<Value> {
+    let [org, actor, issuer, key_id, request, source_name, plugin, release, arch] = args else {
+        return Err(INSTALL_USAGE);
+    };
+    id(org)?;
+    id(issuer)?;
+    id(key_id)?;
+    if !uuid(actor) || !uuid(request) {
+        return Err("INVALID_REQUEST");
+    }
+    if let Some(status) = install_status(db, org, request).await? {
+        return Ok(status);
+    }
+    let public_key: String = sqlx::query_scalar("SELECT public_key FROM registry_controller_key
+        WHERE issuer=$1 AND organization=$2 AND key_id=$3 AND allow_catalog_admin AND NOT withdrawn")
+        .bind(issuer).bind(org).bind(key_id).fetch_optional(db).await.map_err(|_| "CATALOG_UNAVAILABLE")?
+        .ok_or("ACCESS_DENIED")?;
+    let mut change = Change {
+        operation: "review".into(), source: Some((*source_name).into()), plugin_id: Some((*plugin).into()),
+        version: Some((*release).into()), architecture: Some((*arch).into()), manifest_digest: None, grants: None,
+        frontend: None, egress: BTreeMap::new(), secrets: BTreeMap::new(), sealed: Vec::new(), revision: 0,
+        request_id: (*request).into(),
+    };
+    for _ in 0..REVIEW_SECONDS {
+        let now = u64::try_from(staging::now()?).map_err(|_| "CLOCK_UNAVAILABLE")?;
+        let signer = Signer { issuer: (*issuer).into(), key_id: (*key_id).into(), public_key: public_key.clone(),
+            expires: now + 60 };
+        let expiry = i64::try_from(signer.expires).map_err(|_| "CLOCK_UNAVAILABLE")?;
+        let state: Option<Value> = sqlx::query_scalar(
+            "SELECT registry_source_install_state($1,$2,$3,$4,to_timestamp($5::bigint))")
+            .bind(*org).bind(&signer.issuer).bind(&signer.key_id).bind(&signer.public_key).bind(expiry)
+            .fetch_one(db).await.map_err(|_| "CATALOG_UNAVAILABLE")?;
+        let state = state.ok_or("ACCESS_DENIED")?;
+        change.revision = state["generation"].as_i64().ok_or("CATALOG_UNAVAILABLE")?;
+        match reviewed(db, org, &signer, expiry, &change, &state["trust"]).await {
+            Err(response) => return Err(refusal(&answer(response).await.1)),
+            Ok(Reviewed::Pending) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            Ok(Reviewed::Ready { manifest, candidate, digest }) => {
+                let (grants, frontend, egress, secrets) = unattended(&manifest);
+                change = Change { operation: "install".into(), manifest_digest: Some(digest.clone()),
+                    grants: Some(grants), frontend: Some(frontend), egress, secrets, ..change };
+                let (status, body) = answer(confirm(db, org, actor, &signer, expiry, &change, &manifest, &candidate,
+                    &digest).await).await;
+                if status != StatusCode::OK {
+                    return Err(refusal(&body));
+                }
+                return install_status(db, org, request).await?.ok_or("CATALOG_UNAVAILABLE");
+            }
+        }
+    }
+    Err("REVIEW_REQUIRED")
+}
+
+/// A source installation's state as the Shell shows it, with its execution fence once it has one.
+async fn install_status(db: &PgPool, org: &str, request: &str) -> Result<Option<Value>> {
+    let row: Option<(Value, Option<String>)> = sqlx::query_as(
+        "SELECT registry_source_install_status(s),f.nonce::text FROM registry_source_install s
+         LEFT JOIN registry_execution_fence f ON f.organization=s.organization AND f.request_id=s.request_id::text
+         WHERE s.organization=$1 AND s.request_id=$2::text::uuid")
+        .bind(org).bind(request).fetch_optional(db).await.map_err(|_| "CATALOG_UNAVAILABLE")?;
+    Ok(row.map(|(mut status, fence)| {
+        if let Some(fence) = fence {
+            status["fence"] = json!(fence);
+        }
+        status
+    }))
+}
+
+/// `catalog source-install-status ORG REQUEST`.
+pub async fn status_command(db: &PgPool, args: &[&str]) -> Result<Value> {
+    let [org, request] = args else { return Err("USAGE: fp-registry catalog source-install-status ORG REQUEST") };
+    id(org)?;
+    if !uuid(request) {
+        return Err("INVALID_REQUEST");
+    }
+    install_status(db, org, request).await?.ok_or("OPERATION_UNKNOWN")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,5 +893,32 @@ mod tests {
         assert_eq!(crate::catalog::check_inputs(&manifest, &inputs), Ok(()));
         let plain = json!({"services": [{"id": "api", "storage": {"database": false}}]});
         assert_eq!(approval_inputs(&plain, &command), None);
+    }
+
+    #[test]
+    fn the_installer_confirms_every_request_and_binds_inputs_by_name() {
+        let manifest = json!({"frontend": {"entrypoint": "/main.js"},
+            "permissions": {"requests": [{"id": "org.example.mail.mailbox", "optional": false},
+                {"id": "org.example.mail.extra", "optional": true}]},
+            "services": [{"id": "api", "storage": {"database": true}, "egressProfiles": ["mail-destinations"],
+                "secretRefs": ["mail-credential-key", "relay-password"], "generatedSecrets": ["mail-credential-key"]}]});
+        let (grants, frontend, egress, secrets) = unattended(&manifest);
+        assert_eq!(grants, ["org.example.mail.mailbox", "org.example.mail.extra"]);
+        assert!(frontend);
+        assert_eq!(check_inputs(&manifest, &egress, &secrets, &[]), Ok(()),
+            "generated where declared, operator otherwise, nothing sealed");
+        assert_eq!(secrets["relay-password"], "operator");
+        let approval = Approval { grants: grants.into_iter().collect(), frontend, inputs: None };
+        assert_eq!(crate::catalog::check_grants(&manifest, &approval), Ok(()));
+        let (_, frontend, egress, secrets) = unattended(&json!({"services": [{"id": "api"}]}));
+        assert!(!frontend && egress.is_empty() && secrets.is_empty());
+    }
+
+    #[test]
+    fn only_a_stable_code_becomes_the_commands_error() {
+        assert_eq!(refusal(&json!({"code": "VERSION_REVOKED"})), "VERSION_REVOKED");
+        for body in [json!({"code": "not a code"}), json!({}), Value::Null, json!({"code": "X".repeat(65)})] {
+            assert_eq!(refusal(&body), "CATALOG_UNAVAILABLE");
+        }
     }
 }

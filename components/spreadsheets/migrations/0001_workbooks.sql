@@ -36,7 +36,15 @@ CREATE TABLE workbook_mutation (
     PRIMARY KEY (organization, actor, request_id)
 );
 CREATE INDEX workbook_undelivered ON workbook_mutation (organization, occurred_at, audit_id) WHERE audit_delivered_at IS NULL;
-REVOKE ALL ON workbook, workbook_revision, workbook_mutation, _sqlx_migrations FROM PUBLIC, fp_spreadsheets_runtime;
-GRANT SELECT, INSERT, UPDATE ON workbook TO fp_spreadsheets_runtime;
-GRANT SELECT, INSERT ON workbook_revision TO fp_spreadsheets_runtime;
-GRANT SELECT, INSERT, UPDATE (audit_delivered_at) ON workbook_mutation TO fp_spreadsheets_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE ALL ON workbook, workbook_revision, workbook_mutation, _sqlx_migrations FROM PUBLIC, %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON workbook TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT ON workbook_revision TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE (audit_delivered_at) ON workbook_mutation TO %1$I', runtime);
+END $$;

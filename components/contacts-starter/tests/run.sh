@@ -25,7 +25,7 @@ compose up -d --wait postgres
 fixture prepare
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
     sh /etc/fp/provision-db.sh authorization /fixture/first-migration /fixture/first-runtime >/dev/null
-    sh /etc/fp/provision-db.sh contacts /fixture/second-migration /fixture/second-runtime >/dev/null'
+    sh /etc/fp/provision-db.sh contacts /fixture/second-migration /fixture/second-runtime application >/dev/null'
 run_authority() {
     docker run --rm --network "${project}_postgres" --user 999:999 -v "$root/client:/fixture:ro" \
         -e FP_DATABASE_URL_FILE=/fixture/authorization-migration "$authorization" "$@"
@@ -52,7 +52,7 @@ migrate_contacts() {
 upgrade=${FP_TEST_CONTACTS_UPGRADE_IMAGE:-}
 if [[ -n "$upgrade" ]]; then
     migrate_contacts "$upgrade"
-    compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_migration PGPASSWORD="$(cat /fixture/second-migration)"
+    compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_m PGPASSWORD="$(cat /fixture/second-migration)"
         psql -Xq -v ON_ERROR_STOP=1 -d fp_contacts' <<'SQL'
 INSERT INTO address_book (organization,id,owner,name,access) VALUES
     ('org-legacy','10000000-0000-4000-8000-000000000001','bffffa2f-48e8-4113-9d7c-d0c24c34b64e','Legacy private','private'),
@@ -72,14 +72,14 @@ logs() { docker logs "$project-contacts"; docker logs "$project-authorization"; 
 fixture crud || { docker logs "$project-contacts"; docker logs "$project-authorization"; exit 1; }
 docker restart "$project-contacts" >/dev/null
 fixture persisted
-compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_runtime PGPASSWORD="$(cat /fixture/second-runtime)"
+compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_r PGPASSWORD="$(cat /fixture/second-runtime)"
     psql -X -Atq -v ON_ERROR_STOP=1 -d fp_contacts         -c "SELECT count(*) FROM contact_mutation" | grep -qx 4
     if psql -X -v ON_ERROR_STOP=1 -d fp_contacts -c "DELETE FROM contact_mutation" >/dev/null 2>&1; then exit 1; fi
     if psql -X -v ON_ERROR_STOP=1 -d fp_authorization -c "SELECT 1" >/dev/null 2>&1; then exit 1; fi'
 echo 'PASS independent PostgreSQL ownership and protected mutation journal'
 if [[ -n "$upgrade" ]]; then fixture legacy_books || logs; fi
 fixture gallery
-compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_migration PGPASSWORD="$(cat /fixture/second-migration)"
+compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_m PGPASSWORD="$(cat /fixture/second-migration)"
     psql -Xq -v ON_ERROR_STOP=1 -d fp_contacts' <<'SQL'
 INSERT INTO contact (organization, actor, id, name, email, telephone)
 SELECT 'org-first','bffffa2f-48e8-4113-9d7c-d0c24c34b64e',gen_random_uuid(),
@@ -100,7 +100,7 @@ fixture carddav
 for case in options properties conditions preconditions vcard query copy_move expand acl adversarial; do
     fixture "carddav_$case" || logs
 done
-compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_migration PGPASSWORD="$(cat /fixture/second-migration)"
+compose exec -T postgres sh -ec 'export PGUSER=fp_contacts_m PGPASSWORD="$(cat /fixture/second-migration)"
     psql -X -Atq -v ON_ERROR_STOP=1 -d fp_contacts' <<'SQL' | grep -qx 3
 SELECT count(DISTINCT operation) FROM dav_mutation WHERE operation IN ('copy','move-from','move-to');
 SQL

@@ -7,6 +7,10 @@ on:
       - 'tools/installer/**'
       - 'components/deploy/owner-dev-secrets.py'
       - 'components/deploy/helm/suite/**'
+      # The installer installs the default applications through the Registry's source path (PRD 0031 increment 7).
+      - 'components/registry/src/**'
+      - 'components/deployment-controller/src/**'
+      - 'components/deploy/owner-dev.compose.yaml'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
@@ -149,6 +153,7 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_CARGO_JOBS: '4'
+          FP_TEST_OFFLINE: '1'
         run: bash tools/installer/tests/qualify.sh
       - name: Collect diagnostics
         if: failure()

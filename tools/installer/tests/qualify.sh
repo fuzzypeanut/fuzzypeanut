@@ -5,6 +5,9 @@
 # idempotent rerun, stop/start, Docker daemon restart, backup, removal and restore with synthetic data only.
 # Destroys the installation it creates; never run it against an installation you want to keep.
 #
+# FP_TEST_OFFLINE=1 ends with a second clean install while every container's traffic to public addresses is rejected
+# (PRD 0031 acceptance 7); it needs passwordless sudo for iptables.
+#
 # Optional: FP_MEMORY_CGROUP names a cgroup v2 path under /sys/fs/cgroup that holds Docker and every container (the
 # small-host workflow caps it); its peak memory and OOM kills are then recorded, and any OOM kill fails the run.
 # FP_TEST_BROWSER_CGROUP_PARENT runs the browser, which stands in for the user's own device, outside that cgroup.
@@ -42,6 +45,15 @@ browser() {
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
+# The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
+# Ledger, or approving anything else, leaves the earlier installations' intents executable).
+workloads_running() {
+    local running
+    running=$(docker ps -q --filter label=fuzzypeanut.io/execution --filter status=running \
+        --filter "network=${project}_connected" | wc -l)
+    [[ "$running" == 8 ]] || { bash "$suite" status; echo "Expected 8 running workloads, found $running" >&2; exit 1; }
+    pass "$1: all seven applications and the Ledger plugin are running"
+}
 memory() { free -m | awk '/^Mem:/ {print $3}'; }
 cgroup=${FP_MEMORY_CGROUP:+/sys/fs/cgroup/$FP_MEMORY_CGROUP}
 cgroup_memory() {
@@ -61,12 +73,23 @@ project=${FP_PROJECT:-fuzzypeanut}
 interrupted=$work/interrupted.out
 interruptions=(postgres databases storage staging activation)
 declare -A interruption=([postgres]='PostgreSQL start' [databases]='database provisioning and migration'
-    [storage]='object storage and platform start' [staging]='package staging (Documents)'
-    [activation]='activation (Spreadsheets)')
+    [storage]='object storage and platform start' [staging]='publishing to the local source (Documents)'
+    [activation]='installation from the local source (Spreadsheets)')
 logged() { grep -qF "$1" "$interrupted"; }
 service_container() {
     docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" \
         --filter label=com.docker.compose.oneoff=False "${@:2}"
+}
+# PostgreSQL connections by role and database, and any backend the kernel or PostgreSQL ended, recorded before the
+# database is deleted (memory evidence for the 4 GiB qualification).
+postgres_evidence() {
+    local container
+    container=$(service_container postgres)
+    [[ -n "$container" ]] || return 0
+    measure "PostgreSQL connections $1: $(docker exec "$container" sh -c 'PGPASSWORD="$(cat /run/fp/admin-password)" \
+        psql -U postgres -AtF= -c "SELECT usename, count(*) FROM pg_stat_activity WHERE backend_type='"'client backend'"' GROUP BY 1 ORDER BY 2 DESC"' \
+        2>/dev/null | tr '\n' ' ')"
+    docker logs "$container" 2>&1 | grep -A3 -E 'terminated by signal|out of memory' >>"$evidence/postgres-crashes.txt" || true
 }
 # A provisioning or migration container (anything on the database network but PostgreSQL itself) is running.
 database_work() {
@@ -80,16 +103,16 @@ stage_started() {
       postgres) logged 'Starting PostgreSQL' && [[ -n $(service_container postgres -a) ]] ;;
       databases) logged 'Creating databases and running migrations' && database_work ;;
       storage) logged 'Starting the platform' && [[ -n $(service_container storage) ]] ;;
-      staging) [[ -e $FP_HOME/state/candidate/contacts ]] && compgen -G "$FP_HOME/.artifact.*" >/dev/null ;;
-      activation) [[ -e $FP_HOME/state/workload-spreadsheets ]] ;;
+      staging) [[ -e $FP_HOME/state/published/contacts ]] && compgen -G "$FP_HOME/runtime/sources/.incoming-*" >/dev/null ;;
+      activation) [[ -e $FP_HOME/state/request/spreadsheets ]] ;;
     esac
 }
 stage_finished() {
     case $1 in
       postgres) logged 'Creating databases and running migrations' ;;
       databases) [[ -e $FP_HOME/state/databases ]] ;;
-      storage) logged 'Signing and staging the seven applications' ;;
-      staging) [[ -e $FP_HOME/state/candidate/documents ]] ;;
+      storage) logged 'Publishing the seven applications to the local source' ;;
+      staging) [[ -e $FP_HOME/state/published/documents ]] ;;
       activation) [[ -e $FP_HOME/state/active/spreadsheets ]] ;;
     esac
 }
@@ -138,6 +161,7 @@ bash "$suite" status | tee -a "$results"
 exposed=$(sudo find "$FP_HOME" -perm /o=rwx -not -type l)
 [[ -z "$exposed" ]] || { printf '%s\n' "$exposed"; exit 1; }
 pass 'the installation directory is 0700 and nothing in it is accessible to other users'
+bash tools/installer/tests/append-only.sh "$project" 7 | tee -a "$results"
 bash tools/installer/tests/workload-ca-chain.sh "$FP_HOME/runtime" "$python_image" | tee -a "$results"
 pass 'the installation CA admits one workload intermediate CA under OpenSSL strict path validation, and no second'
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$python_image" | tee -a "$results"
@@ -145,6 +169,10 @@ bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$python_image" | tee
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
 browser apps
+# PRD 0031 acceptance 1 (IN-8): a second local source offers a plugin that needs a database and an administrator
+# secret; the administrator adds and installs it in the Shells only.
+bash tools/installer/tests/fixture-source.sh "$FP_HOME" "$work" >/dev/null
+browser plugin
 # Mail shares a connected mailbox, so the member qualification needs a mail server: a disposable GreenMail on
 # Mail's internal egress network with a certificate authority made for this run, approved with mail-servers.
 mail_server=fp-qual-mailserver
@@ -168,6 +196,7 @@ jq -n --rawfile ca "$work/mailserver/ca.crt" '{servers: [{id: "household", name:
     domains: ["example.test"]}]}' >"$work/mail-servers.json"
 bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
+workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 docker rm -f "$mail_server" >/dev/null
 browser carddav
@@ -180,6 +209,7 @@ pass 'rerunning install on a finished installation changed nothing'
 
 bash "$suite" stop
 bash "$suite" start
+workloads_running 'after stop and start'
 browser verify
 pass 'stop and start preserved the account, session and data'
 
@@ -193,6 +223,7 @@ bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the backup directory is 0700 and every backup file is 0600'
+postgres_evidence "before remove"
 bash "$suite" remove --delete-data
 [[ ! -e "$FP_HOME" ]]
 [[ -z $(docker volume ls -q --filter label=com.docker.compose.project=fuzzypeanut) ]]
@@ -200,6 +231,7 @@ pass 'remove --delete-data deleted the installation and its volumes'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
 bash "$suite" health
+workloads_running 'after restore'
 browser signin
 browser apps
 browser verify
@@ -215,6 +247,31 @@ browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
+if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
+    # PRD 0031 acceptance 7: with this host's images present, a clean install through the local directory source
+    # needs no outbound network. DOCKER-USER sees every packet a container sends off its bridge; everything but
+    # private addresses is rejected. The engine itself (image pulls) is the host's, so pulls are checked separately.
+    bash "$suite" remove --delete-data >/dev/null
+    offline_rules=('-d 10.0.0.0/8 -j ACCEPT' '-d 172.16.0.0/12 -j ACCEPT' '-d 192.168.0.0/16 -j ACCEPT'
+        '-j REJECT --reject-with icmp-port-unreachable')
+    online() { local rule; for rule in "${offline_rules[@]}"; do sudo iptables -D DOCKER-USER $rule 2>/dev/null || true; done; }
+    trap online EXIT
+    for (( index=${#offline_rules[@]} - 1; index >= 0; index-- )); do sudo iptables -I DOCKER-USER 1 ${offline_rules[$index]}; done
+    probe='import socket; socket.create_connection(("1.1.1.1", 443), timeout=5)'
+    ! docker run --rm "$python_image" python -c "$probe" 2>/dev/null || { echo 'a container reached the internet' >&2; exit 1; }
+    since=$(date +%s)
+    bash "$suite" install | tee "$work/offline.out"
+    grep -q 'installed with all seven applications' "$work/offline.out"
+    ! docker run --rm --network "${project}_sources" "$python_image" python -c "$probe" 2>/dev/null ||
+        { echo 'the fetcher network reached the internet' >&2; exit 1; }
+    pulls=$(docker events --since "$since" --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
+    [[ -z "$pulls" ]] || { printf 'pulled during the offline install: %s\n' "$pulls" >&2; exit 1; }
+    bash "$suite" health
+    bash "$suite" status | tee -a "$results"
+    online
+    trap - EXIT
+    pass 'with outbound traffic rejected for every container and no image pulled, a clean install completed through the local directory source'
+fi
 if [[ -n "$cgroup" ]]; then
     cgroup_memory 'Docker and all containers over the whole qualification'
     [[ $(awk '$1 == "oom_kill" {print $2}' "$cgroup/memory.events") == 0 ]]

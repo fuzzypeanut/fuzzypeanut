@@ -45,8 +45,16 @@ CREATE TABLE office_export (
 
 CREATE INDEX office_export_expiration ON office_export (expires_at);
 
-REVOKE ALL ON office_create, office_import, office_import_chunk, office_export FROM PUBLIC, fp_documents_runtime;
-GRANT SELECT, INSERT ON office_create TO fp_documents_runtime;
-GRANT SELECT, INSERT, UPDATE (received, resource), DELETE ON office_import TO fp_documents_runtime;
-GRANT SELECT, INSERT, DELETE ON office_import_chunk TO fp_documents_runtime;
-GRANT SELECT, INSERT, UPDATE (expires_at), DELETE ON office_export TO fp_documents_runtime;
+DO $$
+DECLARE
+    -- The runtime role: <database>_r when the deployment controller provisioned the database (PRD 0031),
+    -- otherwise <database>_runtime for a database the operator provisioned with provision-db.sh.
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE ALL ON office_create, office_import, office_import_chunk, office_export FROM PUBLIC, %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT ON office_create TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE (received, resource), DELETE ON office_import TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, DELETE ON office_import_chunk TO %1$I', runtime);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE (expires_at), DELETE ON office_export TO %1$I', runtime);
+END $$;

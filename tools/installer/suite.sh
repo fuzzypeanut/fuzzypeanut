@@ -32,6 +32,13 @@
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
 # permissions; only the one-time enrollment invitation is ever printed.
+#
+# With Compose the seven applications are installed from the installation's local directory source
+# (FP_HOME/runtime/sources/local, PRD 0031 increment 7): this checkout's builds are signed with the local org.example
+# publisher key, listed in an index signed with the local index key, then fetched, verified, provisioned, enrolled and
+# activated by the platform exactly as a plugin an administrator installs in the Shell. The official fuzzypeanut.org
+# source is configured only once PRD 0010 supplies it (decision Q7). FP_TARGET=helm still stages directly until it
+# moves to the same path.
 set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -89,7 +96,7 @@ declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=ma
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
 declare -A release=([contacts]=1.0.0-dev.23 [mail]=1.0.0-dev.7 [documents]=1.0.0-dev.19
     [spreadsheets]=1.0.0-dev.15 [presentations]=1.0.0-dev.12 [files]=1.0.0-dev.6)
-platform=(postgres identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
+platform=(postgres identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -107,6 +114,10 @@ operator() {
         -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
 }
 registry() { operator registry registry catalog "$@"; }
+# Source administration (add, refresh) runs in the fetcher's container, the only one that can read the source
+# directories. Installation confirmations run in the Registry's, whose native-install target queues the confirmed
+# install for the controller; a confirmation recorded without that target is never provisioned.
+sources() { operator fetcher registry catalog "$@"; }
 configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
@@ -114,6 +125,11 @@ configure() {
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
+}
+# The local directory source's publisher (publish.py); reads standard input for install-index.
+publisher() {
+    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/components:/components:ro" \
+        -v "$checkout/$installer/publish.py:/publish.py:ro" "$python_image" python -B /publish.py "$@"
 }
 fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
@@ -136,10 +152,11 @@ prepare_workload() { :; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
 observe_running() { :; }
 workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
-# Package blobs are read by the Registry and Shell (group 999) and by no other user.
+# Package blobs are read by the Registry and Shell (group 999) and by no other user; the fetcher (group 999) adds
+# the blobs it verifies.
 secure_packages() {
     docker run --rm --network none -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec \
-        'chown -R "$1:999" /packages; chmod 0750 /packages; find /packages -type f -exec chmod 0440 {} +' sh "$(id -u)"
+        'chown -R "$1:999" /packages; chmod 0770 /packages; find /packages -type f -exec chmod 0440 {} +' sh "$(id -u)"
 }
 # The engine's architecture, as the Registry names it (amd64 or arm64).
 architecture() { docker version --format '{{.Server.Arch}}'; }
@@ -232,7 +249,13 @@ initialize() {
     configure storage
     configure broker
     local app
-    for app in "${apps[@]}"; do configure database "$app"; done
+    if [[ "$FP_TARGET" == helm ]]; then
+        for app in "${apps[@]}"; do configure database "$app"; done
+    else
+        # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
+        configure provisioner
+        publisher index-key "$(id -u)" >"$state/index-fingerprint"
+    fi
 }
 
 provision() {
@@ -250,18 +273,36 @@ migrate_app() {
         -e FP_DATABASE_URL_FILE=/bootstrap/url "fuzzypeanut-$1:$FP_SUITE_TAG" migrate >/dev/null
 }
 
+# Creates fp_provisioner, which can create databases and roles but is not the administrator (PRD 0031 D-1).
+provision_provisioner() {
+    docker run --rm --network "${project}_postgres" --user 999:999 --entrypoint sh \
+        -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
+        -v "$checkout/components/deploy/helm/fuzzypeanut/provision-provisioner.sh:/provision.sh:ro" "$postgres_image" -ec '
+        export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt
+        export PGUSER=postgres PGPASSWORD="$(cat /bootstrap/admin-password)"
+        sh /provision.sh /bootstrap/provisioner-password >/dev/null'
+}
+
 databases() {
     say 'Starting PostgreSQL'
     database_up
     say 'Creating databases and running migrations'
-    provision identity fp_auth authorization audit registry "${apps[@]}"
+    if [[ "$FP_TARGET" == helm ]]; then
+        provision identity fp_auth authorization audit registry "${apps[@]}"
+    else
+        # The applications' databases are provisioned by the controller when each is installed from the source.
+        provision identity fp_auth authorization audit registry
+        provision_provisioner
+    fi
     operator identity identity migrate >/dev/null
     operator fp-auth fp_auth migrate >/dev/null
     operator authorization authorization migrate >/dev/null
     operator audit audit migrate >/dev/null
     registry migrate >/dev/null
     local app
-    for app in "${apps[@]}"; do migrate_app "$app"; done
+    if [[ "$FP_TARGET" == helm ]]; then
+        for app in "${apps[@]}"; do migrate_app "$app"; done
+    fi
 }
 
 # One-time platform enrollment: workload keys, the native credential provider, the first administrator account,
@@ -270,13 +311,16 @@ bootstrap() {
     say 'Admitting platform keys and creating the first administrator invitation'
     local key actor
     if ! done_stage platform-keys; then
-        for key in owner-app owner-admin owner-accounts fp.local.provider fp.authorization; do
+        # owner-controller admits the keys of the workloads the controller enrolls (PRD 0031 increment 3).
+        for key in owner-app owner-admin owner-accounts fp.local.provider fp.authorization owner-controller; do
             operator identity identity workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
         for key in owner-app owner-admin owner-delegate; do
             operator authorization authorization workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
-        operator audit audit workload-key admit installer owner-admin /bootstrap/owner-admin.pub >/dev/null
+        for key in owner-admin owner-controller; do
+            operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
+        done
         operator identity identity operator installer add-provider fp_auth urn:fp:auth:local fp.local.provider >/dev/null
         operator identity identity operator installer enable-provider fp_auth >/dev/null
         mark platform-keys
@@ -347,9 +391,9 @@ start_platform() {
     dc up -d --wait "${platform[@]}" >/dev/null
     FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}')
     FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}')
-    # Egress approvals name networks by ID, and a restore or a recreated network changes IDs. Derive them
-    # from the current networks on every start; the controller also needs the connected network's ID.
-    if done_stage inputs; then approve_inputs; fi
+    # Egress profiles name networks by ID, and a restore or a recreated network changes IDs. Derive them from the
+    # current networks on every start; the controller also needs the connected network's ID.
+    approve_inputs
     refresh_controller
     platform_ready
 }
@@ -533,31 +577,149 @@ applications() {
         printf '    %s\n' "$app"
         activate "$app"
     done
-    if ! done_stage directory; then
-        local -a entries=()
-        for app in contacts calendar mail files documents spreadsheets presentations; do
-            entries+=("$(sed -n 4p "$state/workload-$app")=$app")
-        done
-        configure directory "$FP_ORGANIZATION" members "${entries[@]}"
-        for entry in "${entries[@]}"; do
-            done_stage "directory-admitted/${entry%%=*}" && continue
-            operator authorization authorization workload-key admit installer "${entry%%=*}" "/bootstrap/${entry%%=*}.pub" >/dev/null
-            mark "directory-admitted/${entry%%=*}"
-        done
-        platform_restart identity authorization
-        platform_ready
-        mark directory
-    fi
+    directory
 }
 
+# The installation's local directory source (Compose; PRD 0031 increment 7). Signs APP's build with the local
+# org.example publisher key and moves its verified blobs into FP_HOME/runtime/sources/local. A killed run leaves only
+# the incoming directory, which the next run replaces; the source never holds a partial blob under its digest.
+publish_app() {
+    local app=$1 image container incoming="$FP_SECRETS_DIR/sources/.incoming-$1"
+    image=$(image_reference "$app")
+    rm -rf "$incoming"
+    mkdir -p "$incoming/blobs"
+    container=$(docker create --network none "fuzzypeanut-$app-web:$FP_SUITE_TAG" /unused)
+    docker cp "$container:/dist/main.js" "$incoming/main.js" >/dev/null
+    docker rm "$container" >/dev/null
+    docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
+        -v "$incoming/blobs:/blobs" --entrypoint tar "$postgres_image" -xf - -C /blobs --strip-components=2 \
+        --no-same-owner blobs/sha256
+    publisher package "$app" "${source_dir[$app]}" "$(source_version "$app")" "$image" "$(architecture)" "$(id -u)"
+    rm -rf "$incoming"
+    mark "published/$app" "$(source_version "$app") $image"
+}
+
+# Publishes every application whose build is not yet in the source, then signs a new index when its entries changed.
+# Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
+publish() {
+    say 'Publishing the seven applications to the local source'
+    local app image digest serial=0 recorded=
+    for app in "${apps[@]}"; do
+        image=$(image_reference "$app")
+        [[ "$(cat "$state/published/$app" 2>/dev/null)" == "$(source_version "$app") $image" ]] || publish_app "$app"
+    done
+    digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
+    [[ -f "$state/source-index" ]] && read -r serial recorded <"$state/source-index"
+    [[ "$digest" == "$recorded" && -f "$FP_SECRETS_DIR/sources/local/index.json" ]] && return
+    serial=$((serial + 1))
+    publisher index "$serial" "$(id -u)"
+    docker run --rm --network none --user "$(id -u):999" -v "$FP_SECRETS_DIR/sources/.index-unsigned.json:/index.json:ro" \
+        -v "$FP_SECRETS_DIR/ca/index.key:/index.key:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" sign-index /index.json /index.key |
+        publisher install-index "$(id -u)"
+    mark source-index "$serial $digest"
+}
+
+# The local source, trusted by its index key's fingerprint; the platform fetches its index into the catalog.
+configure_source() {
+    local fingerprint
+    fingerprint=$(cat "$state/index-fingerprint")
+    if ! done_stage source; then
+        sources source add local file:///sources/local/ "$fingerprint" >/dev/null
+        mark source
+    fi
+    sources source refresh local >/dev/null || fail 'The platform could not read the local source. See suite.sh status.'
+}
+
+# Installs APP from the local source the way an administrator confirms it in the Shell: the Registry fetches and
+# verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
+# and starts the workload, which the activator activates once ready.
+source_install() {
+    local app=$1 plugin="org.example.$1" request status outcome fence handoff principal approved host attempt
+    if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
+    request=$(cat "$state/request/$app")
+    if [[ "$app" == files ]]; then
+        # Files' object-storage credential is the one operator-supplied secret of the defaults; the controller
+        # copies it into the workload's inputs when it provisions Files.
+        configure inputs files "$(controller application-scope "$FP_ORGANIZATION" "$plugin" | tr -d '\r')" "$(id -u)"
+    fi
+    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
+        "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
+    for attempt in $(seq 1 300); do
+        status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
+        outcome=$(jq -r .state <<<"$status")
+        case $outcome in
+          active) break ;;
+          refused|withdrawn) fail "$app was not installed ($outcome $(jq -r '.code // empty' <<<"$status")). See suite.sh status." ;;
+        esac
+        sleep 2
+    done
+    [[ "$outcome" == active ]] || {
+        printf 'Last %s install status: %s\n' "$app" "$status" >&2
+        dc logs --tail 30 registry fetcher controller activator >&2 || true
+        fail "$app did not become active ($outcome). Rerun install to retry; see suite.sh status."
+    }
+    fence=$(jq -er .fence <<<"$status")
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
+    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
+    approved=$(jq -er .workloads.api <<<"$handoff")
+    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
+    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
+    mv "$state/workload-$app.partial" "$state/workload-$app"
+    mark "active/$app" "$(source_version "$app")"
+}
+
+# The sharing directory names each application's enrolled workload; Authorization admits each key once.
+directory() {
+    done_stage directory && return
+    local -a entries=()
+    local app entry
+    for app in contacts calendar mail files documents spreadsheets presentations; do
+        entries+=("$(sed -n 4p "$state/workload-$app")=$app")
+    done
+    configure directory "$FP_ORGANIZATION" members "${entries[@]}"
+    for entry in "${entries[@]}"; do
+        done_stage "directory-admitted/${entry%%=*}" && continue
+        operator authorization authorization workload-key admit installer "${entry%%=*}" "/bootstrap/${entry%%=*}.pub" >/dev/null
+        mark "directory-admitted/${entry%%=*}"
+    done
+    platform_restart identity authorization
+    platform_ready
+    mark directory
+}
+
+source_applications() {
+    secure_packages
+    publish
+    configure_source
+    say 'Installing applications from the local source (providers first)'
+    local app
+    for app in "${apps[@]}"; do
+        done_stage "active/$app" && continue
+        printf '    %s\n' "$app"
+        source_install "$app"
+    done
+    directory
+}
+
+# Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
+# whose fence may still run, so that start and restore bring back the whole installation.
 reconcile_applications() {
-    local app fence host request
+    local app fence host request plugin
+    local -A seen=()
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
         { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        seen[$request]=1
         controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
     done
+    [[ "$fp_target" == compose ]] || return 0
+    while read -r request fence plugin; do
+        [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
+        controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
+    done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
+        jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
 }
 
 # Stops APP's running workload, if it is the installation's current fence; reconcile starts it again.
@@ -569,9 +731,14 @@ stop_workload() {
     actual=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}' 2>/dev/null || true)
     if [[ "$actual" == "$expected" ]]; then docker stop "$host" >/dev/null; fi
 }
+# Stops the default applications and every plugin installed in the Administrative Shell (all workloads the controller
+# runs on the connected network).
 stop_applications() {
-    local app
+    local app container
     for app in "${apps[@]}"; do stop_workload "$app"; done
+    for container in $(docker ps -q --filter label=fuzzypeanut.io/execution --filter "network=${project}_connected"); do
+        docker stop "$container" >/dev/null
+    done
 }
 
 enrollment_notice() {
@@ -748,6 +915,65 @@ upgrade_app() {
     rm -f "$state/intent/$app" "$state/active/$app" "$state/workload-$app"
 }
 
+# The same retained reinstall for an application installed from the local source (Compose): the new release is
+# fetched from the source and verified like any download, and the controller migrates its existing database when it
+# provisions the new fence. The Registry refuses an in-place upgrade of a plugin with a database
+# (STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY), so the installer retires the old fence with its data retained instead.
+source_upgrade_app() {
+    local app=$1 plugin="org.example.$1" version fetch status attempt candidate generation fence host request retirement outcome
+    version=$(source_version "$app")
+    { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+    printf '    %s -> %s\n' "$app" "$version"
+    fetch=$(cat /proc/sys/kernel/random/uuid)
+    for attempt in $(seq 1 300); do
+        status=$(sources source-fetch local "$plugin" "$version" "$(architecture)" "$fetch")
+        case $(jq -r .state <<<"$status") in
+          staged) break ;;
+          refused) fail "$app $version was refused by the source: $(jq -r .code <<<"$status")" ;;
+        esac
+        sleep 2
+    done
+    candidate=$(jq -er 'select(.state == "staged") | .candidate' <<<"$status") || fail "$app $version was not fetched in time."
+    generation=$(registry generation "$FP_ORGANIZATION" | jq -er .generation)
+    generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
+    retirement=$(cat /proc/sys/kernel/random/uuid)
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
+    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
+    if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+        fail "$app: the retired workload was still allowed to run."
+    fi
+    [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
+    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
+        jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
+    generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" \
+        "/bootstrap/$app-approval.json" | jq -er .generation)
+    request=$(cat /proc/sys/kernel/random/uuid)
+    registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
+    fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
+    controller provision "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail "$app $version could not be provisioned."
+    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail "$app $version did not start."
+    for attempt in $(seq 1 60); do
+        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then break; fi
+        outcome="FAILED $outcome"
+        sleep 2
+    done
+    if [[ "$outcome" == FAILED* ]]; then
+        workload_logs "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")"
+        fail "$app $version did not become ready: ${outcome#FAILED }"
+    fi
+    local handoff principal approved
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
+    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
+    approved=$(jq -er .workloads.api <<<"$handoff")
+    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
+    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
+    mv "$state/workload-$app.partial" "$state/workload-$app"
+    mark "request/$app" "$request"
+    mark "active/$app" "$version"
+}
+
 # Update to this checkout. Build the new images while the installation still serves, then stop every writer, take
 # the backup a failure returns to, migrate and restart the platform, upgrade every application whose signed release
 # changed and refresh the sharing-directory admissions. Any failure, or a rerun after an interruption, stops what runs
@@ -764,6 +990,10 @@ update() {
     old=$(cat "$home/tag")
     new=$(git -C "$checkout" rev-parse --short=12 HEAD)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
+    # Decision Q8: an installation whose applications were staged directly, before the local source, is not
+    # migrated. Back it up, remove it and install this release, then restore the applications' data.
+    [[ "$FP_TARGET" == helm || -f "$state/source" ]] ||
+        fail 'This installation predates installing applications from a source and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
     # A failed update returns to revision $old with its own installer and images, so both must be here first.
     git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
         fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."
@@ -793,11 +1023,24 @@ update() {
         start_platform
         reconcile_applications
         say 'Upgrading applications whose signed release changed'
-        for app in "${apps[@]}"; do
-            [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || upgrade_app "$app"
-        done
-        rm -f "$state/directory"
-        applications
+        if [[ "$FP_TARGET" == helm ]]; then
+            for app in "${apps[@]}"; do
+                [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || upgrade_app "$app"
+            done
+            rm -f "$state/directory"
+            applications
+        else
+            changed=()
+            for app in "${apps[@]}"; do
+                [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
+            done
+            secure_packages
+            publish
+            configure_source
+            for app in "${changed[@]}"; do source_upgrade_app "$app"; done
+            rm -f "$state/directory"
+            directory
+        fi
     )
     status=$?
     set -e
@@ -948,8 +1191,12 @@ case "${1:-}" in
     bootstrap
     say 'Starting the platform'
     start_platform
-    packages
-    applications
+    if [[ "$FP_TARGET" == helm ]]; then
+        packages
+        applications
+    else
+        source_applications
+    fi
     enrollment_notice
     ;;
   start)
