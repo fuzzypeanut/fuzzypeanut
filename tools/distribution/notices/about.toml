@@ -1,0 +1,51 @@
+# Approved-license policy for shipped artifacts (docs/licenses/README.md, "Dependency licensing policy").
+# cargo-about applies it to Rust crates; assemble.py applies the same `accepted` list to bundled npm packages.
+# A dual-licensed component passes when one of its options is accepted, and that option is the one used.
+# Strong copyleft, network copyleft, source-available and undeclared licenses are never accepted here. A weak
+# copyleft exception is per component, and is documented in docs/licenses/README.md first.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "BSL-1.0",
+    "BlueOak-1.0.0",
+    "CDLA-Permissive-2.0",
+    "OFL-1.1",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Built-in clarifications for crates whose license files cargo-about cannot classify on its own.
+workarounds = ["ring", "rustls"]
+
+# MPL-2.0, used unmodified; the notice bundle states where their source is available (docs/licenses/README.md).
+[webauthn-rs]
+accepted = ["MPL-2.0"]
+[webauthn-rs-core]
+accepted = ["MPL-2.0"]
+[webauthn-rs-proto]
+accepted = ["MPL-2.0"]
+[webauthn-attestation-ca]
+accepted = ["MPL-2.0"]
+[crypto-glue]
+accepted = ["MPL-2.0"]
+[cssparser]
+accepted = ["MPL-2.0"]
+[dtoa-short]
+accepted = ["MPL-2.0"]
+
+# ical 0.11.0 declares only a license file, reviewed as the unmodified Apache License 2.0. A new version, or a
+# changed file, fails until it is reviewed again.
+[ical.clarify]
+license = "Apache-2.0"
+[[ical.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "bd9df84b6904dfb10da00376fbb057f9927074ed967522ee8f8ec9a8f53c5020"

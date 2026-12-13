@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Generates the license notice bundle of one artifact (PRD 0061 N-1 to N-5) from its locked dependency graph.
+#
+#   notices.sh SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]
+#
+# SOURCE is the source tree the artifact is built from, COMPONENT the directory under SOURCE/components.
+# Rust: cargo-about resolves the crates compiled for the target from Cargo.lock and applies the policy in
+# notices/about.toml; `cargo tree` independently lists the same graph, and the two must agree. The Rust standard
+# library notice and the musl package copyright come from the toolchain image the Dockerfile builds with.
+# npm: the component's own Vite builds run from its lock file with a read-only plugin that records each module
+# rendered into the bundle (notices/vite-modules.mjs); license-checker-rseidelsohn locates their license files. A
+# package that ships no license file gets the SPDX standard text of its declared license (spdx-license-list), with
+# the author from its package.json, as cargo-about does for crates.
+# assemble.py applies the policy, writes the notices and a CycloneDX inventory of the same components, which the
+# BuildKit SBOM scanner reads from the image. Every step runs in a digest-pinned container.
+set -euo pipefail
+[[ $# -ge 4 ]] || { echo 'Usage: notices.sh SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]' >&2; exit 2; }
+source=$(cd "$1" && pwd -P) component=$2 arch=$3
+shift 3
+case "$arch" in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; *) exit 2 ;; esac
+[[ "$component" =~ ^[a-z0-9-]+$ && -d "$source/components/$component" ]] || { echo "Unknown component $component" >&2; exit 2; }
+mkdir -p "$1"
+output=$(cd "$1" && pwd -P)
+shift
+tools=$(cd "$(dirname "$0")/notices" && pwd -P)
+node=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+# cargo-about 0.9.3 release binaries (EmbarkStudios/cargo-about), checked against their published SHA-256.
+about_version=0.9.3
+about_x86_64=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+about_aarch64=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/in" "$work/cargo"
+uid="$(id -u):$(id -g)"
+
+dir="$source/components/$component"
+if [[ -f "$dir/Cargo.lock" ]]; then
+    # The same toolchain image and musl package the Dockerfile builds with.
+    rust=$(grep -om1 'rust@sha256:[0-9a-f]\{64\}' "$dir/Dockerfile")
+    musl=$(grep -om1 'musl-tools=[^ ]*' "$dir/Dockerfile")
+    docker run --rm -e CARGO_HOME=/cargo -e "ABOUT=$about_version" -e "COMPONENT=$component" -e "TARGET=$target" \
+        -e "MUSL=$musl" -e "OWNER=$uid" -e "SUM_x86_64=$about_x86_64" -e "SUM_aarch64=$about_aarch64" \
+        -v "$work/cargo:/cargo" -v "$source:/src:ro" -v "$tools:/tools:ro" -v "$work/in:/out" "$rust" sh -ec '
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq && apt-get install -qq -y --no-install-recommends "$MUSL" ca-certificates curl >/dev/null
+        arch=$(uname -m)
+        eval "sum=\$SUM_$arch"
+        curl -fsSL -o /tmp/about.tgz \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT/cargo-about-$ABOUT-$arch-unknown-linux-musl.tar.gz"
+        echo "$sum  /tmp/about.tgz" | sha256sum -c - >/dev/null
+        tar -xzf /tmp/about.tgz -C /tmp --strip-components 1
+        manifest="/src/components/$COMPONENT/Cargo.toml"
+        if ! /tmp/cargo-about generate --locked --format json -c /tools/about.toml --target "$TARGET" -m "$manifest" \
+            -o /out/cargo-about.json 2>/tmp/about.log; then
+            cat /tmp/about.log >&2
+            exit 1
+        fi
+        cargo tree --locked --quiet -e normal --target "$TARGET" --prefix none -f "{p}" --manifest-path "$manifest" \
+            >/out/cargo-tree.txt
+        doc=$(rustc --print sysroot)/share/doc/rust
+        cp "$doc/COPYRIGHT-library.html" /out/rust-COPYRIGHT-library.html
+        rustc --version >/out/rustc-version.txt
+        cp /usr/share/doc/musl/copyright /out/musl-copyright.txt
+        dpkg-query -W -f "\${Version}" musl >/out/musl-version.txt
+        chown -R "$OWNER" /out /cargo
+    '
+fi
+
+if [[ $# -gt 0 ]]; then
+    mkdir -p "$work/tree"
+    cp -a "$source/components" "$work/tree/"
+    docker run --rm --user "$uid" -e HOME=/tmp -e npm_config_cache=/tmp/npm -v "$work/tree:/work" \
+        -v "$tools:/tools:ro" -v "$work/in:/out" -w "/work/components/$component" "$node" sh -ec '
+        npm ci --no-audit --no-fund --loglevel=error
+        [ -e ../node_modules ] || ln -s "$(basename "$PWD")/node_modules" ../node_modules
+        node /tools/vite-modules.mjs /out/npm-modules.json "$@"
+        mkdir /tmp/tool && cp /tools/package.json /tools/package-lock.json /tmp/tool/
+        npm ci --prefix /tmp/tool --ignore-scripts --no-audit --no-fund --loglevel=error
+        cp -r /tmp/tool/node_modules/spdx-license-list/licenses /out/spdx
+        packages=$(node -e "console.log(require(\"/out/npm-modules.json\").map(p => p.name + \"@\" + p.version).join(\";\"))")
+        if [ -n "$packages" ]; then
+            node --no-deprecation /tmp/tool/node_modules/license-checker-rseidelsohn/bin/license-checker-rseidelsohn \
+                --start . --json --includePackages "$packages" --out /out/npm-licenses.json
+        else
+            echo "{}" >/out/npm-licenses.json
+        fi
+    ' sh "$@"
+fi
+
+mkdir -p "$work/tree"
+docker run --rm --network none --user "$uid" -v "$work/in:/in:ro" -v "$work/cargo:/cargo:ro" -v "$work/tree:/work:ro" \
+    -v "$source/LICENSE:/LICENSE:ro" -v "$source/NOTICE:/NOTICE:ro" -v "$tools:/tools:ro" -v "$output:/output" \
+    -v "$source:/src:ro" "$python" python -I /tools/assemble.py --artifact "$component" --policy /tools/about.toml /in /output

@@ -1,6 +1,6 @@
 # PRD — Official container distribution: published development releases
 
-Status: **Planned; owner decisions D-A to D-C approved 2026-12-12. Implementation not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
+Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increment 1 implemented (see [below](#increment-1-notice-bundles-and-sbom-coverage)). Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
 
 ## Decision (owner, 2026-12-12)
 
@@ -121,8 +121,10 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 
 | ID | Inc. | Criterion | Check |
 | --- | --- | --- | --- |
-| A-1 | 1 | Every image of the inventory, on both architectures, contains a notice bundle. It lists every crate, npm package and font in the image's locked graph with its license text, plus the FuzzyPeanut `LICENSE` and `NOTICE`. A seeded crate with an unapproved license fails the build. | `container-candidates.yml`; negative fixture |
-| A-2 | 1 | For one Rust image and one frontend, the SBOM's package set equals the locked dependency set of the binary or bundle. | Comparison script in CI |
+| A-1 | 1 | Every image of the inventory, on both architectures, contains `/usr/share/licenses/fuzzypeanut/<image>/` with `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` and `components.cdx.json` (Shell also keeps Gateway's). The notices list every third-party crate compiled for the target, which must equal `cargo tree -e normal --target <triple>`, the Rust standard library, musl, and every npm package and font rendered into the image's or application's frontend bundle, each with its license text. A crate or package under an unapproved or undeclared license, or with no license text, fails the build; a seeded GPL-3.0-only crate is refused. | `container-candidates.yml` `candidate` (`build-image.sh`, `describe_image.py`); `notice-policy` job |
+| A-2 | 1 | For every image (more than the one Rust image and one frontend first planned), the Cargo and npm package set of the BuildKit SPDX SBOM equals the set in the image's notice bundles. | `describe_image.py` in every `candidate` job |
+| A-16 | 1 | Each MPL-2.0 crate is listed with its source location; the seven OFL-1.1 font families of Presentations carry their license text and copyright. A dual-licensed component is used under its approved option. | Generator run per image; review of the bundles |
+| A-17 | 1 | Each candidate job keeps `<image>.notices.tar`, the bundle in the image, next to its OCI archive and records its digest in the step summary, for increment 3 to attach as a referrer. | `container-candidates.yml` step summary |
 | A-3 | 2 | `git grep org.example` matches only test fixtures and the recorded history in `docs/evidence`. The PR's installer qualifications pass. | `installer.yml`; review of the grep |
 | A-4 | 3 | One run on `main` publishes all 15 images as two-platform indexes tagged `<base>-dev.N`, plus `source:dev.N`. Each index has, per platform, an SPDX SBOM, provenance, a notice-bundle referrer and a Trivy referrer. | `docker buildx imagetools inspect` and `oras discover` in the run's verify step |
 | A-5 | 3 | The deployed `index.json` passes `fp-registry verify-index` against the committed fingerprint, with serial N. Every manifest verifies with the committed publisher key, and `suite.sig` verifies over `suite.json`. The Pages URL serves `index.json` with status 200 and no redirect. | Post-deploy verify step |
@@ -143,7 +145,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | --- | --- | --- | --- |
 | R-1 Build | 3 | `release.yml` build matrix; `build-image.sh` | A-4 |
 | R-2 Versions | 3 | Version and serial from `run_number`; tag guard | A-4, A-6 |
-| R-3 Evidence | 1, 3 | Notice generator; BuildKit attestations; `oras attach` | A-1, A-2, A-4 |
+| R-3 Evidence | 1, 3 | Notice generator; BuildKit attestations; `oras attach` | A-1, A-2, A-16, A-17, A-4 |
 | R-4 Signing | 3 | Packagers, `verify-packages.sh`, `sign-index`, `sign-suite-candidate.sh` format | A-5, A-9 |
 | R-5 Custody | 3 | `release` environment; job permissions; key cleanup | A-6, A-7 |
 | R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5 |
@@ -157,6 +159,30 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | R-14 Released installer | 3, 4 | Bundle, `install.sh`, detached signatures, digests in `suite.json` | A-8, A-9 |
 | R-15 Independent operation | 4 | No re-pull; local image store | A-14 |
 | R-16 Mirrors | 4 (Compose), 5 (Helm via Q5) | `suite.sh mirror`, `FP_MIRROR` | A-15, A-11 |
+
+## Increment 1: notice bundles and SBOM coverage
+
+Status: implemented in PR #94. `Container candidates` run 49177199113 passed: all 28 image jobs (14 jobs on each of AMD64 and ARM64, with Gateway built in the Shell job) generated their bundles, passed `describe_image.py` (bundle present, SBOM crates and npm packages equal to the bundle) and passed the Trivy scan, which now also reads the embedded inventories. `notice-policy` passed. A-16 was checked by reviewing locally generated AMD64 bundles.
+
+**Generator.** One script, `tools/distribution/notices.sh SOURCE COMPONENT ARCH OUTPUT [VITE_CONFIG...]`, serves every image; `build-image.sh` calls it with the image's row of `images.tsv`, whose new fourth column names the Vite builds whose output the image or its application package ships. Every step runs in a digest-pinned container.
+
+- **Rust.** cargo-about 0.9.3 (release binary, SHA-256 pinned) resolves the crates compiled for `<arch>-unknown-linux-musl` from `Cargo.lock`, applies the policy in `tools/distribution/notices/about.toml` and supplies the license texts. `cargo tree -e normal --target` lists the same graph independently; the two must be equal. The Rust standard library notice (`COPYRIGHT-library.html`) comes from the toolchain image the Dockerfile builds with, and the musl copyright from that image's Debian `musl` package, at the version the Dockerfile pins.
+- **npm.** The component's own Vite builds run from its lock file with one read-only plugin (`notices/vite-modules.mjs`) that records each module rendered into the bundle, stylesheets included, so the fonts that Presentations embeds are covered. A package that ships a pre-built bundle with its dependencies inside (exceljs, jszip, html2canvas) is recognized because none of its runtime dependencies is rendered separately; its runtime dependency closure from `package-lock.json` is listed as embedded in it. license-checker-rseidelsohn (locked in `notices/package-lock.json`) locates the license and NOTICE files. A package that ships no license file gets the SPDX standard text of its declared license from spdx-license-list, with its package.json author.
+- **Assembly and policy.** `notices/assemble.py` applies the same `accepted` list to npm license expressions (one approved option of an `OR` suffices), writes `THIRD-PARTY-NOTICES.txt` (component list, MPL-2.0 source locations, license texts grouped by text, NOTICE files), copies `LICENSE` and `NOTICE`, and writes `components.cdx.json`, a CycloneDX inventory of the same components.
+- **Image.** `build-image.sh` appends `COPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/<image>/` to the final stage of a disposable Dockerfile copy. The runtime images stay `scratch`, with files added and no tooling. Application images carry the notices of their frontend module too, because the signed package's frontend is a single signed `main.js` that cannot hold another file; increment 3 also publishes the bundle next to the package and image.
+
+**SBOM coverage finding.** The BuildKit SBOM scanner (`docker/buildkit-syft-scanner`, Syft 1.57.2) sees no Rust crate in a statically linked binary without `cargo auditable` data, and no npm package in a Vite bundle, which has no `package.json`. The existing runtime-image SBOMs confirm it: `docs/evidence/prd-0002/rust/*-runtime.spdx.json.gz`, `prd-0003/handoff/*.runtime.spdx.json.gz` and `prd-0004/runtime.spdx.json.gz` contain only the image itself, and crates appeared only when `Cargo.lock` was scanned separately. The scanner enables Syft's `sbom-cataloger`, which reads SBOM documents found in the image. The embedded `components.cdx.json` therefore fills the gap from the same inputs as the notices (N-3), and `describe_image.py` fails when the SBOM's Cargo and npm packages differ from the bundles'. Trivy also reads embedded CycloneDX files, so the candidate scan now covers those crates and packages.
+
+**License findings.** No crate or bundled npm package is outside the policy apart from the documented MPL-2.0 exceptions (WebAuthn crates in fp-auth, `cssparser` and `dtoa-short` in Mail). Dual-licensed components use their approved option (`jszip`, `dompurify`, `rgbcolor`). `ical` 0.11.0 declares only a license file and is clarified by checksum. `isarray` 1.0.0 (inside the pre-built jszip and exceljs bundles) and `saxes` 5.0.1 (inside exceljs) ship no license file and receive the standard MIT and ISC texts.
+
+| Requirement | Implementation | Acceptance |
+| --- | --- | --- |
+| N-1 Notice content | `notices.sh`, cargo-about, `vite-modules.mjs`, license-checker-rseidelsohn, `assemble.py` | A-1 |
+| N-2 Inside the artifact, published next to it | `build-image.sh` `COPY` into `/usr/share/licenses/fuzzypeanut/<image>/`; `<image>.notices.tar` beside the OCI archive; referrer in increment 3 | A-1, A-17, A-4 |
+| N-3 Locked graph and built artifact; SBOM from the same inputs | `Cargo.lock` with target filtering checked against `cargo tree`; modules rendered by the real Vite builds; `components.cdx.json` read by the BuildKit scanner | A-1, A-2 |
+| N-4 MPL-2.0 and OFL notices | MPL-2.0 source locations in `THIRD-PARTY-NOTICES.txt`; Fontsource `LICENSE` files | A-16 |
+| N-5 Fail on undeclared, unapproved or missing notice | `notices/about.toml`, cargo-about, `assemble.py`, `tests/notice-policy.sh` | A-1 |
+| R-3 (increment 1 part) | All of the above in `container-candidates.yml` | A-1, A-2, A-16, A-17 |
 
 ## Dependencies
 
