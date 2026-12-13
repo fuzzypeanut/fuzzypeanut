@@ -209,7 +209,7 @@ The steps:
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
 
-An installation made before applications were installed from the local source cannot be updated this way. That includes the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
+An installation made before applications were installed from the local source cannot be updated this way. That includes `FP_TARGET=helm` installations made before Helm moved to the local source, and the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
@@ -279,13 +279,13 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 
 ## 14. Kubernetes and Helm
 
-`FP_TARGET=helm` installs the same complete suite on a single-node Kubernetes cluster on this host, such as K3s. The stages, configuration, signing and activation are the same as with Compose; only the runtime differs:
-
-- The applications are still signed and staged directly, not installed from the local source. That moves to the source path in a later change.
+`FP_TARGET=helm` installs the same complete suite on a single-node Kubernetes cluster on this host, such as K3s. The stages, configuration, signing and the installation of the seven applications from the local source are the same as with Compose; only the runtime differs:
 
 - The platform runs from the [suite chart](components/deploy/helm/suite) in the `fuzzypeanut-system` namespace. Each service reads its private files from a Secret the installer creates from `FP_HOME/runtime`.
 - The applications run in `fp-workloads` through the deployment controller's Kubernetes adapter. Both namespaces enforce the Restricted Pod Security Standard, and the controller's [admission policy](components/deployment-controller/kubernetes/connected-admission.yaml) applies to the workload namespace.
-- The controller can create and remove workloads, but it can read no Secret. Each workload gets an operator egress policy for DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage.
+- The controller can create and remove workloads, but it can read no Secret. It enrolls each workload into a credential Secret of its own and gives it egress to DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage. The secrets it generates, such as Mail's sealing key, live only in its `fp-generated-*` Secrets, so `backup` saves them, with the package store, and `restore` writes them back.
+- The fetcher reads local sources from the `sources` volume claim, a copy of `FP_HOME/runtime/sources`. To offer another local directory source, put it in `FP_HOME/runtime/sources/NAME` as on Compose, then run `suite.sh sync-sources`; the Administrative Shell then adds it as `file:///sources/NAME/`.
+- The kubelet runs each application by the digest reference its signed release approves. The installer loads this checkout's images into the node and names each under that reference. A plugin from another source needs its image in the node or in a registry mirror the node uses.
 
 Requirements:
 - Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. Docker still builds the images.
@@ -297,6 +297,8 @@ Requirements:
 FP_TARGET=helm bash tools/installer/suite.sh install
 bash tools/installer/suite.sh forward    # keep running; serves both Shells on 127.0.0.1
 ```
+
+`stop` and `start` remove and recreate the application workloads, and the controller enrolls each with new keys; `start` then admits the new keys to the sharing directory.
 
 With the default loopback `FP_BIND`, the Shells' Services stay private to the cluster. `suite.sh forward` serves them at the usual addresses until you stop it. With any other `FP_BIND`, they are LoadBalancer Services on `FP_APP_PORT` and `FP_ADMIN_PORT`; on K3s this needs its service load balancer. Every other command works as on Compose (start, stop, status, health, update, rollback, backup, restore, remove, renew-enrollment and recover-administrator). The target is fixed by the first install.
 

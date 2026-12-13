@@ -4,7 +4,7 @@
 #   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
-#            | remove [--delete-data] | build-images
+#            | sync-sources | remove [--delete-data] | build-images
 #
 # Configuration (environment, all optional):
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
@@ -33,12 +33,12 @@
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
 # permissions; only the one-time enrollment invitation is ever printed.
 #
-# With Compose the seven applications are installed from the installation's local directory source
+# The seven applications are installed from the installation's local directory source
 # (FP_HOME/runtime/sources/local, PRD 0031 increment 7): this checkout's builds are signed with the local org.example
 # publisher key, listed in an index signed with the local index key, then fetched, verified, provisioned, enrolled and
 # activated by the platform exactly as a plugin an administrator installs in the Shell. The official fuzzypeanut.org
-# source is configured only once PRD 0010 supplies it (decision Q7). FP_TARGET=helm still stages directly until it
-# moves to the same path.
+# source is configured only once PRD 0010 supplies it (decision Q7). Both targets take this path; on Kubernetes the
+# local source is copied into the cluster's local-source volume (sync-sources).
 set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -145,10 +145,18 @@ database_up() { dc up -d --wait postgres >/dev/null; }
 platform_restart() { dc restart "$@" >/dev/null; }
 platform_stop() { dc stop >/dev/null; }
 refresh_controller() { dc up -d --wait --no-deps --force-recreate controller >/dev/null; }
-# Kubernetes-only steps (tools/installer/kubernetes.sh): loading images into the cluster and provisioning a workload's
-# Secret, egress policy and image reference before the controller reconciles it.
+# Kubernetes-only steps (tools/installer/kubernetes.sh): loading images into the cluster's node and naming each
+# under the reference its signed release approves, copying local sources into the cluster, keeping the controller's
+# generated secrets and the package store (both held only in the cluster) in backups, and refreshing workload keys
+# the controller rotated. The Compose controller loads
+# images itself and reads FP_HOME/runtime/sources and the application inputs directly.
 import_images() { :; }
-prepare_workload() { :; }
+prepare_image() { :; }
+secure_sources() { :; }
+archive_cluster() { :; }
+restore_cluster() { :; }
+workload_keys() { :; }
+platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
 observe_running() { :; }
 workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
@@ -237,7 +245,7 @@ initialize() {
         mv "$home/.runtime" "$FP_SECRETS_DIR"
     fi
     install -d -m 700 "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR"
-    for file in postgresql.conf pg_hba.conf provision-db.sh; do
+    for file in postgresql.conf pg_hba.conf provision-db.sh provision-provisioner.sh; do
         [[ -f "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file" ]] ||
             install -m 640 "components/deploy/helm/fuzzypeanut/$file" "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR/$file"
     done
@@ -248,14 +256,9 @@ initialize() {
     configure publisher
     configure storage
     configure broker
-    local app
-    if [[ "$FP_TARGET" == helm ]]; then
-        for app in "${apps[@]}"; do configure database "$app"; done
-    else
-        # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
-        configure provisioner
-        publisher index-key "$(id -u)" >"$state/index-fingerprint"
-    fi
+    # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
+    configure provisioner
+    publisher index-key "$(id -u)" >"$state/index-fingerprint"
 }
 
 provision() {
@@ -265,12 +268,6 @@ provision() {
         export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt
         export PGUSER=postgres PGPASSWORD="$(cat /bootstrap/admin-password)"
         for service in "$@"; do sh /provision.sh "$service" "/bootstrap/$service-migration-password" "/bootstrap/$service-runtime-password" >/dev/null; done' sh "$@"
-}
-
-migrate_app() {
-    docker run --rm --network "${project}_postgres" --read-only --cap-drop ALL --security-opt no-new-privileges \
-        -v "$FP_SECRETS_DIR/operator/$1-url:/bootstrap/url:ro" -v "$FP_SECRETS_DIR/operator/ca.crt:/bootstrap/ca.crt:ro" \
-        -e FP_DATABASE_URL_FILE=/bootstrap/url "fuzzypeanut-$1:$FP_SUITE_TAG" migrate >/dev/null
 }
 
 # Creates fp_provisioner, which can create databases and roles but is not the administrator (PRD 0031 D-1).
@@ -287,22 +284,14 @@ databases() {
     say 'Starting PostgreSQL'
     database_up
     say 'Creating databases and running migrations'
-    if [[ "$FP_TARGET" == helm ]]; then
-        provision identity fp_auth authorization audit registry "${apps[@]}"
-    else
-        # The applications' databases are provisioned by the controller when each is installed from the source.
-        provision identity fp_auth authorization audit registry
-        provision_provisioner
-    fi
+    # The applications' databases are provisioned by the controller when each is installed from the source.
+    provision identity fp_auth authorization audit registry
+    provision_provisioner
     operator identity identity migrate >/dev/null
     operator fp-auth fp_auth migrate >/dev/null
     operator authorization authorization migrate >/dev/null
     operator audit audit migrate >/dev/null
     registry migrate >/dev/null
-    local app
-    if [[ "$FP_TARGET" == helm ]]; then
-        for app in "${apps[@]}"; do migrate_app "$app"; done
-    fi
 }
 
 # One-time platform enrollment: workload keys, the native credential provider, the first administrator account,
@@ -426,161 +415,7 @@ approve_inputs() {
         "$(docker network inspect "${project}_calendar" --format '{{.Id}}')"
 }
 
-# Sign each application with the installation's local publisher key and stage it in the Registry.
-stage() {
-    local app=$1 dir=${source_dir[$1]} image artifact container candidate
-    image=$(image_reference "$app")
-    artifact=$(mktemp -d "$home/.artifact.XXXXXX")
-    container=$(docker create --network none "fuzzypeanut-$app-web:$FP_SUITE_TAG" /unused)
-    docker cp "$container:/dist/main.js" "$artifact/main.js" >/dev/null
-    chmod 600 "$artifact/main.js"
-    docker rm "$container" >/dev/null
-    # Blobs are extracted beside the store and each is moved in whole, so a killed run never leaves a partial blob under
-    # its digest for a rerun to skip. Extractions a killed run left behind are removed first.
-    docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
-        -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint sh "$postgres_image" -ec '
-        rm -rf /packages/.incoming.*
-        incoming=$(mktemp -d /packages/.incoming.XXXXXX)
-        tar -xf - -C "$incoming" --strip-components=2 --no-same-owner blobs/sha256
-        for blob in "$incoming"/*; do [ -e "/packages/${blob##*/}" ] || mv "$blob" /packages/; done
-        rm -rf "$incoming"'
-    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" \
-        -v "$checkout/components:/components:ro" "$python_image" sh -ec '
-        app=$1 dir=$2 image=$3 version=$4 uid=$5
-        cd /owner
-        rm -f "operator/$app-manifest.json"
-        case $app in
-          contacts|mail|files)
-            FP_PUBLISHER_KEY=/owner/ca/publisher.key python -B "/components/$dir/package.py" /owner "$image" \
-                /artifacts/main.js /owner/operator/publisher-trust.json "$version" >/dev/null ;;
-          calendar)
-            python -B /components/calendar/package.py "$image" /artifacts/main.js /owner/packages org.example.fixture-key \
-                >/tmp/unsigned.json
-            python -B - /tmp/unsigned.json /owner/ca/publisher.key "operator/$app-manifest.json" <<"SIGN"
-import base64, json, subprocess, sys
-unsigned, key, output = sys.argv[1:]
-manifest = json.load(open(unsigned))
-canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-open("/tmp/canonical", "wb").write(canonical)
-signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", "/tmp/canonical"])
-manifest["integrity"]["signature"] = base64.urlsafe_b64encode(signature).decode().rstrip("=")
-json.dump(manifest, open(output, "x"))
-SIGN
-            ;;
-          *)
-            python -B "/components/$dir/package.py" /owner/packages "$image" /artifacts/main.js /owner/ca/publisher.key \
-                "operator/$app-manifest.json" --version "$version" --key-id org.example.fixture-key >/dev/null ;;
-        esac
-        # Approve exactly the route permission each manifest requests and its signed frontend.
-        python -B -c "
-import json, sys
-m = json.load(open(sys.argv[1]))
-json.dump({\"grants\": [r[\"id\"] for r in m[\"permissions\"][\"requests\"]], \"frontend\": True}, open(sys.argv[2], \"w\"))
-" "operator/$app-manifest.json" "operator/$app-approval.json"
-        chown -R "$uid:999" "operator/$app-manifest.json" "operator/$app-approval.json" packages
-        chmod 0640 "operator/$app-manifest.json" "operator/$app-approval.json"' \
-        sh "$app" "$dir" "$image" "${release[$app]:-}" "$(id -u)"
-    rm -rf "$artifact"
-    secure_packages
-    candidate=$(registry stage "/bootstrap/$app-manifest.json" /packages "$(architecture)" | jq -er .candidate)
-    mark "candidate/$app" "$candidate $image"
-}
-
-packages() {
-    say 'Signing and staging the seven applications'
-    local app
-    for app in "${apps[@]}"; do done_stage "candidate/$app" || stage "$app"; done
-    if ! done_stage generation; then
-        local generation=0 candidate image
-        for app in "${apps[@]}"; do
-            read -r candidate image <"$state/candidate/$app"
-            generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "/bootstrap/$app-approval.json" |
-                jq -er .generation)
-        done
-        mark generation "$generation"
-    fi
-    if ! done_stage inputs; then
-        approve_inputs
-        for app in mail files calendar; do
-            configure inputs "$app" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$app" | tr -d '\r')" "$(id -u)"
-        done
-        refresh_controller
-        mark inputs
-    fi
-}
-
-activate() {
-    local app=$1 request candidate image generation fence handoff principal approved host attempt
-    # An application upgraded by update runs under a new request; the first installation uses suite-APP.
-    request=$(cat "$state/request/$app" 2>/dev/null || echo "suite-$app")
-    read -r candidate image <"$state/candidate/$app"
-    generation=$(cat "$state/generation")
-    if ! done_stage "intent/$app"; then
-        registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
-        mark "intent/$app"
-    fi
-    fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
-    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
-    # The Gateway accepts a route only for the workload image the Registry approved: for an image signed by its
-    # index, that is the platform manifest, not the signed index reference.
-    approved=$(jq -er .workloads.api <<<"$handoff")
-    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    configure workload "$app" "$principal" "$host" "$candidate" "$approved" "$FP_ORGANIZATION"
-    # Admission is recorded per fence: a rerun after an interruption never admits the same key twice.
-    if ! done_stage "admitted/$principal"; then
-        operator identity identity workload-key admit installer "$principal" "/bootstrap/$principal.pub" >/dev/null
-        if [[ -f "$FP_SECRETS_DIR/operator/$principal.audit.pub" ]]; then
-            operator audit audit workload-key admit installer "$principal" "/bootstrap/$principal.audit.pub" >/dev/null
-        fi
-        mark "admitted/$principal"
-    fi
-    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
-    mv "$state/workload-$app.partial" "$state/workload-$app"
-    platform_restart identity authorization audit app
-    platform_ready
-    prepare_workload "$app" "$principal" "$host" "$approved"
-    if ! controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
-        # Show what the controller compares: the approved reference against the engine's digests and volumes.
-        printf 'Workload image: %s\n' "$image" >&2
-        docker image inspect "${image#docker.io/}" --format 'RepoDigests={{json .RepoDigests}} Volumes={{json .Config.Volumes}}' >&2 || true
-        controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" | jq -c '[.. | .image? // empty]' >&2 || true
-        # The exact Engine API request the controller makes.
-        curl -s -w '\n%{http_code}\n' --unix-socket /var/run/docker.sock "http://docker/images/$image/json" 2>&1 |
-            jq -cR '. as $line | try (fromjson | {RepoDigests, Volumes: .Config.Volumes, Id}) catch $line' >&2 || true
-        docker version --format 'Docker {{.Server.Version}} API {{.Server.APIVersion}}' >&2 || true
-        # The fields the controller compares on a created workload container.
-        for container in $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
-            docker inspect "$container" --format '{{.Name}} Image={{.Image}} ConfigImage={{.Config.Image}} User={{.Config.User}} Network={{.HostConfig.NetworkMode}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{json .HostConfig.CapDrop}} SecurityOpt={{json .HostConfig.SecurityOpt}} NanoCpus={{.HostConfig.NanoCpus}} Memory={{.HostConfig.Memory}} Pids={{.HostConfig.PidsLimit}} Ports={{json .HostConfig.PortBindings}} Mounts={{json .Mounts}} Networks={{json .NetworkSettings.Networks}} Manifest={{json .ImageManifestDescriptor}}' >&2 || true
-        done
-        fail "$app did not reconcile. Rerun install to retry; see suite.sh status."
-    fi
-    observe_running "$host" "$request" "$fence" || fail "$app did not start. Rerun install to retry; see suite.sh status."
-    local outcome=
-    for attempt in $(seq 1 60); do
-        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
-            mark "active/$app"
-            return
-        fi
-        sleep 2
-    done
-    printf 'Last activation attempt: %s\n' "$outcome" >&2
-    workload_logs "$host"
-    fail "$app did not become ready. Rerun install to retry; see suite.sh status."
-}
-
-applications() {
-    say 'Activating applications (providers first)'
-    local app
-    for app in "${apps[@]}"; do
-        if done_stage "active/$app"; then continue; fi
-        printf '    %s\n' "$app"
-        activate "$app"
-    done
-    directory
-}
-
-# The installation's local directory source (Compose; PRD 0031 increment 7). Signs APP's build with the local
+# The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
 # org.example publisher key and moves its verified blobs into FP_HOME/runtime/sources/local. A killed run leaves only
 # the incoming directory, which the next run replaces; the source never holds a partial blob under its digest.
 publish_app() {
@@ -630,6 +465,15 @@ configure_source() {
     sources source refresh local >/dev/null || fail 'The platform could not read the local source. See suite.sh status.'
 }
 
+# The operator's inputs of APP, before the controller provisions it: Files' object-storage credential, the one
+# operator-supplied secret of the defaults, and on Kubernetes each egress profile's destination document, which the
+# Compose controller delivers itself.
+operator_inputs() {
+    [[ "$1" == files || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
+    configure inputs "$1" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$1" | tr -d '\r')" "$(id -u)"
+    sync_inputs
+}
+
 # Installs APP from the local source the way an administrator confirms it in the Shell: the Registry fetches and
 # verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
 # and starts the workload, which the activator activates once ready.
@@ -637,11 +481,8 @@ source_install() {
     local app=$1 plugin="org.example.$1" request status outcome fence handoff principal approved host attempt
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
-    if [[ "$app" == files ]]; then
-        # Files' object-storage credential is the one operator-supplied secret of the defaults; the controller
-        # copies it into the workload's inputs when it provisions Files.
-        configure inputs files "$(controller application-scope "$FP_ORGANIZATION" "$plugin" | tr -d '\r')" "$(id -u)"
-    fi
+    operator_inputs "$app"
+    prepare_image "$app"
     registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
     for attempt in $(seq 1 300); do
@@ -655,7 +496,7 @@ source_install() {
     done
     [[ "$outcome" == active ]] || {
         printf 'Last %s install status: %s\n' "$app" "$status" >&2
-        dc logs --tail 30 registry fetcher controller activator >&2 || true
+        platform_logs registry fetcher controller activator
         fail "$app did not become active ($outcome). Rerun install to retry; see suite.sh status."
     }
     fence=$(jq -er .fence <<<"$status")
@@ -670,6 +511,7 @@ source_install() {
 
 # The sharing directory names each application's enrolled workload; Authorization admits each key once.
 directory() {
+    workload_keys
     done_stage directory && return
     local -a entries=()
     local app entry
@@ -690,6 +532,7 @@ directory() {
 source_applications() {
     secure_packages
     publish
+    secure_sources
     configure_source
     say 'Installing applications from the local source (providers first)'
     local app
@@ -702,24 +545,39 @@ source_applications() {
 }
 
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
-# whose fence may still run, so that start and restore bring back the whole installation.
+# whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
+# controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which
+# the sharing directory then admits.
 reconcile_applications() {
-    local app fence host request plugin
+    local app fence request approved plugin entry
     local -A seen=()
+    local -a started=()
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
-        { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+        { read -r fence; read -r _; read -r request; read -r _; read -r approved; } <"$state/workload-$app"
         seen[$request]=1
-        controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        prepare_image "$app" "$approved"
+        if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+            started+=("$request $fence $app")
+        else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
+        fi
     done
-    [[ "$fp_target" == compose ]] || return 0
     while read -r request fence plugin; do
         [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
-        controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+            started+=("$request $fence $plugin")
+        else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
+        fi
     done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
+    for entry in "${started[@]}"; do
+        read -r request fence plugin <<<"$entry"
+        observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" ||
+            printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
+    done
+    [[ ! -f "$state/directory" ]] || directory
 }
 
 # Stops APP's running workload, if it is the installation's current fence; reconcile starts it again.
@@ -785,11 +643,12 @@ backup() {
     database_up
     dump_database | gzip >"$target.partial/postgres.sql.gz"
     archive_objects >"$target.partial/storage.tar.gz"
+    archive_cluster "$target.partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container.
     docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; tar czf /backup/installation.tar.gz -C /home settings tag state runtime
          chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
-    (cd "$target.partial" && sha256sum postgres.sql.gz storage.tar.gz installation.tar.gz >SHA256SUMS)
+    (cd "$target.partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
     chmod 600 "$target.partial"/*
     mv "$target.partial" "$target"
     echo "Backup complete: $target"
@@ -865,6 +724,7 @@ restore() {
     FP_SUITE_TAG=$(cat "$home/tag")
     import_images
     restore_objects <"$source/storage.tar.gz"
+    restore_cluster "$source"
     database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
     gunzip -c "$source/postgres.sql.gz" | load_database >/dev/null 2>"$home/.restore-errors"
@@ -874,6 +734,7 @@ restore() {
     fi
     rm -f "$home/.restore-errors"
     secure_packages
+    secure_sources
     start_platform
     reconcile_applications
     echo 'Restore complete.'
@@ -885,37 +746,7 @@ source_version() {
 }
 installed_version() { jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; }
 
-# Replace APP's workload with this checkout's signed release, keeping its data: withdraw the approval, retire the
-# running fence with data retained, migrate with the new image, approve the new candidate and activate it under a
-# new request (the same retained reinstall owner-dev uses).
-upgrade_app() {
-    local app=$1 plugin="org.example.$1" version generation fence host request retirement outcome
-    version=$(source_version "$app")
-    { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
-    printf '    %s %s -> %s\n' "$app" "$(installed_version "$app")" "$version"
-    rm -f "$state/candidate/$app"
-    stage "$app"
-    generation=$(cat "$state/generation")
-    generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
-    mark generation "$generation"
-    retirement="suite-$app-retire-$version"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
-    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
-    if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
-        fail "$app: the retired workload was still allowed to run."
-    fi
-    [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
-        jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
-    migrate_app "$app"
-    generation=$(registry approve "$FP_ORGANIZATION" "$(cut -d' ' -f1 "$state/candidate/$app")" "$(architecture)" "$generation" \
-        "/bootstrap/$app-approval.json" | jq -er .generation)
-    mark generation "$generation"
-    mark "request/$app" "suite-$app-$version"
-    rm -f "$state/intent/$app" "$state/active/$app" "$state/workload-$app"
-}
-
-# The same retained reinstall for an application installed from the local source (Compose): the new release is
+# Replaces APP's workload with this checkout's signed release, keeping its data: the new release is
 # fetched from the source and verified like any download, and the controller migrates its existing database when it
 # provisions the new fence. The Registry refuses an in-place upgrade of a plugin with a database
 # (STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY), so the installer retires the old fence with its data retained instead.
@@ -934,6 +765,7 @@ source_upgrade_app() {
         sleep 2
     done
     candidate=$(jq -er 'select(.state == "staged") | .candidate' <<<"$status") || fail "$app $version was not fetched in time."
+    prepare_image "$app"
     generation=$(registry generation "$FP_ORGANIZATION" | jq -er .generation)
     generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
     retirement=$(cat /proc/sys/kernel/random/uuid)
@@ -992,7 +824,7 @@ update() {
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
     # Decision Q8: an installation whose applications were staged directly, before the local source, is not
     # migrated. Back it up, remove it and install this release, then restore the applications' data.
-    [[ "$FP_TARGET" == helm || -f "$state/source" ]] ||
+    [[ -f "$state/source" ]] ||
         fail 'This installation predates installing applications from a source and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
     # A failed update returns to revision $old with its own installer and images, so both must be here first.
     git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
@@ -1023,24 +855,17 @@ update() {
         start_platform
         reconcile_applications
         say 'Upgrading applications whose signed release changed'
-        if [[ "$FP_TARGET" == helm ]]; then
-            for app in "${apps[@]}"; do
-                [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || upgrade_app "$app"
-            done
-            rm -f "$state/directory"
-            applications
-        else
-            changed=()
-            for app in "${apps[@]}"; do
-                [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
-            done
-            secure_packages
-            publish
-            configure_source
-            for app in "${changed[@]}"; do source_upgrade_app "$app"; done
-            rm -f "$state/directory"
-            directory
-        fi
+        changed=()
+        for app in "${apps[@]}"; do
+            [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
+        done
+        secure_packages
+        publish
+        secure_sources
+        configure_source
+        for app in "${changed[@]}"; do source_upgrade_app "$app"; done
+        rm -f "$state/directory"
+        directory
     )
     status=$?
     set -e
@@ -1191,12 +1016,7 @@ case "${1:-}" in
     bootstrap
     say 'Starting the platform'
     start_platform
-    if [[ "$FP_TARGET" == helm ]]; then
-        packages
-        applications
-    else
-        source_applications
-    fi
+    source_applications
     enrollment_notice
     ;;
   start)
@@ -1243,6 +1063,13 @@ case "${1:-}" in
         fail 'Mail did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
     echo 'Mail restarted with the approved servers.'
+    ;;
+  sync-sources)
+    # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the
+    # Administrative Shell. Compose reads that directory directly; Kubernetes reads a copy in the cluster.
+    [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    secure_sources
+    echo 'The local sources are up to date in the platform.'
     ;;
   build-images)
     # Only build (or keep) this checkout's images, as install would, for example to share them between CI jobs.

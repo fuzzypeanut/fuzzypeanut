@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Complete-suite qualification of the Helm path (FP_TARGET=helm) on a disposable Restricted K3s node in Docker, on a
-# hosted CI runner. Installs from this checkout, enrolls the administrator in Chromium through suite.sh forward, opens
-# all seven applications, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster
-# binding, an interrupted update, update and rollback across a chart change, backup, removal and restore with
-# synthetic data, and operator recovery of the first administrator, while a foreign Deployment and Service in
-# fp-workloads must survive every one of them. Destroys the node and installation it creates.
+# hosted CI runner. Installs from this checkout through the local source, enrolls the administrator in Chromium through
+# suite.sh forward, opens all seven applications, installs the IN-8 Ledger plugin from a second local source in the
+# Shells only, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster binding, an
+# interrupted update, update and rollback across a chart change, backup, removal and restore with synthetic data, and
+# operator recovery of the first administrator, while a foreign Deployment and Service in fp-workloads must survive
+# every one of them. Destroys the node and installation it creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -40,6 +41,34 @@ forward() {
     cat "$work/forward.log" >&2
     return 1
 }
+# The seven applications and the Ledger plugin each have a ready workload of this installation.
+workloads_running() {
+    local ready
+    for _ in $(seq 1 90); do
+        ready=$(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o json |
+            jq '[.items[] | select((.status.readyReplicas // 0) >= 1)] | length')
+        [[ "$ready" == 8 ]] && break
+        sleep 2
+    done
+    [[ "$ready" == 8 ]] || { bash "$suite" status; echo "Expected 8 ready workloads, found $ready" >&2; exit 1; }
+    pass "$1: all seven applications and the Ledger plugin have a ready workload"
+}
+# The application input Secret name of PLUGIN in the household organization (fp-application-/fp-generated- + 48 hex).
+scope_hash() { printf 'fp.application.v1\0household\0%s' "$1" | sha256sum | cut -c1-48; }
+# The running Pod of the workload whose application-inputs volume names Secret SECRET, as JSON.
+pod_with() {
+    kubectl -n fp-workloads get pods --field-selector=status.phase=Running -o json | jq -ce --arg secret "$1" '
+        [.items[] | select([.spec.volumes[] | select(.name == "application-inputs")
+            | (.secret.secretName // empty), (.projected.sources[]?.secret.name // empty)] | index($secret))][0]'
+}
+# PostgreSQL connections by role, and any restart or OOM kill of its container (memory evidence, as on Compose).
+postgres_evidence() {
+    measure "PostgreSQL connections $1: $(kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -AtF= -c "SELECT usename, count(*) FROM pg_stat_activity WHERE backend_type='"'client backend'"' GROUP BY 1 ORDER BY 2 DESC"' \
+        2>/dev/null | tr '\n' ' ')"
+    measure "PostgreSQL container $1: $(kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='restarts {.status.containerStatuses[0].restartCount}, last termination {.status.containerStatuses[0].lastState.terminated.reason}, limit {.spec.containers[0].resources.limits.memory}')"
+    kubectl -n fuzzypeanut-system logs statefulset/postgres 2>&1 | grep -A3 -E 'terminated by signal|out of memory' >>"$evidence/postgres-crashes.txt" || true
+}
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
@@ -71,6 +100,21 @@ bash "$suite" status | tee -a "$results"
 [[ $(kubectl get namespace fuzzypeanut-system -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]
 [[ $(kubectl get namespace fp-workloads -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]
 [[ $(kubectl -n fp-workloads get deployments -o name | wc -l) == 7 ]]
+# Only the chart's operator profiles (fp-egress-profile-*); no per-workload policy written by the installer.
+[[ -z "$(kubectl -n fp-workloads get networkpolicies -o name | grep '/fp-egress-' | grep -v '/fp-egress-profile-' || true)" ]]
+pass 'the seven applications were installed from the local source: the controller provisioned, enrolled and started each, with no installer-written workload credentials or egress policies'
+# Operator inputs and controller-generated secrets reach the running workloads through the projected input volume:
+# Files' operator Secret (storage credential and egress document), Mail's generated sealing key.
+files=$(pod_with "fp-application-$(scope_hash org.example.files)")
+jq -e '[.spec.volumes[] | select(.name == "application-inputs") | .secret.items[].key] | sort ==
+    ["egress.files-object-storage.json", "secret.files-storage-credential"]' <<<"$files" >/dev/null
+jq -e '.metadata.labels["egress.fuzzypeanut.io/files-object-storage"] == "approved"' <<<"$files" >/dev/null
+mail=$(pod_with "fp-generated-$(scope_hash org.example.mail)")
+jq -e --arg operator "fp-application-$(scope_hash org.example.mail)" '[.spec.volumes[] | select(.name == "application-inputs")
+    | .projected.sources[].secret | {name, keys: [.items[].key]}] | (map(.name) | index($operator)) != null and
+    (map(select(.name | startswith("fp-generated-")) | .keys) == [["secret.mail-credential-key"]])' <<<"$mail" >/dev/null
+pass 'Files runs with its operator Secret and approved egress label, and Mail with its generated sealing key projected beside its operator Secret'
+postgres_evidence 'after install'
 agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i get secrets || true)" == no ]]
 [[ "$(kubectl --as="$agent" -n fuzzypeanut-system auth can-i get secrets || true)" == no ]]
@@ -82,6 +126,27 @@ bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
 browser apps
+# PRD 0031 acceptance 1 (IN-8) on Kubernetes: a second local source offers a plugin that needs a database and an
+# administrator secret; the administrator adds and installs it in the Shells only. The operator copies the source into
+# the cluster with sync-sources and, as the operator mirror of decision Q5, puts the plugin's image in the node.
+bash tools/installer/tests/fixture-source.sh "$FP_HOME" "$work" >/dev/null
+docker save fuzzypeanut-fixture-ledger:test | $FP_CTR -n k8s.io images import - >/dev/null
+ledger_image=$(jq -r --arg arch "$(docker version --format '{{.Server.Arch}}')" \
+    '.plugins[0].versions[0].images[0] | "\(.repository | sub("^docker.io/"; "docker.io/library/"))@\(.platforms[$arch])"' \
+    "$work/fixture-keys/index-unsigned.json")
+$FP_CTR -n k8s.io images tag --force docker.io/library/fuzzypeanut-fixture-ledger:test "$ledger_image" >/dev/null
+bash "$suite" sync-sources
+browser plugin
+workloads_running 'after the Ledger install'
+ledger=$(pod_with "fp-generated-$(scope_hash net.example.ledger)")
+jq -e '[.spec.volumes[] | select(.name == "application-inputs") | .projected.sources[].secret | {name, keys: [.items[].key]}]
+    | length == 1 and .[0].keys == ["secret.admin-token"]' <<<"$ledger" >/dev/null
+jq -e '.spec.containers[0].volumeMounts | any(.name == "application-inputs" and .mountPath == "/run/fp/application" and .readOnly)' \
+    <<<"$ledger" >/dev/null
+credentials=$(jq -r '.spec.volumes[] | select(.name == "workload-credentials") | .secret.secretName' <<<"$ledger")
+kubectl -n fp-workloads get secret "$credentials" -o jsonpath='{.data.application\.json}' | base64 -d |
+    jq -e '.databaseUrl | test("^postgresql://fp_a[0-9a-f]{16}_r:[0-9a-f]{64}@postgres[.]fuzzypeanut-system[.]svc[.]cluster[.]local:5432/fp_a[0-9a-f]{16}$")' >/dev/null
+pass 'the running Ledger Pod mounts its administrator secret from the controller'"'"'s projected fp-generated Secret, and its enrolled application.json carries the derived runtime databaseUrl at the cluster name of PostgreSQL'
 browser members
 browser carddav
 browser seed
@@ -94,6 +159,7 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
 bash "$suite" start
+workloads_running 'after stop and start'
 forward
 bash "$suite" health
 browser verify
@@ -148,7 +214,7 @@ kubectl config set-cluster default --server="$server" >/dev/null
 grep -q 'no longer reaches the cluster' "$work/refused.out"
 [[ -f "$FP_HOME/settings" ]]
 helm status fuzzypeanut -n fuzzypeanut-system >/dev/null
-[[ $(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o name | wc -l) == 7 ]]
+[[ $(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o name | wc -l) == 8 ]]
 pass 'remove --delete-data through a context that reaches another API server was refused and changed nothing'
 
 # Update to a newer revision whose chart differs, interrupt it, and let the next update roll it back; then update
@@ -212,6 +278,10 @@ bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the Helm installation backed up to a 0700 directory of 0600 files'
+jq -e --arg mail "fp-generated-$(scope_hash org.example.mail)" --arg ledger "fp-generated-$(scope_hash net.example.ledger)" \
+    'map(.name) | index($mail) != null and index($ledger) != null' "$work/backup/generated-secrets.json" >/dev/null
+pass 'the backup carries the controller-generated Secrets of Mail and Ledger, which exist only in the cluster'
+postgres_evidence 'before remove'
 bash "$suite" remove --delete-data | tee "$work/remove.out"
 [[ ! -e "$FP_HOME" ]]
 if kubectl get namespace fuzzypeanut-system >/dev/null 2>&1; then echo 'fuzzypeanut-system was kept.' >&2; exit 1; fi
@@ -221,6 +291,7 @@ grep -q 'Kept namespace fp-workloads' "$work/remove.out"
 pass 'remove --delete-data deleted the release, its volumes, its objects and its own namespace, and kept fp-workloads with the foreign Deployment and Service'
 install -d -m 0700 "$FP_HOME"
 bash "$suite" restore "$work/backup" --replace-data
+workloads_running 'after restore'
 forward
 bash "$suite" health
 browser signin
