@@ -127,7 +127,7 @@ elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
     git worktree remove --force "$earlier"
     rm -f "$work"/seeds/*.json "$work/seed.json" "$work/enrollment-invitation"
     docker images --format '{{.Repository}}:{{.Tag}}' | { grep -x "fuzzypeanut-.*:$old" || true; } | xargs -r docker rmi >/dev/null || true
-    if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$FP_HOME" | tail -1; fi
+    if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$(dirname "$FP_HOME")" | tail -1; fi
     rebaseline='PRD 0040 R-12: from this checkout, not from the org.example base revision'
     printf 'REBASELINED %s installs the applications under org.example (PRD 0040 R-12); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
         "$old" | tee -a "$results"
