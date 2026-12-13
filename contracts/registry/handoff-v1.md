@@ -148,6 +148,22 @@ Test vector: organization `org-vector`, request `request-vector`, fence
 `workloadDomain`, if any, and still checks `candidate` and `image`. A static
 `workloads` entry, when present, takes precedence.
 
+Version 1.14 adds private `POST /internal/v1/registry/capabilities/provider`
+for platform protocols that an application serves, such as CardDAV and
+CalDAV ([DAV capability 1.0](../capabilities/dav-v1.md)). The request is
+`organization`, `name` and `range`. `name` is a capability's local name:
+lowercase letters, digits and hyphens, at most 63 characters. The gateway key
+signs scope `registry:resolve-capability` with `request` `capability` and
+`fence` equal to `name`. The key needs the same route-lookup admission as
+route resolution. The provider is the one eligible application whose signed
+manifest provides the capability `<its plugin ID>.<name>` at a version in
+`range`, through an approved route that allows `GET`. The response is
+`pluginId`, `candidate`, `version` and `path`, the route prefix. No provider
+returns 404 `CAPABILITY_UNAVAILABLE`. More than one returns 409
+`CAPABILITY_AMBIGUOUS`, and the caller must not choose. The Gateway still
+resolves and authorizes each request path below `path` through route
+resolution and checks that it names the same plugin and candidate.
+
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.

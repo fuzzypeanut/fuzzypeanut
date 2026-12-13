@@ -12,12 +12,23 @@ impl Protocol {
     fn name(self) -> &'static str {
         match self { Self::CardDav => "carddav", Self::CalDav => "caldav" }
     }
+}
 
-    fn resource(self) -> (&'static str, &'static str) {
-        match self {
-            Self::CardDav => ("org.example.contacts", "org.example.contacts.personal"),
-            Self::CalDav => ("org.example.calendar", "org.example.calendar.personal"),
-        }
+/// The route a device proof is for. The Gateway resolves it from the Registry: the route of the application that
+/// provides the protocol's capability in the credential's organization.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Route {
+    owner: String,
+    action: String,
+    id: String,
+}
+
+impl Route {
+    /// A route permission is defined in its plugin's own namespace (manifest validation), so it must name the owner.
+    fn valid(&self) -> bool {
+        identifier(&self.owner) && identifier(&self.action) && identifier(&self.id)
+            && self.action.strip_prefix(self.owner.as_str()).is_some_and(|rest| rest.len() > 1 && rest.starts_with('.'))
     }
 }
 
@@ -50,6 +61,8 @@ pub(crate) struct Access {
     book: Option<String>,
     #[serde(default)]
     protocol: Protocol,
+    /// Without a route, a valid credential yields only its organization, so the Gateway can resolve the route.
+    route: Option<Route>,
 }
 
 fn book(value: &str) -> bool {
@@ -222,7 +235,7 @@ pub(crate) async fn access(
     let Some(digest) = session_digest(&input.password) else {
         return unauthorized();
     };
-    if input.book.as_deref().is_some_and(|name| !book(name)) {
+    if input.book.as_deref().is_some_and(|name| !book(name)) || input.route.as_ref().is_some_and(|route| !route.valid()) {
         return invalid();
     }
     let Some((issuer, key, key_id)) = &app.delegation else {
@@ -240,7 +253,7 @@ pub(crate) async fn access(
                    OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
             FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())
             .bind(&input.book).fetch_optional(&mut *tx).await?;
-        if let Some((account,org,_)) = &row { audit(&mut tx,input.id,*account,org,"use").await?; }
+        if let Some((account,org,_)) = &row && input.route.is_some() { audit(&mut tx,input.id,*account,org,"use").await?; }
         tx.commit().await?;
         Ok(row)
     }.await;
@@ -261,15 +274,17 @@ pub(crate) async fn access(
     if expiration <= now {
         return unauthorized();
     }
-    let (plugin, action) = input.protocol.resource();
+    let Some(route) = input.route else {
+        return response(StatusCode::OK, json!({"organization":organization}));
+    };
     let mut header = Header::new(Algorithm::EdDSA);
     header.kid = key_id.clone();
     match encode(
         &header,
         &json!({
             "iss":issuer,"aud":"fp.authorization","sub":account,"jti":Uuid::new_v4(),"iat":now,"nbf":now,"exp":expiration,
-            "scope":"authorization:check","organization_id":organization,"action":action,"resource_owner":plugin,
-            "resource_type":"platform.route","resource_id":"personal","capability_version":"1.0.0","delegated_by":claims.iss,
+            "scope":"authorization:check","organization_id":organization,"action":route.action,"resource_owner":route.owner,
+            "resource_type":"platform.route","resource_id":route.id,"capability_version":"1.0.0","delegated_by":claims.iss,
             "device_protocol":input.protocol.name(),"device_books":books
         }),
         key,
@@ -292,4 +307,29 @@ async fn audit(
     sqlx::query("INSERT INTO device_credential_event (credential,account,organization,action) VALUES ($1,$2,$3,$4)")
         .bind(id).bind(account).bind(org).bind(action).execute(db).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Route;
+
+    fn route(owner: &str, action: &str, id: &str) -> Route {
+        Route { owner: owner.into(), action: action.into(), id: id.into() }
+    }
+
+    #[test]
+    fn a_device_route_may_belong_to_any_plugin_namespace() {
+        assert!(route("org.example.contacts", "org.example.contacts.personal", "personal").valid());
+        assert!(route("org.fuzzypeanut.calendar", "org.fuzzypeanut.calendar.personal", "personal").valid());
+    }
+
+    #[test]
+    fn a_device_route_permission_must_be_its_owner_s() {
+        assert!(!route("org.example.contacts", "org.example.calendar.personal", "personal").valid());
+        assert!(!route("org.example.contacts", "org.example.contactsx.personal", "personal").valid());
+        assert!(!route("org.example.contacts", "org.example.contacts.", "personal").valid());
+        assert!(!route("org.example.contacts", "org.example.contacts", "personal").valid());
+        assert!(!route("org.example.contacts", "org.example.contacts.personal", "").valid());
+        assert!(!route("org example", "org example.personal", "personal").valid());
+    }
 }
