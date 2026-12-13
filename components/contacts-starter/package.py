@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 root, image, frontend, original_trust, *releases = sys.argv[1:]
-version = releases[0] if releases else "1.0.0-dev.23"
+version = releases[0] if releases else "1.0.0-dev.24"
 root = Path(root)
 operator = root / "operator"
 private = root / "ca" / "calendar-publisher.key"
@@ -64,6 +64,10 @@ manifest = {
     "capabilities": {"provided": [{
         "id": plugin + ".lookup", "version": "1.0.0", "route": "personal",
         "contract": {"path": "/contact-suggestions.openapi.json", "digest": stage(suggestions)}
+    }, {
+        # CardDAV is served by the personal route, so its capability names the route's contract.
+        "id": plugin + ".carddav", "version": "1.0.0", "route": "personal",
+        "contract": {"path": "/contacts.openapi.json", "digest": stage(api)}
     }], "consumed": []},
     "permissions": {"definitions": [{"id": action, "description": "View and manage your own contacts in this organization"}],
                     "requests": [{"id": action, "optional": False}]},

@@ -25,11 +25,10 @@ impl Dav {
         match self { Self::Contacts => "/dav/carddav/", Self::Calendar => "/dav/caldav/" }
     }
 
-    fn private(self) -> &'static str {
-        match self {
-            Self::Contacts => "/api/v1/plugins/org.example.contacts/dav",
-            Self::Calendar => "/api/v1/plugins/org.example.calendar/dav",
-        }
+    /// The collection list and device-scope check the provider serves below its route prefix, read when a
+    /// connected device is issued (contracts/capabilities/dav-v1.md).
+    fn issue_paths(self) -> (&'static str, &'static str) {
+        match self { Self::Contacts => ("/books", "/device-books"), Self::Calendar => ("/calendars", "/device-calendars") }
     }
 
     fn collection(self) -> &'static str {
@@ -65,6 +64,79 @@ impl Dav {
             _ => Err(INVALID),
         }
     }
+}
+
+/// The application that provides a protocol in an organization: the one active application whose signed manifest
+/// declares the capability `<its plugin ID>.carddav` or `.caldav`, version 1 (contracts/capabilities/dav-v1.md).
+/// The Registry resolves it; no plugin ID is configured here.
+struct Provider {
+    plugin: String,
+    candidate: String,
+    prefix: String,
+}
+
+impl Provider {
+    async fn resolve(app: &App, org: &str, dav: Dav) -> Result<Self> {
+        let proof = app.registry_key.proof("fp.registry", "registry:resolve-capability",
+            json!({"org":org,"request":"capability","fence":dav.protocol()}))?;
+        let registry = &app.registry;
+        let found = json_reply(registry.client.post(registry.url("/internal/v1/registry/capabilities/provider", None))
+            .bearer_auth(proof).json(&json!({"organization":org,"name":dav.protocol(),"range":">=1.0.0 <2.0.0"}))).await?;
+        Self::from_reply(&found)
+    }
+
+    fn from_reply(found: &Value) -> Result<Self> {
+        let plugin = found["pluginId"].as_str().filter(|plugin| identifier(plugin)).ok_or(UNAVAILABLE)?;
+        let candidate = found["candidate"].as_str()
+            .filter(|value| value.strip_prefix("sha256:").is_some_and(hex_digest)).ok_or(UNAVAILABLE)?;
+        // The route prefix lies in the provider's own plugin namespace (manifest validation).
+        let prefix = found["path"].as_str()
+            .filter(|path| canonical_path(path) && path.split('/').nth(4) == Some(plugin)).ok_or(UNAVAILABLE)?;
+        Ok(Self { plugin: plugin.into(), candidate: candidate.into(), prefix: prefix.into() })
+    }
+
+    /// The provider's DAV namespace, which its route serves.
+    fn dav(&self) -> String {
+        format!("{}/dav", self.prefix)
+    }
+
+    /// The Registry's binding for ACCESS, which must still be this provider's exact candidate.
+    async fn route(&self, access: &Access) -> Result<Value> {
+        let binding = access.route().await?;
+        if binding["route"]["pluginId"] != self.plugin.as_str() || binding["destination"]["candidate"] != self.candidate.as_str() {
+            return Err(DENIED);
+        }
+        Ok(binding)
+    }
+}
+
+/// The route Identity binds a connected-device proof to: the resolved route's owner, permission and ID.
+fn device_route(binding: &Value) -> Result<Value> {
+    let route = &binding["route"];
+    let (Some(owner), Some(action), Some(id)) =
+        (route["pluginId"].as_str(), route["permission"].as_str(), route["routeId"].as_str()) else {
+        return Err(UNAVAILABLE);
+    };
+    Ok(json!({"owner":owner,"action":action,"id":id}))
+}
+
+/// Identity's connected-device check. Without a route in COMMAND it returns only the credential's organization.
+/// `None` means the credential was refused.
+async fn device(app: &App, command: &Value) -> Result<Option<Value>> {
+    let identity = &app.identity;
+    let key = app.identity_key.proof("fp.identity", "identity:device-access", json!({"jti":Uuid::new_v4().to_string()}))?;
+    match json_reply(identity.client.post(identity.url("/internal/v1/identity/devices/access", None))
+        .bearer_auth(key).json(command)).await {
+        Ok(value) => Ok(Some(value)),
+        Err(DENIED) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A path below a DAV namespace is empty or canonical. The provider's own prefix comes from the Registry, so the
+/// syntax is checked against a fixed stand-in prefix before any lookup.
+fn canonical_suffix(suffix: &str) -> bool {
+    suffix.is_empty() || canonical_path(&format!("/api/v1/plugins/dav/{}", suffix.trim_end_matches('/')))
 }
 
 const BODY_LIMIT: usize = 256 * 1024;
@@ -140,8 +212,7 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         || (parts.headers.contains_key(header::ORIGIN)
             && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()))
         || !dav.allows(parts.method.as_str())
-        || (!suffix.is_empty()
-            && !canonical_path(&format!("{}/{}", dav.private(), suffix.trim_end_matches('/'))))
+        || !canonical_suffix(suffix)
     {
         return Err(INVALID);
     }
@@ -161,25 +232,22 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         .try_acquire_owned()
         .map_err(|_| UNAVAILABLE)?;
     timeout(CHECK_TIMEOUT,async {
-        let identity=&app.identity;
-        let key=app.identity_key.proof("fp.identity","identity:device-access",json!({"jti":Uuid::new_v4().to_string()}))?;
+        // The credential names its organization, in which the Registry then resolves the protocol's provider.
         let mut command = json!({"id":id.to_string(),"password":password,"book":book});
         if dav == Dav::Calendar { command["protocol"] = json!(dav.protocol()); }
-        let result=json_reply(identity.client.post(identity.url("/internal/v1/identity/devices/access",None))
-            .bearer_auth(key).json(&command)).await;
-        let credential=match result {
-            Ok(value)=>value,
-            Err(DENIED)=>return Ok(authenticate(dav)),
-            Err(error)=>return Err(error),
-        };
+        let Some(found)=device(&app,&command).await? else { return Ok(authenticate(dav)) };
+        let org=found["organization"].as_str().filter(|value|identifier(value)).ok_or(UNAVAILABLE)?;
+        let provider=Provider::resolve(&app,org,dav).await?;
+        let access=Access{app:app.clone(),org:org.into(),method:Method::GET,path:provider.dav(),handle:String::new()};
+        let binding=provider.route(&access).await?;
+        command["route"]=device_route(&binding)?;
+        let Some(credential)=device(&app,&command).await? else { return Ok(authenticate(dav)) };
+        if credential["organization"]!=org {return Err(UNAVAILABLE)}
         let proof=credential["proof"].as_str().ok_or(UNAVAILABLE)?;
-        let org=credential["organization"].as_str().filter(|value|identifier(value)).ok_or(UNAVAILABLE)?;
-        let access=Access{app:app.clone(),org:org.into(),method:Method::GET,path:dav.private().into(),handle:String::new()};
-        let binding=access.route().await?;
         access.check_delegation(&binding,proof).await?;
         let (workload,_)=access.peer(&binding)?;
         let peer=&workload.peer;
-        let path=format!("{}/{suffix}",dav.private());
+        let path=format!("{}/{suffix}",provider.dav());
         let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
         let mut outbound=peer.client.request(parts.method,peer.url(&path,None)).bearer_auth(proof).body(bytes);
         for &name in dav.headers() {
@@ -221,7 +289,7 @@ fn destination(value: &str, public_origin: &str) -> Result<()> {
         return Err(StatusCode::BAD_GATEWAY);
     }
     let suffix = raw.strip_prefix(Dav::Contacts.public()).ok_or(StatusCode::BAD_GATEWAY)?;
-    if !suffix.is_empty() && !canonical_path(&format!("{}/{}", Dav::Contacts.private(), suffix.trim_end_matches('/'))) {
+    if !canonical_suffix(suffix) {
         return Err(INVALID);
     }
     Ok(())
@@ -237,10 +305,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let dav = Dav::from_protocol(input.get("protocol"))?;
     if !dav.enabled(&app) { return Err(StatusCode::NOT_FOUND) }
-    let (collection, check) = match dav {
-        Dav::Contacts => ("/api/v1/plugins/org.example.contacts/books","/api/v1/plugins/org.example.contacts/device-books"),
-        Dav::Calendar => ("/api/v1/plugins/org.example.calendar/calendars","/api/v1/plugins/org.example.calendar/device-calendars"),
-    };
+    let (collection, check) = dav.issue_paths();
     let org = input["organization"]
         .as_str()
         .filter(|value| identifier(value))
@@ -250,20 +315,21 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
         .filter(|books| (1..=32).contains(&books.len()))
         .ok_or(INVALID)?;
     timeout(CHECK_TIMEOUT, async {
+        let provider = Provider::resolve(&app, org, dav).await?;
         let access = Access {
             app: app.clone(),
             org: org.into(),
             method: Method::GET,
-            path: collection.into(),
+            path: format!("{}{collection}", provider.prefix),
             handle,
         };
-        let binding = access.route().await?;
+        let binding = provider.route(&access).await?;
         let proof = access.authorize(&binding).await?;
         let (workload, _) = access.peer(&binding)?;
         let peer = &workload.peer;
         let available = json_reply(
             peer.client
-                .post(peer.url(check, None))
+                .post(peer.url(&format!("{}{check}", provider.prefix), None))
                 .bearer_auth(proof)
                 .json(&json!({"books":books})),
         )
@@ -333,6 +399,44 @@ mod tests {
             assert!(Dav::Contacts.headers().contains(&name) && !Dav::Calendar.headers().contains(&name));
         }
         assert_eq!(Dav::Calendar.headers(), ["depth", "content-type", "if-match", "if-none-match"]);
+    }
+
+    fn reply(plugin: &str) -> Value {
+        json!({"pluginId":plugin,"candidate":format!("sha256:{}", "b".repeat(64)),"version":"1.0.0",
+            "path":format!("/api/v1/plugins/{plugin}")})
+    }
+
+    #[test]
+    fn dav_targets_follow_the_resolved_provider_whatever_its_plugin_id() {
+        for (plugin, dav) in [("org.fuzzypeanut.contacts", Dav::Contacts), ("net.household.diary", Dav::Calendar)] {
+            let provider = Provider::from_reply(&reply(plugin)).unwrap();
+            assert_eq!(provider.dav(), format!("/api/v1/plugins/{plugin}/dav"));
+            let (collection, check) = dav.issue_paths();
+            assert!(canonical_path(&format!("{}{collection}", provider.prefix)));
+            assert!(canonical_path(&format!("{}{check}", provider.prefix)));
+            let binding = json!({"route":{"pluginId":plugin,"routeId":"personal","permission":format!("{plugin}.personal")}});
+            assert_eq!(device_route(&binding).unwrap(),
+                json!({"owner":plugin,"action":format!("{plugin}.personal"),"id":"personal"}));
+        }
+    }
+
+    #[test]
+    fn a_provider_reply_outside_its_own_namespace_is_refused() {
+        let mut foreign = reply("org.fuzzypeanut.contacts");
+        foreign["path"] = json!("/api/v1/plugins/org.fuzzypeanut.mail");
+        for bad in [foreign, json!({"pluginId":"org.fuzzypeanut.contacts","candidate":"latest",
+                "path":"/api/v1/plugins/org.fuzzypeanut.contacts"}),
+            json!({"pluginId":"org.a.contacts","candidate":format!("sha256:{}", "b".repeat(64)),
+                "path":"/api/v1/plugins/org.a.contacts/../org.b.contacts"}), json!({})] {
+            assert!(Provider::from_reply(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_application_id_is_named_by_the_dav_routes() {
+        let source = include_str!("carddav.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("org.example") && !production.contains("/api/v1/plugins/org."));
     }
 
     #[test]

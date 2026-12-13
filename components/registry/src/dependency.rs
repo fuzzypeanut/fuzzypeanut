@@ -81,3 +81,37 @@ pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
     }
     Ok(Resolution { order: order(&graph)?, optional_unavailable: unavailable })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::resolve;
+    use serde_json::{Value, json};
+
+    fn package(id: &str, version: &str, dependencies: Value) -> Value {
+        json!({"id":id,"version":version,"dependencies":dependencies})
+    }
+
+    /// Calendar requires Contacts (owner decision 2026-12-12): installing it without Contacts is refused, and with
+    /// Contacts installed, Contacts comes first. Mail stays an optional edge in both directions.
+    #[test]
+    fn a_required_application_dependency_is_installed_first_or_refused() {
+        let calendar = package("org.example.calendar", "1.0.0-dev.15",
+            json!([{"id":"org.example.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
+        let contacts = package("org.example.contacts", "1.0.0-dev.24", json!([]));
+        let mail = package("org.example.mail", "1.0.0-dev.7",
+            json!([{"id":"org.example.calendar","range":">=1.0.0-dev.1 <2.0.0","optional":true}]));
+        assert_eq!(resolve(std::slice::from_ref(&calendar)).err(), Some("DEPENDENCY_MISSING"));
+        assert_eq!(resolve(&[calendar.clone(), mail.clone()]).err(), Some("DEPENDENCY_MISSING"));
+        let both = [calendar.clone(), contacts.clone()];
+        let resolution = serde_json::to_value(resolve(&both).unwrap()).unwrap();
+        assert_eq!(resolution["order"], json!(["org.example.contacts", "org.example.calendar"]));
+        let all = [mail, calendar, contacts];
+        let resolution = serde_json::to_value(resolve(&all).unwrap()).unwrap();
+        assert_eq!(resolution["order"], json!(["org.example.contacts", "org.example.calendar", "org.example.mail"]));
+        // A Contacts release outside the declared range does not satisfy the requirement.
+        let future = package("org.example.contacts", "2.0.0", json!([]));
+        let calendar = package("org.example.calendar", "1.0.0-dev.15",
+            json!([{"id":"org.example.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
+        assert_eq!(resolve(&[calendar, future]).err(), Some("DEPENDENCY_MISSING"));
+    }
+}

@@ -31,7 +31,7 @@ case "${1:-}" in
         npm run build:native --if-present
       '
     case "$default_app" in
-      files|mail) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
+      files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
     esac
     ;;
   service)
@@ -95,7 +95,7 @@ case "${1:-}" in
     ;;
   unit)
     # Rust unit tests of one component, in its pinned build image.
-    case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
+    case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter|identity) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
     rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "components/$default_app/Dockerfile")
     [[ -n "$rust" ]]
     mkdir -p "$work/cargo" "$work/target" "$work/build"

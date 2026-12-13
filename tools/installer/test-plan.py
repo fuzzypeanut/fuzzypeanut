@@ -28,6 +28,12 @@ class SuitePlan(unittest.TestCase):
             completed.add(entry["application"])
         self.assertEqual(completed, set(DEPENDENCIES))
 
+    def test_calendar_installs_after_contacts(self):
+        # Calendar requires Contacts, so a plan that activates Calendar has activated Contacts first.
+        order = [entry["application"] for entry in resolve(self.suite, "amd64")["activation"]]
+        self.assertIn("contacts", DEPENDENCIES["calendar"])
+        self.assertLess(order.index("contacts"), order.index("calendar"))
+
     def test_tag_rejected(self):
         self.suite["platforms"]["amd64"]["images"]["shell"] = "ghcr.io/fuzzypeanut/shell:latest"
         with self.assertRaises(ValueError):
