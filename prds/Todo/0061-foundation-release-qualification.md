@@ -1,0 +1,49 @@
+# Follow-up PRD — Foundation release qualification
+
+Status: **Open.** Under the definition of done of 2026-12-13 ([decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)), this PRD owns the production release gates of every PRD: security findings, production qualification and owner production approval. Manual owner gates are on the [owner checklist](../../docs/owner-checklist.md).
+
+Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
+
+## Dependencies
+
+PRDs 0001–0005, architecture and security contracts, verification records and the production disposition register.
+
+## Acceptance and traceability
+
+- Manual screen-reader verification is mandatory for release. Preserve keyboard, responsive widths, typography and zoom, theme, density, forced colors, reduced motion and broader accessibility requirements plus automated regressions.
+- Qualify native ARM64, complete deployment resource evidence, production failure and recovery, downstream Gateway/Shell/cache/subscription revocation, and the full production deployment and security gates on the applicable Compose and Helm targets.
+- Retain production vulnerability remediation and digest-scoped security obligations. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
+
+## Third-party notices and license bundles (owner direction, 2026-12-08)
+
+Every binary release is blocked until each published artifact carries its own notices. The artifacts are each container image, frontend bundle, signed plugin package, SDK package and Helm chart.
+
+| ID | Requirement |
+| --- | --- |
+| N-1 | The release pipeline generates, for each artifact, a notice bundle with the full license text and copyright notices of every third-party component it contains, together with the FuzzyPeanut `LICENSE` and `NOTICE`. For an image this covers the Rust crates and the standard library, musl and the root certificates of each statically linked binary. For a frontend it covers the bundled npm packages and fonts. |
+| N-2 | The bundle ships inside the artifact (for example `/usr/share/licenses/` or a bundled `LICENSES` file) and is also published next to it. |
+| N-3 | Generation comes from the locked dependency graph and the built artifact, not from hand-maintained lists. The SPDX SBOM and the notice bundle come from the same inputs. |
+| N-4 | MPL-2.0 components include their source-availability statement. OFL fonts include their license and copyright notices. |
+| N-5 | The release fails if any component in an artifact has an undeclared license, a license outside the approved policy ([docs/licenses](../../docs/licenses/README.md#dependency-licensing-policy)), or a missing notice. |
+
+## Verification status
+
+Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+
+## Gates moved here from closed PRDs (2026-12-13)
+
+These were left open when their PRDs moved to Done. Each is a release gate, not implementation of the original PRD.
+
+| From | Gate |
+| --- | --- |
+| [0005](../Done/0005-conformance-plugin.md), [0005-3](../Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall: the Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation; fix or document before release. |
+| [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | A recovery-specific multi-replica measurement (AR-4). The chart and Compose run one replica of each platform service, so AC-7 relies on PRD 0002's evidence. |
+| [0012-4](../Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
+| [0013](../Done/0013-files-native.md) Files | ARM64 measurements, VersityGW licensing, security and operational qualification. |
+| [0014-3](../Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](../../components/documents/LICENSING.md)). |
+| [0015-3](../Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |
+| [0016](../Done/0016-presentations-native.md#outstanding-qualification) Presentations | Dependency advisories, public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |
+| [0019](../Done/0019-oidc-profile-and-binding-administration.md) OIDC administration | ARM64 and Restricted K3s browser runs of the profile and migration cases. `shell-browser` is AMD64 only and the installer configures no OIDC adapter. |
+| [0020](../Done/0020-public-styling.md) public styling | Restricted K3s seven-application replacement parity, broader accessibility and performance. |
+| [0031](../Done/0031-installation-from-sources.md) installation from sources | A live run of the `fp-generated-*` Secret deletion on the Kubernetes drop path (I7-15). It needs a qualification that drives a purge with the data owner's signed receipt. |
+

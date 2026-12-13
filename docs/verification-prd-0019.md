@@ -1,6 +1,6 @@
 # PRD 0019 verification — OIDC profile and binding administration
 
-Scope follows the [approved decisions](../prds/Todo/0019-oidc-profile-and-binding-administration.md#approved-implementation-decisions-owner-2026-12-10). All local commands ran in Docker on an AMD64 development host on 2026-12-10 from the worktree root. The host's Docker address pools were exhausted, so the suites that need Compose networks (Identity and OIDC adapter conformance, the Chromium suite) run only in hosted CI.
+Scope follows the [approved decisions](../prds/Done/0019-oidc-profile-and-binding-administration.md#approved-implementation-decisions-owner-2026-12-10). All local commands ran in Docker on an AMD64 development host on 2026-12-10 from the worktree root. The host's Docker address pools were exhausted, so the suites that need Compose networks (Identity and OIDC adapter conformance, the Chromium suite) run only in hosted CI.
 
 ## Traceability
 

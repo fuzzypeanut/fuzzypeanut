@@ -1,5 +1,7 @@
 # Public styling SDK and themes
 
+Status: **Done** (definition of done, 2026-12-13). Public CSS 0.3, portable themes, theme import, organization branding and all seven migrated frontends are integrated at `5143173` and active in owner-dev ([evidence](../../docs/evidence/public-styling/owner-dev-integration.md)). Restricted K3s seven-application replacement parity, broader accessibility, performance and production qualification moved to [PRD 0061](../Todo/0061-foundation-release-qualification.md).
+
 Owner-approved pilot on the existing design system. Production release remains blocked.
 
 Continuation on `prd/public-styling` implements account and organization appearance and shared chrome adoption across the seven apps. The [continuation record](../../docs/evidence/public-styling/continuation.md) distinguishes the real signed Documents replacement, authenticated Shell qualification and the offline suite comparison. Controlled release integration and production qualification remain separate.

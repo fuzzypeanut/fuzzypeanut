@@ -50,7 +50,7 @@ The provider declares one contribution per action. Example for Calendar:
 - `permission` must be the permission of one of the provider's own routes. The Registry already resolves permission references (`REFERENCE_UNKNOWN`, [manifest contract](../../contracts/plugin-manifest.md)).
 - `handler` is a key that only the provider's frontend interprets. It is never a path or a URL.
 - The contribution creates no dependency or capability edge. Installing Calendar adds no Contacts → Calendar edge, and installing Contacts adds no Calendar → Contacts edge, so no cycle is possible (gap analysis D-2).
-- First-party IDs use `org.fuzzypeanut` ([PRD 0010](0010-official-container-distribution.md) D-E). Packages built before that change use `org.example`.
+- First-party IDs use `org.fuzzypeanut` ([PRD 0040](0040-official-container-distribution.md) D-E). Packages built before that change use `org.example`.
 
 ### Serving contributions
 
@@ -135,6 +135,6 @@ There is no new state and no push channel. Appearance and withdrawal follow the 
 ## Dependencies
 
 - [Optional capability rebinding](../Done/optional-capability-rebinding.md) and the [PRD 0004](../Done/0004-shell-design-sdks.md) catalog and mount ABI. Used unchanged.
-- [PRD 0031](0031-installation-from-sources.md) one-click installation, used to install the provider in CA-2.
-- The D-2 amendment to [PRD 0012](0012-calendar-proposal.md), under which Calendar requires Contacts. It doesn't block this PRD. A contribution adds no edge either way.
-- The `org.fuzzypeanut` rename ([PRD 0010](0010-official-container-distribution.md) D-E) changes only IDs.
+- [PRD 0031](../Done/0031-installation-from-sources.md) one-click installation, used to install the provider in CA-2.
+- The D-2 amendment to [PRD 0012](../Done/0012-calendar-proposal.md), under which Calendar requires Contacts. It doesn't block this PRD. A contribution adds no edge either way.
+- The `org.fuzzypeanut` rename ([PRD 0040](0040-official-container-distribution.md) D-E) changes only IDs.

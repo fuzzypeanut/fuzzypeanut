@@ -1,5 +1,7 @@
 # Follow-up PRD — OIDC profile and binding administration
 
+Status: **Done** (definition of done, 2026-12-13). Implemented and CI-verified on AMD64. ARM64 and Restricted K3s browser runs moved to [PRD 0061](../Todo/0061-foundation-release-qualification.md); the screen-reader review is on the [owner checklist](../../docs/owner-checklist.md#screen-reader-reviews).
+
 Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
 
 ## Dependencies
@@ -47,9 +49,9 @@ Dex discovery, pre-activation testing, activation of a deployment-managed profil
 
 **Chromium migration cases passed** on `76abd67` (pull request #77): `shell-browser` with `FP_TEST_PROVIDER_MIGRATION=1` on AMD64, [run 48813928354](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495). Proof of ownership, claimed-destination refusal, tampered routing denial, old session withdrawal, and preserved actor, memberships and journal history. [Evidence](../../docs/verification-prd-0019.md#browser-migration-run-76abd67)
 
-Still open:
+Moved out under the 2026-12-13 definition of done:
 
-- ARM64 and Restricted K3s/installer runs of the browser cases, including migration. `shell-browser` is AMD64 only and the installer configures no OIDC adapter.
-- The manual screen-reader review.
+- ARM64 and Restricted K3s/installer runs of the browser cases, including migration, to [PRD 0061](../Todo/0061-foundation-release-qualification.md). `shell-browser` is AMD64 only and the installer configures no OIDC adapter.
+- The manual screen-reader review, to the [owner checklist](../../docs/owner-checklist.md#screen-reader-reviews).
 
 [Evidence](../../docs/verification-prd-0019.md#release-gate-run-on-main-7ee047e) [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)

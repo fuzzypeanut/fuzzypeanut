@@ -1,6 +1,6 @@
 # PRD — Native Mail
 
-Status: **approved by the owner on 2026-12-07 with amendments; all four increments authorized.** Implementation proceeds on `prd/mail-native` in the Mail worktree. Production release remains blocked. The product is a native mail client inside FuzzyPeanut, competitive in everyday use with Gmail, Outlook and Thunderbird. It uses real approved IMAP and SMTP submission services and the existing Shell and shared Svelte design system. [Product specification](../../SPECIFICATION.md#112-mail)
+Status: **Increment 1 done** (signed qualification on Compose and Restricted K3s, owner-accepted for private controlled development; [verification](../../components/mail/VERIFICATION.md#increment-1--read-and-send)). The owner approved the PRD on 2026-12-07 with amendments and authorized all four increments. This PRD keeps the shared Mail context. Increments 2 to 4 are implemented but not fully verified, and continue as [PRD 0044](../Todo/0044-mail-organize-and-find.md), [PRD 0045](../Todo/0045-mail-daily-productivity.md) and [PRD 0046](../Todo/0046-mail-automation-and-collaboration.md). Production release remains blocked. The product is a native mail client inside FuzzyPeanut, competitive in everyday use with Gmail, Outlook and Thunderbird. It uses real approved IMAP and SMTP submission services and the existing Shell and shared Svelte design system. [Product specification](../../SPECIFICATION.md#112-mail)
 
 ## Governing priority
 
@@ -47,6 +47,8 @@ The owner amendment of 2026-12-07 defines four increments. The original proposal
 
 ### Increment 1 — Read and send
 
+Increments 2 to 4: [0044](../Todo/0044-mail-organize-and-find.md), [0045](../Todo/0045-mail-daily-productivity.md), [0046](../Todo/0046-mail-automation-and-collaboration.md).
+
 Customer workflow: connect one approved mailbox through a guided setup with connection testing, browse standard folders and a paginated message list, read safe text or sanitized HTML, compose rich text with To/Cc/Bcc and attachments, reply, reply-all and forward, have drafts autosaved, send, and see the delivered message in Sent with clear status.
 
 | ID | Measurable acceptance criterion |
@@ -69,45 +71,6 @@ Customer workflow: connect one approved mailbox through a guided setup with conn
 | M1-16 | Cross-actor and cross-organization requests for accounts, folders, messages, drafts and attachments return not-found. |
 | M1-17 | Audit records account changes and submission outcomes with identifiers only. |
 
-### Increment 2 — Organize and find
-
-| ID | Measurable acceptance criterion |
-|---|---|
-| M2-01 | Multiple accounts per actor; unified Inbox and per-account views. |
-| M2-02 | Threaded conversation view grouping by References/In-Reply-To/Message-ID within an account. |
-| M2-03 | Full-text search of authorized headers and cached bodies with filters for sender, recipient, date range, attachment and folder, scoped to the actor's accounts. |
-| M2-04 | Read/unread and starred states round-trip to the server as IMAP flags. |
-| M2-05 | Move, archive, trash and permanent delete (with confirmation) round-trip to the server. |
-| M2-06 | Folder create, rename and delete. |
-| M2-07 | Labels as IMAP keywords where the server permits custom keywords; hidden otherwise. |
-| M2-08 | Bulk selection with keyboard and pointer; bulk read/unread, star, move, archive, trash and delete. |
-| M2-09 | Virtualized message list renders only visible rows; measured scroll responsiveness on a ≥10,000-message folder. |
-| M2-10 | Reconnect without duplicates, UIDVALIDITY reset and background permission withdrawal verified; published query, sync and render timings for a representative populated mailbox and concurrent users. |
-
-### Increment 3 — Daily productivity
-
-| ID | Measurable acceptance criterion |
-|---|---|
-| M3-01 | Multiple signatures with an account-specific default inserted into new messages and replies. |
-| M3-02 | Reusable message templates. |
-| M3-03 | Snooze a message until a chosen time; it returns to Inbox unread. |
-| M3-04 | Scheduled send with explicit cancellation and visible delivery status. |
-| M3-05 | Authorized Contacts autocomplete when the optional lookup capability is bound; manual entry always works. |
-| M3-06 | Files integration only when the storage capability is bound; otherwise hidden. |
-| M3-07 | Configurable local retention of cached message bodies per account; server mail is untouched. |
-
-### Increment 4 — Automation and collaboration
-
-| ID | Measurable acceptance criterion |
-|---|---|
-| M4-01 | Bounded ordered filter rules (≤100 per account) applied once per message on new Inbox mail, replay-safe. |
-| M4-02 | Authorized new-mail notifications with explicit opt-in and opt-out, disclosing only sender and subject. |
-| M4-03 | Google and Microsoft OAuth mailbox integration where registration and approval are available; otherwise recorded as blocked. |
-| M4-04 | Shared mailboxes and delegated access to current organization members, revocable with prompt effect. Owners share with a canonical account ID or an organization group; group membership is checked through the scoped Authorization contract on every request and never stored; invitation codes remain optional. |
-| M4-05 | Meeting invitations (text/calendar) shown with Accept/Tentative/Decline responses sent as iTIP replies; Calendar integration only through an approved capability. |
-| M4-06 | Provider-specific interoperability verified against representative IMAP/SMTP servers before compatibility claims. |
-| M4-07 | Signed Mail qualifies on isolated Compose and Restricted K3s: Registry-verified package, controller-delivered `mail-credential-key` and `mail-destinations` inputs approved by the operator for the organization, fail-closed refusal without approval or inputs, workload readiness and activation, and Chromium through the real Shell sending over TLS. |
-
 ### Security and correctness obligations (all increments)
 
 TLS validation and secure credential handling; approved outbound destinations; SSRF protection; mailbox, account and organization isolation; UIDVALIDITY resets and deduplication; incremental synchronization and reconnect; MIME parsing limits; HTML sanitization and isolation from Shell privileges; external tracking protection; attachment validation and authorized retrieval; header injection prevention; Bcc privacy; SMTP submission ambiguity and duplicate-send prevention; draft recovery and revision conflicts; prompt access and credential revocation; audit without message content or credentials.
@@ -129,7 +92,7 @@ Use real TLS IMAP and SMTP test services in isolated disposable environments. Ve
 | Specification §15 C, D and K | Signed independent deployment, lifecycle and recovery, accessible keyboard and responsive UI, and default safe failure. | M1-01, M1-15, M2-08, M2-09 |
 | Specification §§12–13 | Compose and Helm using real protocol services, backup and restore of local and retained app-owned state, representative workload and security qualification. | M2-10, M4-06, M4-07 |
 
-Implement the first workflow vertically through persistent data, API, browser, signed packaging and real transport. Keep evidence and acceptance rows with each increment in [components/mail/VERIFICATION.md](../../components/mail/VERIFICATION.md). Use isolated containers, fabricated mail and disposable identities. Keep permanent owner-dev isolated. Record manual screen-reader verification and production release gates separately. [Worktree boundaries](../../docs/native-application-worktrees.md) · [Foundation release qualification](0009-foundation-release-qualification.md)
+Implement the first workflow vertically through persistent data, API, browser, signed packaging and real transport. Keep evidence and acceptance rows with each increment in [components/mail/VERIFICATION.md](../../components/mail/VERIFICATION.md). Use isolated containers, fabricated mail and disposable identities. Keep permanent owner-dev isolated. Record manual screen-reader verification and production release gates separately. [Worktree boundaries](../../docs/native-application-worktrees.md) · [Foundation release qualification](../Todo/0061-foundation-release-qualification.md)
 
 ## Owner amendment — configuration delivery, remote images and sharing
 

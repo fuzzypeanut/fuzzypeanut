@@ -10,7 +10,7 @@ The [decision register](../../docs/decisions.md#product-architecture-directive-a
 
 ## Problem
 
-Identity, the Gateway and the generic OIDC adapter already support an external IdP that runs alongside fp_auth ([PRD 0002](../Done/0002-identity-authorization-audit.md), [PRD 0019](0019-oidc-profile-and-binding-administration.md), tested against real Dex). Identity doesn't need fp_auth: `FP_ENROLLMENT_PROVIDER_ID` is optional (`components/identity/src/main.rs`), and so is the Gateway's `localAuth`. The installation, however, hard-wires fp_auth:
+Identity, the Gateway and the generic OIDC adapter already support an external IdP that runs alongside fp_auth ([PRD 0002](../Done/0002-identity-authorization-audit.md), [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md), tested against real Dex). Identity doesn't need fp_auth: `FP_ENROLLMENT_PROVIDER_ID` is optional (`components/identity/src/main.rs`), and so is the Gateway's `localAuth`. The installation, however, hard-wires fp_auth:
 
 | Place | What is hard-wired |
 |---|---|
@@ -20,7 +20,7 @@ Identity, the Gateway and the generic OIDC adapter already support an external I
 | `components/deploy/helm/suite/templates/platform.yaml` | Always renders `fp-auth` and `admin-auth`. Identity gets `FP_ENROLLMENT_PROVIDER_ID=fp_auth`. The installer configures no OIDC adapter (`oidcProviders: []`). |
 | `admin-auth` | The administrative Shell origin signs in only through this second fp_auth instance. |
 | Gateway (`components/gateway/src/main.rs`) | `accountRoleAdministration` is refused without `localAuth`, because appointing an administrator needs fresh local password and TOTP ([PRD 0004](../Done/0004-shell-design-sdks.md)). Authenticator reset and local enrollment use fp_auth. CardDAV and CalDAV device credentials are forwarded to `local_auth` (`carddav.rs`). |
-| [PRD 0030 R-6](0030-component-repositories.md) | Says fp-auth is needed before any administrator exists. |
+| [PRD 0052 R-6](0052-component-repositories.md) | Says fp-auth is needed before any administrator exists. |
 
 ## Goal
 
@@ -30,7 +30,7 @@ An operator chooses the identity provider at installation: bundled fp_auth (the 
 
 ### Choosing the provider
 
-- **Compose.** `FP_IDENTITY=fp_auth` (the default) or `FP_IDENTITY=oidc`. With `oidc`, the operator also supplies `FP_OIDC_ISSUER`, `FP_OIDC_CLIENT_ID` and `FP_OIDC_CLIENT_SECRET_FILE`, plus `FP_OIDC_EGRESS`, the approved IdP addresses. `suite.sh` writes the [PRD 0019](0019-oidc-profile-and-binding-administration.md) profile catalog from these inputs. It then runs two OIDC adapter instances, one per Shell origin (`app` and `admin`). `suite.sh` prints the two redirect URIs to register at the IdP.
+- **Compose.** `FP_IDENTITY=fp_auth` (the default) or `FP_IDENTITY=oidc`. With `oidc`, the operator also supplies `FP_OIDC_ISSUER`, `FP_OIDC_CLIENT_ID` and `FP_OIDC_CLIENT_SECRET_FILE`, plus `FP_OIDC_EGRESS`, the approved IdP addresses. `suite.sh` writes the [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md) profile catalog from these inputs. It then runs two OIDC adapter instances, one per Shell origin (`app` and `admin`). `suite.sh` prints the two redirect URIs to register at the IdP.
 - **Helm.** `identity.provider: fp_auth | oidc`. With `oidc`, `oidcProviders` must contain an `app` entry and an `admin` entry (`shell: admin`). Otherwise `helm template` fails with a message that names the missing entry. The existing `oidc.yaml` template, profile catalog and egress NetworkPolicy are reused as they are.
 - **Preflight.** Before it changes anything, the installer fetches the issuer's discovery document over HTTPS from an approved address. It checks that the `issuer` matches exactly and that the code flow with PKCE `S256` is supported. A failure stops the install with a stable message and leaves nothing behind.
 - **No switch in place.** The installer refuses to change `FP_IDENTITY` on an existing installation. Adding an external IdP to an fp_auth installation already works (PRD 0019 coexistence and binding migration). Removing fp_auth from a running installation is a follow-up.
@@ -50,9 +50,9 @@ An operator chooses the identity provider at installation: bundled fp_auth (the 
 ### First administrator
 
 - **Bootstrap.** `suite.sh install` creates the anchor administrator's canonical account as it does today. It then runs `bootstrap-enrollment "$actor" <oidc-provider-id>`, which already takes a provider ID (`components/identity/src/operator.rs`). It prints the same single-use, one-hour invitation link.
-- **New: federated invitation acceptance.** Opening the link starts the OIDC flow. On the callback, Identity binds the verified issuer and subject to the invited account in one transaction and consumes the invitation. Today a federated identity can only be linked from an existing session, so this is the one new Identity path. It never links by email, username or display name ([identity providers](../../docs/identity-providers.md)). The same path accepts [PRD 0008](0008-native-enrollment-completion.md) organization invitations, so the administrator can add members whom the IdP authenticates.
+- **New: federated invitation acceptance.** Opening the link starts the OIDC flow. On the callback, Identity binds the verified issuer and subject to the invited account in one transaction and consumes the invitation. Today a federated identity can only be linked from an existing session, so this is the one new Identity path. It never links by email, username or display name ([identity providers](../../docs/identity-providers.md)). The same path accepts [PRD 0008](../Done/0008-native-enrollment-completion.md) organization invitations, so the administrator can add members whom the IdP authenticates.
 - **Administrator step-up.** Appointing an administrator needs fresh authentication. With fp_auth that means password and TOTP. With an external IdP, the Gateway starts a new authorization request with `prompt=login` and `max_age=300`. Identity accepts the result only when the ID token's `auth_time` is at most 300 s old (OIDC Core requires `auth_time` when `max_age` is sent). A missing or stale `auth_time` refuses the change with `STEP_UP_REQUIRED`. The profile may also name a required `acr` value. Requiring MFA is the IdP's job, and an operator who needs it configures it there. The Gateway's `accountRoleAdministration` check accepts `localAuth` or a step-up-capable OIDC adapter.
-- **Recovery ([PRD 0006](0006-initial-administrator-recovery.md)).** With `oidc`, `suite.sh recover-administrator` contains the account through the existing Identity `recover-account`: it retires the binding and revokes sessions and device credentials. It issues a federated recovery invitation instead of an fp_auth one and skips fp_auth retirement. Accepting the invitation binds the IdP identity that signs in. Recovering the IdP account itself (a lost password or MFA) is the IdP's job.
+- **Recovery ([PRD 0006](../Done/0006-initial-administrator-recovery.md)).** With `oidc`, `suite.sh recover-administrator` contains the account through the existing Identity `recover-account`: it retires the binding and revokes sessions and device credentials. It issues a federated recovery invitation instead of an fp_auth one and skips fp_auth retirement. Accepting the invitation binds the IdP identity that signs in. Recovering the IdP account itself (a lost password or MFA) is the IdP's job.
 
 ### Features that need fp_auth
 
@@ -73,7 +73,7 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 | IDP-R4 | Administrator appointment works through IdP step-up (`prompt=login`, `max_age`, `auth_time`, optional `acr`). |
 | IDP-R5 | Features that need fp_auth are hidden and refused with documented responses. |
 | IDP-R6 | The default fp_auth installation is unchanged. |
-| IDP-R7 | Documentation: [INSTALL.md](../../INSTALL.md), [identity providers](../../docs/identity-providers.md) and PRD 0030 R-6, which changes to "when the installation selects fp_auth". |
+| IDP-R7 | Documentation: [INSTALL.md](../../INSTALL.md), [identity providers](../../docs/identity-providers.md) and PRD 0052 R-6, which changes to "when the installation selects fp_auth". |
 
 ## Acceptance criteria
 
@@ -113,12 +113,12 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 | IDP-R4 | IDP-6 | Gateway `accountRoleAdministration` condition and step-up request; Identity `auth_time`/`acr` check | Gateway and Identity tests; Chromium against the step-up IdP |
 | IDP-R5 | IDP-8 | Gateway local routes; `carddav.rs`; Shell, Contacts and Calendar device panels | Gateway tests; Chromium |
 | IDP-R6 | IDP-12 | No change to the default path | Existing `installer.yml` jobs |
-| IDP-R7 | — | INSTALL.md, identity-providers.md, PRD 0030 R-6 | Review |
+| IDP-R7 | — | INSTALL.md, identity-providers.md, PRD 0052 R-6 | Review |
 
 ## Dependencies
 
-- [PRD 0019](0019-oidc-profile-and-binding-administration.md) adapter, profile catalog and Helm template. [PRD 0008](0008-native-enrollment-completion.md) invitations. [PRD 0006](0006-initial-administrator-recovery.md) recovery.
-- [PRD 0031](0031-installation-from-sources.md) increment 7 PR B and [PRD 0010](0010-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
+- [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md) adapter, profile catalog and Helm template. [PRD 0008](../Done/0008-native-enrollment-completion.md) invitations. [PRD 0006](../Done/0006-initial-administrator-recovery.md) recovery.
+- [PRD 0031](../Done/0031-installation-from-sources.md) increment 7 PR B and [PRD 0040](0040-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
 
 ## Questions for the owner
 

@@ -1,0 +1,89 @@
+# Owner checklist
+
+Manual gates only the owner can clear. Under the definition of done of 2026-12-13 ([decision register](decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)) they do not keep a PRD open, but production release ([PRD 0061](../prds/Todo/0061-foundation-release-qualification.md)) needs the ones marked *release*. Tick an item in the pull request that records its result, and add the result to the named verification record.
+
+## Screen-reader reviews
+
+All *release*. Use a fresh `tools/installer/suite.sh install` ([INSTALL.md](../INSTALL.md)), NVDA with Firefox or Chrome on Windows and VoiceOver with Safari on macOS. For each flow, check that every control has a name and role, focus order follows the visual order, dialogs trap and return focus, and status and error messages are announced. Record the screen reader, browser and versions.
+
+- [ ] Shell, sign-in, account panel and administrative Shell (groups, roles, plugins, sources). Closes the manual gate of [PRD 0004](../prds/Done/0004-shell-design-sdks.md); record in [verification-prd-0004](verification-prd-0004.md).
+- [ ] Enrollment, organization invitation, authenticator replacement and administrator reset. [PRD 0008](../prds/Done/0008-native-enrollment-completion.md); [verification-prd-0008](verification-prd-0008.md).
+- [ ] Authentication providers: profile staging, activation and browser binding migration. [PRD 0019](../prds/Done/0019-oidc-profile-and-binding-administration.md); [verification-prd-0019](verification-prd-0019.md).
+- [ ] Organization members, role editing and Audit filtering and export. [PRD 0018](../prds/Done/0018-organization-and-audit-administration.md); [verification-prd-0018](verification-prd-0018.md).
+- [ ] Contacts, Calendar (all four views, event editor, recurrence and sharing dialogs) and Mail (three-pane reader, compose). [PRD 0005](../prds/Done/0005-conformance-plugin.md), [PRD 0012-2](../prds/Done/0012-2-calendar-organize-and-share.md), [PRD 0011](../prds/Done/0011-mail-proposal.md) M1-01.
+- [ ] Files, Documents, Spreadsheets and Presentations (library, editor, sharing and comments; Presentations playback). [PRD 0013](../prds/Done/0013-files-native.md), [0014](../prds/Done/0014-documents-native.md), [0015](../prds/Done/0015-spreadsheets-native.md), [0016](../prds/Done/0016-presentations-native.md#outstanding-qualification).
+
+## Client interoperability
+
+A client on another device needs an installation it can reach: install with `FP_BIND`, `FP_APP_HOST` and `FP_ADMIN_HOST` set for your private network ([remote access](../INSTALL.md#4-trust-the-development-certificate)) and trust `development-ca.crt` on the device. In the app, **Connected devices** issues a per-client password after reauthentication. CardDAV is at `https://<app host>/dav/carddav/` and CalDAV at `https://<app host>/dav/caldav/` (discovery at `/.well-known/carddav` and `/.well-known/caldav`). For each client, record version and platform, and check account setup from the server URL, book or calendar selection, create, edit and delete in both directions, reconnect, incremental sync, a stale-write conflict and revocation (the next sync fails).
+
+- [ ] CardDAV with Thunderbird. [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md); record in [verification-prd-0005](verification-prd-0005.md).
+- [ ] CardDAV with Apple Contacts (macOS or iOS). [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md).
+- [ ] CardDAV with DAVx5 (Android). [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md).
+- [ ] CalDAV with Thunderbird, beyond the operations already recorded, including recurrence and shared-calendar writes. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md); record in [verification-calendar](verification-calendar.md).
+- [ ] CalDAV with Apple Calendar. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
+- [ ] CalDAV with DAVx5. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
+- [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](../prds/Todo/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
+- [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](../prds/Done/0016-4-presentations-office-interoperability.md).
+
+## Signed releases in owner-dev
+
+Owner-dev runs from its dedicated checkout ([owner-dev operations](../components/deploy/owner-dev.md#operate-from-the-dedicated-owner-dev-checkout)).
+
+- [ ] Back up and reinstall owner-dev. It was installed before PRD 0031 increment 7, so its databases cannot apply the edited migrations (owner decision 2026-12-12, [decision register](decisions.md)). Take the private backups first. The items below need it.
+- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `components/contacts-starter/tests/browser-sharing.mjs`. [PRD 0017](../prds/Done/0017-contacts-address-book-sharing.md).
+- [ ] Deploy signed Contacts with CardDAV protocol conformance (dev.23 or later). [PRD 0005-3](../prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
+- [ ] Sign and deploy Calendar with shared-calendar CalDAV writes (dev.14 or later). [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
+
+## Owner acceptances and approvals
+
+- [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
+- [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](../prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
+- [ ] Approve the drafts [PRD 0041](../prds/Todo/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
+- [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
+- [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
+- [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](../prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](../prds/Todo/0050-spreadsheets-office-fidelity.md).
+- [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](../prds/Todo/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](../prds/Todo/0055-contacts-provider-migration.md).
+- [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
+
+## One-time GitHub setup for PRD 0040
+
+From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.md#owner-actions-manual). Run them in `bash` as `trollboy`; an agent must not.
+
+- [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
+
+  ```bash
+  id=$(gh api users/trollboy --jq .id)
+  jq -n --argjson id "$id" '{reviewers:[{type:"User",id:$id}],can_admins_bypass:false,
+    deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' \
+    | gh api -X PUT repos/fuzzypeanut/fuzzypeanut/environments/release --input -
+  gh api -X POST repos/fuzzypeanut/fuzzypeanut/environments/release/deployment-branch-policies \
+    -f name=main -f type=branch
+  ```
+
+- [ ] Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk. Give `release-publisher.pub` and `release-index.pub` to increment 3.
+
+  ```bash
+  set -o pipefail
+  for name in publisher index; do
+    secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
+    openssl genpkey -algorithm ED25519 \
+      | tee >(openssl pkey -pubout -out "release-$name.pub") \
+      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+  done
+  sleep 1
+  for name in publisher index; do
+    printf '%s ' "$name"; openssl pkey -pubin -in "release-$name.pub" -outform DER | tail -c 32 | sha256sum
+  done
+  gh secret list --env release --repo fuzzypeanut/fuzzypeanut
+  ```
+
+- [ ] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
+
+  ```bash
+  gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
+  ```
+
+- [ ] After increment 3 merges, approve the first publish: open the release run in Actions and choose Review deployments.
+- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
+- [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.

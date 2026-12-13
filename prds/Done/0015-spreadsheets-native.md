@@ -1,0 +1,24 @@
+# Native Spreadsheets
+
+Status: **Increment 1 done** (signed qualification on Restricted K3s through Helm; [verification](../../docs/verification-spreadsheets.md)). This PRD holds the shared Spreadsheets context. Done: [0015-2 sharing and review](0015-2-spreadsheets-sharing-and-review.md) and [0015-3 incremental durability and collaboration](0015-3-spreadsheets-collaboration.md). Open: [PRD 0050](../Todo/0050-spreadsheets-office-fidelity.md) (Increment 4) and [PRD 0043](../Todo/0043-office-editors-require-files.md) (Spreadsheets requires Files).
+
+Baseline `e621a79`. Adopt the owner-supplied Svelte 5 and TypeScript editor, sparse workbook model and canvas grid. Keep the workbook computation engine separate from the UI. Increment 1 delivers private personal workbooks with independent Rust persistence. No external Office service, cross-app storage or production release. *Superseded (see [amendment](#amendment-2026-12-13-spreadsheets-requires-files)):* later increments keep workbooks in Files.
+
+| Gate | Acceptance and verification |
+| --- | --- |
+| S1 Library | In the signed native Shell, the default route shows a searchable, paginated personal library. Create, open, rename, duplicate and delete via browser. Library navigation never auto-creates a workbook. Stable direct editor URLs reopen the same workbook. Verify light and dark themes against the Documents library pattern. |
+| S2 Editing | Keep model and renderer, formatting, charts, validation, clipboard and undo/redo. Re-run prototype unit and browser coverage. Independently exercise finance, date systems, rounding, reference updates, cycles and errors. Reject unsupported or unqualified semantics explicitly. |
+| S3 Durability | Rust and app-owned PostgreSQL persist versioned workbooks and attributed snapshots. Require revision preconditions. Make retries idempotent and recover conflicts without dropping local edits. Demonstrate persistence after workload restart. |
+| S4 Authorization and audit | Require current Gateway delegation and Authorization decision. Owner/organization scope every operation including listing, history and replay. Exercise denied actor/org requests in the live deployment, and verify durable Audit attribution. |
+| S5 Same-origin safety | Bound documents and computation, validate workbook structures, disallow active markup and unsafe CSS, harden clipboard and file IO against untrusted input, and avoid app globals and unowned browser state. Verify a representative malicious or oversized input fails safely. Track manual assistive technology and broader release obligations separately. |
+| S6 Qualification | Record dependency and asset rights and notices. Stage the signed package via Registry, deploy it through the production-intended controller on Restricted K3s with the Helm Shell, and verify from authenticated Chromium. Record representative open, edit-to-save and resource measurements. Inspect the editor and library in both themes. No owner-dev changes or main integration before review. |
+
+Increment 2 adds real server-enforced sharing, scoped groups, comments and review. Increment 3 adds transaction ordering, cursor presence, reconnect, conflict handling and real multi-user verification. Persist ordinary edits as versioned workbook mutations, independently of full workbook size. Create periodic snapshots and compact the mutation log after a verified, durable snapshot. Test deterministic reconstruction with replay, crash recovery across compaction, authorization checks and reconnect from an older revision. Measure transmitted bytes and sustained concurrent edits on populated enterprise-sized workbooks. Increment 4 adds broader Office fidelity and independent client fixtures. Foreign XLSX date systems, macro/external content, unsupported formula behavior and data loss reporting are explicit interoperability requirements.
+
+The current 4 MiB Gateway request limit is accepted temporarily for private Increment 1. Verify the editor visibly reports an oversized snapshot, retains a complete local recovery copy, and leaves the previous server revision and history intact. Keep the shared Gateway limit in place. Coordinated integration, when authorized, will use the existing unified owner-contacts organization.
+
+The [engineering assessment](../../docs/verification-spreadsheets.md) traces prototype checks to these gates.
+
+## Amendment (2026-12-13): Spreadsheets requires Files
+
+The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations keep their documents in Files and share through it, and that installing an editor installs Files ([decision register](../../docs/decisions.md#product-architecture-directive-answers-owner-directed-2026-12-12)). The statements marked *Superseded* in this PRD no longer apply. The manifest, cycle, installer and data-ownership work this needs for all three editors is [PRD 0043](../Todo/0043-office-editors-require-files.md).

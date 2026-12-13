@@ -18,7 +18,7 @@ These are planning baselines. Each milestone must be refined into independently 
 - [0002 Identity, authorization and audit](Done/0002-identity-authorization-audit.md)
 - [0003 Registry, routing and lifecycle](Done/0003-registry-routing-lifecycle.md)
 - [0004 Shell, design and SDKs](Done/0004-shell-design-sdks.md)
-- [0005 Conformance plugin and gate](Todo/0005-conformance-plugin.md)
+- [0005 Conformance plugin and gate](Done/0005-conformance-plugin.md)
 
 ## Phase 2 — shared infrastructure
 - Scope: canonical storage/sharing, events, search, notifications, jobs and realtime.
@@ -60,37 +60,45 @@ These are planning baselines. Each milestone must be refined into independently 
 - Security: scans and independent review; block critical/high findings unless reviewed exceptions are recorded.
 - Acceptance: all applicable scenarios A–L pass; fresh restore preserves users, permissions, plugin data and objects. Test plan: restore rehearsal, upgrade, load, failure, security and accessible browser tests with recorded evidence.
 
-## Additional provider PRDs
+## Conventions
 
-Sequence additional identity presets and SAML/access gateway adapters after PRD 0002 conformance, registry admission after 0003, then reviewed shared, delivery, media, scanning and recovery providers after their bundled capability defaults. See the [ADR 009 roadmap](../docs/infrastructure-providers.md#roadmap) for dependencies and candidates.
+- `Todo/` holds open PRDs, numbered in execution order. `Done/` holds closed PRDs, which keep their numbers.
+- **Definition of done** (owner, 2026-12-13): a PRD moves to `Done/` once its implementation is complete and its CI verification passes. Production release gates belong to [0061](Todo/0061-foundation-release-qualification.md). Manual owner gates are on the [owner checklist](../docs/owner-checklist.md) and do not keep a PRD open.
+- An application PRD has one PRD per increment. The first keeps the original number and the shared context; later done increments are `<number>-<increment>`, and open ones have their own number in `Todo/`.
+- Evidence directories and verification files keep the numbers they were written with, such as `docs/evidence/prd-0005`. The table below maps old numbers.
 
-[Follow-on provider PRDs](Todo/0028-provider-roadmap.md) define the candidate tracks and their acceptance gates.
+## Execution order
 
-[AI implementation PRDs](Todo/0029-ai-roadmap.md) sequence optional fp_ai, local inference, provider and UI qualification, contextual apps, retrieval, tools, assistant and MCP under ADR 011.
+1. [0040 Official container distribution](Todo/0040-official-container-distribution.md), next (owner decision 2026-12-13).
+2. [0041 External identity provider](Todo/0041-external-identity-provider.md).
+3. [0042 Cross-app contextual actions](Todo/0042-cross-app-contextual-actions.md).
+4. Application increments: [0043 Office editors require Files](Todo/0043-office-editors-require-files.md) (needs 0042), Mail [0044](Todo/0044-mail-organize-and-find.md), [0045](Todo/0045-mail-daily-productivity.md) and [0046](Todo/0046-mail-automation-and-collaboration.md), Files [0047](Todo/0047-files-storage-and-administration.md) and [0048](Todo/0048-files-interoperability.md), [0049 Documents Office fidelity](Todo/0049-documents-office-fidelity.md) and [0050 Spreadsheets Office fidelity](Todo/0050-spreadsheets-office-fidelity.md). Mail's increments only lack verification, so they come first among the apps; 0049 and 0050 need the owner to lift the Office feature freeze.
+5. The rest, in dependency order:
+   - [0051 Complete-suite installation](Todo/0051-installation-complete-suite.md) closes once 0040 publishes the packages it verifies.
+   - [0052 Component repositories](Todo/0052-component-repositories.md) needs 0040's release scheme and 0031's install path.
+   - [0053 Developer, installation and distribution scopes](Todo/0053-ecosystem-follow-ons.md): INST-01 replaces the installer's hardcoded application list with a selection resolved from manifests, after 0043 has inverted the editors' edges.
+   - [0054 Capability provider administration](Todo/0054-capability-provider-administration.md), then the provider and migration follow-ups that reuse it: [0055 Contacts migration](Todo/0055-contacts-provider-migration.md), [0056 Calendar migration](Todo/0056-calendar-provider-migration.md), [0057 Calendar resource booking](Todo/0057-calendar-resource-booking.md).
+   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md), new infrastructure after the client apps are complete.
+   - [0059 Provider roadmap](Todo/0059-provider-roadmap.md) and [0060 AI roadmap](Todo/0060-ai-roadmap.md), Track D after the core product.
+   - [0061 Foundation release qualification](Todo/0061-foundation-release-qualification.md) last: it collects every production gate.
 
-## High priority: complete-suite installation
+## Renumbering (2026-12-13)
 
-[Reproducible installation of the complete native suite](Todo/0007-installation-complete-suite.md) automates infrastructure, databases, signed packaging, activation and administrator enrollment for all seven first-party applications with one command. It is the first slice of ADR 014.
-
-[Self-hosted, domain-based mail infrastructure](Todo/0026-integrated-mail-hosting.md) is a first-party deployment objective. It is optional and works alongside external mail providers.
-
-## Component repositories
-
-[Application and provider components in their own repositories](Todo/0030-component-repositories.md) moves Mail, Calendar, Contacts, Documents, Files, Spreadsheets, Presentations and the native credential provider into separate repositories created from the plugin templates, consuming published SDKs. Draft, owner-directed.
-
-[One-click installation from configured sources](Todo/0031-installation-from-sources.md) lets an administrator install, upgrade and remove plugins from the Shell using signed source indexes, such as the fuzzypeanut.org app store, with no shell command. Moved applications install this way. Draft, owner-directed.
-
-## Charter follow-ons
-
-See the [foundation dependency graph](../docs/prd-dependencies.md), [direct Rust qualification](Done/rust-qualification.md), [developer/install/distribution scopes](Todo/0022-ecosystem-follow-ons.md), and [licensing evaluation](Done/ecosystem-licensing.md). These scoped reviews do not gate unrelated core-product delivery.
-
-## Controlled-development follow-ups from PRD 0004
-
-[Approved integration gate and transfer map](Done/0004-shell-design-sdks.md#controlled-development-integration)
-
-- [Universal native enrollment completion](Todo/0008-native-enrollment-completion.md)
-- [OIDC profile and binding administration](Todo/0019-oidc-profile-and-binding-administration.md)
-- [Organization and audit administration](Done/0018-organization-and-audit-administration.md) (done; scope set by owner decisions)
-- [Capability provider administration](Todo/0023-capability-provider-administration.md)
-- [SDK contract completion](Done/0021-sdk-contract-completion.md) (done; publication awaits owner authorization)
-- [Foundation release qualification](Todo/0009-foundation-release-qualification.md)
+| Old | New |
+| --- | --- |
+| 0005 | Done: 0005, 0005-2, 0005-3 |
+| 0006, 0008, 0019, 0020, 0031 | Done, same number |
+| 0007 | 0051 |
+| 0009 | 0061 |
+| 0010 | 0040 |
+| 0011 | Done: 0011 (increment 1). Todo: 0044, 0045, 0046 (increments 2 to 4) |
+| 0012 | Done: 0012, 0012-2, 0012-3, 0012-4 |
+| 0013 | Done: 0013, 0013-2, 0013-3. Todo: 0047 (follow-ups), 0048 (increment 4) |
+| 0014 | Done: 0014, 0014-2, 0014-3, 0014-4. Todo: 0049 |
+| 0015 | Done: 0015, 0015-2, 0015-3. Todo: 0050 |
+| 0016 | Done: 0016, 0016-2, 0016-3, 0016-4 |
+| 0014 to 0016 "requires Files" amendments | 0043 |
+| 0022, 0023, 0024, 0025 | 0053, 0054, 0055, 0056 |
+| 0026, 0027 | 0058, 0057 |
+| 0028, 0029, 0030 | 0059, 0060, 0052 |
+| 0032, 0033 | 0042, 0041 |

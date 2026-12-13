@@ -1,5 +1,7 @@
 # Follow-up PRD — Universal native enrollment completion
 
+Status: **Done** (definition of done, 2026-12-13). Implemented and CI-verified; the manual screen-reader review is on the [owner checklist](../../docs/owner-checklist.md#screen-reader-reviews).
+
 Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
 
 ## Dependencies
@@ -70,6 +72,6 @@ The first administrator and an ordinary user passed the shared QR invitation pat
 
 **AC7 federation in Chromium passed** on `76abd67` (pull request #77): `shell-browser` with `FP_TEST_FEDERATED_ENROLLMENT` against real Dex on AMD64, [run 48813928354](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48813928354/job/150097350495). A federated-only account enrolled natively through an invitation and kept Dex; a reset kept Dex sign-in and the reset invitation re-enrolled the same account. [Evidence](../../docs/verification-prd-0008.md#federation-in-chromium-76abd67)
 
-Still open:
+Moved out under the 2026-12-13 definition of done:
 
-- The manual screen-reader review. [Original acceptance](../Done/0004-shell-design-sdks.md) · [PRD 0004 verification record](../../docs/verification-prd-0004.md)
+- The manual screen-reader review, to the [owner checklist](../../docs/owner-checklist.md#screen-reader-reviews). [Original acceptance](../Done/0004-shell-design-sdks.md) · [PRD 0004 verification record](../../docs/verification-prd-0004.md)

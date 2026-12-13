@@ -44,5 +44,5 @@ CI results on `acd3208` ([run](https://github.com/fuzzypeanut/fuzzypeanut/action
 
 ## Remaining
 
-- Publishing to crates.io, PyPI and npm needs owner authorization (decision D-3 of [PRD 0030](../prds/Todo/0030-component-repositories.md)).
+- Publishing to crates.io, PyPI and npm needs owner authorization (decision D-3 of [PRD 0052](../prds/Todo/0052-component-repositories.md)).
 - The previous-major support-window check does not apply until a stable release exists.
