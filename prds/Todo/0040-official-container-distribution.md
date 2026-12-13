@@ -162,7 +162,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 
 ## Increment 1: notice bundles and SBOM coverage
 
-Status: implemented on `prd/0040-notices`; verification runs in the pull request's `Container candidates` checks.
+Status: implemented in PR #94. `Container candidates` run 49177199113 passed: all 28 image jobs (14 jobs on each of AMD64 and ARM64, with Gateway built in the Shell job) generated their bundles, passed `describe_image.py` (bundle present, SBOM crates and npm packages equal to the bundle) and passed the Trivy scan, which now also reads the embedded inventories. `notice-policy` passed. A-16 was checked by reviewing locally generated AMD64 bundles.
 
 **Generator.** One script, `tools/distribution/notices.sh SOURCE COMPONENT ARCH OUTPUT [VITE_CONFIG...]`, serves every image; `build-image.sh` calls it with the image's row of `images.tsv`, whose new fourth column names the Vite builds whose output the image or its application package ships. Every step runs in a digest-pinned container.
 
