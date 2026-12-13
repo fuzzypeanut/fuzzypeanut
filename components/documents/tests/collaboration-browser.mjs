@@ -4,8 +4,8 @@ import { chromium } from 'playwright-core';
 
 const origin = process.env.DOCUMENTS_APP_ORIGIN ?? 'https://fp-app.localhost:31443';
 const organization = 'owner-documents';
-const api = '/api/v1/plugins/org.example.documents';
-const workspace = origin + '/apps/' + organization + '/org.example.documents';
+const api = '/api/v1/plugins/org.fuzzypeanut.documents';
+const workspace = origin + '/apps/' + organization + '/org.fuzzypeanut.documents';
 const mode = process.argv[2] ?? 'run';
 const chromiumOptions = {
   executablePath:process.env.PLAYWRIGHT_CHROMIUM,
@@ -201,7 +201,7 @@ try {
     assert.equal((await call(peer,at(id),'PUT',payload('Denied'),1)).status,403);
     const commentId='c1234567890123456';
     const comment=await peer.evaluate(async ({id,commentId,actor})=>{
-      return (await fetch('/api/v1/plugins/org.example.documents/comments/'+id+'/'+commentId,{
+      return (await fetch('/api/v1/plugins/org.fuzzypeanut.documents/comments/'+id+'/'+commentId,{
         method:'PUT',headers:{'Content-Type':'application/json','If-Match':'"0"','X-FP-Organization':'owner-documents'},
         body:JSON.stringify({id:commentId,quote:'Group',anchor:{from:1,to:6},authorId:actor,
           body:'Group commenter witness',createdAt:Date.now(),resolved:false,replies:[]}),

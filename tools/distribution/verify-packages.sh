@@ -13,10 +13,7 @@ work=$(mktemp)
 trap 'rm -f -- "$work"' EXIT
 for app in contacts calendar mail documents spreadsheets presentations files; do
     manifest="$packages/$app.json"
-    case "$app" in
-      contacts) id=org.example.contacts ;;
-      *) id="org.example.$app" ;;
-    esac
+    id="org.fuzzypeanut.$app"
     digest=$(cat "$oci/$app.digest")
     [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
     version=$(jq -er --arg id "$id" --arg digest "$digest" --arg repo "ghcr.io/fuzzypeanut/$app" '

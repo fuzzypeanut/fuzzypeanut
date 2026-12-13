@@ -24,9 +24,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::{PgPoolOptions, PgConnectOptions, PgSslMode}};
 use uuid::Uuid;
 
-const PLUGIN: &str = "org.example.spreadsheets";
-const ACTION: &str = "org.example.spreadsheets.personal";
-const PATH: &str = "/api/v1/plugins/org.example.spreadsheets/workbooks";
+const PLUGIN: &str = "org.fuzzypeanut.spreadsheets";
+const ACTION: &str = "org.fuzzypeanut.spreadsheets.personal";
+const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks";
 const BUNDLE: &str = "/run/fp/workload";
 const MAX_CONTENT: usize = 24 * 1024 * 1024;
 
@@ -173,7 +173,7 @@ async fn main() -> Result<()> {
     tokio::spawn(fp_office_provider::expire_transfers(db.clone()));
     let app = Router::new()
         .merge(fp_office_provider::router::<App>())
-        .route("/api/v1/plugins/org.example.spreadsheets/workbooks/{id}/recipients",
+        .route("/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks/{id}/recipients",
             axum::routing::post(sharing::search).layer(DefaultBodyLimit::max(4096)))
         .route(PATH, any(books::workbooks))
         .route("/health", axum::routing::get(health))

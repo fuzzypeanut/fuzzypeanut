@@ -8,7 +8,7 @@ import sys
 
 root = Path("/owner")
 operator = root / "operator"
-action = "org.example.contacts.personal"
+action = "org.fuzzypeanut.contacts.personal"
 organization = "owner-contacts"
 os.umask(0o077)
 
@@ -37,7 +37,7 @@ elif sys.argv[1] == "policy":
     if action not in ceiling["allow"]:
         ceiling["allow"].append(action)
         secure(ceiling_path, ceiling)
-    resource = dict(organizationId=organization, owner="org.example.contacts", type="platform.route",
+    resource = dict(organizationId=organization, owner="org.fuzzypeanut.contacts", type="platform.route",
                     id="personal", capabilityVersion="1.0.0")
     secure(operator / "contacts-policy.json", dict(
         organization={"allow":[action]}, members={actor:{"scopes":{"allow":[action]}}}, groups={},

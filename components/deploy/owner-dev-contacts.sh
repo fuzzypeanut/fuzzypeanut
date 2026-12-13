@@ -81,7 +81,7 @@ activate_contacts() {
 }
 
 refresh_contacts() {
-    local version=$1 org=owner-contacts plugin=org.example.contacts candidate generation old_request image reference
+    local version=$1 org=owner-contacts plugin=org.fuzzypeanut.contacts candidate generation old_request image reference
     local contacts_image=${FP_CONTACTS_NEXT_IMAGE:-fuzzypeanut-contacts:starter} web_image=fuzzypeanut-contacts-web:review
     [[ "$version" =~ ^1\.0\.0-dev\.[0-9]+$ ]]
     [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]

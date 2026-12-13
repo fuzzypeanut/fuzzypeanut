@@ -486,7 +486,7 @@ def header(language):
 
 OFFICE_RS = """
 /// Office resources capability client. The route prefix comes from capability discovery, for
-/// example `/api/v1/plugins/org.example.documents`, and is joined to the client's origin only.
+/// example `/api/v1/plugins/org.fuzzypeanut.documents`, and is joined to the client's origin only.
 pub struct OfficeResources<'a> {
     client: &'a Client,
     prefix: String,

@@ -16,7 +16,7 @@ try {
   const page = await context.newPage()
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
-  await page.goto(origin+'/apps/owner-contacts/org.example.contacts')
+  await page.goto(origin+'/apps/owner-contacts/org.fuzzypeanut.contacts')
   await page.getByRole('heading',{name:'Contacts',exact:true}).waitFor()
   await page.getByRole('region',{name:'Contact list'}).waitFor()
   const panes = await page.locator('.address-book').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' '))
@@ -221,7 +221,7 @@ try {
   await page.getByText('Address book saved.',{exact:true}).waitFor()
   await page.getByRole('button',{name:'Import or export',exact:true}).click()
   await page.getByLabel('Import source').selectOption('outlook')
-  const inspect = page.waitForResponse(response => response.url().includes('/org.example.contacts/import?') && response.request().method()==='POST')
+  const inspect = page.waitForResponse(response => response.url().includes('/org.fuzzypeanut.contacts/import?') && response.request().method()==='POST')
   await page.getByLabel('Import CSV or vCard').setInputFiles({name:'fixture.csv',mimeType:'text/csv',
     buffer:Buffer.from('Full Name,Work Email,Office Phone\nImported Fixture,imported@example.invalid,+1 555 0142\n')})
   const migration = page.getByRole('dialog',{name:'Import or export contacts'})
@@ -236,7 +236,7 @@ try {
   await page.getByRole('button',{name:'Import contacts',exact:true}).click()
   await page.getByRole('button',{name:'Imported Fixture',exact:true}).waitFor()
   const importedBook = await bookPicker.inputValue()
-  const lookup = await context.request.get(origin+'/api/v1/plugins/org.example.contacts/suggestions?'+
+  const lookup = await context.request.get(origin+'/api/v1/plugins/org.fuzzypeanut.contacts/suggestions?'+
     new URLSearchParams({book:importedBook,q:'imported@example.invalid'}),{headers:{'X-FP-Organization':'owner-contacts'}})
   assert.equal(lookup.status(),200)
   const addresses = (await lookup.json()).items
@@ -255,7 +255,7 @@ try {
   await page.getByRole('button',{name:'Confirm deletion',exact:true}).click()
   await page.getByText('No contacts yet.',{exact:true}).waitFor()
   const cs = await bookPicker.inputValue()
-  const path = origin+'/api/v1/plugins/org.example.contacts/contacts?book='+encodeURIComponent(cs)
+  const path = origin+'/api/v1/plugins/org.fuzzypeanut.contacts/contacts?book='+encodeURIComponent(cs)
   for (const phone of ['+1 555 0121','+1 555 0122']) {
     const result = await context.request.post(path,{
       headers:{Origin:origin,'X-FP-Organization':'owner-contacts','Idempotency-Key':crypto.randomUUID()},

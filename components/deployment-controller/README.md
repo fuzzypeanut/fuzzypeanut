@@ -135,7 +135,7 @@ manifest reference, which registries resolve directly.
 
 ```json
 {"egressProfiles": {"mail-destinations": {"composeNetwork": "<64-hex Docker network ID>"}},
- "approvals": [{"organization": "org-a", "plugin": "org.example.mail",
+ "approvals": [{"organization": "org-a", "plugin": "org.fuzzypeanut.mail",
                 "secretRefs": ["mail-credential-key"], "egressProfiles": ["mail-destinations"]}]}
 ```
 

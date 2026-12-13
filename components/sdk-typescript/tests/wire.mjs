@@ -59,7 +59,7 @@ test('membership addition binds the tenant, target, revision and retry key', asy
 
 test('distinguishes undispatched and unconfirmed mutations', async () => {
   const previous = globalThis.fetch
-  const path = '/api/v1/plugins/org.example.files/upload/complete'
+  const path = '/api/v1/plugins/org.fuzzypeanut.files/upload/complete'
   const options = {method: 'POST'}
   const codeIs = code => error => error instanceof ApiError && error.code === code
   try {
@@ -177,8 +177,8 @@ test('generated clients cover every in-scope operation', async () => {
     assert.equal(module.OPERATIONS.length, count, name)
     for (const id of module.OPERATIONS) assert.equal(typeof (module[id] ?? module[`${id}Url`]), 'function', id)
   }
-  assert.equal(sdk.shell.getApprovedModuleUrl({organization: 'org household', plugin: 'org.example.files', digest: 'a'.repeat(64)}),
-    `/api/v1/ui/org%20household/org.example.files/${'a'.repeat(64)}`)
+  assert.equal(sdk.shell.getApprovedModuleUrl({organization: 'org household', plugin: 'org.fuzzypeanut.files', digest: 'a'.repeat(64)}),
+    `/api/v1/ui/org%20household/org.fuzzypeanut.files/${'a'.repeat(64)}`)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
 })
@@ -197,7 +197,7 @@ test('facades keep their established wire requests', async () => {
     await administration.groupPermissions('org-household', 'family group')
     await administration.installPlugin('org-household', {candidate: 'c', architecture: 'arm64', grants: [], frontend: true}, 2, 'k2', undefined, 'rollback')
     await administration.admitPluginPackage('org-household', '{"signed":true}')
-    await pluginConfiguration.write('org-household', '/api/v1/plugins/org.example.calendar/settings', {revision: 1, requestId: 'r', values: {limit: 3}})
+    await pluginConfiguration.write('org-household', '/api/v1/plugins/org.fuzzypeanut.calendar/settings', {revision: 1, requestId: 'r', values: {limit: 3}})
     await readAudit('org-household', 7)
     await administration.inviteAccount('a1', 't1', 'k3', undefined, 'org-household')
     await administration.resetAccountAuthenticator({login: 'admin', password: 'p', code: '123456', accountId: 'a2', token: 't2'}, 'k4')
@@ -215,7 +215,7 @@ test('facades keep their established wire requests', async () => {
     ['/api/v1/admin/group-permissions?groupId=family+group', 'GET', 'org-household', null, null, null],
     ['/api/v1/admin/plugins/rollback', 'PUT', 'org-household', '"2"', 'k2', '{"candidate":"c","architecture":"arm64","grants":[],"frontend":true}'],
     ['/api/v1/admin/plugins/admission', 'POST', 'org-household', null, null, '{"signed":true}'],
-    ['/api/v1/plugins/org.example.calendar/settings', 'PUT', 'org-household', null, null, '{"revision":1,"requestId":"r","values":{"limit":3}}'],
+    ['/api/v1/plugins/org.fuzzypeanut.calendar/settings', 'PUT', 'org-household', null, null, '{"revision":1,"requestId":"r","values":{"limit":3}}'],
     ['/api/v1/admin/audit?after=7', 'GET', 'org-household', null, null, null],
     ['/api/v1/admin/accounts/invitations', 'POST', null, null, 'k3', '{"accountId":"a1","token":"t1","organizationId":"org-household"}'],
     ['/api/v1/admin/accounts/authenticator-reset', 'POST', null, null, 'k4',

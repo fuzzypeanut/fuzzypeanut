@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 root = Path("/fixture")
-action = "org.example.contacts.personal"
+action = "org.fuzzypeanut.contacts.personal"
 actor = "bffffa2f-48e8-4113-9d7c-d0c24c34b64e"
 other = "46de3c9a-04d8-41ce-a54e-dde67e4dcbac"
 # PRD 0017 sharing accounts. `other` stays the unrelated account.
@@ -25,7 +25,7 @@ suspended = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a56"
 foreign = "5b0a6f8e-1c2d-4e3f-8a9b-0c1d2e3f4a57"
 team = "contacts-team"
 first_org = (actor, other, editor, viewer, member, twin_one, twin_two, suspended)
-url = "https://client:8080/api/v1/plugins/org.example.contacts/contacts"
+url = "https://client:8080/api/v1/plugins/org.fuzzypeanut.contacts/contacts"
 
 PRIVILEGES = ('<propfind xmlns="DAV:"><prop><current-user-privilege-set/></prop></propfind>')
 
@@ -34,7 +34,7 @@ def props(inner):
             f'<prop>{inner}</prop></propfind>')
 
 def resource(org):
-    return dict(organizationId=org, owner="org.example.contacts", type="platform.route", id="personal",
+    return dict(organizationId=org, owner="org.fuzzypeanut.contacts", type="platform.route", id="personal",
                 capabilityVersion="1.0.0")
 
 def write(name, value):
@@ -101,7 +101,7 @@ def token(org, who, **extra):
     header = encoded(b'{"alg":"EdDSA","typ":"JWT"}')
     claims = encoded(json.dumps(dict(iss="fixture-issuer", aud="fp.authorization", sub=who, scope="authorization:check",
         iat=now, nbf=now, exp=now+5, jti=str(uuid4()), organization_id=org, action=action,
-        resource_owner="org.example.contacts",resource_type="platform.route",resource_id="personal",
+        resource_owner="org.fuzzypeanut.contacts",resource_type="platform.route",resource_id="personal",
         capability_version="1.0.0", **extra)).encode())
     payload = f"{header}.{claims}"
     from tempfile import NamedTemporaryFile
@@ -229,7 +229,7 @@ def browsing():
         proof = token("org-first", actor)
         barrier.wait()
         total, setup, server, data = timed("client", 8080, contacts_tls, "GET",
-            "/api/v1/plugins/org.example.contacts/contacts?" + urlencode(query), {"Authorization":"Bearer " + proof})
+            "/api/v1/plugins/org.fuzzypeanut.contacts/contacts?" + urlencode(query), {"Authorization":"Bearer " + proof})
         assert json.loads(data)["items"]
         return total, setup, server
 
@@ -1104,7 +1104,7 @@ def carddav_copy_move():
     # Destination rules.
     transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{unselected}/y.vcf", 404)
     transfer("COPY", f"books/{first}/x.vcf", "/dav/carddav/principal/y.vcf", 502)
-    transfer("COPY", f"books/{first}/x.vcf", "/api/v1/plugins/org.example.contacts/contacts", 502)
+    transfer("COPY", f"books/{first}/x.vcf", "/api/v1/plugins/org.fuzzypeanut.contacts/contacts", 502)
     transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{first}/x.vcf", 403)
     transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/", 403)
     transfer("COPY", f"books/{first}/x.vcf", f"/dav/carddav/books/{second}/y.vcf", 400, Overwrite="maybe")

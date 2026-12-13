@@ -108,7 +108,7 @@ BroadcastChannel between tabs, in-memory) for development and tests.
 
 ## Files and Mail
 
-Spreadsheets provides the optional `org.example.spreadsheets.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
+Spreadsheets provides the optional `org.fuzzypeanut.spreadsheets.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
 
 - Files can create a workbook from a folder, or link an existing one, and open it here.
 - Mail can attach a copy of a workbook, directly or through its Files link.

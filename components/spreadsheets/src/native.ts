@@ -42,7 +42,7 @@ export function mount(target:HTMLElement,context:Context) {
   const request:Request=(path,options)=>context.request(path,options);
   const navigate=(path:string)=>context.navigate(path);
   try {
-    const base='/apps/'+encodeURIComponent(context.organization)+'/org.example.spreadsheets';
+    const base='/apps/'+encodeURIComponent(context.organization)+'/org.fuzzypeanut.spreadsheets';
     const component=route
       ? mountComponent(App,{target:root,props:{initialId:route[1],services:hostedServices(request,context.user.actorId,context.organization,navigate)}})
       : mountComponent(Library,{target:root,props:{request,navigate,base}});

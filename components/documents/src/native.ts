@@ -51,7 +51,7 @@ export function mount(target: HTMLElement, context: Context) {
   };
   const user = { id: context.user.actorId, name: 'You' };
   try {
-    const base = '/apps/' + encodeURIComponent(context.organization) + '/org.example.documents';
+    const base = '/apps/' + encodeURIComponent(context.organization) + '/org.fuzzypeanut.documents';
     const legacy = context.location.split('?')[0] === '/' && new URLSearchParams(location.hash.slice(1)).get('doc');
     if (!route && legacy && /^[a-f0-9-]{36}$/i.test(legacy)) {
       context.navigate('/document/' + legacy);

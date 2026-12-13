@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) const PATH: &str = "/api/v1/plugins/org.example.contacts/categories";
+pub(crate) const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/categories";
 
 pub(crate) fn filters(single: Option<String>, multiple: Option<String>) -> Result<Vec<String>, Fault> {
     let values = match (single, multiple) {

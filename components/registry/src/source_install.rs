@@ -805,6 +805,20 @@ mod tests {
     }
 
     #[test]
+    fn the_official_publisher_key_covers_only_the_org_fuzzypeanut_namespace() {
+        // PRD 0040 R-12: the installer trusts its publisher key for org.fuzzypeanut and nothing broader.
+        let official = json!({"org.fuzzypeanut.fixture-key": {"publisher": "org.fuzzypeanut",
+            "namespace": "org.fuzzypeanut", "status": "active", "public_key": "x"}});
+        for plugin in ["org.fuzzypeanut.contacts", "org.fuzzypeanut.calendar"] {
+            assert!(trusted(&official, "org.fuzzypeanut", plugin), "{plugin}");
+        }
+        for plugin in ["org.fuzzypeanut", "org.fuzzypeanutx.mail", "org.example.notes", "org.fuzzy.mail"] {
+            assert!(!trusted(&official, "org.fuzzypeanut", plugin), "{plugin}");
+        }
+        assert!(!trusted(&official, "org.example", "org.fuzzypeanut.contacts"), "another publisher name");
+    }
+
+    #[test]
     fn available_plugins_come_from_verified_enabled_indexes() {
         let offered = offers("household", &index(), &trust(), &BTreeMap::new(), &BTreeSet::new());
         assert_eq!(offered.len(), 2, "a plugin with only revoked versions is not offered");
@@ -898,12 +912,12 @@ mod tests {
     #[test]
     fn the_installer_confirms_every_request_and_binds_inputs_by_name() {
         let manifest = json!({"frontend": {"entrypoint": "/main.js"},
-            "permissions": {"requests": [{"id": "org.example.mail.mailbox", "optional": false},
-                {"id": "org.example.mail.extra", "optional": true}]},
+            "permissions": {"requests": [{"id": "org.fuzzypeanut.mail.mailbox", "optional": false},
+                {"id": "org.fuzzypeanut.mail.extra", "optional": true}]},
             "services": [{"id": "api", "storage": {"database": true}, "egressProfiles": ["mail-destinations"],
                 "secretRefs": ["mail-credential-key", "relay-password"], "generatedSecrets": ["mail-credential-key"]}]});
         let (grants, frontend, egress, secrets) = unattended(&manifest);
-        assert_eq!(grants, ["org.example.mail.mailbox", "org.example.mail.extra"]);
+        assert_eq!(grants, ["org.fuzzypeanut.mail.mailbox", "org.fuzzypeanut.mail.extra"]);
         assert!(frontend);
         assert_eq!(check_inputs(&manifest, &egress, &secrets, &[]), Ok(()),
             "generated where declared, operator otherwise, nothing sealed");

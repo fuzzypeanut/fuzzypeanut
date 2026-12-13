@@ -1,7 +1,7 @@
 """The installation's local directory source (PRD 0031 increment 7, S-9; decision Q7).
 
 The installer publishes the default applications it builds from this checkout here, signed with the installation's
-local `org.example` publisher key, and installs them from it through the same fetch, verification, provisioning and
+local `org.fuzzypeanut` publisher key, and installs them from it through the same fetch, verification, provisioning and
 activation path as a plugin an administrator installs in the Shell. Until PRD 0010 supplies the official source and
 its index key, this is the only source a new installation has.
 
@@ -33,7 +33,7 @@ sources = root / "sources"
 local = sources / "local"
 store = local / "blobs" / "sha256"
 entries = operator / "source-entries"
-KEY_ID = "org.example.fixture-key"
+KEY_ID = "org.fuzzypeanut.fixture-key"
 OCI_INDEX = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 os.umask(0o077)
 

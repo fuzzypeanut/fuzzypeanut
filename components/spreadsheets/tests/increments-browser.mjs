@@ -6,8 +6,8 @@ import {chromium} from 'playwright-core';
 const origin=process.env.FP_SHEETS_APP_ORIGIN;
 const address=process.env.FP_SHEETS_APP_ADDRESS;
 const org='owner-spreadsheets';
-const start=origin+'/apps/'+org+'/org.example.spreadsheets';
-const api='/api/v1/plugins/org.example.spreadsheets/workbooks';
+const start=origin+'/apps/'+org+'/org.fuzzypeanut.spreadsheets';
+const api='/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks';
 const browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM,
   args:['--no-sandbox','--host-resolver-rules=MAP '+new URL(origin).host+' '+address]});
 const request=(page,query='',method='GET',body,revision,key,organization=org)=>page.evaluate(

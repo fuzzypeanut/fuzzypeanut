@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) const PATH: &str = "/api/v1/plugins/org.example.contacts/bulk";
+pub(crate) const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/bulk";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -5,7 +5,7 @@
     "version": "1.0.0"
   },
   "paths": {
-    "/api/v1/plugins/org.example.presentations/decks/{id}/recipients": {
+    "/api/v1/plugins/org.fuzzypeanut.presentations/decks/{id}/recipients": {
       "post": {
         "operationId": "searchShareRecipients",
         "description": "Find eligible recipients for the specified resource. Requires the current presentation owner.",
@@ -47,7 +47,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.presentations/decks": {
+    "/api/v1/plugins/org.fuzzypeanut.presentations/decks": {
       "get": {
         "summary": "Browse authorized presentations or read a deck, pinned part, revision history, grants, comments or synchronization state",
         "parameters": [

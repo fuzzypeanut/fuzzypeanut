@@ -18,7 +18,7 @@ for name in DEPENDENCIES:
     image = plan["images"][name]
     repository, digest = image.split("@")
     services = manifest["services"]
-    if (manifest["id"] != f"org.example.{name}" or manifest["version"] != packages[name]["version"]
+    if (manifest["id"] != f"org.fuzzypeanut.{name}" or manifest["version"] != packages[name]["version"]
         or len(services) != 1 or services[0]["image"]["repository"] != repository
         or services[0]["image"]["digest"] != digest):
         raise SystemExit(f"Signed package metadata does not match the suite plan for {name}.")

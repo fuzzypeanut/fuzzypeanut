@@ -4,8 +4,8 @@
     "kind": "resource",
     "payload": {
       "organizationId": "org-1",
-      "owner": "org.example.calendar",
-      "type": "org.example.calendar.event",
+      "owner": "org.fuzzypeanut.calendar",
+      "type": "org.fuzzypeanut.calendar.event",
       "id": "evt-1",
       "capabilityVersion": "1.0.0"
     },
@@ -17,7 +17,7 @@
     "payload": {
       "organizationId": "org-1",
       "owner": null,
-      "type": "org.example.calendar.event",
+      "type": "org.fuzzypeanut.calendar.event",
       "id": "evt-1",
       "capabilityVersion": "1.0.0"
     },
@@ -28,11 +28,11 @@
     "kind": "authCheck",
     "payload": {
       "organizationId": "org-1",
-      "action": "org.example.calendar.read",
+      "action": "org.fuzzypeanut.calendar.read",
       "resource": {
         "organizationId": "org-1",
-        "owner": "org.example.calendar",
-        "type": "org.example.calendar.event",
+        "owner": "org.fuzzypeanut.calendar",
+        "type": "org.fuzzypeanut.calendar.event",
         "id": "evt-1",
         "capabilityVersion": "1.0.0"
       }
@@ -44,11 +44,11 @@
     "kind": "authCheck",
     "payload": {
       "organizationId": "org-1",
-      "action": "org.example.calendar.read",
+      "action": "org.fuzzypeanut.calendar.read",
       "resource": {
         "organizationId": "org-1",
-        "owner": "org.example.calendar",
-        "type": "org.example.calendar.event",
+        "owner": "org.fuzzypeanut.calendar",
+        "type": "org.fuzzypeanut.calendar.event",
         "id": "evt-1",
         "capabilityVersion": "1.0.0"
       },
@@ -82,7 +82,7 @@
     "kind": "lifecycleOperation",
     "payload": {
       "id": "operation-1",
-      "pluginId": "org.example.calendar",
+      "pluginId": "org.fuzzypeanut.calendar",
       "action": "enable",
       "state": "queued",
       "desiredState": "enabled",
@@ -96,7 +96,7 @@
     "kind": "lifecycleOperation",
     "payload": {
       "id": "operation-1",
-      "pluginId": "org.example.calendar",
+      "pluginId": "org.fuzzypeanut.calendar",
       "action": "enable",
       "state": "unknown",
       "desiredState": "enabled",
@@ -113,7 +113,7 @@
       "actorId": "administrator",
       "action": "org.example.plugin.enable",
       "outcome": "success",
-      "target": "org.example.calendar",
+      "target": "org.fuzzypeanut.calendar",
       "occurredAt": "2026-12-02T12:00:00Z",
       "requestId": "request-1"
     },
@@ -124,16 +124,16 @@
     "kind": "event",
     "payload": {
       "eventId": "event-1",
-      "type": "org.example.calendar.created",
+      "type": "org.fuzzypeanut.calendar.created",
       "schemaVersion": "1.0.0",
-      "producer": "org.example.calendar",
+      "producer": "org.fuzzypeanut.calendar",
       "organizationId": "org-1",
       "occurredAt": "2026-12-02T12:00:00Z",
       "correlationId": "request-1",
       "resource": {
         "organizationId": "org-1",
-        "owner": "org.example.calendar",
-        "type": "org.example.calendar.event",
+        "owner": "org.fuzzypeanut.calendar",
+        "type": "org.fuzzypeanut.calendar.event",
         "id": "evt-1",
         "capabilityVersion": "1.0.0"
       },
@@ -145,14 +145,14 @@
     "id": "bad-verb",
     "kind": "route",
     "payload": {
-      "pluginId": "org.example.calendar",
+      "pluginId": "org.fuzzypeanut.calendar",
       "routeId": "calendar",
-      "prefix": "/api/v1/plugins/org.example.calendar",
+      "prefix": "/api/v1/plugins/org.fuzzypeanut.calendar",
       "methods": [
         "CONNECT"
       ],
       "destinationId": "svc-1",
-      "permission": "org.example.calendar.read"
+      "permission": "org.fuzzypeanut.calendar.read"
     },
     "valid": false
   }

@@ -113,7 +113,8 @@ INDEX_KEY = Ed25519PrivateKey.generate()
 INDEX_KEY_FILE = WORK / f"index-{PHASE}.pem"
 INDEX_KEY_FILE.write_bytes(INDEX_KEY.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
 FINGERPRINT = sha(INDEX_KEY.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
-TEMPLATE = json.loads((FIXTURES / "application.json").read_text())
+# Sources serve third-party plugins here: the contract fixture moves from the first-party namespace to org.example.
+TEMPLATE = json.loads((FIXTURES / "application.json").read_text().replace("org.fuzzypeanut", "org.example"))
 KEY_ID = TEMPLATE["integrity"]["keyId"]
 
 

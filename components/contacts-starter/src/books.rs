@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) const PATH: &str = "/api/v1/plugins/org.example.contacts/books";
+pub(crate) const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/books";
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]

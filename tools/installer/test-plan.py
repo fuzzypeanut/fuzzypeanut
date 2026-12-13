@@ -46,7 +46,7 @@ class SuitePlan(unittest.TestCase):
             command = [sys.executable, Path(__file__).with_name("bundle.py"), bundle]
             for app in DEPENDENCIES:
                 repository, digest = plan["images"][app].split("@")
-                manifest = {"id": f"org.example.{app}", "version": "1.0.0-dev.1",
+                manifest = {"id": f"org.fuzzypeanut.{app}", "version": "1.0.0-dev.1",
                             "services": [{"image": {"repository": repository, "digest": digest}}]}
                 (bundle / f"{app}.json").write_text(json.dumps(manifest))
             def run():

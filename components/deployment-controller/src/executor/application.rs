@@ -255,9 +255,9 @@ mod tests {
 
     #[test]
     fn scope_is_bound_to_organization_and_plugin() {
-        let name = scope("org-a", "org.example.mail");
+        let name = scope("org-a", "org.fuzzypeanut.mail");
         assert_eq!(name.len(), "fp-application-".len() + 48);
-        assert_ne!(name, scope("org-b", "org.example.mail"));
+        assert_ne!(name, scope("org-b", "org.fuzzypeanut.mail"));
         assert_ne!(name, scope("org-a", "org.example.other"));
     }
 }

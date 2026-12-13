@@ -34,7 +34,7 @@
 # permissions; only the one-time enrollment invitation is ever printed.
 #
 # The seven applications are installed from the installation's local directory source
-# (FP_HOME/runtime/sources/local, PRD 0031 increment 7): this checkout's builds are signed with the local org.example
+# (FP_HOME/runtime/sources/local, PRD 0031 increment 7): this checkout's builds are signed with the local org.fuzzypeanut
 # publisher key, listed in an index signed with the local index key, then fetched, verified, provisioned, enrolled and
 # activated by the platform exactly as a plugin an administrator installs in the Shell. The official fuzzypeanut.org
 # source is configured only once PRD 0010 supplies it (decision Q7). Both targets take this path; on Kubernetes the
@@ -94,8 +94,8 @@ apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.24 [mail]=1.0.0-dev.7 [documents]=1.0.0-dev.19
-    [spreadsheets]=1.0.0-dev.15 [presentations]=1.0.0-dev.12 [files]=1.0.0-dev.6)
+declare -A release=([contacts]=1.0.0-dev.25 [mail]=1.0.0-dev.8 [documents]=1.0.0-dev.20
+    [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13 [files]=1.0.0-dev.7)
 platform=(postgres identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
 
 say() { printf '==> %s\n' "$*"; }
@@ -416,7 +416,7 @@ approve_inputs() {
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
-# org.example publisher key and moves its verified blobs into FP_HOME/runtime/sources/local. A killed run leaves only
+# org.fuzzypeanut publisher key and moves its verified blobs into FP_HOME/runtime/sources/local. A killed run leaves only
 # the incoming directory, which the next run replaces; the source never holds a partial blob under its digest.
 publish_app() {
     local app=$1 image container incoming="$FP_SECRETS_DIR/sources/.incoming-$1"
@@ -470,7 +470,7 @@ configure_source() {
 # Compose controller delivers itself.
 operator_inputs() {
     [[ "$1" == files || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
-    configure inputs "$1" "$(controller application-scope "$FP_ORGANIZATION" "org.example.$1" | tr -d '\r')" "$(id -u)"
+    configure inputs "$1" "$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$1" | tr -d '\r')" "$(id -u)"
     sync_inputs
 }
 
@@ -478,7 +478,7 @@ operator_inputs() {
 # verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
 # and starts the workload, which the activator activates once ready.
 source_install() {
-    local app=$1 plugin="org.example.$1" request status outcome fence handoff principal approved host attempt
+    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence handoff principal approved host attempt
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
@@ -751,7 +751,7 @@ installed_version() { jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json
 # provisions the new fence. The Registry refuses an in-place upgrade of a plugin with a database
 # (STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY), so the installer retires the old fence with its data retained instead.
 source_upgrade_app() {
-    local app=$1 plugin="org.example.$1" version fetch status attempt candidate generation fence host request retirement outcome
+    local app=$1 plugin="org.fuzzypeanut.$1" version fetch status attempt candidate generation fence host request retirement outcome
     version=$(source_version "$app")
     { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
     printf '    %s -> %s\n' "$app" "$version"
@@ -826,6 +826,13 @@ update() {
     # migrated. Back it up, remove it and install this release, then restore the applications' data.
     [[ -f "$state/source" ]] ||
         fail 'This installation predates installing applications from a source and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
+    # PRD 0040 R-12: the first-party plugins moved from org.example to org.fuzzypeanut. A plugin ID cannot change in
+    # place, because its database, approval, grants and routes belong to the ID, so such an installation reinstalls.
+    local app
+    for app in $(installed_apps); do
+        [[ "$(jq -r .id "$FP_SECRETS_DIR/operator/$app-manifest.json" 2>/dev/null)" != org.example.* ]] ||
+            fail 'This installation runs the applications under the earlier org.example namespace and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
+    done
     # A failed update returns to revision $old with its own installer and images, so both must be here first.
     git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
         fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."
@@ -1053,7 +1060,7 @@ case "${1:-}" in
     [[ -f "$state/workload-mail" ]] || fail 'Mail is not installed. Run install first.'
     [[ "$fp_target" == compose ]] || fail 'mail-servers is not yet available with FP_TARGET=helm (INSTALL.md, section 14).'
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
-    scope=$(controller application-scope "$FP_ORGANIZATION" org.example.mail | tr -d '\r')
+    scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.mail | tr -d '\r')
     docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" \
         "$python_image" python -B /configure.py mail-servers "$scope" "$(id -u)" <"$2"
     { read -r fence; read -r host; read -r request; } <"$state/workload-mail"

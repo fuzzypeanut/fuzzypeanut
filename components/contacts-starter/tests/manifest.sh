@@ -10,7 +10,7 @@ docker run --rm --network bridge -v "$PWD/components/contacts-starter:/contacts:
     work=$(mktemp -d); mkdir -p "$work/operator" "$work/ca" "$work/packages"
     openssl genpkey -algorithm ED25519 -out "$work/ca/calendar-publisher.key"
     public=$(openssl pkey -in "$work/ca/calendar-publisher.key" -pubout -outform DER | tail -c 32 | base64 | tr "+/" "-_" | tr -d "=")
-    printf "{\"org.example.fixture-key\":{\"publisher\":\"org.example\",\"namespace\":\"org.example\",\"status\":\"active\",\"public_key\":\"%s\"}}" "$public" > "$work/trust.json"
+    printf "{\"org.fuzzypeanut.fixture-key\":{\"publisher\":\"org.fuzzypeanut\",\"namespace\":\"org.fuzzypeanut\",\"status\":\"active\",\"public_key\":\"%s\"}}" "$public" > "$work/trust.json"
     printf "fixture-oci-manifest" > "$work/image"; digest=$(sha256sum "$work/image" | cut -d" " -f1); cp "$work/image" "$work/packages/$digest"
     python -B /contacts/package.py "$work" "localhost/fuzzypeanut-contacts@sha256:$digest" /dist/main.js "$work/trust.json"
     python -B - "$work/operator/contacts-manifest.json" <<PY
@@ -21,6 +21,8 @@ manifest = json.load(open(sys.argv[1]))
 errors = sorted(Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER).iter_errors(manifest), key=lambda e: e.path)
 for error in errors: print("SCHEMA", list(error.path), error.message[:200])
 assert not errors
+assert manifest["publisher"] == "org.fuzzypeanut" and manifest["id"].startswith("org.fuzzypeanut.") \
+    and "org.example" not in json.dumps(manifest), (manifest["publisher"], manifest["id"])  # PRD 0040 R-12
 print("PASS signed Contacts manifest validates against the platform manifest schema")
 assert manifest["dependencies"] == [], manifest["dependencies"]
 route = manifest["registrations"]["routes"][0]

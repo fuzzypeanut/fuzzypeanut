@@ -105,12 +105,12 @@ bash "$suite" status | tee -a "$results"
 pass 'the seven applications were installed from the local source: the controller provisioned, enrolled and started each, with no installer-written workload credentials or egress policies'
 # Operator inputs and controller-generated secrets reach the running workloads through the projected input volume:
 # Files' operator Secret (storage credential and egress document), Mail's generated sealing key.
-files=$(pod_with "fp-application-$(scope_hash org.example.files)")
+files=$(pod_with "fp-application-$(scope_hash org.fuzzypeanut.files)")
 jq -e '[.spec.volumes[] | select(.name == "application-inputs") | .secret.items[].key] | sort ==
     ["egress.files-object-storage.json", "secret.files-storage-credential"]' <<<"$files" >/dev/null
 jq -e '.metadata.labels["egress.fuzzypeanut.io/files-object-storage"] == "approved"' <<<"$files" >/dev/null
-mail=$(pod_with "fp-generated-$(scope_hash org.example.mail)")
-jq -e --arg operator "fp-application-$(scope_hash org.example.mail)" '[.spec.volumes[] | select(.name == "application-inputs")
+mail=$(pod_with "fp-generated-$(scope_hash org.fuzzypeanut.mail)")
+jq -e --arg operator "fp-application-$(scope_hash org.fuzzypeanut.mail)" '[.spec.volumes[] | select(.name == "application-inputs")
     | .projected.sources[].secret | {name, keys: [.items[].key]}] | (map(.name) | index($operator)) != null and
     (map(select(.name | startswith("fp-generated-")) | .keys) == [["secret.mail-credential-key"]])' <<<"$mail" >/dev/null
 pass 'Files runs with its operator Secret and approved egress label, and Mail with its generated sealing key projected beside its operator Secret'
@@ -278,7 +278,7 @@ bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
 pass 'the Helm installation backed up to a 0700 directory of 0600 files'
-jq -e --arg mail "fp-generated-$(scope_hash org.example.mail)" --arg ledger "fp-generated-$(scope_hash net.example.ledger)" \
+jq -e --arg mail "fp-generated-$(scope_hash org.fuzzypeanut.mail)" --arg ledger "fp-generated-$(scope_hash net.example.ledger)" \
     'map(.name) | index($mail) != null and index($ledger) != null' "$work/backup/generated-secrets.json" >/dev/null
 pass 'the backup carries the controller-generated Secrets of Mail and Ledger, which exist only in the cluster'
 postgres_evidence 'before remove'

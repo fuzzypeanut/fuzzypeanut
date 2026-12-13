@@ -26,11 +26,11 @@ check = AuthorizationCheck(resource.organizationId, fixture["request"]["action"]
 decision = client.check_authorization(check)
 assert (decision.decision, decision.policyRevision) == ("allow", 7)
 assert client.authorization(check.action, resource)
-denied = replace(check, action="org.example.contacts.denied")
+denied = replace(check, action="org.fuzzypeanut.contacts.denied")
 assert client.check_authorization(denied).decision == "deny"
 assert not client.authorization(denied.action, resource)
 try:
-    client.check_authorization(replace(check, action="org.example.contacts.malformed"))
+    client.check_authorization(replace(check, action="org.fuzzypeanut.contacts.malformed"))
 except ValueError:
     pass
 else:
@@ -58,7 +58,7 @@ print(f"PASS Python HTTPS error envelope parity ({len(fixture['errorCases'])} ca
 
 membership = client.check_current_group_membership(GroupMembershipCheck(check, ["family", "guests"]))
 assert (membership.matchedGroupIds, membership.policyRevision) == (["family"], 7)
-office = OfficeResources(client, "/api/v1/plugins/org.example.documents")
+office = OfficeResources(client, "/api/v1/plugins/org.fuzzypeanut.documents")
 paged = fixture["cursorCases"][0]
 ids = [item.reference.id for item in pages(lambda cursor: office.list_office_resources(after=cursor, limit=2))]
 assert ids == paged["ids"], ids

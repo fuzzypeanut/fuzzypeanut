@@ -24,7 +24,7 @@ import sys
 root = Path("/owner")
 operator = root / "operator"
 organization = "owner-contacts"
-plugin = "org.example.files"
+plugin = "org.fuzzypeanut.files"
 action = plugin + ".workspace"
 route = dict(organizationId=organization, owner=plugin, type="platform.route", id="workspace", capabilityVersion="1.0.0")
 storage = root / "storage"

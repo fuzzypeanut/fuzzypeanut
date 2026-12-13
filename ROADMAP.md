@@ -24,7 +24,7 @@ FuzzyPeanut is a functional development preview, and production release is block
 - Security review and resolution of the open findings.
 - Accessibility, including a manual screen-reader review.
 - Whole-installation backup and recovery, and upgrade rehearsal.
-- Release signing identity and published trust roots, replacing the development `org.example` publisher.
+- Release signing identity and published trust roots for the `org.fuzzypeanut` namespace, replacing each installation's local development publisher key.
 - ARM64 qualification and measured hardware requirements.
 - Mail OAuth for public providers, and interoperability testing with real IMAP, CalDAV and CardDAV clients.
 - A reproducible one-step installation of the complete suite ([PRD](prds/Todo/0051-installation-complete-suite.md)), as a high priority.

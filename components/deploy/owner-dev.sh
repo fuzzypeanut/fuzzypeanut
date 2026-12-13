@@ -209,7 +209,7 @@ org="owner-development"
 actions=json.loads((p/"actions.json").read_text())
 entitlements=[]
 for action in actions:
-    if action=="org.example.calendar.read": continue
+    if action=="org.fuzzypeanut.calendar.read": continue
     owner, kind, target=("fp.audit","platform.audit","records") if action=="platform.audit.read" else (
         "fp.authorization","platform.organization",org)
     entitlements.append(dict(actorId=actor,action=action,effect="allow",resource=dict(

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {"title": "FuzzyPeanut Spreadsheets", "version": "1.0.0"},
   "paths": {
-    "/api/v1/plugins/org.example.spreadsheets/workbooks/{id}/recipients": {
+    "/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks/{id}/recipients": {
       "post": {
         "operationId": "searchShareRecipients",
         "description": "Find eligible recipients for the specified resource. Requires the current workbook owner.",
@@ -44,7 +44,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.spreadsheets/workbooks": {
+    "/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks": {
       "parameters": [
         {"name":"id","in":"query","schema":{"type":"string","format":"uuid"}},
         {"name":"operation","in":"query","schema":{"enum":["rename","duplicate","validate","sharing","star","restore","edit","comment","chunk","sync","draft-key","import"]}}

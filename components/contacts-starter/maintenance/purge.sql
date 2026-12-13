@@ -34,7 +34,7 @@ DECLARE
     relation name;
     remains boolean;
 BEGIN
-    IF plugin IS DISTINCT FROM 'org.example.contacts' THEN
+    IF plugin IS DISTINCT FROM 'org.fuzzypeanut.contacts' THEN
         RAISE EXCEPTION 'purge application denied';
     END IF;
 

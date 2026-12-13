@@ -10,7 +10,7 @@ An application provides a protocol by declaring, in its own namespace, the capab
 `<plugin ID>.caldav`, version `1.0.0`. The capability names the route that serves it and that route's contract:
 
 ```json
-{"id": "org.example.contacts.carddav", "version": "1.0.0", "route": "personal",
+{"id": "org.fuzzypeanut.contacts.carddav", "version": "1.0.0", "route": "personal",
  "contract": {"path": "/contacts.openapi.json", "digest": "sha256:..."}}
 ```
 

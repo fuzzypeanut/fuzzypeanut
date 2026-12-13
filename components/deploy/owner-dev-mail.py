@@ -19,7 +19,7 @@ import sys
 root = Path("/owner")
 operator = root / "operator"
 organization = "owner-mail"
-plugin = "org.example.mail"
+plugin = "org.fuzzypeanut.mail"
 action = plugin + ".mailbox"
 route = dict(organizationId=organization, owner=plugin, type="platform.route", id="mailbox", capabilityVersion="1.0.0")
 mailtest = root / "mailtest"

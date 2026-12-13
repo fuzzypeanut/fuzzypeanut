@@ -100,8 +100,8 @@ else:
     store("app/gateway.json",config)
     policy = json.loads((root/"operator/policy.json").read_text())
     actor = next(iter(policy["members"]))
-    permission = "org.example.calendar.read"
+    permission = "org.fuzzypeanut.calendar.read"
     policy["entitlements"].append({"actorId":actor,"effect":"allow","action":permission,
-        "resource":{"organizationId":"owner-development","owner":"org.example.calendar","type":"platform.route",
+        "resource":{"organizationId":"owner-development","owner":"org.fuzzypeanut.calendar","type":"platform.route",
                     "id":"calendar","capabilityVersion":"1.0.0"}})
     store("operator/calendar-policy.json",policy)

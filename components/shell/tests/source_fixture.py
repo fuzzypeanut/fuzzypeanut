@@ -47,9 +47,10 @@ class Package:
                          OCI_INDEX)
         # Every identifier sits under the plugin ID, as manifest validation requires.
         text = (Path("/contracts/fixtures/application.json").read_text().replace("Read calendars", "Read notes")
-                .replace("org.example.calendar", plugin).replace("calendar", plugin.rsplit(".", 1)[1]))
+                .replace("org.fuzzypeanut.calendar", plugin).replace("calendar", plugin.rsplit(".", 1)[1]))
         manifest = json.loads(text)
         manifest["id"], manifest["name"], manifest["version"] = plugin, "Notes", version
+        manifest["publisher"] = "org.example"
         manifest["integrity"]["keyId"] = KEY_ID
         repository = "registry.example.org/notes/app"
         for service in manifest["services"]:

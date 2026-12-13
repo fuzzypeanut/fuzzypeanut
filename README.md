@@ -188,7 +188,7 @@ Start with the [developer guide](docs/developer-guide.md).
 
 - **Not production ready.** Security findings, product acceptance scenarios and release review are open.
 - **No public installer.** The development deployment requires manual, developer-level steps and uses a local development certificate authority.
-- **Development signing identity.** First-party packages are currently signed with a development publisher identity under the placeholder `org.example` namespace.
+- **Development signing identity.** First-party packages use the official `org.fuzzypeanut` namespace, but each installation still signs them with its own local development publisher key until the official release key is published ([PRD 0040](prds/Todo/0040-official-container-distribution.md)).
 - **Office compatibility** is limited to tested subsets of DOCX, ODT, XLSX, CSV, PPTX and ODP, through each editor's own import and export. Copies sent through Files and Mail use FuzzyPeanut's native formats only ([details](#how-the-applications-work-together)).
 - **Install order matters** for cross-application features: install the Office applications before Files and Mail.
 - **Mail** is currently a client for existing providers. OAuth sign-in for public providers is not implemented yet, and testing used a synthetic mail server. Integrated domain mail hosting is planned and will remain optional.

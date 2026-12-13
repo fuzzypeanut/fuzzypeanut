@@ -7,7 +7,7 @@ A signed application package with a frontend may add an optional declaration to 
   "registrations": {
     "navigation": {
       "version": "1.0.0",
-      "parent": "org.example.files"
+      "parent": "org.fuzzypeanut.files"
     }
   }
 }

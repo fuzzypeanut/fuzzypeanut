@@ -22,9 +22,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::{PgPoolOptions, PgConnectOptions, PgSslMode}};
 use uuid::Uuid;
 
-const PLUGIN: &str = "org.example.presentations";
-const ACTION: &str = "org.example.presentations.personal";
-const PATH: &str = "/api/v1/plugins/org.example.presentations/decks";
+const PLUGIN: &str = "org.fuzzypeanut.presentations";
+const ACTION: &str = "org.fuzzypeanut.presentations.personal";
+const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.presentations/decks";
 const BUNDLE: &str = "/run/fp/workload";
 const MAX_CONTENT: usize = 3 * 1024 * 1024;
 
@@ -171,7 +171,7 @@ async fn main() -> Result<()> {
     let key = PrivateKeyDer::from_pem_file(bundle.join("tls.key"))?;
     let tls = ServerConfig::builder().with_client_cert_verifier(client).with_single_cert(certs, key)?;
     let app = Router::new()
-        .route("/api/v1/plugins/org.example.presentations/decks/{id}/recipients",
+        .route("/api/v1/plugins/org.fuzzypeanut.presentations/decks/{id}/recipients",
             axum::routing::post(sharing::search).layer(DefaultBodyLimit::max(4096)))
         .route(PATH, any(decks::serve))
         .route("/health", axum::routing::get(health))

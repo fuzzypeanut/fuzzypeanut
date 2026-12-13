@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "id": "org.example.calendar",
+  "id": "org.fuzzypeanut.calendar",
   "name": "Calendar fixture",
   "description": "Synthetic contract test data",
-  "publisher": "org.example",
+  "publisher": "org.fuzzypeanut",
   "version": "1.2.3-rc.1+test.01",
   "license": "MIT",
   "category": "connector",
@@ -15,7 +15,7 @@
   "capabilities": {
     "provided": [
       {
-        "id": "org.example.calendar.events",
+        "id": "org.fuzzypeanut.calendar.events",
         "version": "1.0.0",
         "contract": {
           "path": "/calendar.openapi.json",
@@ -26,7 +26,7 @@
     ],
     "consumed": [
       {
-        "id": "org.example.contacts.lookup",
+        "id": "org.fuzzypeanut.contacts.lookup",
         "range": ">=1.0.0 <2.0.0",
         "contract": {
           "path": "/contacts.openapi.json",
@@ -39,13 +39,13 @@
   "permissions": {
     "definitions": [
       {
-        "id": "org.example.calendar.read",
+        "id": "org.fuzzypeanut.calendar.read",
         "description": "Read calendars"
       }
     ],
     "requests": [
       {
-        "id": "org.example.calendar.read",
+        "id": "org.fuzzypeanut.calendar.read",
         "optional": false
       }
     ]
@@ -118,7 +118,7 @@
     "routes": [
       {
         "id": "calendar",
-        "prefix": "/api/v1/plugins/org.example.calendar",
+        "prefix": "/api/v1/plugins/org.fuzzypeanut.calendar",
         "service": "api",
         "methods": [
           "GET"
@@ -127,20 +127,20 @@
           "path": "/calendar.openapi.json",
           "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "permission": "org.example.calendar.read"
+        "permission": "org.fuzzypeanut.calendar.read"
       }
     ],
     "resourceTypes": [
       {
-        "id": "org.example.calendar.event",
-        "capability": "org.example.calendar.events"
+        "id": "org.fuzzypeanut.calendar.event",
+        "capability": "org.fuzzypeanut.calendar.events"
       }
     ]
   },
   "events": {
     "published": [
       {
-        "id": "org.example.calendar.created",
+        "id": "org.fuzzypeanut.calendar.created",
         "version": "1.0.0",
         "contract": {
           "path": "/created.schema.json",
@@ -156,7 +156,7 @@
     "strategy": "compatible"
   },
   "integrity": {
-    "keyId": "org.example.fixture-key",
+    "keyId": "org.fuzzypeanut.fixture-key",
     "signature": "Zml4dHVyZQ"
   }
 }

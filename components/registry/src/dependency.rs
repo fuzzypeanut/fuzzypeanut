@@ -95,23 +95,23 @@ mod tests {
     /// Contacts installed, Contacts comes first. Mail stays an optional edge in both directions.
     #[test]
     fn a_required_application_dependency_is_installed_first_or_refused() {
-        let calendar = package("org.example.calendar", "1.0.0-dev.15",
-            json!([{"id":"org.example.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
-        let contacts = package("org.example.contacts", "1.0.0-dev.24", json!([]));
-        let mail = package("org.example.mail", "1.0.0-dev.7",
-            json!([{"id":"org.example.calendar","range":">=1.0.0-dev.1 <2.0.0","optional":true}]));
+        let calendar = package("org.fuzzypeanut.calendar", "1.0.0-dev.15",
+            json!([{"id":"org.fuzzypeanut.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
+        let contacts = package("org.fuzzypeanut.contacts", "1.0.0-dev.24", json!([]));
+        let mail = package("org.fuzzypeanut.mail", "1.0.0-dev.7",
+            json!([{"id":"org.fuzzypeanut.calendar","range":">=1.0.0-dev.1 <2.0.0","optional":true}]));
         assert_eq!(resolve(std::slice::from_ref(&calendar)).err(), Some("DEPENDENCY_MISSING"));
         assert_eq!(resolve(&[calendar.clone(), mail.clone()]).err(), Some("DEPENDENCY_MISSING"));
         let both = [calendar.clone(), contacts.clone()];
         let resolution = serde_json::to_value(resolve(&both).unwrap()).unwrap();
-        assert_eq!(resolution["order"], json!(["org.example.contacts", "org.example.calendar"]));
+        assert_eq!(resolution["order"], json!(["org.fuzzypeanut.contacts", "org.fuzzypeanut.calendar"]));
         let all = [mail, calendar, contacts];
         let resolution = serde_json::to_value(resolve(&all).unwrap()).unwrap();
-        assert_eq!(resolution["order"], json!(["org.example.contacts", "org.example.calendar", "org.example.mail"]));
+        assert_eq!(resolution["order"], json!(["org.fuzzypeanut.contacts", "org.fuzzypeanut.calendar", "org.fuzzypeanut.mail"]));
         // A Contacts release outside the declared range does not satisfy the requirement.
-        let future = package("org.example.contacts", "2.0.0", json!([]));
-        let calendar = package("org.example.calendar", "1.0.0-dev.15",
-            json!([{"id":"org.example.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
+        let future = package("org.fuzzypeanut.contacts", "2.0.0", json!([]));
+        let calendar = package("org.fuzzypeanut.calendar", "1.0.0-dev.15",
+            json!([{"id":"org.fuzzypeanut.contacts","range":">=1.0.0-dev.1 <2.0.0","optional":false}]));
         assert_eq!(resolve(&[calendar, future]).err(), Some("DEPENDENCY_MISSING"));
     }
 }

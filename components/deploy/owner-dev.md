@@ -60,7 +60,7 @@ This is controlled local development. The dedicated controller has Docker daemon
 
 ## Unified workspace
 
-Open [FuzzyPeanut](https://fp-app.localhost:18443/apps/owner-contacts/org.example.contacts)
+Open [FuzzyPeanut](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.contacts)
 and sign in as `owner-admin`. **Owner contacts** is the primary development
 organization. Its Shell navigation opens Contacts, Calendar, Documents, Mail, Spreadsheets,
 Presentations and Files without changing organizations. The original Calendar, Documents and Mail
@@ -87,7 +87,7 @@ Keep backups and publishing keys private.
 
 ## Native Calendar
 
-Open [Calendar in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.example.calendar). The [original Calendar organization](https://fp-app.localhost:18443/apps/owner-calendar/org.example.calendar) retains its records. Use **New event** for quick creation. **More options** opens the full editor.
+Open [Calendar in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.calendar). The [original Calendar organization](https://fp-app.localhost:18443/apps/owner-calendar/org.fuzzypeanut.calendar) retains its records. Use **New event** for quick creation. **More options** opens the full editor.
 
 Calendar `1.0.0-dev.3` adds multiple calendars, recurrence, search, sharing and event privacy. It uses the existing app-owned Calendar database on the persistent PostgreSQL volume. The operator used the Registry's retained-data lifecycle to replace the stateful dev.2 release. The signed bundle runs at the qualified OCI digest with fresh exact-fence workload credentials and a separately admitted Audit signer.
 
@@ -112,12 +112,12 @@ Use only the existing synthetic mailboxes. Your workspace login grants
 application access. The synthetic mailbox passwords are separate and remain in
 the private owner-dev `mailtest/accounts.json` file.
 
-1. In [Mail](https://fp-app.localhost:18443/apps/owner-contacts/org.example.mail),
+1. In [Mail](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.mail),
    connect `alice@example.test` and `bob@example.test` if they are absent.
-   In [Contacts](https://fp-app.localhost:18443/apps/owner-contacts/org.example.contacts),
+   In [Contacts](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.contacts),
    save a contact for Bob. Type Bob’s name in Mail’s **To** field to verify
    autocomplete.
-2. In [Calendar](https://fp-app.localhost:18443/apps/owner-contacts/org.example.calendar),
+2. In [Calendar](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.calendar),
    choose **New event**, then **More options**. Add Bob using **Attendee email
    or name** and save. Reopen the event, choose **Check Mail accounts and
    delivery**, select Alice, and choose **Send invitations**. The accepted
@@ -135,7 +135,7 @@ the private owner-dev `mailtest/accounts.json` file.
 
 ## Contacts Starter
 
-Open [Contacts](https://fp-app.localhost:18443/apps/owner-contacts/org.example.contacts) using your existing workspace credentials. If opening from the home page, choose **Owner contacts** in the organization picker, then **Contacts**. **New contact** opens the form. Select an entry to view, edit or delete it.
+Open [Contacts](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.contacts) using your existing workspace credentials. If opening from the home page, choose **Owner contacts** in the organization picker, then **Contacts**. **New contact** opens the form. Select an entry to view, edit or delete it.
 
 Contacts uses an independent PostgreSQL database in the existing persistent development volume. The primary workspace preserves the separate Calendar conformance organization and its existing deployment. Both the workload and its database have private listeners. The first release uses the development publisher already admitted to owner-dev and operator projection of credentials for the exact execution fence. Keep Contacts data synthetic in this private development environment.
 
@@ -143,7 +143,7 @@ Open Contacts and choose **Connected devices** to name a client, choose its addr
 
 ## Native Documents
 
-Documents `1.0.0-dev.14` in the unified workspace includes Editing and Suggesting modes, a review panel, editable DOCX and ODT interchange within the verified subset, and direct PDF download. Open [Documents in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.example.documents). The [original Documents organization](https://fp-app.localhost:18443/apps/owner-documents/org.example.documents) retains its records. Documents opens your library. Create or open a document to enter the editor, and use **Documents** in the editor to return. Open **Share** to grant an individual access by platform account ID or select **Group** and enter the approved group ID. Editors can work concurrently, and the browser offers an encrypted local recovery draft when it has retained unsent changes.
+Documents `1.0.0-dev.14` in the unified workspace includes Editing and Suggesting modes, a review panel, editable DOCX and ODT interchange within the verified subset, and direct PDF download. Open [Documents in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.documents). The [original Documents organization](https://fp-app.localhost:18443/apps/owner-documents/org.fuzzypeanut.documents) retains its records. Documents opens your library. Create or open a document to enter the editor, and use **Documents** in the editor to return. Open **Share** to grant an individual access by platform account ID or select **Group** and enter the approved group ID. Editors can work concurrently, and the browser offers an encrypted local recovery draft when it has retained unsent changes.
 
 The existing `start`, `stop` and `update` commands on local main handle the signed Documents workload alongside Calendar. Documents uses its own database on the same persistent PostgreSQL volume and its own scoped Audit writer. See the [dev.14 integration record](../../docs/verification-documents.md#documents-dev14-in-persistent-owner-dev) for the exact release and open obligations.
 
@@ -151,7 +151,7 @@ Owner-dev admits the `documents-review` group only for the Documents personal ro
 
 ## Native Mail
 
-Open [Mail in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.example.mail). The [original Mail organization](https://fp-app.localhost:18443/apps/owner-mail/org.example.mail) remains available. Mail owns its databases on the persistent PostgreSQL volume. The two deployments use distinct logical databases and roles so background jobs stay with their own credential keys.
+Open [Mail in the unified workspace](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.mail). The [original Mail organization](https://fp-app.localhost:18443/apps/owner-mail/org.fuzzypeanut.mail) remains available. Mail owns its databases on the persistent PostgreSQL volume. The two deployments use distinct logical databases and roles so background jobs stay with their own credential keys.
 
 Owner-dev Mail reaches **only** the disposable synthetic test mail service. Do not connect real email accounts. The operator approves the test service's internal network as Mail's single `mail-destinations` egress profile and delivers Mail's credential key through the controller. The workload has no other mail destination and no Internet route.
 
@@ -167,7 +167,7 @@ The test service runs in the separate Compose project `fuzzypeanut-owner-dev-mai
 
 ## Native Spreadsheets
 
-Open [Spreadsheets](https://fp-app.localhost:18443/apps/owner-contacts/org.example.spreadsheets) in the unified workspace. Choose **New workbook** to start editing, or open an existing workbook through the library or its direct link. Use **Return to Spreadsheets** to go back to the library.
+Open [Spreadsheets](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.spreadsheets) in the unified workspace. Choose **New workbook** to start editing, or open an existing workbook through the library or its direct link. Use **Return to Spreadsheets** to go back to the library.
 
 Signed `1.0.0-dev.10` adds shared and starred workbooks, cell and range discussions, and live collaborative editing. Use **Share** in a workbook's library actions to assign viewer, commenter or editor access by account or group ID. The operator-admitted `sheets-review` group starts without members. Assign membership through the existing organization controls and grant access on each workbook that should be shared.
 
@@ -177,7 +177,7 @@ The canonical owner-dev lifecycle commands include Spreadsheets. Its database re
 
 ## Native Presentations
 
-[Presentations](https://fp-app.localhost:18443/apps/owner-contacts/org.example.presentations)
+[Presentations](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.presentations)
 runs `1.0.0-dev.7` in the unified workspace. Use **New presentation** to
 start a deck or open an existing title. **Sharing**, **Comments** and
 **Revision history** are available in the editor. Use **File → Open or
@@ -194,7 +194,7 @@ object storage used by Files. [Deployment and qualification record](../../docs/v
 
 ## Native Files
 
-Open [Files](https://fp-app.localhost:18443/apps/owner-contacts/org.example.files)
+Open [Files](https://fp-app.localhost:18443/apps/owner-contacts/org.fuzzypeanut.files)
 in the unified workspace. Use **New** to create folders or upload files, or drop files onto the list or onto a folder.
 
 - **Sharing:** choose **Share** in a row's actions to give a person (account ID) or the operator-admitted `files-review` group viewer or editor access. Access applies to everything inside a shared folder.
@@ -256,6 +256,6 @@ The [recipient discovery contract](../../contracts/recipient-discovery/v1.md) de
 
 Contacts `1.0.0-dev.23` needs a Gateway (Shell) image built from the same revision or later. Earlier Gateways refuse PROPPATCH, COPY, MOVE, ACL, LOCK, UNLOCK and MKCOL and do not forward the `If`, Destination, Overwrite and Accept headers. Ordinary sync keeps working, but moves and conditional `If` requests fail.
 
-Contacts `1.0.0-dev.22` and later share address books by name (PRD 0017). Before activating it, add a `sharing-admission.json` entry for the Contacts workload principal with `resourceType` `address-book`, the `personal` route of its organization, the `org.example.contacts.personal` action and the approved group IDs; add the principal to Authorization's trust with scope `authorization:sharing-directory` and admit its readiness key; and add a `group-admission.json` entry for the same organization, action and route with the group IDs that may hold address-book grants. Without these entries, grant management and group-shared books fail closed; private and organization-wide books keep working.
+Contacts `1.0.0-dev.22` and later share address books by name (PRD 0017). Before activating it, add a `sharing-admission.json` entry for the Contacts workload principal with `resourceType` `address-book`, the `personal` route of its organization, the `org.fuzzypeanut.contacts.personal` action and the approved group IDs; add the principal to Authorization's trust with scope `authorization:sharing-directory` and admit its readiness key; and add a `group-admission.json` entry for the same organization, action and route with the group IDs that may hold address-book grants. Without these entries, grant management and group-shared books fail closed; private and organization-wide books keep working.
 
 Use `owner-dev-sharing.compose.yaml` with both existing Compose files for a broker-enabled qualification. After provisioning, an operator may add an empty `authorization/sharing-enabled` file under the canonical secrets directory. The owner-dev lifecycle then carries the overlay across subsequent starts and updates. Migrate Identity and verify current theme and authorization routes before replacing application workloads. Preserve application databases, existing grant rows and current group admissions. Stage and verify each signed candidate and its recovery package before retiring its predecessor. Keep organization directory visibility explicit. Published contact fields require verified values and separate policy opt-in; provider subjects do not supply these fields.

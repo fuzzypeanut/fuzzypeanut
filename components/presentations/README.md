@@ -80,7 +80,7 @@ Third-party frontend and font notices are included in
 
 ## Files and Mail
 
-Presentations provides the optional `org.example.presentations.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
+Presentations provides the optional `org.fuzzypeanut.presentations.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
 
 - Files can create a deck from a folder, or link an existing one, and open it here.
 - Mail can attach a copy of a deck, directly or through its Files link.

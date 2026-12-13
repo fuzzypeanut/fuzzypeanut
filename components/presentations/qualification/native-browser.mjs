@@ -5,8 +5,8 @@ import { chromium } from 'playwright-core';
 
 const origin = process.env.FP_PRESENTATIONS_ORIGIN ?? 'https://fp-app.localhost:36443';
 const org = process.env.FP_PRESENTATIONS_ORG ?? 'owner-presentations';
-const base = origin + '/apps/' + org + '/org.example.presentations';
-const api = origin + '/api/v1/plugins/org.example.presentations/decks';
+const base = origin + '/apps/' + org + '/org.fuzzypeanut.presentations';
+const api = origin + '/api/v1/plugins/org.fuzzypeanut.presentations/decks';
 const host = process.env.FP_PRESENTATIONS_TARGET;
 const browser = await chromium.launch({args: ['--no-sandbox', ...(host ? ['--host-resolver-rules=MAP fp-app.localhost '+host] : [])]});
 const context = await browser.newContext({ignoreHTTPSErrors: true});
@@ -152,7 +152,7 @@ try {
       await page.getByTestId('show-exit').click();
       await closed;
       console.log('PASS authenticated cross-window presenter and audience navigation and close');
-      await page.route('**/api/v1/plugins/org.example.presentations/decks',async route=>{
+      await page.route('**/api/v1/plugins/org.fuzzypeanut.presentations/decks',async route=>{
         if (route.request().method()==='POST' && route.request().postDataJSON()?.operation==='save') await route.abort('internetdisconnected');
         else await route.continue();
       });

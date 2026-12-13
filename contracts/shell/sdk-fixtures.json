@@ -2,9 +2,9 @@
   "eventEnvelopes": [
     {
       "eventId": "event-1",
-      "type": "org.example.contacts.created",
+      "type": "org.fuzzypeanut.contacts.created",
       "schemaVersion": "1.0.0",
-      "producer": "org.example.contacts",
+      "producer": "org.fuzzypeanut.contacts",
       "organizationId": "org-household",
       "occurredAt": "2026-12-06T00:00:00Z",
       "correlationId": "correlation-1",
@@ -14,15 +14,15 @@
     },
     {
       "eventId": "event-2",
-      "type": "org.example.contacts.updated",
+      "type": "org.fuzzypeanut.contacts.updated",
       "schemaVersion": "1.0.0",
-      "producer": "org.example.contacts",
+      "producer": "org.fuzzypeanut.contacts",
       "organizationId": "org-household",
       "actorId": "actor-1",
       "resource": {
         "organizationId": "org-household",
-        "owner": "org.example.contacts",
-        "type": "org.example.contact",
+        "owner": "org.fuzzypeanut.contacts",
+        "type": "org.fuzzypeanut.contacts.contact",
         "id": "contact-1",
         "capabilityVersion": "1.0.0"
       },
@@ -38,17 +38,17 @@
   ],
   "resource": {
     "organizationId": "org-household",
-    "owner": "org.example.contacts",
+    "owner": "org.fuzzypeanut.contacts",
     "type": "contact",
     "id": "contact-1",
     "capabilityVersion": "1.0.0"
   },
   "request": {
-    "action": "org.example.contacts.read",
+    "action": "org.fuzzypeanut.contacts.read",
     "organizationId": "org-household",
     "resource": {
       "organizationId": "org-household",
-      "owner": "org.example.contacts",
+      "owner": "org.fuzzypeanut.contacts",
       "type": "contact",
       "id": "contact-1",
       "capabilityVersion": "1.0.0"
@@ -57,7 +57,7 @@
   "validApiPaths": [
     "/api/v1/session",
     "/api/v1/admin/groups",
-    "/api/v1/plugins/org.example.contacts?display=family%20name"
+    "/api/v1/plugins/org.fuzzypeanut.contacts?display=family%20name"
   ],
   "invalidApiPaths": [
     "//other.example/api/v1/status",
@@ -158,7 +158,7 @@
   ],
   "officeResource": {
     "reference": {
-      "provider": "org.example.documents",
+      "provider": "org.fuzzypeanut.documents",
       "organization": "org-household",
       "id": "doc-1",
       "revision": null
@@ -278,7 +278,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-1",
                 "revision": null
@@ -291,7 +291,7 @@
             },
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-2",
                 "revision": null
@@ -309,7 +309,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-3",
                 "revision": null
@@ -327,7 +327,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-4",
                 "revision": null
@@ -361,7 +361,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-5",
                 "revision": null
@@ -393,7 +393,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-6",
                 "revision": null
@@ -423,7 +423,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-7",
                 "revision": null
@@ -447,7 +447,7 @@
           "items": [
             {
               "reference": {
-                "provider": "org.example.documents",
+                "provider": "org.fuzzypeanut.documents",
                 "organization": "org-household",
                 "id": "doc-8",
                 "revision": null

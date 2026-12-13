@@ -27,9 +27,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::{PgPoolOptions, PgConnectOptions, PgSslMode}};
 use uuid::Uuid;
 
-const PLUGIN: &str = "org.example.contacts";
-const ACTION: &str = "org.example.contacts.personal";
-const PATH: &str = "/api/v1/plugins/org.example.contacts/contacts";
+const PLUGIN: &str = "org.fuzzypeanut.contacts";
+const ACTION: &str = "org.fuzzypeanut.contacts.personal";
+const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/contacts";
 const BUNDLE: &str = "/run/fp/workload";
 
 #[derive(Deserialize)]
@@ -428,9 +428,9 @@ async fn main() -> Result<()> {
         .route(exchange::EXPORT, axum::routing::get(exchange::export))
         .route(duplicates::DUPLICATES, axum::routing::get(duplicates::list))
         .route(duplicates::MERGE, axum::routing::post(duplicates::merge))
-        .route("/api/v1/plugins/org.example.contacts/device-books", axum::routing::post(dav::eligible))
-        .route("/api/v1/plugins/org.example.contacts/dav/", any(dav::handle).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/api/v1/plugins/org.example.contacts/dav/{*tail}", any(dav::handle).layer(DefaultBodyLimit::max(256 * 1024)))
+        .route("/api/v1/plugins/org.fuzzypeanut.contacts/device-books", axum::routing::post(dav::eligible))
+        .route("/api/v1/plugins/org.fuzzypeanut.contacts/dav/", any(dav::handle).layer(DefaultBodyLimit::max(256 * 1024)))
+        .route("/api/v1/plugins/org.fuzzypeanut.contacts/dav/{*tail}", any(dav::handle).layer(DefaultBodyLimit::max(256 * 1024)))
         .route(suggestions::PATH, axum::routing::get(suggestions::find))
         .route("/health", axum::routing::get(health))
         .route("/.well-known/fp/readiness", axum::routing::post(readiness))

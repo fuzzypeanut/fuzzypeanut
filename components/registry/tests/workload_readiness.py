@@ -107,7 +107,7 @@ def verify(folder, tls, client_env, request, fence, identities, catalog, registr
             gateway_public = folder / "gateway-public"
             gateway_public.write_bytes(gateway.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
             catalog("controller-key", "admit-gateway", "gateway", "org-a", "gateway-key", gateway_public)
-            route_prefix = "/api/v1/plugins/org.example.calendar"
+            route_prefix = "/api/v1/plugins/org.fuzzypeanut.calendar"
 
             def resolve_route(method, path, *, proof_method=None, role="gateway"):
                 now = int(time.time())

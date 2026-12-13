@@ -30,13 +30,13 @@ assert.ok(origin && admin && organization, 'Supply both Shell origins and the or
 const phase = process.argv[2]
 const pass = text => console.log('PASS ' + text)
 const apps = [
-  ['Contacts', 'org.example.contacts', '/contacts'],
-  ['Calendar', 'org.example.calendar', '/calendars'],
-  ['Mail', 'org.example.mail', '/accounts'],
-  ['Documents', 'org.example.documents', '/library'],
-  ['Spreadsheets', 'org.example.spreadsheets', '/workbooks'],
-  ['Presentations', 'org.example.presentations', '/decks'],
-  ['Files', 'org.example.files', '/recent'],
+  ['Contacts', 'org.fuzzypeanut.contacts', '/contacts'],
+  ['Calendar', 'org.fuzzypeanut.calendar', '/calendars'],
+  ['Mail', 'org.fuzzypeanut.mail', '/accounts'],
+  ['Documents', 'org.fuzzypeanut.documents', '/library'],
+  ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', '/workbooks'],
+  ['Presentations', 'org.fuzzypeanut.presentations', '/decks'],
+  ['Files', 'org.fuzzypeanut.files', '/recent'],
 ]
 
 // Chromium aborts a navigation with ERR_NETWORK_CHANGED when the host's interfaces change mid-load, which happens
@@ -116,38 +116,38 @@ try {
   // One shareable resource per sharing application that needs no external service: create it as the administrator, find a recipient by name
   // through the application's recipient search, grant that account access and confirm it as the recipient.
   const sharing = [
-    {name: 'Contacts', plugin: 'org.example.contacts',
-      create: async () => (await call(context, 'POST', 'org.example.contacts', '/books',
+    {name: 'Contacts', plugin: 'org.fuzzypeanut.contacts',
+      create: async () => (await call(context, 'POST', 'org.fuzzypeanut.contacts', '/books',
         {name: 'Shared with members', access: 'private'}, [201])).id,
-      search: (id, query) => call(context, 'POST', 'org.example.contacts', '/books/shares/search', {bookId: id, query}),
-      grant: (id, account) => call(context, 'POST', 'org.example.contacts', '/books/shares',
+      search: (id, query) => call(context, 'POST', 'org.fuzzypeanut.contacts', '/books/shares/search', {bookId: id, query}),
+      grant: (id, account) => call(context, 'POST', 'org.fuzzypeanut.contacts', '/books/shares',
         {revision: 0, grant: {bookId: id, granteeId: account, role: 'view'}}, [200], {'If-Match': '"0"'}),
-      seen: async (client, id) => (await call(client, 'GET', 'org.example.contacts', '/books')).items.some(item => item.id === id),
+      seen: async (client, id) => (await call(client, 'GET', 'org.fuzzypeanut.contacts', '/books')).items.some(item => item.id === id),
     },
-    {name: 'Calendar', plugin: 'org.example.calendar',
+    {name: 'Calendar', plugin: 'org.fuzzypeanut.calendar',
       create: async () => {
         const id = randomUUID()
-        await call(context, 'POST', 'org.example.calendar', '/calendars', {id, name: 'Shared with members', color: '#23716c'},
+        await call(context, 'POST', 'org.fuzzypeanut.calendar', '/calendars', {id, name: 'Shared with members', color: '#23716c'},
           [200, 201], {'Idempotency-Key': id})
         return id
       },
-      search: (id, query) => call(context, 'POST', 'org.example.calendar', '/shares/recipients', {calendarId: id, query}),
-      grant: (id, account) => call(context, 'POST', 'org.example.calendar', '/shares',
+      search: (id, query) => call(context, 'POST', 'org.fuzzypeanut.calendar', '/shares/recipients', {calendarId: id, query}),
+      grant: (id, account) => call(context, 'POST', 'org.fuzzypeanut.calendar', '/shares',
         {revision: 0, grant: {calendarId: id, granteeId: account, access: 'full'}}, [200], {'If-Match': '"0"'}),
-      seen: async (client, id) => (await call(client, 'GET', 'org.example.calendar', '/calendars')).some(item => item.id === id),
+      seen: async (client, id) => (await call(client, 'GET', 'org.fuzzypeanut.calendar', '/calendars')).some(item => item.id === id),
     },
-    {name: 'Files', plugin: 'org.example.files',
-      create: async () => (await call(context, 'POST', 'org.example.files', '/folders',
+    {name: 'Files', plugin: 'org.fuzzypeanut.files',
+      create: async () => (await call(context, 'POST', 'org.fuzzypeanut.files', '/folders',
         {parent: 'root', name: 'Shared with members ' + randomUUID().slice(0, 8)}, [200, 201])).id,
-      search: (id, query) => call(context, 'POST', 'org.example.files', `/shares/recipients?id=${id}`, {query}),
-      grant: (id, account) => call(context, 'POST', 'org.example.files', `/shares?id=${id}`, {granteeId: account, role: 'viewer'}),
-      seen: async (client, id) => (await call(client, 'GET', 'org.example.files', '/shared')).items.some(item => item.id === id),
+      search: (id, query) => call(context, 'POST', 'org.fuzzypeanut.files', `/shares/recipients?id=${id}`, {query}),
+      grant: (id, account) => call(context, 'POST', 'org.fuzzypeanut.files', `/shares?id=${id}`, {granteeId: account, role: 'viewer'}),
+      seen: async (client, id) => (await call(client, 'GET', 'org.fuzzypeanut.files', '/shared')).items.some(item => item.id === id),
     },
-    ...[['Documents', 'org.example.documents', id => `/sharing/${id}/recipients`,
+    ...[['Documents', 'org.fuzzypeanut.documents', id => `/sharing/${id}/recipients`,
          (id, grant) => ['PUT', `/sharing/${id}`, grant], '/library?view=shared'],
-        ['Spreadsheets', 'org.example.spreadsheets', id => `/workbooks/${id}/recipients`,
+        ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', id => `/workbooks/${id}/recipients`,
          (id, grant) => ['PUT', `/workbooks?id=${id}&operation=sharing`, grant], '/workbooks?view=shared'],
-        ['Presentations', 'org.example.presentations', id => `/decks/${id}/recipients`,
+        ['Presentations', 'org.fuzzypeanut.presentations', id => `/decks/${id}/recipients`,
          (id, grant) => ['POST', '/decks', {operation: 'share', id, requestId: randomUUID(), grant}], '/decks?view=shared'],
     ].map(([name, plugin, recipients, share, shared]) => ({name, plugin,
       create: async () => (await call(context, 'POST', plugin, '/resources', {title: 'Shared with members'}, [200, 201])).reference.id,
@@ -159,23 +159,23 @@ try {
       seen: async (client, id) => (await call(client, 'GET', plugin, shared)).items.some(item => item.id === id),
     })),
     // Mail shares a connected mailbox: qualify.sh runs a disposable mail server and approves it with mail-servers.
-    ...(process.env.FP_TEST_MAIL_PASSWORD ? [{name: 'Mail', plugin: 'org.example.mail',
+    ...(process.env.FP_TEST_MAIL_PASSWORD ? [{name: 'Mail', plugin: 'org.fuzzypeanut.mail',
       create: async () => {
         const settings = {displayName: 'Household mailbox', email: 'alice@example.test', provider: 'household',
           username: 'alice@example.test', password: process.env.FP_TEST_MAIL_PASSWORD}
         // The mail server may still be starting: retry the connection test briefly.
         for (let attempt = 1; ; attempt++) {
-          const response = await context.request.post(`${origin}/api/v1/plugins/org.example.mail/accounts`, {data: settings,
+          const response = await context.request.post(`${origin}/api/v1/plugins/org.fuzzypeanut.mail/accounts`, {data: settings,
             headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID()}})
           if (response.status() === 201) return (await response.json()).id
           assert.ok(attempt < 20 && response.status() === 422, `Mail account connection: ${response.status()} ${await response.text()}`)
           await new Promise(resolve => setTimeout(resolve, 3000))
         }
       },
-      search: (id, query) => call(context, 'POST', 'org.example.mail', `/accounts/access/recipients?account=${id}`, {query}),
-      grant: (id, account) => call(context, 'POST', 'org.example.mail', `/accounts/grants?account=${id}`,
+      search: (id, query) => call(context, 'POST', 'org.fuzzypeanut.mail', `/accounts/access/recipients?account=${id}`, {query}),
+      grant: (id, account) => call(context, 'POST', 'org.fuzzypeanut.mail', `/accounts/grants?account=${id}`,
         {granteeId: account, access: 'read'}),
-      seen: async (client, id) => (await call(client, 'GET', 'org.example.mail', '/accounts')).items.some(item => item.id === id),
+      seen: async (client, id) => (await call(client, 'GET', 'org.fuzzypeanut.mail', '/accounts')).items.some(item => item.id === id),
     }] : []),
   ]
 
@@ -517,7 +517,7 @@ try {
   // Overwrite, Accept) is sent exactly; human-run client interoperability is a separate release gate.
   async function carddav() {
     const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
-    const contacts = 'org.example.contacts'
+    const contacts = 'org.fuzzypeanut.contacts'
     const bookName = 'Device sync ' + randomUUID().slice(0, 8)
     const second = (await api('POST', contacts, '/books', {name: bookName, access: 'private'}, [201])).id
     await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${contacts}`)
@@ -832,27 +832,27 @@ try {
     await carddav()
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
-    const contact = await api('POST', 'org.example.contacts', '/contacts',
+    const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',
       {name, email: 'persistence@example.invalid', telephone: '+1 555 0100'}, [201])
-    const folder = await api('POST', 'org.example.files', '/folders', {parent: 'root', name}, [200, 201])
+    const folder = await api('POST', 'org.fuzzypeanut.files', '/folders', {parent: 'root', name}, [200, 201])
     // A file exercises the object storage provider as well as the Files database.
     const content = randomBytes(64 * 1024)
     const digest = createHash('sha256').update(content).digest('hex')
-    const upload = await api('POST', 'org.example.files', '/uploads', {parent: folder.id, name: 'persistence.bin', size: content.length}, [200, 201])
-    const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.example.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
+    const upload = await api('POST', 'org.fuzzypeanut.files', '/uploads', {parent: folder.id, name: 'persistence.bin', size: content.length}, [200, 201])
+    const stored = await context.request.fetch(`${origin}/api/v1/plugins/org.fuzzypeanut.files/upload?id=${upload.id}&offset=0&sha256=${digest}`,
       {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
         'Content-Type': 'application/octet-stream'}})
     assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
-    const file = await api('POST', 'org.example.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
+    const file = await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
     await writeFile('/state/seed.json', JSON.stringify({name, contact: contact.id, folder: folder.id, file: file.id, digest}), {mode: 0o600})
     pass('created a synthetic contact, a Files folder and a 64 KiB file in object storage')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
-    const contact = await api('GET', 'org.example.contacts', `/contacts?id=${seed.contact}`)
+    const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
     assert.equal(contact.name, seed.name)
-    const node = await api('GET', 'org.example.files', `/node?id=${seed.folder}`)
+    const node = await api('GET', 'org.fuzzypeanut.files', `/node?id=${seed.folder}`)
     assert.equal(node.name, seed.name)
-    const chunk = await api('GET', 'org.example.files', `/content/chunk?id=${seed.file}&seq=0`)
+    const chunk = await api('GET', 'org.fuzzypeanut.files', `/content/chunk?id=${seed.file}&seq=0`)
     assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), seed.digest)
     pass('the seeded contact, Files folder and file content (SHA-256 verified) are intact')
   } else if (!fresh) {

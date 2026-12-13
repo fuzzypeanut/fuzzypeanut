@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_one_compatible_provider_is_selected_whatever_its_plugin_id() {
-        for plugin in ["org.example.contacts", "org.fuzzypeanut.contacts", "net.household.addresses"] {
+        for plugin in ["org.example.addresses", "org.fuzzypeanut.contacts", "net.household.addresses"] {
             assert_eq!(select_provider(vec![offer(plugin, "1.0.0")], ">=1.0.0 <2.0.0").unwrap(),
                 json!({"pluginId":plugin,"candidate":format!("sha256:{}", "a".repeat(64)),"version":"1.0.0",
                     "path":format!("/api/v1/plugins/{plugin}")}));

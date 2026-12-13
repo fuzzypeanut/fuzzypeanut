@@ -7,8 +7,8 @@ use sha2::{Digest,Sha256};
 use std::{collections::BTreeSet,sync::Arc};
 use uuid::Uuid;
 
-pub(crate) const DUPLICATES: &str = "/api/v1/plugins/org.example.contacts/duplicates";
-pub(crate) const MERGE: &str = "/api/v1/plugins/org.example.contacts/merge";
+pub(crate) const DUPLICATES: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/duplicates";
+pub(crate) const MERGE: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/merge";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

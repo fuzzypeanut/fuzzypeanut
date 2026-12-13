@@ -29,7 +29,7 @@ use xml::{
     CARD_NS, DAV_NS, Element, XmlError, href, multistatus, need_privileges, status_response,
 };
 
-const PRIVATE: &str = "/api/v1/plugins/org.example.contacts/dav/";
+const PRIVATE: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/dav/";
 const DAV: &str = "1, 3, access-control, addressbook, sync-collection";
 const LIMIT: i64 = 1000;
 const CARD_LIMIT: i64 = 30;

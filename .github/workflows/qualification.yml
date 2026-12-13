@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/qualification.yml'
       - 'tools/distribution/qualify-ci.sh'
+      - 'tools/distribution/check-namespace.sh'
       - 'components/**'
       - 'contracts/**'
 concurrency:
@@ -64,6 +65,15 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
+  namespace:
+    # PRD 0040 R-12: first-party manifests, application sources and installer trust use org.fuzzypeanut.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/check-namespace.sh
   # Selects the component suites below from the paths changed by the revision under test: the
   # pull request merge commit against its base parent. Renames count as both the old and new path.
   # Manual runs select all.
