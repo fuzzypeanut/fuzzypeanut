@@ -1,8 +1,8 @@
 # Initial administrator credential recovery
 
-Status **Approved requirement. Implemented and qualified on Compose and Helm (see Implementation status); AR-4 recovery-specific multi-replica measurement and owner acceptance open. Production release blocker.**
+Status **Done** (definition of done, 2026-12-13). Implemented and CI-verified on Compose and Helm (see Implementation status). The recovery-specific multi-replica measurement (AR-4) moved to [PRD 0061](../Todo/0061-foundation-release-qualification.md); owner acceptance is on the [owner checklist](../../docs/owner-checklist.md#owner-acceptances-and-approvals).
 
-Customer-zero [issue #19](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) identified an exposed TOTP seed with no supported same-account replacement flow. This is an independent Identity and fp_auth workstream with Gateway and Shell integration. The [complete-suite installer](0007-installation-complete-suite.md) must point operators to the qualified recovery procedure. Installation qualification under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2) can proceed independently.
+Customer-zero [issue #19](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) identified an exposed TOTP seed with no supported same-account replacement flow. This is an independent Identity and fp_auth workstream with Gateway and Shell integration. The [complete-suite installer](../Todo/0051-installation-complete-suite.md) must point operators to the qualified recovery procedure. Installation qualification under [issue #2](https://github.com/fuzzypeanut/fuzzypeanut/issues/2) can proceed independently.
 
 | ID | Required behavior and acceptance evidence | Owner |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ Status on 2026-12-10, from `origin/main` at `7ee047e` plus this branch.
 
 **Added on this branch:** the Helm qualification (`tools/installer/tests/helm.sh`) now runs operator recovery on Restricted K3s after restore. It stops Audit, Identity and both fp_auth instances while `recover-administrator` runs, restarts them, then runs the browser `recover`, `apps` and `verify` phases and two more reruns. This verifies AR-3, AC-6 and AC-8 on Helm, the delivery configured by PR #66 and AR-5's restart persistence (AC-9). INSTALL.md already listed `recover-administrator` among the commands that work on Helm; this is the first check of that claim.
 
-**Still open:**
-- AR-4 multi-replica measurement specific to recovery. The chart and Compose run one replica of each platform service. AC-7 relies on PRD 0002's evidence for the same session and proof mechanism, not on a recovery-specific run.
-- Production release gates: owner acceptance, production qualification and the PRD 0002 production blockers. This PRD stays a production release blocker until the owner accepts it.
+**Moved out under the 2026-12-13 definition of done:**
+- AR-4 multi-replica measurement specific to recovery, to [PRD 0061](../Todo/0061-foundation-release-qualification.md). The chart and Compose run one replica of each platform service. AC-7 relies on PRD 0002's evidence for the same session and proof mechanism, not on a recovery-specific run.
+- Production qualification and the PRD 0002 production blockers, to [PRD 0061](../Todo/0061-foundation-release-qualification.md). Owner acceptance, to the [owner checklist](../../docs/owner-checklist.md#owner-acceptances-and-approvals).
 

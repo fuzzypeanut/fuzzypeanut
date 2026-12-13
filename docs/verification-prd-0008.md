@@ -1,6 +1,6 @@
 # PRD 0008 verification
 
-[PRD 0008](../prds/Todo/0008-native-enrollment-completion.md) adds organization invitations and administrator authenticator reset on the shared enrollment interaction. This record lists the exact commands and their results. Checks that did not run are listed as open, not as passed.
+[PRD 0008](../prds/Done/0008-native-enrollment-completion.md) adds organization invitations and administrator authenticator reset on the shared enrollment interaction. This record lists the exact commands and their results. Checks that did not run are listed as open, not as passed.
 
 ## Service conformance
 
