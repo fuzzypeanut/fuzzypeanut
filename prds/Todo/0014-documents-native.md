@@ -5,11 +5,28 @@ Owner approved adoption of the Craft Anything Svelte 5 and ProseMirror editor. D
 | Increment | Customer workflow and acceptance |
 |---|---|
 | 1. Personal documents | A signed native module opens through the Shell and supports creating, listing, opening, renaming and deleting private documents. A Rust API and app-owned PostgreSQL store content, assets and durable revisions. Reload and runtime restart preserve edits. Exact retries are replay-safe, stale writes get a conflict, and the editor offers a recovery copy or reload without discarding changes silently. Scope all access to the canonical actor and organization. Exercise authorized and denied browser requests through the real Gateway. Verify import limits, markup, image privacy, keyboard workflows and Chromium print/PDF output. |
-| 2. Sharing and review | Enforce viewer, commenter and editor permissions on every applicable operation. Store anchored comments and replies durably. Restore creates a new revision. Use the authorized Files open and version contract when available. Documents works independently with Files absent. Test revocation, role changes, comment anchors and file permission boundaries. |
+| 2. Sharing and review | Enforce viewer, commenter and editor permissions on every applicable operation. Store anchored comments and replies durably. Restore creates a new revision. Use the authorized Files open and version contract when available. *Superseded (see [amendment](#amendment-2026-12-13-documents-requires-files)):* ~~Documents works independently with Files absent.~~ Test revocation, role changes, comment anchors and file permission boundaries. |
 | 3. Collaboration | Connect the existing ProseMirror transaction model to an authorized durable step authority. Verify convergence, reconnect, rebasing, conflict recovery, withdrawn permissions and undo using multiple real browser sessions. No live controls before the real behavior is available. |
 | 4. Interoperability | Qualify DOCX, ODT and PDF subsets with real document fixtures and explicit warnings or refusal for unsupported content. Require compatible redistribution terms for any converter and its assets. Preserve content rather than silently dropping unsupported structures. |
 
 Track advanced pagination, section breaks, multi-page tables, advanced image positioning and tracked changes as explicit product requirements. Use measurable fixtures for page reflow, print, accessibility, large text and image-heavy documents, and concurrent editing. Keep signed packaging and application data independent. Record exact commands and qualification separately for Compose and Helm. Manual accessibility, production security, supported workload provisioning and production release remain separate gates. Persistent owner-dev deployment and main integration require coordinated authorization.
+
+## Amendment (2026-12-13): Documents requires Files
+
+The owner decided on 2026-12-12 ([decision register](../../docs/decisions.md#product-architecture-directive-answers-owner-directed-2026-12-12)): "Documents, Spreadsheets and Presentations keep their documents in Files and share through it. Installing an editor installs Files. Files still works on its own." This reverses the direction this PRD was written with. Before, Documents worked with Files absent and Files optionally consumed Documents' resources ([Files capabilities](../Done/files-capabilities.md)). The statements marked *Superseded* in this PRD no longer apply.
+
+From now on:
+
+- Documents requires Files. Installing Documents installs Files first, or is refused with `DEPENDENCY_MISSING` when Files is unavailable. Files can't be removed while Documents is installed.
+- Its files are kept in Files and shared through Files' sharing. Documents itself is the editor.
+- Files keeps working with no editor installed.
+
+Changes needed elsewhere. This amendment changes no code.
+
+- **Manifest.** `components/documents/package.py` declares `"dependencies": []` and only provides `org.example.documents.resources`. It needs a required dependency on Files (`optional: false`). Its `navigation` parent stays Files.
+- **Cycle.** The manifest contract adds an optional binding only where it is acyclic ([`DEPENDENCY_CYCLE`](../../contracts/plugin-manifest.md)). Once Documents requires Files, Files' optional consumption of `org.example.documents.resources` would close a cycle, which the contract resolves by dropping the optional binding, so Files would lose its Documents view. The Files-side entry points (create, open with) should become contributions from Documents to a Files extension point under [PRD 0032](0032-cross-app-contextual-actions.md). A contribution adds no dependency edge.
+- **Installer.** `DEPENDENCIES` in `tools/installer/plan.py` lists Files as depending on the editors. It must be inverted, which falls under [PRD 0022](0022-ecosystem-follow-ons.md) INST-01 in the [gap analysis](../../docs/architecture-gap-analysis.md).
+- **Open owner question.** What "keep their documents in Files" means for data ownership. [Files capabilities](../Done/files-capabilities.md) and [PRD 0013](0013-files-native.md) say Files never stores editable Office content and each application keeps its own data. Until the owner answers, Documents' existing storage and sharing evidence stands, and no data is moved.
 
 ## Increment 1 review evidence
 
@@ -34,7 +51,7 @@ Signed `1.0.0-dev.5` passed private controlled-development qualification on Rest
 | Sharing | Discover explicitly shared documents in Shared with me. Test viewer, commenter and editor enforcement, canonical recipient and organization scoping, and revocation against the live authorities. Group grants depend on an approved Authorization contract for current group membership checks. |
 | Review | Create anchored threads, reply, resolve, reopen and retain comments across restart. History remains durable and restoration creates a new revision under current permissions. |
 | Stars | Star and unstar accessible documents privately. Verify removal from discovery after access withdrawal. |
-| Integration boundaries | Run the library and editor with Files absent. Keep library interaction and native routing separate from editor internals for future adoption by Spreadsheets and Presentations. Qualify the signed build in isolation before coordinated owner-dev integration. |
+| Integration boundaries | *Superseded (see [amendment](#amendment-2026-12-13-documents-requires-files)):* ~~Run the library and editor with Files absent.~~ Keep library interaction and native routing separate from editor internals for future adoption by Spreadsheets and Presentations. Qualify the signed build in isolation before coordinated owner-dev integration. |
 
 Increment 2 implementation and qualification are recorded in the [Documents verification report](../../docs/verification-documents.md#increment-2-library-and-review). Group sharing remains conditional on the approved app-scoped current-membership contract.
 
