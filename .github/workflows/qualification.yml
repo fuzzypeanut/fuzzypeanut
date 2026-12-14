@@ -89,6 +89,7 @@ jobs:
       sources: ${{ steps.paths.outputs.sources }}
       enrollment: ${{ steps.paths.outputs.enrollment }}
       provisioning: ${{ steps.paths.outputs.provisioning }}
+      mail: ${{ steps.paths.outputs.mail }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -120,6 +121,7 @@ jobs:
           choose sources 'registry|identity'
           choose enrollment 'deployment-controller|registry|identity|gateway|shell'
           choose provisioning 'deployment-controller|registry'
+          choose mail 'mail|authorization|design-system|shell'
           cat "$GITHUB_OUTPUT"
   sdk:
     needs: changes
@@ -234,6 +236,33 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h "$RUNNER_TEMP"
       - run: bash tools/distribution/qualify-ci.sh enrollment ${{ matrix.target }}
+  mail:
+    # Mail's Chromium suite (GreenMail) and its Dovecot performance suite with browser frame timing.
+    needs: changes
+    if: needs.changes.outputs.mail == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [mail-browser, mail-performance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/fp-npm
+          key: npm-mail-${{ hashFiles('components/mail/package-lock.json') }}
+      - env:
+          SUITE: ${{ matrix.suite }}
+        run: bash tools/distribution/qualify-ci.sh "$SUITE"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.suite }}-screenshots
+          path: ${{ runner.temp }}/mail-evidence
+          if-no-files-found: ignore
   unit:
     strategy:
       fail-fast: false

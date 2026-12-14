@@ -12,12 +12,11 @@ build() {
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
     docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
-case "${1:-}" in
-  frontend)
-    [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
+# Checks, tests and builds an application frontend into $work/tree/app/dist.
+frontend() {
     mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
-      -v "$PWD/components/$default_app:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
+      -v "$PWD/components/$1:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
       -v "$work/tree:/repo" -v "$RUNNER_TEMP/fp-npm:/cache" "$node" sh -ec '
         mkdir -p /repo/app /repo/design-system
         cp -a /source/. /repo/app/
@@ -30,6 +29,11 @@ case "${1:-}" in
         npm run build
         npm run build:native --if-present
       '
+}
+case "${1:-}" in
+  frontend)
+    [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
+    frontend "$default_app"
     case "$default_app" in
       files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
     esac
@@ -66,6 +70,18 @@ case "${1:-}" in
       files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash components/files/tests/run.sh ;;
       mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash components/mail/tests/run.sh ;;
     esac
+    ;;
+  mail-browser|mail-performance)
+    # Mail's Chromium suite (GreenMail) or its Dovecot performance suite with browser frame timing.
+    frontend mail
+    build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
+    build . components/mail/Dockerfile fp-ci-app:local
+    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+    suite=ui; [[ "$1" == mail-performance ]] && suite=performance
+    mkdir -p "$RUNNER_TEMP/mail-evidence"
+    FP_TEST_SUITE=$suite FP_TEST_DIST="$work/tree/app/dist" FP_MAIL_SCREENSHOTS="$RUNNER_TEMP/mail-evidence" \
+      FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local \
+      bash components/mail/tests/run.sh
     ;;
   platform)
     case "$default_app" in
@@ -246,5 +262,5 @@ case "${1:-}" in
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | mail-browser | mail-performance | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
 esac
