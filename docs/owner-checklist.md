@@ -23,7 +23,7 @@ A client on another device needs an installation it can reach: install with `FP_
 - [ ] CalDAV with Thunderbird, beyond the operations already recorded, including recurrence and shared-calendar writes. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md); record in [verification-calendar](verification-calendar.md).
 - [ ] CalDAV with Apple Calendar. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
 - [ ] CalDAV with DAVx5. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
-- [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](../prds/Todo/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
+- [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](../prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
 - [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](../prds/Done/0016-4-presentations-office-interoperability.md).
 
 ## Signed releases in owner-dev
@@ -43,7 +43,7 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
 - [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](../prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](../prds/Todo/0050-spreadsheets-office-fidelity.md).
-- [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](../prds/Todo/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](../prds/Todo/0055-contacts-provider-migration.md).
+- [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](../prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](../prds/Todo/0055-contacts-provider-migration.md).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## One-time GitHub setup for PRD 0040

@@ -89,6 +89,7 @@ jobs:
       sources: ${{ steps.paths.outputs.sources }}
       enrollment: ${{ steps.paths.outputs.enrollment }}
       provisioning: ${{ steps.paths.outputs.provisioning }}
+      mail: ${{ steps.paths.outputs.mail }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -120,6 +121,7 @@ jobs:
           choose sources 'registry|identity'
           choose enrollment 'deployment-controller|registry|identity|gateway|shell'
           choose provisioning 'deployment-controller|registry'
+          choose mail 'mail|authorization|design-system|shell'
           cat "$GITHUB_OUTPUT"
   sdk:
     needs: changes
@@ -175,6 +177,20 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh browser
+  mail-browser:
+    needs: changes
+    if: needs.changes.outputs.mail == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/fp-npm
+          key: npm-mail-${{ hashFiles('components/mail/package-lock.json') }}
+      - run: bash tools/distribution/qualify-ci.sh mail-browser
   sources:
     needs: changes
     if: needs.changes.outputs.sources == 'true'
