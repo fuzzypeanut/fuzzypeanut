@@ -1,6 +1,6 @@
 # PRD 0044 — Mail increment 2: organize and find
 
-Status: **Implemented; verification incomplete.** Increment 2 of the [Mail PRD](../Done/0011-mail-proposal.md), which holds the shared context, data and transport boundaries, security obligations and verification rules. Evidence: [Mail verification](../../components/mail/VERIFICATION.md#increment-2--organize-and-find).
+Status: **Done.** Increment 2 of the [Mail PRD](0011-mail-proposal.md), which holds the shared context, data and transport boundaries, security obligations and verification rules. Evidence: [Mail verification](../../components/mail/VERIFICATION.md#increment-2--organize-and-find).
 
 ## Increment 2 — Organize and find
 
@@ -17,9 +17,11 @@ Status: **Implemented; verification incomplete.** Increment 2 of the [Mail PRD](
 | M2-09 | Virtualized message list renders only visible rows; measured scroll responsiveness on a ≥10,000-message folder. |
 | M2-10 | Reconnect without duplicates, UIDVALIDITY reset and background permission withdrawal verified; published query, sync and render timings for a representative populated mailbox and concurrent users. |
 
-## Remaining work
+## Verification
 
-- M2-01: record a browser scenario with several accounts (unified Inbox and per-account views).
-- M2-07: verify keyword labels against an IMAP server that advertises `\*` in PERMANENTFLAGS (GreenMail does not).
-- M2-09: measure browser frame timing while scrolling a folder of at least 10,000 messages.
-- M2-10: measure load across many separate accounts, not only concurrent clients of one.
+Every row is verified in CI; see [Mail verification](../../components/mail/VERIFICATION.md#increment-2--organize-and-find). The items that were open are covered by the qualification workflow's `mail` job:
+
+- M2-01: `mail (mail-browser)` adds a second account and checks the unified and per-account Inbox views.
+- M2-07: `mail (mail-performance)` verifies keyword labels against Dovecot, which advertises `\*` in PERMANENTFLAGS, and the unsupported case on a Dovecot user without the write right.
+- M2-09: `mail (mail-performance)` measures Chromium frame timing while scrolling a 10,000-message Inbox.
+- M2-10: `mail (mail-performance)` measures 20 separate members synchronizing and querying their own accounts at once.
