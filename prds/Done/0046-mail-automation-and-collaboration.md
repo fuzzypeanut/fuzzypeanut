@@ -1,6 +1,6 @@
 # PRD 0046 — Mail increment 4: automation and collaboration
 
-Status: **Implemented; verification incomplete.** Increment 4 of the [Mail PRD](../Done/0011-mail-proposal.md), which holds the shared context, data and transport boundaries, security obligations and verification rules. Evidence: [Mail verification](../../components/mail/VERIFICATION.md#increment-4--automation-and-collaboration).
+Status: **Done.** Increment 4 of the [Mail PRD](0011-mail-proposal.md), which holds the shared context, data and transport boundaries, security obligations and verification rules. Evidence: [Mail verification](../../components/mail/VERIFICATION.md#increment-4--automation-and-collaboration). Under the 2026-12-13 definition of done, M4-03 and M4-06 are manual owner gates on the [owner checklist](../../docs/owner-checklist.md), not passed.
 
 ## Increment 4 — Automation and collaboration
 
@@ -16,6 +16,6 @@ Status: **Implemented; verification incomplete.** Increment 4 of the [Mail PRD](
 
 ## Remaining work
 
-- M4-02: exercise opt-in new-mail notifications in a test.
-- M4-03: blocked until the owner registers Google and Microsoft OAuth clients ([owner checklist](../../docs/owner-checklist.md#owner-acceptances-and-approvals)).
-- M4-06: interoperability with public providers needs real accounts and is a manual gate ([owner checklist](../../docs/owner-checklist.md#client-interoperability)). IMAP against GreenMail and Dovecot and SMTP against GreenMail are verified.
+- M4-02: verified in CI by the `mail-browser` qualification job (`bash tools/distribution/qualify-ci.sh mail-browser`), which runs the Mail browser suite against the real Mail service and Authorization.
+- M4-03 (owner gate, not passed): blocked until the owner registers Google and Microsoft OAuth clients ([owner checklist](../../docs/owner-checklist.md#owner-acceptances-and-approvals)). No OAuth integration is implemented; app passwords work through the standard flow.
+- M4-06 (owner gate, not passed): interoperability with public providers needs real accounts ([owner checklist](../../docs/owner-checklist.md#client-interoperability)). IMAP against GreenMail and Dovecot and SMTP against GreenMail are verified.

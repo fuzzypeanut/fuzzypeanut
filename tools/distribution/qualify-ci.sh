@@ -13,7 +13,7 @@ build() {
     docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
-frontend() {
+build_frontend() {
     mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
       -v "$PWD/components/$1:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
@@ -33,7 +33,7 @@ frontend() {
 case "${1:-}" in
   frontend)
     [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
-    frontend "$default_app"
+    build_frontend "$default_app"
     case "$default_app" in
       files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
     esac
@@ -73,7 +73,7 @@ case "${1:-}" in
     ;;
   mail-browser|mail-performance)
     # Mail's Chromium suite (GreenMail) or its Dovecot performance suite with browser frame timing.
-    frontend mail
+    build_frontend mail
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
     build . components/mail/Dockerfile fp-ci-app:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
@@ -262,5 +262,5 @@ case "${1:-}" in
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | mail-browser | mail-performance | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | mail-browser | mail-performance | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
 esac
