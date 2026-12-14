@@ -10,11 +10,17 @@ components at /components (read-only). The source is /owner/sources/local, serve
 file:///sources/local/: `index.json` and `blobs/sha256/<hex>` in OCI image layout.
 
   index-key UID                 create the local index key (ca/index.key) once; print its fingerprint
-  package APP DIR VERSION IMAGE ARCH UID
+  package APP DIR VERSION IMAGE ARCHES UID
                                 sign APP's package from the blobs and main.js in sources/.incoming-APP, move its
-                                verified blobs into the source and record its index entry
-  index SERIAL UID              write the unsigned index of every recorded entry to sources/.index-unsigned.json,
-                                for `fp-registry sign-index`
+                                verified blobs into the source and record its index entry; ARCHES is amd64, arm64
+                                or both, comma-separated, for a multi-architecture image index (PRD 0040 R-6)
+  index SERIAL UID [OFFICIAL]   write the unsigned index of every recorded entry to sources/.index-unsigned.json,
+                                for `fp-registry sign-index`; with the official release description
+                                (tools/installer/official-release.json, PRD 0040), the official source's name, index
+                                key ID, extra hosts and expiry instead of the local source's
+
+The release workflow (PRD 0040) runs the same commands with the official publisher key at /owner/ca/publisher.key
+and FP_PUBLISHER_KEY_ID set to the official key ID.
   install-index UID             install the signed index read from standard input as local/index.json
 """
 import base64
@@ -33,7 +39,7 @@ sources = root / "sources"
 local = sources / "local"
 store = local / "blobs" / "sha256"
 entries = operator / "source-entries"
-KEY_ID = "org.fuzzypeanut.fixture-key"
+KEY_ID = os.environ.get("FP_PUBLISHER_KEY_ID", "org.fuzzypeanut.fixture-key")
 OCI_INDEX = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 os.umask(0o077)
 
@@ -102,6 +108,8 @@ def signed_manifest(app, directory, version, image, incoming):
         unsigned = subprocess.run(["python", "-B", "/components/calendar/package.py", image, frontend, blobs, KEY_ID],
                                   check=True, capture_output=True).stdout
         manifest = json.loads(unsigned)
+        # The template fixes the local release's version; an official release sets its own.
+        manifest["version"] = version
         # ASCII keys and values, booleans and bounded integers only, so sorted compact JSON is the RFC 8785 form.
         canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         (work / "canonical").write_bytes(canonical)
@@ -130,7 +138,7 @@ def approval(manifest):
                                    for name in declared(manifest, "secretRefs")}}}
 
 
-def package(app, directory, version, image, arch, uid):
+def package(app, directory, version, image, arches, uid):
     uid = int(uid)
     directories(uid)
     incoming = sources / f".incoming-{app}"
@@ -141,15 +149,19 @@ def package(app, directory, version, image, arch, uid):
     repository, index_digest = image.split("@")
     index_bytes = (blobs / index_digest.removeprefix("sha256:")).read_bytes()
     document = json.loads(index_bytes)
-    if document.get("mediaType") in OCI_INDEX:
-        platforms = [child["digest"] for child in document["manifests"]
-                     if child.get("platform", {}).get("os") == "linux"
-                     and child.get("platform", {}).get("architecture") == arch]
-        if len(platforms) != 1:
-            raise SystemExit(f"{app}: the image index has no single linux/{arch} manifest")
-        platform = platforms[0]
-    else:
-        platform = index_digest
+    platforms = {}
+    for arch in arches.split(","):
+        if document.get("mediaType") in OCI_INDEX:
+            matching = [child["digest"] for child in document["manifests"]
+                        if child.get("platform", {}).get("os") == "linux"
+                        and child.get("platform", {}).get("architecture") == arch]
+            if len(matching) != 1:
+                raise SystemExit(f"{app}: the image index has no single linux/{arch} manifest")
+            platforms[arch] = matching[0]
+        elif len(arches.split(",")) == 1:
+            platforms[arch] = index_digest
+        else:
+            raise SystemExit(f"{app}: several architectures need an image index")
     # Every blob must carry its digest before anything is moved into the source.
     for blob in blobs.iterdir():
         if digest_of(blob.read_bytes()) != "sha256:" + blob.name:
@@ -162,7 +174,7 @@ def package(app, directory, version, image, arch, uid):
              "version": {"version": version, "manifest": manifest_blob, "revoked": False,
                          "images": [{"service": service["id"], "repository": service["image"]["repository"],
                                      "index": {"digest": index_digest, "size": len(index_bytes)},
-                                     "platforms": {arch: platform}} for service in manifest["services"]],
+                                     "platforms": platforms} for service in manifest["services"]],
                          "frontend": assets}}
     if any(service["image"]["digest"] != index_digest for service in manifest["services"]):
         raise SystemExit(f"{app}: every service must run the image published with it")
@@ -180,7 +192,7 @@ def package(app, directory, version, image, arch, uid):
     secure(entries / f"{app}.json", json.dumps(entry).encode(), uid)
 
 
-def index(serial, uid):
+def index(serial, uid, official=None):
     uid = int(uid)
     directories(uid)
     plugins = []
@@ -190,14 +202,18 @@ def index(serial, uid):
                         "versions": [entry["version"]]})
     now = datetime.now(timezone.utc).replace(microsecond=0)
     stamp = "%Y-%m-%dT%H:%M:%SZ"
+    # A local source may serve an expired index (Q6); ten years keeps the Shell from warning in ordinary use.
+    name, key_id, days, hosts = "local", "local-index", 3650, []
+    if official:
+        source = json.loads(Path(official).read_text())["source"]
+        name, key_id, days, hosts = source["name"], source["indexKeyId"], source["expiresDays"], source["hosts"]
     document = {
         "schemaVersion": "1.0.0",
-        # A local source may serve an expired index (Q6); ten years keeps the Shell from warning in ordinary use.
-        "source": {"name": "local", "serial": int(serial), "generatedAt": now.strftime(stamp),
-                   "expiresAt": (now + timedelta(days=3650)).strftime(stamp)},
+        "source": {"name": name, "serial": int(serial), "generatedAt": now.strftime(stamp),
+                   "expiresAt": (now + timedelta(days=days)).strftime(stamp)},
         # sign-index sets the public key from the private key it signs with.
-        "signingKey": {"keyId": "local-index", "publicKey": "A" * 43},
-        "hosts": [],
+        "signingKey": {"keyId": key_id, "publicKey": "A" * 43},
+        "hosts": hosts,
         "plugins": sorted(plugins, key=lambda plugin: plugin["id"]),
         "integrity": {},
     }

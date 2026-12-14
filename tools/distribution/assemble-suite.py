@@ -1,4 +1,7 @@
-"""Assemble an unsigned suite candidate from both OCI sets and signed-package metadata."""
+"""Assemble an unsigned suite candidate from both OCI sets and signed-package metadata.
+
+With `installer` digests in the inputs (the release workflow, PRD 0040 R-4, R-14), the result is a published
+development release: it also records `"channel": "development"`, the source revision and the installer files."""
 import argparse
 import json
 from pathlib import Path
@@ -10,6 +13,7 @@ ARCHITECTURES = ("amd64", "arm64")
 APPLICATIONS = {"contacts", "calendar", "mail", "documents", "spreadsheets", "presentations", "files"}
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z")
+INSTALLER_FILES = {"fuzzypeanut-installer.tar.gz", "install.sh"}
 INFRASTRUCTURE = {"postgres": "docker.io/library/postgres@", "object-storage": "docker.io/versity/versitygw@"}
 
 
@@ -19,8 +23,12 @@ def main():
     parser.add_argument("artifacts", type=Path, help="Directory containing amd64 and arm64 OCI archive directories")
     args = parser.parse_args()
     metadata = json.loads(args.inputs.read_text())
-    if set(metadata) != {"version", "platforms"} or not VERSION.fullmatch(metadata["version"]):
+    if set(metadata) - {"installer"} != {"version", "platforms"} or not VERSION.fullmatch(metadata["version"]):
         parser.error("Expected a valid suite version and platform map")
+    installer = metadata.get("installer")
+    if installer is not None and (set(installer) != INSTALLER_FILES
+                                  or not all(DIGEST.fullmatch(str(value)) for value in installer.values())):
+        parser.error("Expected the digests of the installer bundle and install.sh")
     if set(metadata["platforms"]) != set(ARCHITECTURES):
         parser.error("Both supported architectures are required")
     inventory = {line.split()[0] for line in Path(__file__).with_name("images.tsv").read_text().splitlines()
@@ -52,6 +60,8 @@ def main():
         result["platforms"][arch] = {"images": images, "packages": source["packages"]}
     if len(revisions) != 1:
         parser.error("Images were built from different revisions")
+    if installer is not None:
+        result.update(channel="development", revision=revisions.pop(), installer=installer)
     for app in APPLICATIONS:
         if len({result["platforms"][arch]["packages"][app]["version"] for arch in ARCHITECTURES}) != 1:
             parser.error(f"Application versions differ by architecture for {app}")

@@ -34,6 +34,21 @@ class SuitePlan(unittest.TestCase):
         self.assertIn("contacts", DEPENDENCIES["calendar"])
         self.assertLess(order.index("contacts"), order.index("calendar"))
 
+    def test_published_release_fields(self):
+        digest = "sha256:" + "b" * 64
+        self.suite.update(channel="development", revision="c" * 40,
+                          installer={"fuzzypeanut-installer.tar.gz": digest, "install.sh": digest})
+        self.assertEqual(resolve(self.suite, "amd64")["suite"], "0.1.0-dev.1")
+        for field, value in (("channel", "production"), ("revision", "main"),
+                             ("installer", {"install.sh": digest})):
+            with self.subTest(field=field):
+                suite = {**self.suite, field: value}
+                with self.assertRaises(ValueError):
+                    resolve(suite, "amd64")
+        partial = {key: value for key, value in self.suite.items() if key != "installer"}
+        with self.assertRaises(ValueError):
+            resolve(partial, "amd64")
+
     def test_tag_rejected(self):
         self.suite["platforms"]["amd64"]["images"]["shell"] = "ghcr.io/fuzzypeanut/shell:latest"
         with self.assertRaises(ValueError):

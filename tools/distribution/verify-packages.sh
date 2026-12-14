@@ -20,8 +20,10 @@ for app in contacts calendar mail documents spreadsheets presentations files; do
         select(.id == $id and (.services | length) == 1
                and .services[0].image.repository == $repo and .services[0].image.digest == $digest)
         | .version' "$manifest")
+    # The Registry runs natively and checks ARCH's image in each package: a multi-architecture image index
+    # (the release workflow) is verified for each target architecture on one runner.
     candidate=$(docker run --rm --pull never --network none --read-only --cap-drop ALL \
-        --security-opt no-new-privileges --platform "linux/$arch" \
+        --security-opt no-new-privileges \
         --mount "type=bind,source=$packages,target=/packages,readonly" \
         --mount "type=bind,source=$trust,target=/trust.json,readonly" \
         "$registry" verify-package "/packages/$app.json" /trust.json /packages/blobs "$arch")

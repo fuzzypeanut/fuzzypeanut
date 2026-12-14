@@ -11,12 +11,12 @@ root, image, frontend, original_trust, *releases = sys.argv[1:]
 version = releases[0] if releases else "1.0.0-dev.25"
 root = Path(root)
 operator = root / "operator"
-private = root / "ca" / "calendar-publisher.key"
+private = Path(os.environ.get("FP_PUBLISHER_KEY", root / "ca" / "calendar-publisher.key"))
 packages = root / "packages"
 publisher = "org.fuzzypeanut"
 plugin = publisher + ".contacts"
 action = plugin + ".personal"
-key_id = publisher + ".fixture-key"
+key_id = os.environ.get("FP_PUBLISHER_KEY_ID", publisher + ".fixture-key")
 os.umask(0o077)
 
 def openssl(*args):

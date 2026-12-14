@@ -1,0 +1,385 @@
+# Development releases (PRD 0040 increment 3, R-1 to R-7 and R-14). Each merge to main builds every image and
+# frontend on AMD64 and ARM64, then the `publish` job in the `release` environment signs and publishes the release
+# to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/. A weekly run
+# re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
+# logic with test-only keys and throwaway local registries; they never reach the environment or its secrets.
+#
+# The real path runs only once the owner has set the repository variable FP_RELEASE_ENABLED to true, after the
+# one-time setup on docs/owner-checklist.md (the environment, both keys and the committed public keys, Pages).
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'tools/distribution/**'
+      - 'tools/installer/publish.py'
+      - 'tools/installer/plan.py'
+      - 'tools/installer/install.sh.in'
+      - 'tools/installer/official-release.json'
+      - 'tools/installer/web.Dockerfile'
+      - 'components/*/package.py'
+# One release at a time, never cancelled; a superseded pending release is covered by the next (P-2).
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('release-{0}', github.ref) || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
+env:
+  PYTHON_IMAGE: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+  # Distribution registry 3 (multi-architecture index), the throwaway staging and dry-run registries.
+  REGISTRY_IMAGE: registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || (github.event_name != 'schedule' && vars.FP_RELEASE_ENABLED == 'true')
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      COMPONENT: ${{ matrix.image }}
+      ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'arm64' || 'amd64' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # build-image.sh pins the platform, limits Cargo to four jobs, adds BuildKit SBOM and provenance, the notice
+      # bundle and the development-release labels; describe_image.py verifies them.
+      - name: Build the image and its frontend
+        run: |
+          docker buildx create --name release --driver docker-container --use
+          if [[ "$COMPONENT" == shell ]]; then
+            bash tools/distribution/build-image.sh gateway "$ARCH" "$RUNNER_TEMP/oci"
+          fi
+          bash tools/distribution/build-image.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci"
+          case "$COMPONENT" in
+            contacts|calendar|mail|documents|spreadsheets|presentations|files)
+              bash tools/distribution/build-frontend.sh "$COMPONENT" "$ARCH" "$RUNNER_TEMP/oci" ;;
+          esac
+      # The same reviewed Trivy digest and threshold as container-candidates.yml.
+      - name: Scan
+        env:
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
+        run: |
+          for archive in "$RUNNER_TEMP"/oci/*.oci.tar; do
+            bash tools/distribution/scan-image.sh "$archive" "${archive%.oci.tar}.vulnerabilities.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-${{ env.ARCH }}-${{ matrix.image }}
+          path: |
+            ${{ runner.temp }}/oci/*.oci.tar
+            ${{ runner.temp }}/oci/*.revision
+            ${{ runner.temp }}/oci/*.notices.tar
+            ${{ runner.temp }}/oci/*.vulnerabilities.json
+            ${{ runner.temp }}/oci/*.main.js
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Remove this job's builder
+        if: always()
+        run: docker buildx rm release
+
+  # Pull requests: the publish logic end to end with test-only keys generated here and two throwaway registries
+  # (staging and a stand-in for GHCR). No environment, no secret, no external push.
+  dry-run:
+    if: github.event_name == 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-amd64-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts/amd64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-arm64-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts/arm64
+      - name: Start the throwaway staging and destination registries
+        run: |
+          docker run -d --name fp-staging -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          docker run -d --name fp-destination -p 127.0.0.1:5001:5000 "$REGISTRY_IMAGE"
+      - name: Generate test-only keys (never release keys)
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/test-keys" "$RUNNER_TEMP/test-keys/publisher" "$RUNNER_TEMP/test-keys/index"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/test-keys:/keys" "$PYTHON_IMAGE" sh -ec '
+            umask 077
+            openssl genpkey -algorithm ED25519 -out /keys/publisher/publisher.key
+            openssl genpkey -algorithm ED25519 -out /keys/index/index.key'
+          # The committed placeholders must be refused (R-5): publishing needs the owner's public keys.
+          if docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/test-keys:/keys:ro" \
+              "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py check /repo/tools/installer/official-release.json \
+              /keys/publisher/publisher.key /keys/index/index.key; then
+            echo 'The committed official-release.json was accepted with test keys' >&2
+            exit 1
+          fi
+          # A test copy of official-release.json with the test keys' public parts, served from a local HTTPS server.
+          cp tools/installer/official-release.json "$RUNNER_TEMP/official-test.json"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
+            "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py fill /work/official-test.json \
+            /work/test-keys/publisher/publisher.key /work/test-keys/index/index.key
+          jq '.source.url = "https://localhost:8443/release/"' "$RUNNER_TEMP/official-test.json" >"$RUNNER_TEMP/official.json"
+      - name: Stage the release (dry-run)
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
+        run: bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/release"
+      - name: Publish to the stand-in registry, twice, and refuse an existing tag
+        env:
+          FP_PLAIN_HTTP: '1'
+        run: |
+          bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" localhost:5001/fuzzypeanut
+          # A rerun finds every tag already published with the same digest and pushes nothing.
+          bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" localhost:5001/fuzzypeanut | tee "$RUNNER_TEMP/rerun.log"
+          grep -q 'Pushing 0 artifacts' "$RUNNER_TEMP/rerun.log"
+          # A tag that exists with another digest stops the publication before any push (R-2).
+          mkdir "$RUNNER_TEMP/conflict"
+          read -r name tag _ < "$RUNNER_TEMP/release/images.txt"
+          printf '%s %s sha256:%064d\n' "$name" "$tag" 0 >"$RUNNER_TEMP/conflict/images.txt"
+          if bash tools/distribution/release.sh publish "$RUNNER_TEMP/conflict" localhost:5001/fuzzypeanut 2>"$RUNNER_TEMP/conflict.err"; then
+            echo 'An existing tag was overwritten' >&2
+            exit 1
+          fi
+          grep 'already exists with another digest' "$RUNNER_TEMP/conflict.err"
+      - name: Re-sign the published index without rebuilding (weekly path)
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
+          FP_PLAIN_HTTP: '1'
+        run: |
+          bash tools/distribution/release.sh resign localhost:5001/fuzzypeanut "$((GITHUB_RUN_NUMBER + 1))" \
+            "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/resigned"
+          cmp "$RUNNER_TEMP/release/site/suite.json" "$RUNNER_TEMP/resigned/site/suite.json"
+      - name: Verify each released file with the documented openssl command
+        run: |
+          site=$RUNNER_TEMP/release/site
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/release:/release:ro" -w /release/site \
+            "$PYTHON_IMAGE" sh -ec '
+            for file in fuzzypeanut-installer.tar.gz install.sh; do
+              openssl pkeyutl -verify -rawin -pubin -inkey ../publisher.pem -sigfile "$file.sig" -in "$file"
+            done
+            openssl pkeyutl -verify -rawin -pubin -inkey ../publisher.pem -sigfile suite.sig -in suite.json'
+          grep -q 'development release, not for production' "$site/install.sh"
+          jq -e '.channel == "development" and (.installer | length == 2)' "$site/suite.json"
+      - name: Run the released install.sh from a local HTTPS copy, and refuse a tampered bundle
+        run: |
+          serve=$RUNNER_TEMP/serve
+          mkdir -p "$serve/tls" "$serve/www"
+          cp -r "$RUNNER_TEMP/release/site" "$serve/www/release"
+          cp -r "$RUNNER_TEMP/release/site" "$serve/www/tampered"
+          printf 'x' >>"$serve/www/tampered/fuzzypeanut-installer.tar.gz"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$serve/tls:/tls" "$PYTHON_IMAGE" \
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout /tls/key.pem -out /tls/cert.pem
+          docker run -d --name fp-pages -p 127.0.0.1:8443:8443 --user "$(id -u):$(id -g)" -v "$serve:/serve:ro" \
+            "$PYTHON_IMAGE" python -c '
+          import functools, http.server, ssl
+          handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory="/serve/www")
+          server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), handler)
+          context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          context.load_cert_chain("/serve/tls/cert.pem", "/serve/tls/key.pem")
+          server.socket = context.wrap_socket(server.socket, server_side=True)
+          server.serve_forever()'
+          export CURL_CA_BUNDLE=$serve/tls/cert.pem
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null https://localhost:8443/release/index.json && break; sleep 1; done
+          # The curl line of R-14, against the local copy. Its suite.sh prints its usage for an unknown command (exit
+          # 2): the bundle was downloaded, verified and unpacked, and its own suite.sh ran.
+          set +e
+          curl -fsSL https://localhost:8443/release/install.sh |
+            FP_INSTALLER_DIR="$RUNNER_TEMP/installer" bash -s usage >"$RUNNER_TEMP/install.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/install.log"
+          [[ $status == 2 ]]
+          grep -q 'development release, not for production' "$RUNNER_TEMP/install.log"
+          grep -q 'Verified installer unpacked' "$RUNNER_TEMP/install.log"
+          grep -q 'suite.sh install | update' "$RUNNER_TEMP/install.log"
+          # The bundle carries the committed official-release.json.
+          cmp "$RUNNER_TEMP/installer/tools/installer/official-release.json" tools/installer/official-release.json
+          set +e
+          FP_RELEASE_URL=https://localhost:8443/tampered/ FP_INSTALLER_DIR="$RUNNER_TEMP/tampered-installer" \
+            bash "$RUNNER_TEMP/release/site/install.sh" >"$RUNNER_TEMP/tampered.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/tampered.log"
+          [[ $status == 1 && ! -e "$RUNNER_TEMP/tampered-installer" ]]
+          grep -q 'Refused' "$RUNNER_TEMP/tampered.log"
+      # Searches for the keys themselves, so a library's PEM header constant in a frontend is no false positive.
+      - name: No key material in the release output (A-7)
+        run: |
+          if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/test-keys/*/*.key) "$RUNNER_TEMP/release" \
+              "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer"; then
+            echo 'Key material found' >&2
+            exit 1
+          fi
+          {
+            echo "Dry-run of release $GITHUB_RUN_NUMBER with test-only keys"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/release/images.txt"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Remove test keys and registries
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/test-keys"
+          docker rm -f fp-staging fp-destination fp-pages >/dev/null 2>&1 || true
+
+  # main and manual runs: the real publication, in the `release` environment (main only, owner-reviewed).
+  publish:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.FP_RELEASE_ENABLED == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-amd64-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts/amd64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: release-arm64-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifacts/arm64
+      - name: Start the staging registry
+        run: docker run -d --name fp-staging -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+      # Each key exists only as a mode-0600 file under RUNNER_TEMP while this job runs (R-5).
+      - name: Write the release keys
+        env:
+          PUBLISHER_KEY: ${{ secrets.FP_RELEASE_PUBLISHER_KEY }}
+          INDEX_KEY: ${{ secrets.FP_RELEASE_INDEX_KEY }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/keys" "$RUNNER_TEMP/keys/publisher" "$RUNNER_TEMP/keys/index"
+          (umask 077
+           printf '%s\n' "$PUBLISHER_KEY" >"$RUNNER_TEMP/keys/publisher/publisher.key"
+           printf '%s\n' "$INDEX_KEY" >"$RUNNER_TEMP/keys/index/index.key")
+      # A private, file-based Docker client configuration holds the GHCR credential; it is removed with the keys.
+      - name: Sign in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
+          printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Stage and verify the release
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+        run: bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
+      - name: Publish to GHCR
+        run: bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" ghcr.io/fuzzypeanut
+      - name: No key material in the release output (A-7)
+        run: |
+          if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/keys/*/*.key) "$RUNNER_TEMP/release" "$RUNNER_TEMP/artifacts"; then
+            echo 'Key material found' >&2
+            exit 1
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: ${{ runner.temp }}/release/site
+      - name: Remove the release keys and credentials
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/keys"
+          rm -rf "$RUNNER_TEMP/docker-config"
+          docker rm -f fp-staging >/dev/null 2>&1 || true
+
+  # Weekly: re-sign the current index with a new serial and expiry (R-6), without rebuilding.
+  resign:
+    if: github.event_name == 'schedule' && vars.FP_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Write the release keys
+        env:
+          PUBLISHER_KEY: ${{ secrets.FP_RELEASE_PUBLISHER_KEY }}
+          INDEX_KEY: ${{ secrets.FP_RELEASE_INDEX_KEY }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/keys" "$RUNNER_TEMP/keys/publisher" "$RUNNER_TEMP/keys/index"
+          (umask 077
+           printf '%s\n' "$PUBLISHER_KEY" >"$RUNNER_TEMP/keys/publisher/publisher.key"
+           printf '%s\n' "$INDEX_KEY" >"$RUNNER_TEMP/keys/index/index.key")
+      # A private, file-based Docker client configuration holds the GHCR credential; it is removed with the keys.
+      - name: Sign in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
+          printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Re-sign the published index
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+        run: bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: ${{ runner.temp }}/release/site
+      - name: Remove the release keys and credentials
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/keys"
+          rm -rf "$RUNNER_TEMP/docker-config"
+
+  pages:
+    needs: [publish, resign]
+    if: always() && (needs.publish.result == 'success' || needs.resign.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    # deploy-pages authenticates to Pages with an OIDC token, so this job needs id-token as well as pages.
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/pages
+      # The served tree must be the verified one, byte for byte, with status 200 and no redirect (A-5).
+      - name: Verify the served source tree
+        env:
+          URL: https://fuzzypeanut.github.io/fuzzypeanut/
+        run: |
+          mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/served"
+          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
+          files=(index.json suite.json suite.sig install.sh install.sh.sig fuzzypeanut-installer.tar.gz fuzzypeanut-installer.tar.gz.sig)
+          for attempt in $(seq 1 20); do
+            pending=0
+            for file in "${files[@]}"; do
+              status=$(curl --proto '=https' --max-redirs 0 -sS -o "$RUNNER_TEMP/served/$file" -w '%{http_code}' "$URL$file?attempt=$attempt" || true)
+              [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/served/$file" "$RUNNER_TEMP/site/$file" || pending=1
+            done
+            [[ $pending == 0 ]] && break
+            sleep 30
+          done
+          [[ $pending == 0 ]] || { echo 'Pages does not serve the verified release' >&2; exit 1; }
+          jq -r '"Serving source serial \(.source.serial), expires \(.source.expiresAt)"' "$RUNNER_TEMP/site/index.json" | tee -a "$GITHUB_STEP_SUMMARY"

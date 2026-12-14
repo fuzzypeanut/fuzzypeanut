@@ -59,8 +59,22 @@ def unique(pairs):
     return result
 
 
+INSTALLER_FILES = {"fuzzypeanut-installer.tar.gz", "install.sh"}
+
+
 def resolve(manifest, architecture):
-    keys(manifest, "schemaVersion version platforms")
+    # A published release (PRD 0040 R-4, R-7, R-14) also names its channel, source revision and installer files.
+    released = {"channel", "revision", "installer"}
+    check(isinstance(manifest, dict) and (manifest.keys() == {"schemaVersion", "version", "platforms"}
+                                          or manifest.keys() == {"schemaVersion", "version", "platforms"} | released),
+          "Expected fields: schemaVersion version platforms [channel revision installer]")
+    if "channel" in manifest:
+        check(manifest["channel"] == "development", "Only development releases are published")
+        check(isinstance(manifest["revision"], str) and re.fullmatch(r"[a-f0-9]{40}", manifest["revision"]),
+              "Invalid source revision")
+        keys(manifest["installer"], " ".join(sorted(INSTALLER_FILES)))
+        check(all(isinstance(value, str) and DIGEST.fullmatch(value) for value in manifest["installer"].values()),
+              "Invalid installer digest")
     check(type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1, "Unsupported suite manifest schema")
     check(VERSION.fullmatch(manifest["version"]), "Invalid suite version")
     keys(manifest["platforms"], "amd64 arm64")

@@ -48,3 +48,21 @@ application interoperability on K3s. The Compose leg reserves runner disk by
 removing the unused Android SDK and uses the containerd image store only on its
 disposable hosted VM. No OCI archives are uploaded, and qualification evidence
 in the job logs does not include the private fixture state.
+
+## Release workflow
+
+`.github/workflows/release.yml` publishes development releases (PRD 0040 increment 3). Its build matrix runs
+`build-image.sh`, `build-frontend.sh` and `scan-image.sh` on both architectures; `release.sh` holds the publish logic
+that the `publish` job runs with the official keys and that pull requests run as a dry-run with test-only keys and
+throwaway local registries:
+
+- `release.sh stage` combines each image's two archives into a two-platform index (`release-image.py merge`),
+  attaches notice bundles and Trivy reports as referrers with ORAS, signs the packages through
+  `tools/installer/publish.py`, signs and verifies the index, admits every package with `verify-packages.sh`,
+  builds and signs the installer bundle and `install.sh`, and assembles and signs `suite.json`;
+- `release.sh publish` checks every tag at the destination, then copies images, referrers and the `source` artifact;
+- `release.sh resign` re-signs the published index weekly without rebuilding.
+
+`release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
+placeholders until the owner's keys exist; a publish refuses them. The fifth column of `images.tsv` is each image's
+base version, released as `<base>-dev.N` with N the workflow's run number.

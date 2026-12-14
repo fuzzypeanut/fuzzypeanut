@@ -1,6 +1,6 @@
 # PRD — Official container distribution: published development releases
 
-Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increments 3 to 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
+Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented and its pull-request dry-run is verified (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increments 4 to 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
 
 ## Decision (owner, 2026-12-12)
 
@@ -91,11 +91,21 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
    gh secret list --env release --repo fuzzypeanut/fuzzypeanut
    ```
 
-   Give `release-publisher.pub` and `release-index.pub` to increment 3; they are public. To rotate a key, run the loop body for that key only. To revoke one, run `gh secret delete FP_RELEASE_<NAME>_KEY --env release --repo fuzzypeanut/fuzzypeanut`, then follow R-11.
-3. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
-4. **Approve the first publish.** The first release run after increment 3 merges waits for your review: open the run in Actions and choose Review deployments.
-5. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
-6. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
+   `release-publisher.pub` and `release-index.pub` are public. To rotate a key, run the loop body for that key only. To revoke one, run `gh secret delete FP_RELEASE_<NAME>_KEY --env release --repo fuzzypeanut/fuzzypeanut`, then follow R-11.
+3. **Commit the public keys.** In a worktree on a new branch, write both public parts into `tools/installer/official-release.json`, then open a PR (an agent may do this step with the two `.pub` files, which are public):
+
+   ```bash
+   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+     python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+     python -B tools/distribution/release-keys.py fill tools/installer/official-release.json release-publisher.pub release-index.pub
+   ```
+
+   The `publish` job refuses to sign until the committed public parts equal the secrets' (`release-keys.py check`).
+4. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
+5. **Turn the release path on** once the PR of action 3 has merged: `gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut`. Until then, merges to `main` skip the release jobs instead of failing them. To pause releases, `gh variable delete FP_RELEASE_ENABLED --repo fuzzypeanut/fuzzypeanut`.
+6. **Approve the first publish.** The next release run waits for your review: open the run in Actions and choose Review deployments.
+7. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
+8. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
 
 ## Increments
 
@@ -108,7 +118,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
    - a `publish` job in the `release` environment, which creates the multi-architecture indexes and referrers, packages and indexes through a generalized `tools/installer/publish.py` (both architectures per entry), assembles the pin list with `assemble-suite.py`, then signs, verifies and pushes to GHCR;
    - a Pages deployment.
 
-   The publish job also builds and signs the installer bundle and `install.sh` (R-14). The increment commits `tools/installer/official-release.json` with the official source URL, the namespace, the publisher public key and the index key fingerprint; the bundle carries that file. Owner actions 1 to 3 must be done before it can run, and 4 and 5 afterwards.
+   The publish job also builds and signs the installer bundle and `install.sh` (R-14). The increment commits `tools/installer/official-release.json` with the official source URL, the namespace, the publisher public key and the index key fingerprint; the bundle carries that file. Owner actions 1 to 5 must be done before it can run, and 6 and 7 afterwards.
 4. **The released installer installs releases on Compose** (R-8, R-10, R-15, R-16). The installer from the bundle takes the release path by default, and `FP_SOURCE=local` in a clone keeps the build path. `mirror` and `FP_MIRROR` are added. A `release-smoke` job in `release.yml` runs on AMD64 and ARM64 with no checkout: it downloads and verifies the just-pushed bundle, installs from the source tree as a local directory with images pulled anonymously from GHCR, then blocks egress and restarts. A second leg installs from a mirror with egress blocked throughout. Pages deploys only if both pass. INSTALL.md becomes the download-and-verify or `curl` instructions, and the PRD 0031 Q7 text is updated.
 5. **Helm installs releases** (R-9). `FP_TARGET=helm` uses the same release, and `release-smoke` adds Restricted K3s on both architectures.
 6. **Rotation and revocation** (R-11). The procedure is written in `docs/release-keys.md`. A CI test with test-only keys checks four cases:
@@ -141,26 +151,31 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | A-18 | 2 | The first-party manifest sources (the six packagers and Calendar's template), the seven applications' sources, the capability contracts and the installer's policy files contain no `org.example`. Each generated Contacts, Calendar, Mail and Files manifest has publisher `org.fuzzypeanut` and an `org.fuzzypeanut.*` ID. A seeded `org.example` publisher fails the check. | `tools/distribution/check-namespace.sh` (`qualification.yml` `namespace`, `installer.yml` `preflight`); the four `tests/manifest.sh`; a negative run on a seeded copy |
 | A-19 | 2 | The installer trusts its local publisher key for exactly `org.fuzzypeanut`. That trust covers `org.fuzzypeanut.*` plugins and nothing broader: not the bare namespace, `org.fuzzypeanutx.*`, `org.fuzzy.*` or `org.example.*`, and not another publisher name. | Registry unit test `the_official_publisher_key_covers_only_the_org_fuzzypeanut_namespace`; `check-namespace.sh` |
 | A-20 | 2 | Every renamed application has a new release: Contacts `1.0.0-dev.25`, Calendar `1.0.0-dev.16`, Mail `1.0.0-dev.8`, Documents `1.0.0-dev.20`, Spreadsheets `1.0.0-dev.16`, Presentations `1.0.0-dev.13`, Files `1.0.0-dev.7`. A fresh Compose and Helm installation on AMD64 and ARM64 installs all seven under `org.fuzzypeanut`, passes the CardDAV phase and opens every application. | `installer.yml` `clean-install` and `helm`; `small-host.yml` `install-4gib` |
+| A-22 | 3 | On a pull request, the build matrix builds all 15 images and the seven frontend bundles on AMD64 and ARM64 (the two architectures' bundles are byte-identical), and the dry-run with test-only keys generated in the job stages the complete release: 15 two-platform indexes tagged `<base>-dev.N` with, per platform, an SBOM, provenance, a notice-bundle referrer and a Trivy referrer; seven packages signed by their own packagers with the official key ID that pass Registry admission (`verify-packages.sh`) on both architectures; an index with serial N that verifies against the test fingerprint and lists every package; a `suite.json` with `"channel": "development"`, the revision and both installer digests, which `plan.sh` verifies and plans on both architectures; and the bundle, `install.sh` and `suite.json` signatures, each checked with the documented `openssl pkeyutl -verify -rawin -pubin` command. | `release.yml` `build` and `dry-run` (`release.sh stage`) |
+| A-23 | 3 | A publish refuses, before signing anything, the committed `official-release.json` placeholders and any key whose public part differs from the committed one. | `release-keys.py check`; the dry-run's negative check against the committed file |
+| A-24 | 3 | Publishing to a stand-in registry copies every image with its referrers and the source artifact (`dev.N`, `dev`), and checks each pushed digest. A second publish of the same release pushes nothing, and a release whose tag already exists with another digest is refused before any push. | `release.yml` `dry-run` (`release.sh publish` three times) |
+| A-25 | 3 | The weekly path re-signs the published index with a higher serial and a new expiry, without rebuilding: `suite.json` and every blob stay unchanged. | `release.yml` `dry-run` (`release.sh resign`) |
+| A-26 | 3 | The released `install.sh`, piped from `curl` against an HTTPS copy of the tree, prints the development-release notice, verifies the bundle, unpacks it (with the committed `official-release.json`) and runs its `suite.sh`. A bundle changed by one byte is refused and nothing is unpacked. | `release.yml` `dry-run` |
 | A-21 | 2 | `suite.sh update` refuses an installation of `main`'s `org.example` applications before it changes anything, and that installation keeps running with every write. The rest of the upgrade qualification is rebaselined and reported `REBASELINED`, not `PASS`. | `installer.yml` `upgrade` (AMD64, ARM64): the namespace refusal phase and the `REBASELINED` line |
 
 ## Traceability
 
 | Requirement | Increment | Implementation | Acceptance |
 | --- | --- | --- | --- |
-| R-1 Build | 3 | `release.yml` build matrix; `build-image.sh` | A-4 |
-| R-2 Versions | 3 | Version and serial from `run_number`; tag guard | A-4, A-6 |
-| R-3 Evidence | 1, 3 | Notice generator; BuildKit attestations; `oras attach` | A-1, A-2, A-16, A-17, A-4 |
-| R-4 Signing | 3 | Packagers, `verify-packages.sh`, `sign-index`, `sign-suite-candidate.sh` format | A-5, A-9 |
-| R-5 Custody | 3 | `release` environment; job permissions; key cleanup | A-6, A-7 |
-| R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5 |
-| R-7 Marking | 3 | Labels, index name, `suite.json` channel | A-13 |
+| R-1 Build | 3 | `release.yml` build matrix; `build-image.sh`, `build-frontend.sh` | A-4, A-22 |
+| R-2 Versions | 3 | Version and serial from `run_number`; base versions in `images.tsv`; tag guard | A-4, A-6, A-22, A-24 |
+| R-3 Evidence | 1, 3 | Notice generator; BuildKit attestations; `oras attach` | A-1, A-2, A-16, A-17, A-4, A-22 |
+| R-4 Signing | 3 | Packagers through `publish.py`, `verify-packages.sh`, `sign-index`, `sign-suite-candidate.sh` format, `release-keys.py` | A-5, A-9, A-22, A-23 |
+| R-5 Custody | 3 | `release` environment; job permissions; key files under `RUNNER_TEMP`; key search | A-6, A-7, A-23 |
+| R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5, A-24, A-25 |
+| R-7 Marking | 3 | Labels, index name, `suite.json` channel, installer output | A-13, A-22, A-26 |
 | R-8 Compose | 4 | Released `suite.sh` release path; `fp.sh prepare` | A-8, A-9 |
 | R-9 Helm | 5 | Chart values from `suite.json` | A-11 |
 | R-10 Local path | 4 | `FP_SOURCE=local` | A-10 |
 | R-11 Keys | 6 | `docs/release-keys.md`; rotation test | A-12 |
 | R-12 Namespace | 2 | Rename in manifests, packagers, sources, contracts, installer and tests; `check-namespace.sh`; `suite.sh update` refusal; `upgrade.sh` refusal phase | A-3, A-18 to A-21 |
 | R-13 Production blocked | all | No production channel | A-13 |
-| R-14 Released installer | 3, 4 | Bundle, `install.sh`, detached signatures, digests in `suite.json` | A-8, A-9 |
+| R-14 Released installer | 3, 4 | Bundle, `install.sh`, detached signatures, digests in `suite.json` | A-8, A-9, A-22, A-26 |
 | R-15 Independent operation | 4 | No re-pull; local image store | A-14 |
 | R-16 Mirrors | 4 (Compose), 5 (Helm via Q5) | `suite.sh mirror`, `FP_MIRROR` | A-15, A-11 |
 
@@ -195,6 +210,48 @@ Status: implemented in PR #94. `Container candidates` run 49177199113 passed: al
 - **Migrations.** No migration hardcodes a first-party ID in SQL that runs. Mail's applied migration `0007_scheduling.sql` names `org.example.mail.scheduling` in its first comment only. It is left unchanged, because editing it would change its checksum, and nothing reads the comment. `components/contacts-starter/maintenance/purge.sql` is an operator maintenance script, not a migration, and now checks `org.fuzzypeanut.contacts`.
 - **Upgrade path.** A plugin ID cannot change in place: its database, approval, permissions, grants and route prefix all belong to the ID, and renaming them would need migration tooling for an unreleased prototype, which AGENTS.md rules out. As R-12 and PRD 0031 Q8 say, pre-release installations reinstall. `suite.sh update` refuses an installation whose installed manifests are `org.example.*`, before it changes anything, and tells the operator to back up and reinstall (INSTALL.md section 10). Its application data does not carry over to the new IDs. The backup still restores with the earlier revision's installer. `upgrade.sh` installs the base revision, seeds data, checks the refusal and that the installation keeps serving every write, removes it, then runs the rebaselined update, failure, interruption and rollback qualification from this checkout (A-21).
 - **Historical records** keep their IDs: `docs/evidence/`, `prds/Done/`, the `docs/verification-*.md` reports, `components/mail/VERIFICATION.md`, and the D-2 and D-5 findings in the gap analysis.
+
+## Increment 3: release workflow
+
+Status: implemented in this increment's PR; the pull-request build and dry-run are the verification. The real publication (A-4 to A-7 on `main`) has not run. It cannot run before owner actions 1 to 5, and nothing here claims it works: GHCR authentication, the environment's protection, package creation and visibility, and the Pages deployment are first exercised by the first real run.
+
+**Workflow.** `.github/workflows/release.yml` has five jobs, with no permissions at the top level.
+
+- `build` (`contents: read`), 28 jobs: AMD64 and ARM64 runners × 14 image jobs (Shell's also builds Gateway). Each runs `build-image.sh` (digest-pinned inputs, locked dependencies, four Cargo jobs, SBOM, provenance and the notice bundle), `build-frontend.sh` for an application (its `Web.Dockerfile`, or `tools/installer/web.Dockerfile` with the installer's pinned Node image), and `scan-image.sh` with the reviewed Trivy digest. Outputs go to a one-day artifact. It runs on pull requests that touch the release paths, and on `main` or a manual run once the release path is on.
+- `dry-run` (`contents: read`), pull requests only: the same publish logic with test-only keys generated in the job and two throwaway local registries. See below.
+- `publish` (`contents: read`, `packages: write`, environment `release`): on a push to `main` or a manual run, when the repository variable `FP_RELEASE_ENABLED` is `true`. It writes the two secrets to mode-0600 files under `RUNNER_TEMP`, runs `release.sh stage` with the committed `official-release.json`, then `release.sh publish` to `ghcr.io/fuzzypeanut`, and uploads the source tree as the Pages artifact. An `always()` step removes the keys and the GHCR credential.
+- `resign` (same permissions and environment): the weekly schedule, `release.sh resign`.
+- `pages` (`pages: write`, `id-token: write`, environment `github-pages`): deploys the tree, then fetches each top-level file from `https://fuzzypeanut.github.io/fuzzypeanut/` without following redirects and requires status 200 and the exact verified bytes (A-5). `actions/deploy-pages` authenticates with an OIDC token, so this job, not `publish`, holds `id-token: write`.
+
+**Publish logic** (`tools/distribution/release.sh`, so the dry-run and the real run execute the same code).
+
+1. `release-keys.py check` refuses to continue unless both keys' public parts equal those committed in `official-release.json`. The committed placeholders `UNSET-owner-actions-2-and-3` therefore stop a release before anything is signed (A-23).
+2. Each image's two archives become one OCI image layout (`release-image.py merge`): an image index listing both platform manifests and their attestation manifests, annotated as a development release. The merge refuses an archive without exactly one Linux image of its architecture, without SBOM and provenance, or whose image lacks the development-release label. The layout is pushed to a local staging registry, and the notice bundle and Trivy report of each platform are attached to the index digest with ORAS, annotated `org.fuzzypeanut.platform`.
+3. `publish.py`, generalized, runs each application's own packager with the official key and key ID (`FP_PUBLISHER_KEY_ID`; Contacts, Mail and Files now read it, and Calendar's version is set by `publish.py`), records index entries naming both platforms, and writes the unsigned index with the official source name, index key ID, `pkg-containers.githubusercontent.com` and a 30-day expiry. The just-built Registry signs it (`sign-index`) and verifies it against the committed fingerprint with serial N, selecting every package.
+4. `verify-packages.sh` admits every package on both architectures against a trust file made from the committed public key. The Registry now runs natively and checks the target architecture's manifest in the index.
+5. The installer bundle (`git archive` of `tools/installer` and `components/deploy` without tests, plus `LICENSE`, `NOTICE` and `INSTALL.md`; deterministic gzip) and `install.sh` (rendered from `tools/installer/install.sh.in` with the source URL, version and publisher key) are signed in the `sign-suite-candidate.sh` format and verified against the committed key.
+6. `assemble-suite.py` adds `"channel": "development"`, the revision and both installer digests; the pin list is signed with the publisher key and verified by `plan.sh` for both architectures. `plan.py` accepts these three fields and validates them when present.
+7. The output is searched for the keys' own text (A-7). The tree is pushed as `source:dev.N`, and every pushed digest and referrer set is checked.
+8. `publish` checks every tag at the destination first. A tag that exists with another digest stops the run before any push; one with the same digest (a rerun) is skipped. It then copies each image with its referrers (`oras cp -r`), the source artifact, and moves `source:dev`.
+
+**Keys.** The keys are generated by the owner straight into the environment's secrets (owner action 2); no key was generated or committed here. `official-release.json` holds the public parts only: the source URL, namespace, registry, publisher key ID `org.fuzzypeanut.release-1`, publisher public key and fingerprint, index key ID and index key fingerprint. Until owner action 3 replaces the placeholders, every publish is refused. This design was chosen over deriving the public parts at run time: the installer bundle must carry the trusted public key, so it has to be committed and reviewed, and a check is simpler and safer than a generated file. The bundle carries `official-release.json`; increment 4 makes the installer read it.
+
+**Versions (R-2).** N is `github.run_number` of `release.yml`. Every run of the workflow increases it (pull requests and scheduled runs included), so releases on `main` have increasing, not consecutive, numbers. A rerun keeps N, which is why the tag guard accepts an identical digest. The base versions are the fifth column of `tools/distribution/images.tsv`: `0.1.0` for platform images, `1.0.0` for applications; the suite is `0.1.0-dev.N`. The weekly re-sign uses its own run number as the new serial, which is higher than the release it re-signs. Official versions are numbered independently of the locally built `1.0.0-dev.25` and similar; increment 4 must take that into account when an installation moves to the official source.
+
+**What the dry-run proves** (A-22 to A-26): the build outputs of both architectures combine into valid two-platform indexes with all evidence; the packagers sign with an official key ID and the packages pass Registry admission on both architectures; the index, pin list, bundle and `install.sh` are signed and verify against the public parts recorded in an `official-release.json`; the committed placeholders are refused; ORAS publication with referrers, the tag guard, an idempotent rerun and the weekly re-sign work against a real OCI registry; the curl path of `install.sh` verifies and unpacks the bundle, and a tampered bundle is refused. It does not prove GHCR authentication or package creation, the `release` environment's branch restriction (A-6), anonymous pulls (owner action 7), or the Pages deployment (A-5).
+
+**Limits.** The bundle's `suite.sh` still installs from a checkout; the release path is increment 4, so `install.sh` from a published release verifies and unpacks the installer but cannot yet complete an installation. Pull requests run the dry-run only when they change release paths (`release.yml`, `tools/distribution/`, `publish.py`, `plan.py`, `install.sh.in`, `official-release.json`, `web.Dockerfile`, the packagers).
+
+| Requirement | Implementation | Acceptance |
+| --- | --- | --- |
+| R-1 | `build` matrix, `build-image.sh`, `build-frontend.sh`; frontend bundles compared across architectures | A-22; A-4 on `main` |
+| R-2 | `run_number`, `images.tsv` base versions, `release.sh` tag guard | A-22, A-24; A-4, A-6 on `main` |
+| R-3 | `release-image.py merge`, `oras attach`, `release-image.py referrers` | A-22; A-4 on `main` |
+| R-4 | `publish.py`, packagers, `sign-index`, `verify-packages.sh`, `assemble-suite.py`, `sign-suite-candidate.sh`, `plan.sh`, `release-keys.py` | A-22, A-23; A-5 on `main` |
+| R-5 | `release` environment, job permissions, key files and cleanup, key search | A-23; A-6, A-7 on `main` |
+| R-6 | `oras cp -r`, `source:dev.N` and `dev`, `pages` job, `resign` job | A-24, A-25; A-5 on `main` |
+| R-7 | Image labels and index annotation, `source.name`, `suite.json` channel, `install.sh` notice | A-22, A-26; A-13 |
+| R-14 | Bundle, `install.sh.in`, detached signatures, digests in `suite.json` | A-22, A-26 |
 
 ## Dependencies
 
