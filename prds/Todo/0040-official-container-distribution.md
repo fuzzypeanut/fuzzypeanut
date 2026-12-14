@@ -1,6 +1,6 @@
 # PRD — Official container distribution: published development releases
 
-Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented and its pull-request dry-run is verified (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increments 4 to 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
+Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented in PR #96 and its pull-request dry-run passed (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increments 4 to 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
 
 ## Decision (owner, 2026-12-12)
 
@@ -213,7 +213,7 @@ Status: implemented in PR #94. `Container candidates` run 49177199113 passed: al
 
 ## Increment 3: release workflow
 
-Status: implemented in this increment's PR; the pull-request build and dry-run are the verification. The real publication (A-4 to A-7 on `main`) has not run. It cannot run before owner actions 1 to 5, and nothing here claims it works: GHCR authentication, the environment's protection, package creation and visibility, and the Pages deployment are first exercised by the first real run.
+Status: implemented in PR #96. The pull-request build and dry-run are the verification: `Release` run 49212426779 (N = 1, revision `7393756`) passed all 28 build jobs and the `dry-run` job, which staged 16 artifacts (15 two-platform indexes and `source:dev.1`), admitted all seven packages on both architectures, published them to the stand-in registry, pushed nothing on the rerun, refused the conflicting tag, re-signed the index from serial 1 to 2, ran `install.sh` from `curl` and refused the tampered bundle. The real publication (A-4 to A-7 on `main`) has not run. It cannot run before owner actions 1 to 5, and nothing here claims it works: GHCR authentication, the environment's protection, package creation and visibility, and the Pages deployment are first exercised by the first real run.
 
 **Workflow.** `.github/workflows/release.yml` has five jobs, with no permissions at the top level.
 
