@@ -68,6 +68,10 @@ def route(organization, app):
                 capabilityVersion="1.0.0")
 
 
+# Separately permissioned administrative routes (PRD 0047): the installing administrator holds them; members do not.
+ADMINISTRATION = {"files": ("org.fuzzypeanut.files.administer", "administration")}
+
+
 def openssl(*args, data=None):
     return subprocess.run(["openssl", *map(str, args)], cwd=root, input=data, check=True, capture_output=True).stdout
 
@@ -172,7 +176,7 @@ def broker():
 
 def policy(organization, actor, group):
     platform = [a for a in json.loads((operator / "actions.json").read_text()) if a != "org.fuzzypeanut.calendar.read"]
-    applications = [action(app) for app in APPS]
+    applications = [action(app) for app in APPS] + [name for name, _ in ADMINISTRATION.values()]
     ceiling_path = root / "authorization" / "ceiling.json"
     ceiling = json.loads(ceiling_path.read_text())
     ceiling["allow"] = list(dict.fromkeys(ceiling["allow"] + applications))
@@ -190,6 +194,8 @@ def policy(organization, actor, group):
     # account an administrator adds to GROUP in the Administrative Shell needs no further policy change.
     entitlements += [dict(groupId=group, action=action(app), effect="allow", resource=route(organization, app))
                      for app in APPS]
+    entitlements += [dict(actorId=actor, action=name, effect="allow", resource=dict(route(organization, app), id=route_id))
+                     for app, (name, route_id) in ADMINISTRATION.items()]
     allow = platform + applications
     secure(operator / "policy.json", dict(organization={"allow": allow}, groups={group: {}},
         members={actor: {"scopes": {"allow": allow}, "groupIds": [group]}}, entitlements=entitlements,

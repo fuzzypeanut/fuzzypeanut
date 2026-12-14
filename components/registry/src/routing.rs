@@ -86,12 +86,34 @@ async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Optio
                      AND e.plugin=binding.value->>'plugin' AND e.candidate=binding.value->>'candidate'
                )
            )
+         ORDER BY char_length(p.route->>'prefix') DESC
          LIMIT 2")
         .bind(&query.organization).bind(&query.method).bind(&query.path)
         .bind(signer.issuer).bind(signer.key_id).bind(signer.public_key)
         .bind(i64::try_from(signer.expires).unwrap_or(0))
         .fetch_all(db).await?;
     Ok(Some(routes))
+}
+
+/// The matching route with the longest prefix: a route nested beneath another of the same plugin (manifest
+/// validation) takes the requests below it. `routes` holds at most the two longest matches, longest first; two of
+/// the same length are ambiguous and resolve to nothing.
+fn longest<T: HasPrefix>(mut routes: Vec<T>) -> Option<T> {
+    match routes.as_slice() {
+        [_] => routes.pop(),
+        [first, second] if first.prefix().len() > second.prefix().len() => Some(routes.swap_remove(0)),
+        _ => None,
+    }
+}
+
+/// Whether `path` lies strictly beneath `base`, segment-aware.
+fn beneath(path: &str, base: &str) -> bool {
+    path.strip_prefix(base).is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+trait HasPrefix { fn prefix(&self) -> &str; }
+impl HasPrefix for ResolvedRoute {
+    fn prefix(&self) -> &str { self.route["prefix"].as_str().unwrap_or_default() }
 }
 
 pub(crate) async fn resolve(State(db): State<PgPool>, headers: HeaderMap,
@@ -107,14 +129,12 @@ pub(crate) async fn resolve(State(db): State<PgPool>, headers: HeaderMap,
     }
     match tokio::time::timeout(Duration::from_millis(1250), lookup(&db, &headers, &query)).await {
         Ok(Ok(None)) => reply(StatusCode::FORBIDDEN, json!({"code":"ROUTE_LOOKUP_DENIED"})),
-        Ok(Ok(Some(mut routes))) if routes.len() == 1 => {
-            match routes.remove(0).response(query.organization) {
-                Some(route) => reply(StatusCode::OK, route),
-                None => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"ROUTE_AUTHORITY_UNAVAILABLE"})),
-            }
-        }
         Ok(Ok(Some(routes))) if routes.is_empty() =>
             reply(StatusCode::NOT_FOUND, json!({"code":"ROUTE_UNAVAILABLE"})),
+        Ok(Ok(Some(routes))) => match longest(routes).and_then(|route| route.response(query.organization)) {
+            Some(route) => reply(StatusCode::OK, route),
+            None => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"ROUTE_AUTHORITY_UNAVAILABLE"})),
+        },
         _ => reply(StatusCode::SERVICE_UNAVAILABLE, json!({"code":"ROUTE_AUTHORITY_UNAVAILABLE"})),
     }
 }
@@ -143,7 +163,11 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let version = semver::Version::new(1, 0, 0);
-        let routes: Vec<_> = routes.into_iter().map(|(plugin,label,path,candidate,frontend,configuration,navigation)| {
+        // One entry per application: a route nested beneath another of the same plugin (such as an administrative
+        // route) is not a second application.
+        let outer: Vec<(String,String)> = routes.iter().map(|row| (row.0.clone(), row.2.clone())).collect();
+        let routes: Vec<_> = routes.into_iter().filter(|row| !outer.iter().any(|(plugin, path)|
+            *plugin == row.0 && beneath(&row.2, path))).map(|(plugin,label,path,candidate,frontend,configuration,navigation)| {
             let digest = frontend.as_ref().filter(|_| !configuration).and_then(|bundle| {
                 let range = bundle["mountApi"].as_str()?;
                 if !crate::version::matches(range, &version).ok()? { return None; }
@@ -305,8 +329,21 @@ pub(crate) async fn optional_diagnostics(db: &PgPool, organization: &str) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{Provider, select_provider, workload_name};
+    use super::{HasPrefix, Provider, beneath, longest, select_provider, workload_name};
     use serde_json::json;
+
+    impl HasPrefix for &str { fn prefix(&self) -> &str { self } }
+
+    #[test]
+    fn the_longest_matching_prefix_resolves_and_equal_lengths_are_ambiguous() {
+        let workspace = "/api/v1/plugins/org.example.app";
+        let admin = "/api/v1/plugins/org.example.app/admin";
+        assert_eq!(longest(vec![workspace]), Some(workspace));
+        assert_eq!(longest(vec![admin, workspace]), Some(admin));
+        assert_eq!(longest(vec![admin, "/api/v1/plugins/org.example.app/other"]), None);
+        assert_eq!(longest(Vec::<&str>::new()), None);
+        assert!(beneath(admin, workspace) && !beneath(workspace, workspace) && !beneath("/api/v1/plugins/org.example.apps", workspace));
+    }
 
     fn offer(plugin: &str, version: &str) -> Provider {
         Provider { plugin: plugin.into(), candidate: format!("sha256:{}", "a".repeat(64)), version: version.into(),
