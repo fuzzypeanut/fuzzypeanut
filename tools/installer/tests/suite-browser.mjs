@@ -7,7 +7,8 @@
 //           application and appears in each sharing directory (Mail's when FP_TEST_MAIL_PASSWORD names a mailbox on
 //           the approved mail server); removal from `members` revokes both. Then the administrator resets that
 //           account's authenticator and it re-enrolls as the same account, and an organization invitation enrolls a
-//           third account that joins the organization (PRD 0008)
+//           third account that joins the organization (PRD 0008). With that mailbox, the administrator's Mail also
+//           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   seed    synthetic records in Contacts and Files, recorded for later phases
@@ -512,6 +513,99 @@ try {
     }
   }
 
+  // PRD 0045 (Mail increment 3), in the administrator's Mail with the mailbox members() connected:
+  // M3-02 templates kept in Mail settings and inserted in Compose; M3-05 recipient suggestions from the real Contacts
+  // lookup capability (Contacts is installed before Mail, so Mail binds it), with manual entry still working.
+  async function mailProductivity() {
+    const mail = 'org.fuzzypeanut.mail'
+    const suffix = randomUUID().slice(0, 8)
+    const contactName = `Quillon Suggested ${suffix}`
+    await api('POST', 'org.fuzzypeanut.contacts', '/contacts', {name: contactName, email: `quillon-${suffix}@example.test`, telephone: ''}, [201])
+    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${mail}`)
+    const newMessage = tab.getByRole('button', {name: 'New message'})
+    await newMessage.waitFor({timeout: 60000})
+    const discard = async compose => {
+      await compose.getByRole('button', {name: 'Discard draft'}).click()
+      await compose.getByRole('button', {name: 'Discard', exact: true}).click()
+      await compose.waitFor({state: 'detached'})
+    }
+    const saveSettings = async () => {
+      const saved = tab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${mail}/preferences`)
+        && response.request().method() === 'PUT')
+      await tab.getByRole('button', {name: 'Save settings'}).click()
+      assert.equal((await saved).status(), 200)
+      await tab.getByText('Settings saved.').first().waitFor()
+    }
+    const stored = async () => (await api('GET', mail, '/preferences')).value.templates
+
+    // M3-05: type part of the contact's name, choose the suggestion by keyboard, then type an address by hand.
+    let compose = tab.getByRole('dialog', {name: 'New message'})
+    const suggestions = tab.waitForResponse(response => response.url().includes('/api/v1/plugins/org.fuzzypeanut.contacts/suggestions?'))
+    await newMessage.click()
+    await compose.getByLabel('To', {exact: true}).fill('Quillon')
+    assert.equal((await suggestions).status(), 200, 'the Contacts lookup did not answer Mail')
+    await compose.getByRole('option', {name: new RegExp(contactName)}).waitFor()
+    await tab.keyboard.press('Enter')
+    await compose.locator('.mail-chip', {hasText: contactName}).waitFor()
+    await compose.getByLabel('To', {exact: true}).fill('typed-by-hand@example.test')
+    await tab.keyboard.press('Enter')
+    await compose.locator('.mail-chip', {hasText: 'typed-by-hand@example.test'}).waitFor()
+    await tab.screenshot({path: '/evidence/mail-contacts-suggestions.png'})
+    await discard(compose)
+    pass('Mail offered a contact from the real Contacts lookup capability as a recipient suggestion, chosen by keyboard, '
+      + 'and a typed address still works')
+
+    // M3-02: create a template in Mail settings, insert it in Compose, edit it, then remove it.
+    const templateName = `Weekly update ${suffix}`
+    await tab.getByRole('button', {name: 'Mail settings'}).click()
+    await tab.getByRole('button', {name: 'Add template'}).click()
+    let form = tab.locator('.mail-template-form')
+    await form.getByLabel('Template name').fill(templateName)
+    await form.getByLabel('Subject (optional)').fill(`Household update ${suffix}`)
+    await form.getByLabel('Text').fill('Hello household,\nthe bins go out on Tuesday.')
+    await form.getByRole('button', {name: 'Keep template'}).click()
+    await saveSettings()
+    assert.deepEqual((await stored()).map(t => t.name), [templateName])
+    await tab.locator('.mail-template-list li', {hasText: templateName}).waitFor()
+    await tab.locator('.mail-sheet').getByRole('button', {name: 'Close', exact: true}).last().click()
+    await newMessage.click()
+    compose = tab.getByRole('dialog', {name: 'New message'})
+    await compose.locator('.mail-template-pick select').selectOption({label: templateName})
+    await compose.getByRole('textbox', {name: 'Message body'}).getByText('the bins go out on Tuesday.').waitFor()
+    assert.equal(await compose.getByPlaceholder('Subject').inputValue(), `Household update ${suffix}`)
+    await discard(compose)
+
+    await tab.getByRole('button', {name: 'Mail settings'}).click()
+    await tab.locator('.mail-template-list li', {hasText: templateName}).getByRole('button', {name: 'Edit'}).click()
+    form = tab.locator('.mail-template-form')
+    assert.equal(await form.getByLabel('Text').inputValue(), 'Hello household,\nthe bins go out on Tuesday.')
+    await form.getByLabel('Text').fill('Hello household,\nthe bins go out on Wednesday.')
+    await form.getByRole('button', {name: 'Keep template'}).click()
+    await saveSettings()
+    const edited = await stored()
+    assert.equal(edited.length, 1)
+    assert.ok(edited[0].html.includes('Wednesday') && !edited[0].html.includes('Tuesday'), edited[0].html)
+    await tab.locator('.mail-sheet').getByRole('button', {name: 'Close', exact: true}).last().click()
+    await newMessage.click()
+    compose = tab.getByRole('dialog', {name: 'New message'})
+    await compose.locator('.mail-template-pick select').selectOption({label: templateName})
+    await compose.getByRole('textbox', {name: 'Message body'}).getByText('the bins go out on Wednesday.').waitFor()
+    await discard(compose)
+
+    await tab.getByRole('button', {name: 'Mail settings'}).click()
+    await tab.locator('.mail-template-list li', {hasText: templateName}).getByRole('button', {name: 'Remove', exact: true}).click()
+    await saveSettings()
+    assert.deepEqual(await stored(), [])
+    await tab.locator('.mail-sheet').getByRole('button', {name: 'Close', exact: true}).last().click()
+    await newMessage.click()
+    compose = tab.getByRole('dialog', {name: 'New message'})
+    await compose.getByRole('textbox', {name: 'Message body'}).waitFor()
+    assert.equal(await compose.locator('.mail-template-pick').count(), 0, 'a removed template is still offered')
+    await discard(compose)
+    pass('a Mail template created in settings was inserted in Compose with its subject, edited and inserted again, '
+      + 'and removed; the server kept each change')
+  }
+
   // PRD 0005: a connected device issued in Contacts synchronizes over CardDAV through the Gateway. Raw requests, not a
   // client library, so that every forwarded method and header (Depth, If-Match, If-None-Match, If, Destination,
   // Overwrite, Accept) is sent exactly; human-run client interoperability is a separate release gate.
@@ -834,6 +928,7 @@ try {
     await plugin()
   } else if (phase === 'members') {
     await members()
+    if (process.env.FP_TEST_MAIL_PASSWORD) await mailProductivity()
   } else if (phase === 'carddav') {
     await carddav()
   } else if (phase === 'seed') {
