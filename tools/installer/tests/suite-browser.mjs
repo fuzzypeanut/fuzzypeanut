@@ -652,7 +652,13 @@ try {
     // administrative one can no longer reach an administrative API.
     for (const shell of [origin, admin]) {
       assert.ok((await context.cookies(shell)).length > 0, `no session from before recovery is held for ${shell}`)
-      const before = await context.request.get(shell + '/api/v1/session', {headers: {Origin: shell}})
+      // Recovery restarts Identity, so the Shell can answer 503 until it is ready again. Wait out 503 only
+      // (bounded); any other answer, including a working session (200), is judged immediately.
+      let before
+      for (const deadline = Date.now() + 60_000; ; await new Promise(resolve => setTimeout(resolve, 1000))) {
+        before = await context.request.get(shell + '/api/v1/session', {headers: {Origin: shell}})
+        if (before.status() !== 503 || Date.now() > deadline) break
+      }
       assert.equal(before.status(), 401, `the ${shell} session from before recovery still works`)
     }
     const audit = await context.request.get(`${admin}/api/v1/admin/audit?after=0`,
