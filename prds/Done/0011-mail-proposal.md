@@ -1,6 +1,6 @@
 # PRD — Native Mail
 
-Status: **Increment 1 done** (signed qualification on Compose and Restricted K3s, owner-accepted for private controlled development; [verification](../../components/mail/VERIFICATION.md#increment-1--read-and-send)). The owner approved the PRD on 2026-12-07 with amendments and authorized all four increments. This PRD keeps the shared Mail context. Increments 2 to 4 are implemented but not fully verified, and continue as [PRD 0044](../Todo/0044-mail-organize-and-find.md), [PRD 0045](../Todo/0045-mail-daily-productivity.md) and [PRD 0046](../Todo/0046-mail-automation-and-collaboration.md). Production release remains blocked. The product is a native mail client inside FuzzyPeanut, competitive in everyday use with Gmail, Outlook and Thunderbird. It uses real approved IMAP and SMTP submission services and the existing Shell and shared Svelte design system. [Product specification](../../SPECIFICATION.md#112-mail)
+Status: **Increment 1 done** (signed qualification on Compose and Restricted K3s, owner-accepted for private controlled development; [verification](../../components/mail/VERIFICATION.md#increment-1--read-and-send)). The owner approved the PRD on 2026-12-07 with amendments and authorized all four increments. This PRD keeps the shared Mail context. Increments 2 to 4 continue as [PRD 0044](../Todo/0044-mail-organize-and-find.md), [PRD 0045](../Todo/0045-mail-daily-productivity.md) and [PRD 0046](0046-mail-automation-and-collaboration.md) (done). Production release remains blocked. The product is a native mail client inside FuzzyPeanut, competitive in everyday use with Gmail, Outlook and Thunderbird. It uses real approved IMAP and SMTP submission services and the existing Shell and shared Svelte design system. [Product specification](../../SPECIFICATION.md#112-mail)
 
 ## Governing priority
 
@@ -47,7 +47,7 @@ The owner amendment of 2026-12-07 defines four increments. The original proposal
 
 ### Increment 1 — Read and send
 
-Increments 2 to 4: [0044](../Todo/0044-mail-organize-and-find.md), [0045](../Todo/0045-mail-daily-productivity.md), [0046](../Todo/0046-mail-automation-and-collaboration.md).
+Increments 2 to 4: [0044](../Todo/0044-mail-organize-and-find.md), [0045](../Todo/0045-mail-daily-productivity.md), [0046](0046-mail-automation-and-collaboration.md).
 
 Customer workflow: connect one approved mailbox through a guided setup with connection testing, browse standard folders and a paginated message list, read safe text or sanitized HTML, compose rich text with To/Cc/Bcc and attachments, reply, reply-all and forward, have drafts autosaved, send, and see the delivered message in Sent with clear status.
 
