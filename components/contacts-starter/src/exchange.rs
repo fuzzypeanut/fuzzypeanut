@@ -8,8 +8,8 @@ use sha2::{Digest, Sha256};
 use std::{io::Cursor, sync::Arc};
 use uuid::Uuid;
 
-pub(crate) const IMPORT: &str = "/api/v1/plugins/org.example.contacts/import";
-pub(crate) const EXPORT: &str = "/api/v1/plugins/org.example.contacts/export";
+pub(crate) const IMPORT: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/import";
+pub(crate) const EXPORT: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/export";
 const CHUNK: usize = 100;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]

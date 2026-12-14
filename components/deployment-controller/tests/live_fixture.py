@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as work:
 
     org, request = "org-live3", os.environ.get("FP_FIXTURE_OPERATION", "live-operation")
     def route_lookup():
-        path = "/api/v1/plugins/org.example.calendar"
+        path = "/api/v1/plugins/org.fuzzypeanut.calendar"
         now = int(time.time())
         fields = {"iss":"gateway","sub":"gateway","aud":"fp.registry","scope":"registry:resolve-route",
                   "org":org,"request":"GET","fence":sha256(path.encode()).hexdigest(),"iat":now,"exp":now+4}

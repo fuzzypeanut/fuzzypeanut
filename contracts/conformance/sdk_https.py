@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 FIXTURE = json.loads(Path("/work/contracts/shell/sdk-fixtures.json").read_text())
 ERROR = {"code": "ACCESS_DENIED", "message": "Synthetic denial", "requestId": "fixture-request"}
 PROOFS = {"Bearer fixture-proof", None}
-OFFICE = "/api/v1/plugins/org.example.documents"
+OFFICE = "/api/v1/plugins/org.fuzzypeanut.documents"
 PAGED = FIXTURE["cursorCases"][0]["pages"]
 IDEMPOTENT = {f"{OFFICE}/resources": (201, FIXTURE["officeResource"]),
               "/api/v1/admin/accounts": (200, {"accountId": "00000000-0000-4000-8000-000000000002"})}
@@ -108,9 +108,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.emit(403, ERROR)
             elif body == FIXTURE["request"]:
                 self.emit(200, {"decision": "allow", "policyRevision": 7, "validUntil": "2026-01-01T00:00:00Z"})
-            elif body == {**FIXTURE["request"], "action": "org.example.contacts.denied"}:
+            elif body == {**FIXTURE["request"], "action": "org.fuzzypeanut.contacts.denied"}:
                 self.emit(200, {"decision": "deny", "policyRevision": 7, "validUntil": "2026-01-01T00:00:00Z"})
-            elif body == {**FIXTURE["request"], "action": "org.example.contacts.malformed"}:
+            elif body == {**FIXTURE["request"], "action": "org.fuzzypeanut.contacts.malformed"}:
                 self.emit(200, {"decision": "allow", "policyRevision": 0, "validUntil": "2026-01-01T00:00:00Z"})
             else:
                 self.emit(403, ERROR)

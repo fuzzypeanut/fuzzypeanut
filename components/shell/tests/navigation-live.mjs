@@ -30,8 +30,8 @@ try {
   assert.equal(await disclosure.getAttribute('aria-expanded'),'false')
   assert.equal(await child.count(),0)
   const catalog = await applicationCatalog('org-household')
-  const projected = catalog.applications.find(app=>app.pluginId==='org.example.calendar')
-  assert.equal(projected.navigationParent,'org.example.provider')
+  const projected = catalog.applications.find(app=>app.pluginId==='org.fuzzypeanut.calendar')
+  assert.equal(projected.navigationParent,'org.fuzzypeanut.provider')
   assert.deepEqual(projected.optionalCapabilities,{})
   assert.deepEqual(await applicationCatalog('org-work'),{status:200,applications:[]})
 
@@ -61,7 +61,7 @@ try {
   assert.equal(await child.getAttribute('aria-current'),'page')
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
   const after = await applicationCatalog('org-household')
-  assert.equal(after.applications.find(app=>app.pluginId==='org.example.calendar').navigationParent,undefined)
-  assert.ok(!after.applications.some(app=>app.pluginId==='org.example.provider'))
+  assert.equal(after.applications.find(app=>app.pluginId==='org.fuzzypeanut.calendar').navigationParent,undefined)
+  assert.ok(!after.applications.some(app=>app.pluginId==='org.fuzzypeanut.provider'))
   console.log('PASS authenticated signed catalog hierarchy, tenant isolation, independent routing, expansion preference, active deep links, mobile and parent withdrawal')
 } finally { await browser.close() }

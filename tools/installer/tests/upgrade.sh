@@ -17,6 +17,10 @@
 # revision is this checkout and the update target is a disposable commit on top of it that only bumps the Contacts
 # release. The results then say REBASELINED; such a run is not evidence of upgrading from BASE_REVISION.
 #
+# PRD 0040 R-12: an installation whose applications run under the earlier org.example namespace is not updated in
+# place either. When BASE_REVISION installs that namespace, the qualification first installs it, seeds data and checks
+# that update from this checkout refuses and changes nothing, then removes it and is rebaselined the same way.
+#
 # Destroys the installation it creates; never run it against an installation you want to keep.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -91,9 +95,44 @@ current=$PWD
 earlier="$work/earlier"
 target="$work/target"
 trap 'git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
+rebaseline=
 if ! git show "$base:$suite" | grep -q '^source_applications()'; then
+    rebaseline='decision Q8: from this checkout, not from the base revision'
     printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"
+elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
+    # PRD 0040 R-12: install the base revision's org.example applications and prove that update refuses them.
+    old=$(git rev-parse --short=12 "$base")
+    git worktree add --detach "$earlier" "$base" >/dev/null
+    bash "$earlier/tools/installer/suite.sh" install >"$work/install-namespace.out"
+    install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+    browser "$earlier" enroll
+    seed "$earlier"
+    before=$(snapshot)
+    if bash "$suite" update >"$evidence/update-refused-namespace.out" 2>&1; then
+        cat "$evidence/update-refused-namespace.out" >&2
+        echo 'update ran on an installation of the org.example namespace.' >&2
+        exit 1
+    fi
+    cat "$evidence/update-refused-namespace.out"
+    grep -q 'earlier org.example namespace' "$evidence/update-refused-namespace.out"
+    grep -q 'Nothing was changed' "$evidence/update-refused-namespace.out"
+    [[ "$(snapshot)" == "$before" ]] || { echo 'The refused update changed the running installation.' >&2; exit 1; }
+    expect_tag "$old"
+    bash "$earlier/tools/installer/suite.sh" health
+    browser "$earlier" signin
+    verify_all "$earlier"
+    pass "update refused the org.example installation of $old before changing anything, and it kept running with every write"
+    bash "$earlier/tools/installer/suite.sh" remove --delete-data >/dev/null
+    git worktree remove --force "$earlier"
+    rm -f "$work"/seeds/*.json "$work/seed.json" "$work/enrollment-invitation"
+    docker images --format '{{.Repository}}:{{.Tag}}' | { grep -x "fuzzypeanut-.*:$old" || true; } | xargs -r docker rmi >/dev/null || true
+    if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$(dirname "$FP_HOME")" | tail -1; fi
+    rebaseline='PRD 0040 R-12: from this checkout, not from the org.example base revision'
+    printf 'REBASELINED %s installs the applications under org.example (PRD 0040 R-12); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
+        "$old" | tee -a "$results"
+fi
+if [[ -n "$rebaseline" ]]; then
     base=HEAD
     git worktree add -q --detach "$target" HEAD
     release=$(sed -n 's/^declare -A release=.*\[contacts\]=\([^ ]*\).*/\1/p' "$suite")
@@ -227,7 +266,7 @@ browser "$earlier" signin
 verify_all "$earlier"
 pass "rollback returned the installation to $old with the account and data from before the update"
 if [[ "$current" == "$target" ]]; then
-    echo 'REBASELINED complete-suite upgrade, failure, interruption and rollback qualification (decision Q8: from this checkout, not from the base revision)' | tee -a "$results"
+    echo "REBASELINED complete-suite upgrade, failure, interruption and rollback qualification ($rebaseline)" | tee -a "$results"
 else
     echo 'PASS complete-suite upgrade, failure, interruption and rollback qualification' | tee -a "$results"
 fi

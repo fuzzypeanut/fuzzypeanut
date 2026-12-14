@@ -18,8 +18,8 @@ from forwarding import private_key, proof, public_key
 
 STATE = Path("/live/state")
 ORG = "org-live3"
-PERMISSION = "org.example.calendar.read"
-ROUTE = "/api/v1/plugins/org.example.calendar"
+PERMISSION = "org.fuzzypeanut.calendar.read"
+ROUTE = "/api/v1/plugins/org.fuzzypeanut.calendar"
 
 
 def save(filename, data):
@@ -86,7 +86,7 @@ def seed(route, workload_origin):
     save("ingress-ceiling.json", {"allow": permissions})
     policy = {"organization": {"allow": permissions}, "members": {actor: {"scopes": {"allow": permissions}}},
               "groups": {}, "entitlements": [{"actorId": actor, "effect": "allow", "action": PERMISSION,
-                "resource": {"organizationId": ORG, "owner": "org.example.calendar", "type": "platform.route",
+                "resource": {"organizationId": ORG, "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
                              "id": "calendar", "capabilityVersion": "1.0.0"}}]}
     if native_uninstall or native_install:
         for action in permissions[1:]:

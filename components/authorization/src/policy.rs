@@ -446,21 +446,21 @@ mod tests {
     use serde_json::{Value, json};
 
     fn route(id: &str) -> Value {
-        json!({"organizationId":"home","owner":"org.example.calendar","type":"platform.route","id":id,
+        json!({"organizationId":"home","owner":"org.fuzzypeanut.calendar","type":"platform.route","id":id,
                "capabilityVersion":"1.0.0"})
     }
 
     fn check(id: &str) -> Check {
-        serde_json::from_value(json!({"organizationId":"home","action":"org.example.calendar.personal",
+        serde_json::from_value(json!({"organizationId":"home","action":"org.fuzzypeanut.calendar.personal",
                                       "resource":route(id)})).unwrap()
     }
 
     fn household(member_groups: Value, extra: Value) -> Policy {
         let mut entitlements = vec![json!({"groupId":"members","effect":"allow",
-            "action":"org.example.calendar.personal","resource":route("personal")})];
+            "action":"org.fuzzypeanut.calendar.personal","resource":route("personal")})];
         entitlements.extend(extra.as_array().cloned().unwrap_or_default());
         serde_json::from_value(json!({
-            "organization":{"allow":["org.example.calendar.personal","platform.audit.read"]},
+            "organization":{"allow":["org.fuzzypeanut.calendar.personal","platform.audit.read"]},
             "groups":{"members":{},"guests":{}},
             "members":{"8f9e3c0c-8a29-4d39-9a8e-111111111111":{"scopes":{},"groupIds":member_groups},
                        "8f9e3c0c-8a29-4d39-9a8e-222222222222":{"scopes":{},"groupIds":["members"]}},
@@ -470,7 +470,7 @@ mod tests {
     }
 
     fn ceiling() -> Scope {
-        serde_json::from_value(json!({"allow":["org.example.calendar.personal","platform.audit.read"]})).unwrap()
+        serde_json::from_value(json!({"allow":["org.fuzzypeanut.calendar.personal","platform.audit.read"]})).unwrap()
     }
 
     const MEMBER: &str = "8f9e3c0c-8a29-4d39-9a8e-111111111111";
@@ -496,7 +496,7 @@ mod tests {
         let narrow: Scope = serde_json::from_value(json!({"allow":["platform.audit.read"]})).unwrap();
         assert!(!household(json!(["members"]), json!([])).permits(member, &check("personal"), &narrow));
         let denied = household(json!(["members"]), json!([{"actorId":MEMBER,"effect":"deny",
-            "action":"org.example.calendar.personal","resource":route("personal")}]));
+            "action":"org.fuzzypeanut.calendar.personal","resource":route("personal")}]));
         assert!(denied.valid("home"));
         assert!(!denied.permits(member, &check("personal"), &ceiling()));
         let other = Uuid::parse_str(OTHER).unwrap();
@@ -509,13 +509,13 @@ mod tests {
             "resource":{"organizationId":"home","owner":"fp.audit","type":"platform.audit","id":"records",
                         "capabilityVersion":"1.0.0"}}]);
         assert!(!household(json!(["members"]), platform).valid("home"));
-        let missing = json!([{"groupId":"deleted","effect":"allow","action":"org.example.calendar.personal",
+        let missing = json!([{"groupId":"deleted","effect":"allow","action":"org.fuzzypeanut.calendar.personal",
             "resource":route("personal")}]);
         assert!(!household(json!(["members"]), missing).valid("home"));
         let both = json!([{"groupId":"members","actorId":MEMBER,"effect":"allow",
-            "action":"org.example.calendar.personal","resource":route("personal")}]);
+            "action":"org.fuzzypeanut.calendar.personal","resource":route("personal")}]);
         assert!(!household(json!(["members"]), both).valid("home"));
-        let neither = json!([{"effect":"allow","action":"org.example.calendar.personal","resource":route("personal")}]);
+        let neither = json!([{"effect":"allow","action":"org.fuzzypeanut.calendar.personal","resource":route("personal")}]);
         assert!(!household(json!(["members"]), neither).valid("home"));
     }
 
@@ -539,11 +539,11 @@ mod tests {
         assert!(left.sharing_accounts(other).is_empty());
     }
 
-    const READ: &str = "org.example.calendar.read";
-    const WRITE: &str = "org.example.calendar.write";
+    const READ: &str = "org.fuzzypeanut.calendar.read";
+    const WRITE: &str = "org.fuzzypeanut.calendar.write";
 
     fn resource(id: &str) -> Value {
-        json!({"organizationId":"home","owner":"org.example.calendar","type":"platform.route","id":id,
+        json!({"organizationId":"home","owner":"org.fuzzypeanut.calendar","type":"platform.route","id":id,
                "capabilityVersion":"1.0.0"})
     }
 
@@ -646,7 +646,7 @@ mod tests {
         assert!(policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], Some("members")), &ceiling));
         assert!(policy.allows_action_admission("home", &admit(notes, &["org.example.notes.open"], None), &ceiling));
         for (change, reason) in [
-            (admit(notes, &["org.example.calendar.personal"], None), "another plugin's action"),
+            (admit(notes, &["org.fuzzypeanut.calendar.personal"], None), "another plugin's action"),
             (admit(notes, &["platform.audit.read"], None), "reserved action"),
             (admit("platform.audit", &["platform.audit.read"], None), "reserved plugin"),
             (admit(notes, &["org.example.notes.open"], Some("deleted")), "unknown group"),
@@ -690,7 +690,7 @@ mod tests {
         assert!(!policy.permits(member, &open("personal"), &denied));
         // Scopes inside an organization policy never carry the mode, and a stray admission is invalid.
         assert!(serde_json::from_value::<Scope>(json!({"applicationActions":"administrator-approved"})).is_ok_and(|s| !s.valid()));
-        policy.application_actions.insert("org.example.notes".into(), ["org.example.calendar.personal".to_owned()].into());
+        policy.application_actions.insert("org.example.notes".into(), ["org.fuzzypeanut.calendar.personal".to_owned()].into());
         assert!(!policy.valid("home"));
     }
 }

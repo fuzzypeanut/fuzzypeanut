@@ -319,17 +319,17 @@ mod tests {
 
     #[test]
     fn a_device_route_may_belong_to_any_plugin_namespace() {
-        assert!(route("org.example.contacts", "org.example.contacts.personal", "personal").valid());
+        assert!(route("org.fuzzypeanut.contacts", "org.fuzzypeanut.contacts.personal", "personal").valid());
         assert!(route("org.fuzzypeanut.calendar", "org.fuzzypeanut.calendar.personal", "personal").valid());
     }
 
     #[test]
     fn a_device_route_permission_must_be_its_owner_s() {
-        assert!(!route("org.example.contacts", "org.example.calendar.personal", "personal").valid());
-        assert!(!route("org.example.contacts", "org.example.contactsx.personal", "personal").valid());
-        assert!(!route("org.example.contacts", "org.example.contacts.", "personal").valid());
-        assert!(!route("org.example.contacts", "org.example.contacts", "personal").valid());
-        assert!(!route("org.example.contacts", "org.example.contacts.personal", "").valid());
+        assert!(!route("org.fuzzypeanut.contacts", "org.fuzzypeanut.calendar.personal", "personal").valid());
+        assert!(!route("org.fuzzypeanut.contacts", "org.fuzzypeanut.contactsx.personal", "personal").valid());
+        assert!(!route("org.fuzzypeanut.contacts", "org.fuzzypeanut.contacts.", "personal").valid());
+        assert!(!route("org.fuzzypeanut.contacts", "org.fuzzypeanut.contacts", "personal").valid());
+        assert!(!route("org.fuzzypeanut.contacts", "org.fuzzypeanut.contacts.personal", "").valid());
         assert!(!route("org example", "org example.personal", "personal").valid());
     }
 }

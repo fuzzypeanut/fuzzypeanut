@@ -4,19 +4,19 @@
 # is retired with its data retained and reactivated at one final generation with fresh exact-fence credentials
 # (owner-dev.md, "Before replacing a signed workload").
 files_org=owner-contacts
-files_plugin=org.example.files
+files_plugin=org.fuzzypeanut.files
 files_image=${FP_FILES_IMAGE:-fuzzypeanut-files:owner-dev}
 files_web_image=${FP_FILES_WEB_IMAGE:-fuzzypeanut-files-web:owner-dev}
 storage_project=${project}-storage
 files_postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 # Existing unified applications: plugin, lifecycle marker. Providers precede consumers.
 unified_apps=(
-    "org.example.contacts contacts-workload"
-    "org.example.mail unified-mail-workload"
-    "org.example.calendar unified-calendar-workload"
-    "org.example.documents unified-documents-workload"
-    "org.example.spreadsheets unified-spreadsheets-workload"
-    "org.example.presentations unified-presentations-workload"
+    "org.fuzzypeanut.contacts contacts-workload"
+    "org.fuzzypeanut.mail unified-mail-workload"
+    "org.fuzzypeanut.calendar unified-calendar-workload"
+    "org.fuzzypeanut.documents unified-documents-workload"
+    "org.fuzzypeanut.spreadsheets unified-spreadsheets-workload"
+    "org.fuzzypeanut.presentations unified-presentations-workload"
 )
 
 configure_files() {
@@ -173,15 +173,15 @@ os.chown(path, int(uid), 999); os.chmod(path, 0o640)' "$plugin" "$(id -u)"
         local -a planned=()
         while read -r plugin marker fence request old old_candidate image_ref; do
             case "$phase:$plugin" in
-                contacts:org.example.contacts | mail:org.example.mail) ;;
-                rest:org.example.contacts | rest:org.example.mail | contacts:* | mail:*) continue ;;
+                contacts:org.fuzzypeanut.contacts | mail:org.fuzzypeanut.mail) ;;
+                rest:org.fuzzypeanut.contacts | rest:org.fuzzypeanut.mail | contacts:* | mail:*) continue ;;
             esac
             planned+=("$plugin $marker $old $old_candidate $image_ref")
         done <"$state/applications"
         [[ "$phase" == rest ]] && planned+=("$files_plugin unified-files-workload - $candidate $image")
         for entry in "${planned[@]}"; do
             read -r plugin marker old old_candidate image_ref <<<"$entry"
-            request="unified-${plugin#org.example.}-refresh-$stamp"
+            request="unified-${plugin#org.fuzzypeanut.}-refresh-$stamp"
             registry intent "$files_org" "$old_candidate" amd64 "$generation" "$request" >/dev/null
             fence=$(registry prepare-execution "$files_org" "$request" /packages | jq -er .fence)
             principal=$(dc exec -T controller /usr/local/bin/fp-deployment-controller inspect-handoff compose "$files_org" "$request" "$fence" | jq -er .workloadIdentities.api)

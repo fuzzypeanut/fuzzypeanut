@@ -83,7 +83,7 @@ class WireContract(unittest.TestCase):
 
     def office(self):
         client = Client("https://platform.example", lambda: self.fail("credentials used"), cafile=None)
-        return client, OfficeResources(client, "/api/v1/plugins/org.example.documents")
+        return client, OfficeResources(client, "/api/v1/plugins/org.fuzzypeanut.documents")
 
     def test_office_operations_send_contract_requests(self):
         client, office = self.office()
@@ -92,17 +92,17 @@ class WireContract(unittest.TestCase):
         with patch.object(client, "request", return_value=resource) as request:
             created = office.create_office_resource(idempotency_key=key,
                                                     body=office_resources.CreateOfficeResourceRequest("Budget"))
-            request.assert_called_once_with("/api/v1/plugins/org.example.documents/resources", method="POST",
+            request.assert_called_once_with("/api/v1/plugins/org.fuzzypeanut.documents/resources", method="POST",
                                             idempotency_key=key, body={"title": "Budget"})
             self.assertEqual(created.reference.id, "doc-1")
         with patch.object(client, "request", return_value={"items": [resource], "nextCursor": None}) as request:
             office.list_office_resources(after="opaque+cursor/=1", limit=10)
             request.assert_called_once_with(
-                "/api/v1/plugins/org.example.documents/resources?after=opaque%2Bcursor%2F%3D1&limit=10", method="GET")
+                "/api/v1/plugins/org.fuzzypeanut.documents/resources?after=opaque%2Bcursor%2F%3D1&limit=10", method="GET")
         with patch.object(client, "request", return_value={"received": 4}) as request:
             office.import_chunk(id="i", offset=0, sha256="a" * 64, body=b"data")
             request.assert_called_once_with(
-                f"/api/v1/plugins/org.example.documents/import?id=i&offset=0&sha256={'a' * 64}", method="PUT",
+                f"/api/v1/plugins/org.fuzzypeanut.documents/import?id=i&offset=0&sha256={'a' * 64}", method="PUT",
                 data=b"data")
 
     def test_idempotency_keys_are_required(self):

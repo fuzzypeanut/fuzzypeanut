@@ -6,7 +6,7 @@
     "mountApi": "1.0.0",
     "contacts": "1.0.0",
     "assignedGrants": [
-      "org.example.calendar.read"
+      "org.fuzzypeanut.calendar.read"
     ],
     "frontendApproved": true,
     "keyStatus": "active",
@@ -47,7 +47,7 @@
           "add",
           "/dependencies/-",
           {
-            "id": "org.example.contacts",
+            "id": "org.fuzzypeanut.contacts",
             "range": "1.0.0",
             "optional": false
           }
@@ -66,14 +66,14 @@
           "add",
           "/dependencies/-",
           {
-            "id": "org.example.contacts",
+            "id": "org.fuzzypeanut.contacts",
             "range": "1.0.0",
             "optional": false
           }
         ]
       ],
       "context": {
-        "contactsDependsOn": "org.example.calendar"
+        "contactsDependsOn": "org.fuzzypeanut.calendar"
       },
       "outcome": "DEPENDENCY_CYCLE"
     },
@@ -82,7 +82,7 @@
       "base": "application",
       "patch": [],
       "context": {
-        "occupiedPrefix": "/api/v1/plugins/org.example.calendar/nested"
+        "occupiedPrefix": "/api/v1/plugins/org.fuzzypeanut.calendar/nested"
       },
       "outcome": "ROUTE_CONFLICT"
     },
@@ -93,7 +93,7 @@
         [
           "replace",
           "/permissions/definitions/0/id",
-          "org.example.contacts.read"
+          "org.fuzzypeanut.contacts.read"
         ]
       ],
       "context": {},

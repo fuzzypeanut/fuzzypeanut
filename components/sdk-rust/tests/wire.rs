@@ -112,7 +112,7 @@ fn idempotency_keys_are_required() {
 
 #[test]
 fn capability_route_prefixes() {
-    for (prefix, expected) in [("/api/v1/plugins/org.example.documents", true), ("/api/v1/plugins/org.example.documents/", false),
+    for (prefix, expected) in [("/api/v1/plugins/org.fuzzypeanut.documents", true), ("/api/v1/plugins/org.fuzzypeanut.documents/", false),
         ("/api/v1/plugins/x?y=1", false), ("//other.example/api/v1/plugins/x", false), ("/api/v1/../x", false),
         ("https://other.example/api/v1/plugins/x", false)] {
         assert_eq!(fuzzypeanut_sdk::is_route_prefix(prefix), expected, "{prefix}");

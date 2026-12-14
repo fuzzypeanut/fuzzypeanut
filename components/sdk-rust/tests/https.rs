@@ -24,10 +24,10 @@ fn live_wire_conformance() {
         let decision = client.check_authorization(&check, proof).await.unwrap();
         assert_eq!((decision.decision, decision.policy_revision), (Decision::Allow, 7));
         assert!(client.authorization(&check.action, &check.resource, proof).await.unwrap());
-        check.action = "org.example.contacts.denied".into();
+        check.action = "org.fuzzypeanut.contacts.denied".into();
         assert_eq!(client.check_authorization(&check, proof).await.unwrap().decision, Decision::Deny);
         assert!(!client.authorization(&check.action, &check.resource, proof).await.unwrap());
-        check.action = "org.example.contacts.malformed".into();
+        check.action = "org.fuzzypeanut.contacts.malformed".into();
         assert!(matches!(client.check_authorization(&check, proof).await, Err(Error::InvalidDecision)));
         assert!(matches!(client.check_authorization(&check, "invalid-proof").await,
             Err(Error::Api {status:403, ..})));
@@ -46,7 +46,7 @@ fn live_wire_conformance() {
         let membership = client.check_current_group_membership(&GroupMembershipCheck {
             check: check.clone(), group_ids: vec!["family".into(), "guests".into()] }, proof).await.unwrap();
         assert_eq!((membership.matched_group_ids, membership.policy_revision), (vec!["family".to_owned()], 7));
-        let office = OfficeResources::new(&client, "/api/v1/plugins/org.example.documents").unwrap();
+        let office = OfficeResources::new(&client, "/api/v1/plugins/org.fuzzypeanut.documents").unwrap();
         let items = collect_pages(|cursor| {
             let office = &office;
             async move {

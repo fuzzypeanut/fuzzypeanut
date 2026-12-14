@@ -1,9 +1,9 @@
 {
   "schemaVersion": "1.0.0",
-  "id": "org.example.calendar",
+  "id": "org.fuzzypeanut.calendar",
   "name": "Calendar fixture",
   "description": "Synthetic contract test data",
-  "publisher": "org.example",
+  "publisher": "org.fuzzypeanut",
   "version": "1.2.3-rc.1+test.01",
   "license": "MIT",
   "category": "ui-extension",
@@ -16,7 +16,7 @@
     "provided": [],
     "consumed": [
       {
-        "id": "org.example.contacts.lookup",
+        "id": "org.fuzzypeanut.contacts.lookup",
         "range": ">=1.0.0 <2.0.0",
         "contract": {
           "path": "/contacts.openapi.json",
@@ -29,13 +29,13 @@
   "permissions": {
     "definitions": [
       {
-        "id": "org.example.calendar.read",
+        "id": "org.fuzzypeanut.calendar.read",
         "description": "Read calendars"
       }
     ],
     "requests": [
       {
-        "id": "org.example.calendar.read",
+        "id": "org.fuzzypeanut.calendar.read",
         "optional": false
       }
     ]
@@ -54,14 +54,14 @@
     "contributions": [
       {
         "id": "schedule",
-        "point": "org.example.contacts.resource-actions",
+        "point": "org.fuzzypeanut.contacts.resource-actions",
         "version": "1.0.0",
         "handler": "schedule",
         "label": "Schedule meeting",
         "order": 100,
-        "permission": "org.example.calendar.read",
-        "capability": "org.example.contacts.lookup",
-        "resourceType": "org.example.contacts.contact"
+        "permission": "org.fuzzypeanut.calendar.read",
+        "capability": "org.fuzzypeanut.contacts.lookup",
+        "resourceType": "org.fuzzypeanut.contacts.contact"
       }
     ]
   },
@@ -74,7 +74,7 @@
     "strategy": "compatible"
   },
   "integrity": {
-    "keyId": "org.example.fixture-key",
+    "keyId": "org.fuzzypeanut.fixture-key",
     "signature": "Zml4dHVyZQ"
   }
 }

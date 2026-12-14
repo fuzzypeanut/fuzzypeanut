@@ -33,9 +33,9 @@ const decision = await checkAuthorization(workload('fixture-proof'), fixture.req
 assert.equal(decision.decision, 'allow')
 assert.equal(decision.policyRevision, 7)
 assert.equal((await checkAuthorization(workload('fixture-proof'),
-  {...fixture.request,action:'org.example.contacts.denied'})).decision, 'deny')
+  {...fixture.request,action:'org.fuzzypeanut.contacts.denied'})).decision, 'deny')
 await assert.rejects(checkAuthorization(workload('fixture-proof'),
-  {...fixture.request,action:'org.example.contacts.malformed'}), TypeError)
+  {...fixture.request,action:'org.fuzzypeanut.contacts.malformed'}), TypeError)
 await assert.rejects(checkAuthorization(workload('invalid-proof'), fixture.request), error =>
   error instanceof ApiError && error.status === 403 && error.requestId === 'fixture-request')
 console.log('PASS generated TypeScript workload authorization, malformed decision and denied proof')
@@ -50,7 +50,7 @@ for (const item of fixture.errorCases) {
 }
 console.log(`PASS TypeScript HTTPS error envelope parity (${fixture.errorCases.length} cases)`)
 const ids = []
-for await (const item of pages(cursor => request('/api/v1/plugins/org.example.documents/resources?' +
+for await (const item of pages(cursor => request('/api/v1/plugins/org.fuzzypeanut.documents/resources?' +
   new URLSearchParams({...(cursor === undefined ? {} : {after: cursor}), limit: '2'})))) ids.push(item.reference.id)
 assert.deepEqual(ids, fixture.cursorCases[0].ids)
 const {key, replayConflict} = fixture.idempotencyCases

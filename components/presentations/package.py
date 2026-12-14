@@ -15,7 +15,7 @@ parser.add_argument("frontend", type=Path)
 parser.add_argument("key", type=Path)
 parser.add_argument("manifest", type=Path)
 parser.add_argument("--version", default="1.0.0-dev.1")
-parser.add_argument("--key-id", default="org.example.presentations-fixture-key")
+parser.add_argument("--key-id", default="org.fuzzypeanut.presentations-fixture-key")
 args = parser.parse_args()
 
 repository, separator, digest = args.image.partition("@")
@@ -33,13 +33,13 @@ def stage(path):
             output.write(content)
     return "sha256:" + digest
 
-plugin = "org.example.presentations"
+plugin = "org.fuzzypeanut.presentations"
 action = plugin + ".personal"
 health = {"path":"/health", "timeoutSeconds":2, "periodSeconds":10}
 manifest = {
     "schemaVersion": "1.0.0", "id": plugin, "name": "Presentations",
     "description": "Write and manage personal decks.",
-    "publisher": "org.example", "version": args.version,
+    "publisher": "org.fuzzypeanut", "version": args.version,
     "license": "Apache-2.0", "category": "application",
     "platform": ">=1.0.0 <2.0.0", "sdks": {"rust": ">=0.1.0 <0.2.0", "typescript": ">=0.1.0 <0.2.0"},
     "dependencies": [], "capabilities": {"provided": [{"id":plugin+".resources","version":"1.0.0","route":"personal",
@@ -49,7 +49,7 @@ manifest = {
     "services": [{"id":"api","image":{"repository":repository,"digest":digest},"port":8080,
                   "health":{"liveness":health,"readiness":health},"resources":{"cpuMillis":250,"memoryMiB":384},
                   "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0003","mode":"expand"}}],
-    "registrations": {"navigation":{"version":"1.0.0","parent":"org.example.files"},
+    "registrations": {"navigation":{"version":"1.0.0","parent":"org.fuzzypeanut.files"},
                       "routes":[{"id":"personal","prefix":"/api/v1/plugins/" + plugin,"service":"api",
                                  "methods":["GET","POST","PUT","DELETE"],"permission":action,
                                  "contract":{"path":"/presentations.openapi.json","digest":stage(Path(__file__).with_name("presentations.openapi.json"))}}],

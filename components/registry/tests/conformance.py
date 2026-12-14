@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory() as directory:
     declaration = json.loads((FIXTURES / "ai-tool-declaration.json").read_text(), object_pairs_hook=unique_members)
     tool["registrations"]["aiTools"] = [declaration]
     run("validate-local", put("tool", tool))
-    declaration["permissions"] = ["org.example.calendar.unrequested"]
+    declaration["permissions"] = ["org.fuzzypeanut.calendar.unrequested"]
     run("validate-local", put("tool-undeclared-permission", tool), error="REFERENCE_UNKNOWN")
     print("PASS provider declaration with disjoint features and AI tool route/permission references")
 
@@ -106,13 +106,13 @@ with tempfile.TemporaryDirectory() as directory:
 with tempfile.TemporaryDirectory() as tmp:
     file = Path(tmp) / "navigation.json"
     app = json.loads((FIXTURES / "application.json").read_text())
-    navigation = {"version": "1.0.0", "parent": "org.example.files"}
+    navigation = {"version": "1.0.0", "parent": "org.fuzzypeanut.files"}
     app["registrations"]["navigation"] = navigation
     file.write_text(json.dumps(app))
     run("validate-local", file)
     assert json.loads(run("resolve-dependencies", file))["order"] == [app["id"]]
     for version, parent, error in [
-        ("2.0.0", "org.example.files", "INVALID_MANIFEST"),
+        ("2.0.0", "org.fuzzypeanut.files", "INVALID_MANIFEST"),
         ("1.0.0", "Files", "INVALID_MANIFEST"),
         ("1.0.0", app["id"], "INVALID_NAVIGATION_PARENT"),
     ]:
@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory() as tmp:
     trust_path.write_text(json.dumps({key_id: entry}))
     run("verify-signature", package, trust_path, error="PUBLISHER_UNTRUSTED")
     entry["status"] = "active"
-    entry["namespace"] = "org.exam"
+    entry["namespace"] = "org.fuzzy"
     trust_path.write_text(json.dumps({key_id: entry}))
     run("verify-signature", package, trust_path, error="PUBLISHER_UNTRUSTED")
 
@@ -210,7 +210,7 @@ with tempfile.TemporaryDirectory() as tmp:
         service["image"]["digest"] = index["digest"]
     # The first service writes to the organization audit log (PRD 0031 Q2).
     manifest["services"][0]["audit"] = True
-    manifest["registrations"]["navigation"] = {"version": "1.0.0", "parent": "org.example.files"}
+    manifest["registrations"]["navigation"] = {"version": "1.0.0", "parent": "org.fuzzypeanut.files"}
     del manifest["integrity"]["signature"]
     canonical = json.dumps(manifest, separators=(",", ":"), sort_keys=True).encode("ascii")
     manifest["integrity"]["signature"] = encoded(key.sign(canonical))
@@ -507,7 +507,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
         from psycopg import connect
 
-        consumer = json.loads(json.dumps(manifest).replace("org.example.calendar", "org.example.reports"))
+        consumer = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", "org.fuzzypeanut.reports"))
         capability = manifest["capabilities"]["provided"][0]["id"]
         consumer["capabilities"]["consumed"][0].update(id=capability, optional=False)
         del consumer["integrity"]["signature"]

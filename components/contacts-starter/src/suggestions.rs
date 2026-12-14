@@ -5,7 +5,7 @@ use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) const PATH:&str="/api/v1/plugins/org.example.contacts/suggestions";
+pub(crate) const PATH:&str="/api/v1/plugins/org.fuzzypeanut.contacts/suggestions";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

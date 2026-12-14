@@ -1184,7 +1184,7 @@ mod tests {
     use super::*;
 
     fn snapshot() -> Value {
-        json!({"organization":"org-a","requestId":"req-1","plugin":"org.example.mail",
+        json!({"organization":"org-a","requestId":"req-1","plugin":"org.fuzzypeanut.mail",
             "workloads":{"api":"registry.example/mail@sha256:".to_owned() + &"a".repeat(64)},
             "executionPlans":{"api":{"cpuMillis":250,"memoryMiB":128}},
             "workloadIdentities":{"api":"fp.workload.".to_owned() + &"b".repeat(64)},
@@ -1195,13 +1195,13 @@ mod tests {
 
     #[test]
     fn names_are_derived_from_the_plugin_within_postgres_limits() {
-        let derived = names("org.example.mail");
+        let derived = names("org.fuzzypeanut.mail");
         assert_eq!(
             derived,
             Names {
-                database: "fp_afb49b463f8cf1326".into(),
-                migration: "fp_afb49b463f8cf1326_m".into(),
-                runtime: "fp_afb49b463f8cf1326_r".into()
+                database: "fp_a92243ba978925b9e".into(),
+                migration: "fp_a92243ba978925b9e_m".into(),
+                runtime: "fp_a92243ba978925b9e_r".into()
             }
         );
         assert!(derived.migration.len() <= 63);
@@ -1211,8 +1211,8 @@ mod tests {
     #[test]
     fn only_derived_and_plain_role_names_are_quoted() {
         assert_eq!(
-            ident("fp_afb49b463f8cf1326_m"),
-            Ok("\"fp_afb49b463f8cf1326_m\"".into())
+            ident("fp_a92243ba978925b9e_m"),
+            Ok("\"fp_a92243ba978925b9e_m\"".into())
         );
         assert_eq!(ident("fp_provisioner"), Ok("\"fp_provisioner\"".into()));
         for invalid in ["", "Fp", "a\"b", "fp_a12; DROP", "x y", &"a".repeat(64)] {
@@ -1222,36 +1222,36 @@ mod tests {
 
     #[test]
     fn statements_create_owned_isolated_objects() {
-        let n = names("org.example.mail");
+        let n = names("org.fuzzypeanut.mail");
         assert_eq!(
             sql::create_role(&n.runtime).unwrap(),
-            "CREATE ROLE \"fp_afb49b463f8cf1326_r\" LOGIN NOINHERIT"
+            "CREATE ROLE \"fp_a92243ba978925b9e_r\" LOGIN NOINHERIT"
         );
         assert_eq!(
             sql::create_database(&n).unwrap(),
-            "CREATE DATABASE \"fp_afb49b463f8cf1326\" OWNER \"fp_afb49b463f8cf1326_m\" CONNECTION LIMIT 0"
+            "CREATE DATABASE \"fp_a92243ba978925b9e\" OWNER \"fp_a92243ba978925b9e_m\" CONNECTION LIMIT 0"
         );
         let grants = sql::database_grants(&n, "fp_provisioner").unwrap();
         assert_eq!(
             grants[0],
-            "REVOKE ALL ON DATABASE \"fp_afb49b463f8cf1326\" FROM PUBLIC"
+            "REVOKE ALL ON DATABASE \"fp_a92243ba978925b9e\" FROM PUBLIC"
         );
         assert!(grants[1].starts_with(
-            "GRANT CONNECT ON DATABASE \"fp_afb49b463f8cf1326\" TO \"fp_afb49b463f8cf1326_m\""
+            "GRANT CONNECT ON DATABASE \"fp_a92243ba978925b9e\" TO \"fp_a92243ba978925b9e_m\""
         ));
         assert_eq!(
             grants[2],
-            "ALTER DATABASE \"fp_afb49b463f8cf1326\" CONNECTION LIMIT -1"
+            "ALTER DATABASE \"fp_a92243ba978925b9e\" CONNECTION LIMIT -1"
         );
         let schema = sql::schema_grants(&n).unwrap();
         assert_eq!(schema[0], "REVOKE ALL ON SCHEMA public FROM PUBLIC");
         assert!(
-            schema[2].contains("FOR ROLE \"fp_afb49b463f8cf1326_m\"")
-                && schema[2].ends_with("TO \"fp_afb49b463f8cf1326_r\"")
+            schema[2].contains("FOR ROLE \"fp_a92243ba978925b9e_m\"")
+                && schema[2].ends_with("TO \"fp_a92243ba978925b9e_r\"")
         );
         assert_eq!(
             sql::drop(&n).unwrap()[0],
-            "DROP DATABASE IF EXISTS \"fp_afb49b463f8cf1326\""
+            "DROP DATABASE IF EXISTS \"fp_a92243ba978925b9e\""
         );
     }
 
@@ -1263,12 +1263,12 @@ mod tests {
             scram_verifier(&"0123456789abcdef".repeat(4), &salt),
             "SCRAM-SHA-256$4096:AAECAwQFBgcICQoLDA0ODw==$TX7+UsrUBzwTduL9bIMwpuJPwYfRDYpqrxHg2uTRAgE=:aYgdktib+LCYPSZ1/ognnmdY1b6RltHVRA6R52w9gcg="
         );
-        let n = names("org.example.mail");
+        let n = names("org.fuzzypeanut.mail");
         assert!(sql::set_password(&n.runtime, "plaintext").is_err());
         assert!(sql::set_password(&n.runtime, "SCRAM-SHA-256$4096:a'b").is_err());
         assert_eq!(
             sql::disable_password(&n.migration).unwrap(),
-            "ALTER ROLE \"fp_afb49b463f8cf1326_m\" PASSWORD NULL"
+            "ALTER ROLE \"fp_a92243ba978925b9e_m\" PASSWORD NULL"
         );
     }
 
@@ -1358,7 +1358,7 @@ mod tests {
             runtime_password(&root, &names("org.example.other")).unwrap(),
             password
         );
-        let stored = root.join("fp-database-fb49b463f8cf1326/runtime-password");
+        let stored = root.join("fp-database-92243ba978925b9e/runtime-password");
         assert_eq!(fs::read_to_string(&stored).unwrap(), password);
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
@@ -1366,14 +1366,14 @@ mod tests {
             0o440
         );
         // The directory lies outside every organization's input scope.
-        assert!(!application::scope("org-a", "org.example.mail").starts_with("fp-database-"));
+        assert!(!application::scope("org-a", "org.fuzzypeanut.mail").starts_with("fp-database-"));
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_damaged_stored_runtime_password_is_refused() {
         let root = scratch("damaged");
-        let n = names("org.example.mail");
+        let n = names("org.fuzzypeanut.mail");
         let directory = credential_directory(&root, &n);
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("runtime-password"), "short").unwrap();
@@ -1389,24 +1389,24 @@ mod tests {
         let plan = Plan::from_snapshot(&value).unwrap();
         let input = |plugin: &str, reference: &str| sealed_input::Input {
             plugin: plugin.into(), reference: reference.into(), value: b"correct horse".to_vec() };
-        let written = [input("org.example.mail", "api-token")];
+        let written = [input("org.fuzzypeanut.mail", "api-token")];
         let values = administrator_values(&plan, &written).unwrap();
         assert_eq!(values.get("api-token"), Some(&&b"correct horse"[..]));
-        for refused in [input("org.example.other", "api-token"), input("org.example.mail", "storage"),
-            input("org.example.mail", "sealing-key"), input("org.example.mail", "undeclared")]
+        for refused in [input("org.example.other", "api-token"), input("org.fuzzypeanut.mail", "storage"),
+            input("org.fuzzypeanut.mail", "sealing-key"), input("org.fuzzypeanut.mail", "undeclared")]
         {
             assert_eq!(administrator_values(&plan, &[refused]).err(), Some(INPUT_REQUIRED));
         }
-        let twice = [input("org.example.mail", "api-token"), input("org.example.mail", "api-token")];
+        let twice = [input("org.fuzzypeanut.mail", "api-token"), input("org.fuzzypeanut.mail", "api-token")];
         assert_eq!(administrator_values(&plan, &twice).err(), Some(INPUT_REQUIRED));
     }
 
     #[test]
     fn generated_secrets_live_beside_but_apart_from_operator_inputs() {
-        let generated = generated_secret_name("org-a", "org.example.mail");
+        let generated = generated_secret_name("org-a", "org.fuzzypeanut.mail");
         assert_eq!(
             generated.trim_start_matches("fp-generated-"),
-            application::scope("org-a", "org.example.mail").trim_start_matches("fp-application-")
+            application::scope("org-a", "org.fuzzypeanut.mail").trim_start_matches("fp-application-")
         );
     }
 }

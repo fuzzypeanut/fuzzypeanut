@@ -23,7 +23,7 @@ def encoded(data):
 
 
 def prepare(folder, admin, registry_url):
-    plugin = "org.example.calendar"
+    plugin = "org.fuzzypeanut.calendar"
     test_optional = os.environ.get("FP_TEST_OPTIONAL_BINDINGS") == "1"
     test_navigation = os.environ.get("FP_TEST_APP_NAVIGATION") == "1"
     org = "org-household"
@@ -56,7 +56,7 @@ export async function mount(container, context) {
   const optional = document.createElement('p');
   optional.textContent = 'Fixture provider available';
   context.subscribeOptionalCapabilities?.(bindings => {
-    if (bindings['org.example.provider.events']) toolbar.append(optional);
+    if (bindings['org.fuzzypeanut.provider.events']) toolbar.append(optional);
     else optional.remove();
   });
   if (sessionStorage.getItem('fixture.fail-mount') === 'yes') {
@@ -307,7 +307,7 @@ export async function mount(container, context) {
     servers = []
     generation = 0
     if test_optional or test_navigation:
-        provider = json.loads(json.dumps(manifest).replace("org.example.calendar", "org.example.provider"))
+        provider = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", "org.fuzzypeanut.provider"))
         if test_navigation:
             provider["name"] = "Fixture parent"
             manifest["registrations"]["navigation"] = {"version":"1.0.0","parent":provider["id"]}
@@ -320,7 +320,7 @@ export async function mount(container, context) {
         generation += 1
     if test_optional:
         manifest["capabilities"]["consumed"] = [
-            {"id":"org.example.provider.events","range":">=1.0.0 <2.0.0","optional":True,
+            {"id":"org.fuzzypeanut.provider.events","range":">=1.0.0 <2.0.0","optional":True,
              "contract":provider["capabilities"]["provided"][0]["contract"]}
         ]
 
@@ -330,7 +330,7 @@ export async function mount(container, context) {
 
     def disable_optional():
         nonlocal generation
-        catalog("revoke-approval",org,"org.example.provider",generation)
+        catalog("revoke-approval",org,"org.fuzzypeanut.provider",generation)
         generation += 1
 
     def disable():

@@ -36,7 +36,7 @@ interface Context {
 
 export function mount(target: HTMLElement, context: Context) {
   const document = target.ownerDocument;
-  const base = '/apps/' + encodeURIComponent(context.organization) + '/org.example.presentations';
+  const base = '/apps/' + encodeURIComponent(context.organization) + '/org.fuzzypeanut.presentations';
   const route = /^\/presentation\/([0-9a-f-]{36})$/i.exec(context.location.split('?')[0]);
   const params = new URLSearchParams(document.defaultView?.location.search);
   const root = document.createElement('div');

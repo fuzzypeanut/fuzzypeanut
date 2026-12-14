@@ -1,5 +1,5 @@
 {
-  "id": "org.example.calendar.ai.schedule",
+  "id": "org.fuzzypeanut.calendar.ai.schedule",
   "version": "1.0.0",
   "description": "Propose scheduling a calendar event",
   "route": "calendar",
@@ -12,10 +12,10 @@
     "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "permissions": [
-    "org.example.calendar.read"
+    "org.fuzzypeanut.calendar.read"
   ],
   "resourceTypes": [
-    "org.example.calendar.event"
+    "org.fuzzypeanut.calendar.event"
   ],
   "scope": "organization",
   "sideEffect": "write",
@@ -23,6 +23,6 @@
   "confirmation": "required",
   "timeoutSeconds": 20,
   "cancellation": "best-effort",
-  "dataHandlingPolicy": "org.example.calendar.restricted",
+  "dataHandlingPolicy": "org.fuzzypeanut.calendar.restricted",
   "audit": "required"
 }

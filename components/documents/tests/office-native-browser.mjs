@@ -7,7 +7,7 @@ import JSZip from 'jszip';
 const origin = process.env.DOCUMENTS_APP_ORIGIN ?? 'https://fp-app.localhost:36443';
 const address = process.env.DOCUMENTS_APP_ADDRESS;
 if (!address) throw new Error('A disposable fixture address is required.');
-const route = origin + '/apps/owner-documents/org.example.documents';
+const route = origin + '/apps/owner-documents/org.fuzzypeanut.documents';
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM,
   args: ['--no-sandbox', '--host-resolver-rules=MAP fp-app.localhost:' + new URL(origin).port + ' ' + address] });
 const context = await browser.newContext({ignoreHTTPSErrors:true});
@@ -34,7 +34,7 @@ try {
   await page.locator('.fp-editor').getByText('Imported review anchor').waitFor();
   const resource=page.url().split('/').at(-1);
   const threads=await page.evaluate(async id=>{
-    const result=await fetch('/api/v1/plugins/org.example.documents/comments/'+id,{headers:{'X-FP-Organization':'owner-documents'}});
+    const result=await fetch('/api/v1/plugins/org.fuzzypeanut.documents/comments/'+id,{headers:{'X-FP-Organization':'owner-documents'}});
     if (!result.ok) throw new Error('Authorized comment retrieval failed');
     return result.json();
   },resource);

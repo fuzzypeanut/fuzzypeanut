@@ -257,12 +257,12 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         disabled = admin("identity","first","operator","fixture","create-user","Disabled fixture account").strip()
         admin("identity","first","operator","fixture","disable-user",disabled)
         ordinary["disabled"] = disabled
-    actions = ["org.example.calendar.read","platform.audit.read","platform.groups.create"]
+    actions = ["org.fuzzypeanut.calendar.read","platform.audit.read","platform.groups.create"]
     test_configuration = os.environ.get("FP_TEST_PLUGIN_CONFIGURATION") == "1"
     if test_configuration:
-        actions.append("org.example.calendar.configure")
+        actions.append("org.fuzzypeanut.calendar.configure")
     if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION")):
-        actions.append("org.example.provider.read")
+        actions.append("org.fuzzypeanut.provider.read")
     if test_removal:
         actions.append("platform.groups.remove")
     if test_membership:
@@ -271,7 +271,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     if test_access:
         actions.append(manage_access)
         # Inside both ceilings but not granted to the administrator: widening edits must be refused.
-        actions.append("org.example.calendar.write")
+        actions.append("org.fuzzypeanut.calendar.write")
     if test_provider_policy:
         actions.append(manage_provider_policy)
     if test_provider_activation:
@@ -298,23 +298,23 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-shell-session", str(folder/"shell.pub"))
     admin("authorization", "second", "workload-key", "admit", "fixture", "fixture-delegate", str(folder/"delegate.pub"))
     policy = folder/"policy.json"
-    permission = "org.example.calendar.read"
+    permission = "org.fuzzypeanut.calendar.read"
     for organization, eligible in (("org-household", True), ("org-work", True), ("org-unrelated", False)):
         entitlements = [{"actorId":actor,"effect":"allow","action":permission,
-            "resource":{"organizationId":organization,"owner":"org.example.calendar","type":"platform.route",
+            "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                         "id":"calendar","capabilityVersion":"1.0.0"}}] if organization == "org-household" else []
         scopes = [permission]
         organization_only = []
         if organization == "org-household":
             if test_configuration:
-                scopes.append("org.example.calendar.configure")
-                entitlements.append({"actorId":actor,"effect":"allow","action":"org.example.calendar.configure",
-                    "resource":{"organizationId":organization,"owner":"org.example.calendar","type":"platform.route",
+                scopes.append("org.fuzzypeanut.calendar.configure")
+                entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.configure",
+                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                                 "id":"settings","capabilityVersion":"1.0.0"}})
             if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION")):
-                scopes.append("org.example.provider.read")
-                entitlements.append({"actorId":actor,"effect":"allow","action":"org.example.provider.read",
-                    "resource":{"organizationId":organization,"owner":"org.example.provider","type":"platform.route",
+                scopes.append("org.fuzzypeanut.provider.read")
+                entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.provider.read",
+                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.provider","type":"platform.route",
                                 "id":"calendar","capabilityVersion":"1.0.0"}})
             scopes.append("platform.audit.read")
             scopes.append("platform.groups.create")
@@ -372,12 +372,12 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             groups["platform-operators"] = {"allow":[manage_access]}
             groups["self-managed"] = {}
             members[actor]["groupIds"] = ["self-managed"]
-            organization_only.append("org.example.calendar.write")
+            organization_only.append("org.fuzzypeanut.calendar.write")
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_access,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
             entitlements.append({"actorId":ordinary["actor"],"effect":"allow","action":permission,
-                "resource":{"organizationId":organization,"owner":"org.example.calendar","type":"platform.route",
+                "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                             "id":"private-calendar","capabilityVersion":"1.0.0"}})
         if test_removal and organization == "org-household":
             scopes.append("platform.groups.remove")
@@ -431,7 +431,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         from psycopg import connect
         with connect(Path(database("registry","third","migration")).read_text()) as db:
             assert db.execute("""SELECT count(*) FROM registry_eligible_activation
-                WHERE organization='org-household' AND plugin='org.example.calendar'""").fetchone()[0] == 1
+                WHERE organization='org-household' AND plugin='org.fuzzypeanut.calendar'""").fetchone()[0] == 1
     if (test_sources or test_source_install) and not test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
@@ -585,7 +585,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         signer = load_pem_private_key((folder/"delegate.pem").read_bytes(),password=None)
         now = int(time.time())
         org = "org-household"
-        resource = {"organizationId":org,"owner":"org.example.calendar","type":"platform.route",
+        resource = {"organizationId":org,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                     "id":"calendar","capabilityVersion":"1.0.0"}
         claims = {"iss":"fixture-delegate","aud":"fp.authorization","sub":ordinary["actor"],
                   "iat":now,"nbf":now,"exp":now+4,"jti":str(uuid4()),"scope":"authorization:check",
@@ -653,7 +653,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             with connect(Path(database("registry","third","migration")).read_text()) as db:
                 request, fence = db.execute("""SELECT i.request_id,f.nonce FROM registry_intent i
                     JOIN registry_execution_fence f USING (organization,request_id)
-                    WHERE i.organization='org-household' AND i.plugin='org.example.calendar'""").fetchone()
+                    WHERE i.organization='org-household' AND i.plugin='org.fuzzypeanut.calendar'""").fetchone()
             admin("registry","third","catalog","observe-execution","org-household",request,str(fence),"compose","cleaned")
             (state/"cleanup-uninstall-observed").touch()
         if test_provider_policy:
@@ -746,12 +746,12 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 with connect(Path(database("registry","third","migration")).read_text()) as db:
                     disabled = db.execute("""SELECT actor,plugin,generation FROM registry_disablement_receipt
                         WHERE organization='org-household'""").fetchall()
-                    assert len(disabled)==1 and disabled[0][:2]==(UUID(actor),"org.example.calendar")
+                    assert len(disabled)==1 and disabled[0][:2]==(UUID(actor),"org.fuzzypeanut.calendar")
                     assert db.execute("""SELECT count(*) FROM registry_journal
                         WHERE operator=%s AND action='revoke-approval' AND subject='org-household'""",(actor,)).fetchone()[0]==1
                     assert db.execute("""SELECT count(*) FROM registry_eligible_activation
-                        WHERE organization='org-household' AND plugin='org.example.calendar'""").fetchone()[0]==0
-                    assert db.execute("SELECT count(*) FROM registry_candidate WHERE plugin='org.example.calendar'").fetchone()[0]==(2 if test_admission else 1)
+                        WHERE organization='org-household' AND plugin='org.fuzzypeanut.calendar'""").fetchone()[0]==0
+                    assert db.execute("SELECT count(*) FROM registry_candidate WHERE plugin='org.fuzzypeanut.calendar'").fetchone()[0]==(2 if test_admission else 1)
                     if test_admission:
                         admitted = db.execute("""SELECT a.actor,c.version_precedence,c.architecture,
                             (SELECT count(*) FROM registry_approval WHERE candidate=a.candidate)

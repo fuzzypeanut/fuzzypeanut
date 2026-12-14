@@ -180,7 +180,7 @@ try {
     assert.equal((await result.json()).actorId,credentials.actor)
     console.log('PASS first administrator completed browser invitation enrollment and signed in as the canonical actor')
   } else if (process.env.FP_TEST_PLUGIN_DISABLE === '1') {
-    const org = 'org-household', pluginId = 'org.example.calendar'
+    const org = 'org-household', pluginId = 'org.fuzzypeanut.calendar'
     const path = origin+'/api/v1/admin/plugins'
     const headers = {'X-FP-Organization':org}
     const initial = await context.request.get(path,{headers})
@@ -785,8 +785,8 @@ try {
     const org = 'org-household'
     const path = origin+'/api/v1/admin/application-access'
     const memberId = credentials.ordinary.actor
-    const action = 'org.example.calendar.read'
-    const resource = {organizationId:org,owner:'org.example.calendar',type:'platform.route',id:'calendar',capabilityVersion:'1.0.0'}
+    const action = 'org.fuzzypeanut.calendar.read'
+    const resource = {organizationId:org,owner:'org.fuzzypeanut.calendar',type:'platform.route',id:'calendar',capabilityVersion:'1.0.0'}
     const current = async () => (await (await context.request.get(path,{headers:{'X-FP-Organization':org}})).json()).revision
     const write = async (change, revision, key = randomUUID(), organization = org, from = origin) =>
       (await context.request.put(path,{
@@ -846,7 +846,7 @@ try {
     assert.equal(await write(role,originalRevision,originalKey),200)
     assert.equal(await write({...role,assigned:false},originalRevision,originalKey),409)
     assert.equal(await write(grant,revision),409)
-    assert.equal(await write({...rule,effect:'allow',action:'org.example.calendar.write'},await current()),403)
+    assert.equal(await write({...rule,effect:'allow',action:'org.fuzzypeanut.calendar.write'},await current()),403)
     await page.getByLabel('Access type').selectOption('grant')
     await page.getByLabel('Permission',{exact:true}).fill(action)
     await page.getByLabel('Resource owner').fill(resource.owner)
@@ -916,7 +916,7 @@ try {
     await page.getByLabel('Change',{exact:true}).selectOption({label:'Remove rule'})
     await reviewAssigned()
     await verifyDecision('allow')
-    const writeAction = 'org.example.calendar.write'
+    const writeAction = 'org.fuzzypeanut.calendar.write'
     assert.equal(await write({...heldRule,effect:'allow',action:writeAction},await current()),403)
     assert.equal(await write({...heldRule,groupId:'self-managed'},await current()),403)
     assert.equal(await write({...heldRule,action:'platform.audit.read'},await current()),403)
@@ -1467,7 +1467,7 @@ try {
     console.log('PASS native group permission review, allow and deny rules, missing groups, cross-tenant and ordinary member denial')
   } else if (process.env.FP_TEST_ADMIN_SHELL === '1') {
     await page.setViewportSize({width:1280,height:820})
-    assert.equal((await context.request.get(origin + '/apps/org-household/org.example.calendar')).status(), 404)
+    assert.equal((await context.request.get(origin + '/apps/org-household/org.fuzzypeanut.calendar')).status(), 404)
     await page.getByRole('heading',{name:'Overview'}).waitFor()
     assert.equal(await nav.getByRole('button',{name:'Overview',exact:true}).getAttribute('aria-current'), 'page')
     await page.locator('#content').getByRole('button',{name:'Groups',exact:true}).click()
@@ -1734,7 +1734,7 @@ try {
     assert.equal(await dialog.getByRole('spinbutton',{name:'Event limit',exact:true}).inputValue(),'21')
     await page.keyboard.press('Escape')
     const rejection = await page.evaluate(async command => {
-      const path = '/api/v1/plugins/org.example.calendar/settings'
+      const path = '/api/v1/plugins/org.fuzzypeanut.calendar/settings'
       async function put(org,change) {
         return (await fetch(path,{method:'PUT',headers:{'Content-Type':'application/json','X-FP-Organization':org},
           body:JSON.stringify(change)})).status
@@ -1772,7 +1772,7 @@ try {
   await showNavigation(page)
   assert.equal(await calendar.getAttribute('aria-current'), 'page')
   await page.getByRole('button',{name:'View fixture agenda'}).click()
-  await page.waitForURL('**/apps/org-household/org.example.calendar/agenda?day=today')
+  await page.waitForURL('**/apps/org-household/org.fuzzypeanut.calendar/agenda?day=today')
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
   await page.goBack()
   await page.getByRole('heading',{name:'Calendar fixture'}).waitFor()
@@ -1788,10 +1788,10 @@ try {
   await page.reload()
   await page.getByRole('button',{name:'Expand navigation'}).click()
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
-  await page.goto(origin + '/apps/org-work/org.example.calendar/agenda?day=today')
+  await page.goto(origin + '/apps/org-work/org.fuzzypeanut.calendar/agenda?day=today')
   await page.getByText('This application is unavailable.').waitFor()
   assert.equal(await calendar.count(), 0)
-  await page.goto(origin + '/apps/org-household/org.example.calendar/agenda?day=today')
+  await page.goto(origin + '/apps/org-household/org.fuzzypeanut.calendar/agenda?day=today')
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
   console.log('PASS first-class application navigation, scoped deep links, history, remount and collapsed preference')
   await captureThemes('shell-workspace')
@@ -1824,7 +1824,7 @@ try {
       headers: {'X-FP-Organization':'org-household'}
     })).json()
     const digest = catalog.applications[0].entryDigest.slice(7)
-    const uri = `/api/v1/ui/org-household/org.example.calendar/${digest}`
+    const uri = `/api/v1/ui/org-household/org.fuzzypeanut.calendar/${digest}`
     const approved = await fetch(uri)
     const wrong = digest.slice(0, -1) + (digest.endsWith('0') ? '1' : '0')
     const altered = await fetch(uri.slice(0,-64) + wrong)
@@ -1994,7 +1994,7 @@ try {
   await page.getByText(credentials.actor, {exact:true}).waitFor()
   console.log('PASS browser WebAuthn passkey enrollment and canonical sign-in with a virtual authenticator')
   await page.getByRole('button', {name:'Sign out'}).click()
-  const federatedReturn = origin + '/apps/org-household/org.example.calendar/agenda?day=today'
+  const federatedReturn = origin + '/apps/org-household/org.fuzzypeanut.calendar/agenda?day=today'
   await page.goto(federatedReturn)
   const federated = page.getByRole('button', {name:'Sign in with your identity provider'})
   await federated.waitFor()

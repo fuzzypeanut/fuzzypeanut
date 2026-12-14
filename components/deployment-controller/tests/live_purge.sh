@@ -26,10 +26,10 @@ SQL
 GRANT USAGE ON SCHEMA fp_retained TO fp_fixture_purge;
 GRANT EXECUTE ON FUNCTION fp_retained.purge(text,text,text,text) TO fp_fixture_purge;
 INSERT INTO fp_retained.scope (organization,plugin,scope_id,held) VALUES
-    ('org-live3','org.example.calendar','initial-install',true),
-    ('other-org','org.example.calendar','initial-install',false),
+    ('org-live3','org.fuzzypeanut.calendar','initial-install',true),
+    ('other-org','org.fuzzypeanut.calendar','initial-install',false),
     ('org-live3','other.plugin','initial-install',false),
-    ('org-live3','org.example.calendar','unrelated-scope',false);
+    ('org-live3','org.fuzzypeanut.calendar','unrelated-scope',false);
 INSERT INTO fp_retained.record SELECT organization,plugin,scope_id,'fixture','{}'::jsonb FROM fp_retained.scope;
 SQL
 }

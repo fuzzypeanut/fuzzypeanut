@@ -24,7 +24,7 @@ class Workload(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path != "/api/v1/plugins/org.example.calendar" or not self.headers.get("Authorization", "").startswith("Bearer ") or self.headers.get("Cookie"):
+        if self.path != "/api/v1/plugins/org.fuzzypeanut.calendar" or not self.headers.get("Authorization", "").startswith("Bearer ") or self.headers.get("Cookie"):
             self.send_error(403)
             return
         self.send_response(200)

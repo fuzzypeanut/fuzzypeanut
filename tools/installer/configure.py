@@ -42,7 +42,7 @@ import sys
 root = Path("/owner")
 operator = root / "operator"
 os.umask(0o077)
-KEY_ID = "org.example.fixture-key"
+KEY_ID = "org.fuzzypeanut.fixture-key"
 APPS = ("contacts", "calendar", "mail", "documents", "spreadsheets", "presentations", "files")
 ROUTE = {"contacts": "personal", "calendar": "personal", "mail": "mailbox", "documents": "personal",
          "spreadsheets": "personal", "presentations": "personal", "files": "workspace"}
@@ -60,11 +60,11 @@ def platform_host(name):
 
 
 def action(app):
-    return f"org.example.{app}.{ROUTE[app]}"
+    return f"org.fuzzypeanut.{app}.{ROUTE[app]}"
 
 
 def route(organization, app):
-    return dict(organizationId=organization, owner=f"org.example.{app}", type="platform.route", id=ROUTE[app],
+    return dict(organizationId=organization, owner=f"org.fuzzypeanut.{app}", type="platform.route", id=ROUTE[app],
                 capabilityVersion="1.0.0")
 
 
@@ -115,7 +115,7 @@ def publisher():
     # The Contacts packager reads the same local key under its historical file name.
     shutil.copyfile(key, root / "ca" / "calendar-publisher.key")
     public = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")[-32:]
-    secure(operator / "publisher-trust.json", {KEY_ID: dict(publisher="org.example", namespace="org.example",
+    secure(operator / "publisher-trust.json", {KEY_ID: dict(publisher="org.fuzzypeanut", namespace="org.fuzzypeanut",
                                                              status="active", public_key=encoded(public))})
 
 
@@ -171,7 +171,7 @@ def broker():
 
 
 def policy(organization, actor, group):
-    platform = [a for a in json.loads((operator / "actions.json").read_text()) if a != "org.example.calendar.read"]
+    platform = [a for a in json.loads((operator / "actions.json").read_text()) if a != "org.fuzzypeanut.calendar.read"]
     applications = [action(app) for app in APPS]
     ceiling_path = root / "authorization" / "ceiling.json"
     ceiling = json.loads(ceiling_path.read_text())

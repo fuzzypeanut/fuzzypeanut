@@ -8,12 +8,12 @@ import subprocess
 import sys
 
 root, image, frontend, original_trust, *releases = sys.argv[1:]
-version = releases[0] if releases else "1.0.0-dev.24"
+version = releases[0] if releases else "1.0.0-dev.25"
 root = Path(root)
 operator = root / "operator"
 private = root / "ca" / "calendar-publisher.key"
 packages = root / "packages"
-publisher = "org.example"
+publisher = "org.fuzzypeanut"
 plugin = publisher + ".contacts"
 action = plugin + ".personal"
 key_id = publisher + ".fixture-key"

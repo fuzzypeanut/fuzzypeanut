@@ -84,7 +84,7 @@ impl Delivery {
     }
 
     async fn send(&self, change: &Change) -> Result<()> {
-        let action = format!("org.example.documents.document.{}", change.operation);
+        let action = format!("org.fuzzypeanut.documents.document.{}", change.operation);
         let now = Utc::now().timestamp();
         let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"EdDSA","typ":"JWT"}"#);
         let claims = json!({

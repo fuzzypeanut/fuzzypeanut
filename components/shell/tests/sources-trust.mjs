@@ -62,7 +62,7 @@ try {
   // Trust a publisher for one namespace: the full-trust warning must be acknowledged first.
   await nav.getByRole('button', {name:'Publishers', exact:true}).click()
   const publishers = page.getByRole('table', {name:'Trusted publisher keys'})
-  await publishers.getByRole('row').filter({hasText:'org.example'}).getByText(/^[0-9a-f]{64}$/).waitFor()
+  await publishers.getByRole('row').filter({hasText:'org.fuzzypeanut'}).getByText(/^[0-9a-f]{64}$/).waitFor()
   const {publicKey} = generateKeyPairSync('ed25519')
   const raw = Buffer.from(publicKey.export({format:'jwk'}).x, 'base64url')
   const publisherKey = raw.toString('base64url')

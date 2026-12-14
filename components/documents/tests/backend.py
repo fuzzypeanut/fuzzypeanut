@@ -13,14 +13,14 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 root = Path("/fixture")
-action = "org.example.documents.personal"
+action = "org.fuzzypeanut.documents.personal"
 workload = "fp.workload." + "0" * 64
 actor = "bffffa2f-48e8-4113-9d7c-d0c24c34b64e"
 other = "46de3c9a-04d8-41ce-a54e-dde67e4dcbac"
-url = "https://client:8080/api/v1/plugins/org.example.documents/documents"
+url = "https://client:8080/api/v1/plugins/org.fuzzypeanut.documents/documents"
 
 def resource(org):
-    return dict(organizationId=org, owner="org.example.documents", type="platform.route", id="personal",
+    return dict(organizationId=org, owner="org.fuzzypeanut.documents", type="platform.route", id="personal",
                 capabilityVersion="1.0.0")
 
 def write(name, value):
@@ -70,7 +70,7 @@ def token(org, who, **extra):
     header = encoded(b'{"alg":"EdDSA","typ":"JWT"}')
     claims = encoded(json.dumps(dict(iss="fixture-issuer", aud="fp.authorization", sub=who, scope="authorization:check",
         iat=now, nbf=now, exp=now+5, jti=str(uuid4()), organization_id=org, action=action,
-        resource_owner="org.example.documents",resource_type="platform.route",resource_id="personal",
+        resource_owner="org.fuzzypeanut.documents",resource_type="platform.route",resource_id="personal",
         capability_version="1.0.0", **extra)).encode())
     payload = f"{header}.{claims}"
     from tempfile import NamedTemporaryFile

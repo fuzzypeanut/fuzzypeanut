@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
 const origin = 'https://gateway:8446'
-const plugin = 'org.example.calendar'
+const plugin = 'org.fuzzypeanut.calendar'
 const header = {'X-FP-Organization':'org-live3'}
 const {handle} = JSON.parse(await readFile('/browser/session.json','utf8'))
 const browser = await chromium.launch({args:['--no-sandbox']})

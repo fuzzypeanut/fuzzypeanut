@@ -9,8 +9,8 @@ const address = process.env.DOCUMENTS_APP_ADDRESS;
 if (!address || !['k3s','compose'].includes(target)) throw new Error('Set the disposable fixture target and browser address.');
 const origin = process.env.DOCUMENTS_APP_ORIGIN ?? 'https://fp-app.localhost:38443';
 const organization = 'owner-documents';
-const api = '/api/v1/plugins/org.example.documents';
-const workspace = origin + '/apps/' + organization + '/org.example.documents';
+const api = '/api/v1/plugins/org.fuzzypeanut.documents';
+const workspace = origin + '/apps/' + organization + '/org.fuzzypeanut.documents';
 const mode = process.argv[2] ?? 'run';
 const chromiumOptions = {
   executablePath:process.env.PLAYWRIGHT_CHROMIUM,
@@ -235,7 +235,7 @@ try {
     assert.equal(pending.length,2);
     assert.ok(pending.every(mark=>mark.actor===ownerId));
     const comment={id:'c1234567890abcdef',quote:'Previous',anchor:{from:1,to:9},authorId:ownerId,body:'Synthetic review discussion',createdAt:Date.now(),resolved:false,replies:[]};
-    const response=await owner.evaluate(async ({id,comment})=>fetch('/api/v1/plugins/org.example.documents/comments/'+id+'/'+comment.id,{
+    const response=await owner.evaluate(async ({id,comment})=>fetch('/api/v1/plugins/org.fuzzypeanut.documents/comments/'+id+'/'+comment.id,{
       method:'PUT',headers:{'X-FP-Organization':'owner-documents','If-Match':'"0"','Content-Type':'application/json'},body:JSON.stringify(comment)
     }).then(r=>r.status),{id:witness,comment});
     assert.equal(response,200);

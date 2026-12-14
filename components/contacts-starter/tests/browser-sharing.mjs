@@ -12,7 +12,7 @@ import {chromium} from 'playwright-core'
 
 const origin = process.env.FP_ORIGIN ?? 'https://fp-app.localhost:18443'
 const organization = process.env.FP_ORGANIZATION ?? 'owner-contacts'
-const app = `${origin}/apps/${organization}/org.example.contacts`
+const app = `${origin}/apps/${organization}/org.fuzzypeanut.contacts`
 const read = (who, kind) => readFile(`/fixture/${who}/${kind}`, 'utf8')
 const browser = await chromium.launch({args:['--no-sandbox','--host-resolver-rules=MAP fp-app.localhost 127.0.0.1']})
 

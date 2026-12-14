@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const origin = 'http://localhost'
-const prefix = 'org.example.'
+const prefix = 'org.fuzzypeanut.'
 const ids = ['files', 'documents', 'presentations', 'spreadsheets', 'independent', 'satellite']
 const manifest = (id, parent) => ({
   pluginId: prefix + id,
@@ -62,7 +62,7 @@ try {
   await button('Files').focus()
   await page.keyboard.press('Enter')
   await link('Documents').waitFor()
-  const group = page.locator('[id="fp-navigation-children-org.example.files"]')
+  const group = page.locator('[id="fp-navigation-children-org.fuzzypeanut.files"]')
   assert.equal(await group.getByRole('link',{name:'Documents'}).count(),1)
   const icons=await group.locator(':scope > li > a [data-icon], :scope > li > div > a [data-icon]').evaluateAll(nodes=>nodes.map(node=>node.dataset.icon))
   assert.deepEqual(icons,['documents','presentations','spreadsheets'])

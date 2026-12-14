@@ -1,12 +1,12 @@
 <script lang="ts">
   const applicationIcons = {
-    'org.example.contacts': 'contacts',
-    'org.example.calendar': 'calendar',
-    'org.example.documents': 'documents',
-    'org.example.mail': 'mail',
-    'org.example.presentations': 'presentations',
-    'org.example.files': 'files',
-    'org.example.spreadsheets': 'spreadsheets',
+    'org.fuzzypeanut.contacts': 'contacts',
+    'org.fuzzypeanut.calendar': 'calendar',
+    'org.fuzzypeanut.documents': 'documents',
+    'org.fuzzypeanut.mail': 'mail',
+    'org.fuzzypeanut.presentations': 'presentations',
+    'org.fuzzypeanut.files': 'files',
+    'org.fuzzypeanut.spreadsheets': 'spreadsheets',
   } as const
   function applicationIcon(pluginId: string) {
     return Object.hasOwn(applicationIcons, pluginId) ? applicationIcons[pluginId as keyof typeof applicationIcons] : 'applications'

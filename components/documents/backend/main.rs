@@ -23,9 +23,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, postgres::{PgPoolOptions, PgConnectOptions, PgSslMode}};
 use uuid::Uuid;
 
-const PLUGIN: &str = "org.example.documents";
-const ACTION: &str = "org.example.documents.personal";
-const PATH: &str = "/api/v1/plugins/org.example.documents/documents";
+const PLUGIN: &str = "org.fuzzypeanut.documents";
+const ACTION: &str = "org.fuzzypeanut.documents.personal";
+const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.documents/documents";
 const BUNDLE: &str = "/run/fp/workload";
 const MAX_CONTENT: usize = 24 * 1024 * 1024;
 
@@ -194,16 +194,16 @@ async fn main() -> Result<()> {
     tokio::spawn(fp_office_provider::expire_transfers(db.clone()));
     let app = Router::new()
         .merge(fp_office_provider::router::<App>())
-        .route("/api/v1/plugins/org.example.documents/draft-key/{id}", axum::routing::get(draft_key_for_document))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/draft-key/{id}", axum::routing::get(draft_key_for_document))
         .route(PATH, any(documents))
-        .route("/api/v1/plugins/org.example.documents/collaboration/{id}", axum::routing::get(collaboration::pull).post(collaboration::push).put(collaboration::presence))
-        .route("/api/v1/plugins/org.example.documents/comments/{id}", axum::routing::get(comments::list))
-        .route("/api/v1/plugins/org.example.documents/comments/{id}/{comment}", axum::routing::put(comments::change).delete(comments::change))
-        .route("/api/v1/plugins/org.example.documents/sharing/{id}/recipients",
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/collaboration/{id}", axum::routing::get(collaboration::pull).post(collaboration::push).put(collaboration::presence))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/comments/{id}", axum::routing::get(comments::list))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/comments/{id}/{comment}", axum::routing::put(comments::change).delete(comments::change))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/sharing/{id}/recipients",
             axum::routing::post(sharing::search).layer(DefaultBodyLimit::max(4096)))
-        .route("/api/v1/plugins/org.example.documents/sharing/{id}", axum::routing::get(sharing::list).put(sharing::change))
-        .route("/api/v1/plugins/org.example.documents/library", axum::routing::get(library::listing))
-        .route("/api/v1/plugins/org.example.documents/stars/{id}", axum::routing::put(library::star).delete(library::star))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/sharing/{id}", axum::routing::get(sharing::list).put(sharing::change))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/library", axum::routing::get(library::listing))
+        .route("/api/v1/plugins/org.fuzzypeanut.documents/stars/{id}", axum::routing::put(library::star).delete(library::star))
         .route("/health", axum::routing::get(health))
         .route("/.well-known/fp/readiness", axum::routing::post(readiness))
         .layer(DefaultBodyLimit::max(MAX_CONTENT + 4096))

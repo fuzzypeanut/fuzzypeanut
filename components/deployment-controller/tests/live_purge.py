@@ -12,7 +12,7 @@ from psycopg import connect
 
 def run(step, catalog, state):
     org = "org-live3"
-    plugin = "org.example.calendar"
+    plugin = "org.fuzzypeanut.calendar"
     scope = "initial-install"
     purge = "fixture-purge"
     uninstall = "fixture-uninstall"

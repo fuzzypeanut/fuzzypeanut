@@ -5,7 +5,7 @@
     "version": "1.0.0"
   },
   "paths": {
-    "/api/v1/plugins/org.example.contacts/contacts": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/contacts": {
       "get": {
         "operationId": "readContacts",
         "parameters": [
@@ -189,7 +189,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/books": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/books": {
       "get": {
         "operationId": "listBooks",
         "responses": {
@@ -381,7 +381,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/bulk": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/bulk": {
       "post": {
         "operationId": "bulkContacts",
         "parameters": [
@@ -469,7 +469,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/import": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/import": {
       "post": {
         "operationId": "importContacts",
         "parameters": [
@@ -553,7 +553,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/export": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/export": {
       "get": {
         "operationId": "exportContacts",
         "parameters": [
@@ -595,7 +595,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/duplicates": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/duplicates": {
       "get": {
         "operationId": "findDuplicates",
         "parameters": [
@@ -618,7 +618,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/merge": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/merge": {
       "post": {
         "operationId": "mergeContacts",
         "parameters": [
@@ -692,7 +692,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/suggestions": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/suggestions": {
       "get": {
         "operationId": "suggestContactRecipients",
         "parameters": [
@@ -762,7 +762,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/categories": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/categories": {
       "get": {
         "operationId": "suggestContactCategories",
         "parameters": [
@@ -824,7 +824,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/books/shares": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/books/shares": {
       "get": {
         "operationId": "listBookShares",
         "description": "Owner only. Labels are resolved through the recipient directory in batches of 25; an unresolvable label is omitted and the grant stays removable.",
@@ -966,7 +966,7 @@
         }
       }
     },
-    "/api/v1/plugins/org.example.contacts/books/shares/search": {
+    "/api/v1/plugins/org.fuzzypeanut.contacts/books/shares/search": {
       "post": {
         "operationId": "searchBookShareRecipients",
         "description": "Owner only. Recipient discovery v1 search for resource type address-book; the owner is never returned. Device credentials are refused.",

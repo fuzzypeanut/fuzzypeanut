@@ -7,8 +7,8 @@ const address=new URL(origin).host;
 const org='owner-spreadsheets';
 const title='Budget witness '+Date.now();
 const revised=title+' revised';
-const start=origin+'/apps/'+org+'/org.example.spreadsheets';
-const api='/api/v1/plugins/org.example.spreadsheets/workbooks';
+const start=origin+'/apps/'+org+'/org.fuzzypeanut.spreadsheets';
+const api='/api/v1/plugins/org.fuzzypeanut.spreadsheets/workbooks';
 const browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM,args:['--no-sandbox','--host-resolver-rules=MAP '+address+' '+process.env.FP_SHEETS_APP_ADDRESS]});
 const request=(page,path='',method='GET',body,revision,key,organization=org)=>page.evaluate(async ({uri,method,body,revision,key,organization})=>{
   const headers={'X-FP-Organization':organization};

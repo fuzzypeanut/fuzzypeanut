@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(crate) const PATH: &str = "/api/v1/plugins/org.example.contacts/books/shares";
-pub(crate) const SEARCH: &str = "/api/v1/plugins/org.example.contacts/books/shares/search";
+pub(crate) const PATH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/books/shares";
+pub(crate) const SEARCH: &str = "/api/v1/plugins/org.fuzzypeanut.contacts/books/shares/search";
 const RESOURCE_TYPE: &str = "address-book";
 const PERSON_LIMIT: i64 = 100;
 const GROUP_LIMIT: i64 = 32;

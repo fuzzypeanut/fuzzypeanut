@@ -5,7 +5,7 @@ import {chromium} from 'playwright-core'
 
 const admin = 'https://gateway:8446'
 const workspace = 'https://workspace:8446'
-const plugin = 'org.example.calendar'
+const plugin = 'org.fuzzypeanut.calendar'
 const organization = 'org-live3'
 const {handle} = JSON.parse(await readFile('/browser/session.json','utf8'))
 const browser = await chromium.launch({args:['--no-sandbox']})
@@ -43,7 +43,7 @@ try {
       if (mode==='install') await capture('01-signed-plugin-admission')
       await page.getByRole('button',{name:'Verify and admit package',exact:true}).click()
       await page.getByText('Admitted Calendar fixture',{exact:false}).waitFor()
-      await page.getByText('Publisher',{exact:false}).filter({hasText:'org.example'}).waitFor()
+      await page.getByText('Publisher',{exact:false}).filter({hasText:'org.fuzzypeanut'}).waitFor()
       if (mode==='install') await capture('02-plugin-details-and-publisher')
     }
     const path = admin+'/api/v1/admin/plugins/'+mode

@@ -140,7 +140,7 @@ The signed module mounts in the Shell and uses its scoped application request fu
 
 From the FuzzyPeanut root, build the backend with `docker build -f components/documents/Dockerfile -t fuzzypeanut-documents:implementation .` and the frontend with `docker build -f components/documents/Web.Dockerfile -t fuzzypeanut-documents-web:implementation .`. The frontend artifact is `/dist/main.js`. Provision `fp_documents` with the existing independent database provisioner. The backend's `migrate` command takes `FP_DATABASE_URL_FILE`. Connected runtime configuration uses the existing fence-bound workload bundle, including `application.json`.
 
-Run `bash components/documents/tests/run-backend.sh` against the isolated image. For signed composition, stage the exact OCI blobs and use `package.py BLOBS IMAGE@DIGEST FRONTEND PUBLISHER_KEY OUTPUT_MANIFEST --version RELEASE`. The default fixture key ID is `org.example.documents-fixture-key`. Admit it only in the disposable Registry. Verify, approve and activate the package through the standard Registry and controller operations. The browser harness expects a synthetic account and the two disposable localhost Shell origins. Use the separate application and administration session boundaries.
+Run `bash components/documents/tests/run-backend.sh` against the isolated image. For signed composition, stage the exact OCI blobs and use `package.py BLOBS IMAGE@DIGEST FRONTEND PUBLISHER_KEY OUTPUT_MANIFEST --version RELEASE`. The default fixture key ID is `org.fuzzypeanut.documents-fixture-key`. Admit it only in the disposable Registry. Verify, approve and activate the package through the standard Registry and controller operations. The browser harness expects a synthetic account and the two disposable localhost Shell origins. Use the separate application and administration session boundaries.
 
 [Private API](documents.openapi.json) · [License inventory and distribution obligations](LICENSING.md) · [Delivery and acceptance](../../prds/Done/0014-documents-native.md)
 
@@ -168,7 +168,7 @@ Run `node tests/collaboration-browser.mjs {group|draft|measure}` in the signed b
 
 ## Files and Mail
 
-Documents provides the optional `org.example.documents.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
+Documents provides the optional `org.fuzzypeanut.documents.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
 
 - Files can create a document from a folder, or link an existing one, and open it here.
 - Mail can attach a copy of a document, directly or through its Files link.

@@ -436,7 +436,8 @@ mod tests {
     fn no_application_id_is_named_by_the_dav_routes() {
         let source = include_str!("carddav.rs");
         let production = source.split("#[cfg(test)]").next().unwrap();
-        assert!(!production.contains("org.example") && !production.contains("/api/v1/plugins/org."));
+        assert!(!production.contains("org.example") && !production.contains("org.fuzzypeanut")
+            && !production.contains("/api/v1/plugins/org."));
     }
 
     #[test]
@@ -450,7 +451,7 @@ mod tests {
     fn destination_foreign_is_bad_gateway() {
         for value in ["https://other.example/dav/carddav/books/personal/a.vcf", "http://fuzzypeanut.example/dav/carddav/books/personal/a.vcf",
             "https://fuzzypeanut.example:8443/dav/carddav/books/personal/a.vcf", "https://fuzzypeanut.example/dav/caldav/calendars/a/b.ics",
-            "/api/v1/plugins/org.example.contacts/contacts"] {
+            "/api/v1/plugins/org.fuzzypeanut.contacts/contacts"] {
             assert_eq!(destination(value, ORIGIN), Err(StatusCode::BAD_GATEWAY), "{value}");
         }
     }

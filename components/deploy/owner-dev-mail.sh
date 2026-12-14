@@ -3,7 +3,7 @@
 # operator-delivered credential key and an egress profile that reaches only the disposable test mail
 # service. Never configure the owner's real mail accounts here.
 mail_org=owner-mail
-mail_plugin=org.example.mail
+mail_plugin=org.fuzzypeanut.mail
 mail_image=${FP_MAIL_IMAGE:-fuzzypeanut-mail:owner-dev}
 mail_web_image=${FP_MAIL_WEB_IMAGE:-fuzzypeanut-mail-web:owner-dev}
 mailtest_project=${project}-mailtest
