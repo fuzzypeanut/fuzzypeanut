@@ -1,0 +1,10 @@
+# Negative fixture: a binary that compiles a crate outside the approved-license policy. notices.sh must refuse it.
+[package]
+name = "seeded"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+copyleft = { path = "../copyleft" }

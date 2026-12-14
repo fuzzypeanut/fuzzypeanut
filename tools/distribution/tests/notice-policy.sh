@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Negative checks of the notice policy (PRD 0040 A-1, PRD 0061 N-5): license expressions as the bundled npm packages
+# declare them, and a seeded crate under GPL-3.0-only, which notices.sh must refuse.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" "$python" python -I -c '
+import sys
+sys.path.insert(0, "/tools")
+from assemble import satisfies
+accepted = {"MIT", "Apache-2.0", "ISC", "Apache-2.0 WITH LLVM-exception"}
+for expression in ("MIT", "(MPL-2.0 OR Apache-2.0)", "(MIT OR GPL-3.0-or-later)", "MIT/Apache-2.0",
+                   "MIT OR SEE LICENSE IN FEEL-FREE.md", "(MIT AND ISC)", "Apache-2.0 WITH LLVM-exception OR GPL-2.0"):
+    assert satisfies(expression, accepted), expression
+for expression in ("GPL-3.0-only", "MIT AND GPL-2.0-only", "SEE LICENSE IN LICENSE", "", "BUSL-1.1", "SSPL-1.0",
+                   "UNLICENSED", "MPL-2.0", "(MIT AND (ISC AND AGPL-3.0-only))"):
+    assert not satisfies(expression, accepted), expression
+print("license expression policy: ok")'
+out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+if log=$(bash tools/distribution/notices.sh tools/distribution/tests/notice-policy seeded amd64 "$out" 2>&1); then
+    echo 'FAIL: a crate under GPL-3.0-only was accepted' >&2
+    exit 1
+fi
+if ! grep -q 'failed to satisfy license requirements' <<<"$log" || ! grep -q 'GPL-3.0-only' <<<"$log"; then
+    printf '%s\nFAIL: notices.sh failed for another reason\n' "$log" >&2
+    exit 1
+fi
+echo 'seeded GPL-3.0-only crate: refused'

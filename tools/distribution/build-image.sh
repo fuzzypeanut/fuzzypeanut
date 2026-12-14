@@ -6,12 +6,17 @@ image=$1 arch=$2
 [[ "$arch" == amd64 || "$arch" == arm64 ]] || exit 2
 mkdir -p "$3"
 output=$(cd "$3" && pwd -P)
-read -r _ context dockerfile < <(awk -v name="$image" '$1 == name { print; exit }' tools/distribution/images.tsv)
+read -r _ context dockerfile frontend < <(awk -v name="$image" '$1 == name { print; exit }' tools/distribution/images.tsv)
 revision=$(git rev-parse HEAD)
 work=$(mktemp -d "$output/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive "$revision" | tar -xf - -C "$work/source"
+# The image's license notice bundle (PRD 0061 N-1 to N-5), from the same source tree and locked dependencies.
+configs=()
+[[ "$frontend" == - ]] || IFS=, read -ra configs <<<"$frontend"
+bash tools/distribution/notices.sh "$work/source" "$(basename "$(dirname "$dockerfile")")" "$arch" "$work/notices" \
+    "${configs[@]}"
 awk '
     /^RUN .*cargo |^RUN target=/ {
         sub(/^RUN /, "RUN --mount=type=cache,id=fp-cargo-registry,target=/usr/local/cargo/registry,sharing=locked ")
@@ -19,7 +24,9 @@ awk '
     {print}
     /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}
 '  "$work/source/$dockerfile" >"$work/Dockerfile"
-args=()
+# The bundle is added to the final stage as files; the runtime image gains no tooling.
+printf 'COPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/%s/\n' "$image" >>"$work/Dockerfile"
+args=(--build-context "fp-notices=$work/notices")
 if [[ "$image" == shell ]]; then
     [[ "$(cat "$output/gateway.revision")" == "$revision" ]] || {
         echo 'Build Gateway from the same source revision before building Shell.' >&2
@@ -38,4 +45,6 @@ docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
     "${args[@]}" --file "$work/Dockerfile" "$work/source/$context"
 python3 tools/distribution/describe_image.py "$work/$image.oci.tar" "$arch" >"$work/$image.digest"
 printf '%s\n' "$revision" >"$work/$image.revision"
-mv "$work/$image.oci.tar" "$work/$image.digest" "$work/$image.revision" "$output/"
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -cf "$work/$image.notices.tar" \
+    -C "$work/notices" .
+mv "$work/$image.oci.tar" "$work/$image.digest" "$work/$image.revision" "$work/$image.notices.tar" "$output/"

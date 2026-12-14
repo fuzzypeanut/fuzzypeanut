@@ -26,3 +26,5 @@ The complete inventory and compatibility review is in [docs/licenses/](docs/lice
 ## Before binary releases
 
 Each published image and frontend artifact must ship a notice bundle that contains the full license texts and copyright notices of the third-party code it contains. That bundle must include the MPL-2.0 source availability statement and the OFL font notices. Producing these bundles is part of release qualification. Source publication does not require them, because no third-party source is vendored.
+
+`tools/distribution/notices.sh` generates these bundles from the locked dependency graph, and every distribution image carries its bundle in `/usr/share/licenses/fuzzypeanut/<image>/` ([docs/licenses](docs/licenses/README.md#notice-bundles-in-images)). The component notice records above are hand-maintained reviews; the generated bundles are authoritative for an artifact.
