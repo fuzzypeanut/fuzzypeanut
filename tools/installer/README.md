@@ -9,6 +9,8 @@
 | `certificates.py` | Checks and reissues certificates under the existing CA and keys |
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `web.Dockerfile` | Builds the Spreadsheets and Presentations front ends, which embed native modules |
+| `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
+| `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 
 The remaining files inspect a signed release manifest for the future published-package path described below. No official trust root exists yet, so that path is not usable for installation.

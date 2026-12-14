@@ -1,0 +1,119 @@
+"""OCI helpers of the release workflow (PRD 0040 R-2, R-3, R-6, R-7).
+
+  merge NAME TAG REVISION AMD64_ARCHIVE ARM64_ARCHIVE LAYOUT
+      Combine the two single-platform OCI archives of build-image.sh into one OCI image layout whose image index
+      lists both platforms with their BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
+      without exactly one linux image for its architecture, without both attestations, or whose image is not
+      labelled as a development release. Prints the multi-architecture index digest.
+  reindex INDEX SERIAL DAYS
+      Print INDEX unsigned, with a new serial, generatedAt now and expiresAt DAYS later (the weekly re-signing).
+  referrers DISCOVERED
+      Check `oras discover --format json` output: per platform, one notice bundle and one Trivy report.
+"""
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+ARCHITECTURES = ("amd64", "arm64")
+INDEX = "application/vnd.oci.image.index.v1+json"
+NOTICE = "development release, not for production"
+SOURCE = "https://github.com/fuzzypeanut/fuzzypeanut"
+NOTICES_TYPE = "application/vnd.fuzzypeanut.notices.v1+tar"
+TRIVY_TYPE = "application/vnd.fuzzypeanut.trivy.v1+json"
+PLATFORM = "org.fuzzypeanut.platform"
+
+
+def blob(layout, descriptor):
+    content = (layout / "blobs" / "sha256" / descriptor["digest"].removeprefix("sha256:")).read_bytes()
+    if len(content) != descriptor["size"] or "sha256:" + hashlib.sha256(content).hexdigest() != descriptor["digest"]:
+        raise SystemExit(f"OCI descriptor {descriptor['digest']} does not match its bytes")
+    return content
+
+
+def put(layout, content):
+    digest = hashlib.sha256(content).hexdigest()
+    (layout / "blobs" / "sha256" / digest).write_bytes(content)
+    return "sha256:" + digest, len(content)
+
+
+def platform_children(layout, archive, name, arch):
+    with tarfile.open(archive) as source:
+        top = json.loads(source.extractfile("index.json").read())
+        for member in source.getmembers():
+            if member.isfile() and member.name.startswith("blobs/sha256/"):
+                target = layout / member.name
+                if not target.exists():
+                    target.write_bytes(source.extractfile(member).read())
+    wrapped, = top["manifests"]
+    if wrapped["mediaType"] != INDEX:
+        raise SystemExit(f"{name} {arch}: expected the BuildKit image index with attestations")
+    children = json.loads(blob(layout, wrapped))["manifests"]
+    images = [c for c in children if c.get("platform", {}).get("os") == "linux"]
+    if len(images) != 1 or images[0]["platform"].get("architecture") != arch:
+        raise SystemExit(f"{name} {arch}: expected exactly one linux/{arch} image")
+    image = images[0]
+    config = json.loads(blob(layout, json.loads(blob(layout, image))["config"]))
+    if NOTICE not in config.get("config", {}).get("Labels", {}).get("org.opencontainers.image.description", ""):
+        raise SystemExit(f"{name} {arch}: the image is not labelled as a {NOTICE}")
+    predicates = set()
+    for child in children:
+        annotations = child.get("annotations", {})
+        if (annotations.get("vnd.docker.reference.type") == "attestation-manifest"
+                and annotations.get("vnd.docker.reference.digest") == image["digest"]):
+            predicates |= {layer.get("annotations", {}).get("in-toto.io/predicate-type")
+                           for layer in json.loads(blob(layout, child))["layers"]}
+    if "https://spdx.dev/Document" not in predicates or not any(
+            str(p).startswith("https://slsa.dev/provenance/") for p in predicates):
+        raise SystemExit(f"{name} {arch}: SBOM or provenance attestation missing")
+    if len(children) != 2:
+        raise SystemExit(f"{name} {arch}: expected one image and its attestation manifest")
+    return children
+
+
+def merge(name, tag, revision, amd64, arm64, layout):
+    layout = Path(layout)
+    (layout / "blobs" / "sha256").mkdir(parents=True)
+    children = []
+    for arch, archive in zip(ARCHITECTURES, (amd64, arm64)):
+        children += platform_children(layout, archive, name, arch)
+    index = {"schemaVersion": 2, "mediaType": INDEX, "manifests": children,
+             "annotations": {"org.opencontainers.image.description": f"FuzzyPeanut {name}: {NOTICE}",
+                             "org.opencontainers.image.version": tag,
+                             "org.opencontainers.image.revision": revision,
+                             "org.opencontainers.image.source": SOURCE}}
+    digest, size = put(layout, json.dumps(index, separators=(",", ":")).encode())
+    (layout / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}')
+    (layout / "index.json").write_text(json.dumps({
+        "schemaVersion": 2, "mediaType": INDEX,
+        "manifests": [{"mediaType": INDEX, "digest": digest, "size": size,
+                       "annotations": {"org.opencontainers.image.ref.name": tag}}]}))
+    print(digest)
+
+
+def reindex(path, serial, days):
+    document = json.loads(Path(path).read_text())
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    if int(serial) <= document["source"]["serial"]:
+        raise SystemExit("The new serial must exceed the published one")
+    document["source"].update(serial=int(serial), generatedAt=now.strftime(stamp),
+                              expiresAt=(now + timedelta(days=int(days))).strftime(stamp))
+    document["integrity"] = {}
+    print(json.dumps(document))
+
+
+def referrers(path):
+    found = json.loads(Path(path).read_text()).get("referrers") or []
+    seen = sorted((r.get("artifactType"), r.get("annotations", {}).get(PLATFORM)) for r in found)
+    expected = sorted((kind, f"linux/{arch}") for kind in (NOTICES_TYPE, TRIVY_TYPE) for arch in ARCHITECTURES)
+    if seen != expected:
+        raise SystemExit(f"Expected referrers {expected}, found {seen}")
+
+
+COMMANDS = {"merge": (merge, 6), "reindex": (reindex, 3), "referrers": (referrers, 1)}
+if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
+    raise SystemExit(__doc__)
+COMMANDS[sys.argv[1]][0](*sys.argv[2:])

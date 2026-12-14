@@ -6,7 +6,7 @@ image=$1 arch=$2
 [[ "$arch" == amd64 || "$arch" == arm64 ]] || exit 2
 mkdir -p "$3"
 output=$(cd "$3" && pwd -P)
-read -r _ context dockerfile frontend < <(awk -v name="$image" '$1 == name { print; exit }' tools/distribution/images.tsv)
+read -r _ context dockerfile frontend _ < <(awk -v name="$image" '$1 == name { print; exit }' tools/distribution/images.tsv)
 revision=$(git rev-parse HEAD)
 work=$(mktemp -d "$output/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
@@ -39,7 +39,11 @@ if [[ "$image" == shell ]]; then
 fi
 export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
+# Every image says what it is (PRD 0040 R-7): no image of this repository is a production release.
 docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
+    --label "org.opencontainers.image.description=FuzzyPeanut $image: development release, not for production" \
+    --label org.opencontainers.image.source=https://github.com/fuzzypeanut/fuzzypeanut \
+    --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.licenses=Apache-2.0 \
     --tag "ghcr.io/fuzzypeanut/$image:git-$revision" \
     --output "type=oci,dest=$work/$image.oci.tar,rewrite-timestamp=true" \
     "${args[@]}" --file "$work/Dockerfile" "$work/source/$context"

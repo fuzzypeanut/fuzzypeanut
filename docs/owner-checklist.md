@@ -61,7 +61,7 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
     -f name=main -f type=branch
   ```
 
-- [ ] Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk. Give `release-publisher.pub` and `release-index.pub` to increment 3.
+- [ ] Generate `FP_RELEASE_PUBLISHER_KEY` and `FP_RELEASE_INDEX_KEY` straight into the environment's secrets. The private keys exist only in the pipe; only the public halves reach the disk.
 
   ```bash
   set -o pipefail
@@ -78,12 +78,26 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh secret list --env release --repo fuzzypeanut/fuzzypeanut
   ```
 
+- [ ] Commit the public halves: in a worktree on a new branch, run the command below, then open a PR. `release-publisher.pub` and `release-index.pub` are public, so an agent may do this step. Until it merges, every publish is refused.
+
+  ```bash
+  docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+    python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+    python -B tools/distribution/release-keys.py fill tools/installer/official-release.json release-publisher.pub release-index.pub
+  ```
+
 - [ ] Enable Pages from GitHub Actions, then allow public packages under organization Settings → Packages:
 
   ```bash
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] After increment 3 merges, approve the first publish: open the release run in Actions and choose Review deployments.
+- [ ] Turn the release path on, once the public keys have merged; until then merges to `main` skip the release jobs:
+
+  ```bash
+  gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
+  ```
+
+- [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.

@@ -1,0 +1,21 @@
+{
+  "channel": "development",
+  "notice": "development release, not for production",
+  "namespace": "org.fuzzypeanut",
+  "registry": "ghcr.io/fuzzypeanut",
+  "source": {
+    "url": "https://fuzzypeanut.github.io/fuzzypeanut/",
+    "name": "fuzzypeanut-development-not-for-production",
+    "hosts": [
+      "pkg-containers.githubusercontent.com"
+    ],
+    "expiresDays": 30,
+    "indexKeyId": "org.fuzzypeanut.index-1",
+    "indexKeyFingerprint": "UNSET-owner-actions-2-and-3"
+  },
+  "publisher": {
+    "keyId": "org.fuzzypeanut.release-1",
+    "publicKey": "UNSET-owner-actions-2-and-3",
+    "fingerprint": "UNSET-owner-actions-2-and-3"
+  }
+}

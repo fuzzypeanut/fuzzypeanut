@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# The release workflow's publish logic (PRD 0040 increment 3). .github/workflows/release.yml runs it for real in the
+# `release` environment and, on pull requests, as a dry-run with test-only keys and throwaway local registries.
+#
+#   stage ARTIFACTS N OFFICIAL OUT
+#       From the build matrix's ARTIFACTS (amd64/ and arm64/, as build-image.sh and build-frontend.sh write them):
+#       combine each image into a two-platform OCI index tagged <base>-dev.N, attach its notice bundles and Trivy
+#       reports as referrers, sign the seven packages with the publisher key through publish.py, index them and sign
+#       the index with the index key, pass every package through Registry admission, build and sign the installer
+#       bundle and install.sh, assemble and sign suite.json, verify every signature against the public keys in
+#       OFFICIAL, and push images and the source tree to the staging registry. OUT/site is the source tree (Pages).
+#   publish OUT DESTINATION
+#       Copy the staged images, their referrers and the source artifact to DESTINATION (ghcr.io/fuzzypeanut).
+#       Every tag is checked first; a tag that exists with another digest stops the publication before any push.
+#   resign DESTINATION N OFFICIAL OUT
+#       Re-sign DESTINATION's current source index (source:dev) with serial N and a new expiry, without rebuilding,
+#       and push it as source:dev.N; OUT/site is the new tree.
+#
+# Environment: FP_RELEASE_KEYS, a private directory holding publisher/publisher.key and index/index.key (PKCS#8
+# PEM, mode 0600), which the caller creates and removes; no key is ever copied below OUT. FP_STAGING, the staging
+# registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
+# registry (dry-run only).
+set -euo pipefail
+umask 022
+cd "$(dirname "$0")/../.."
+repo=$PWD
+python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+# ORAS 1.4.0 (multi-architecture index).
+oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
+official_registry=ghcr.io/fuzzypeanut
+# Install order of suite.sh: capability providers before their consumers.
+apps=(contacts documents spreadsheets presentations files mail calendar)
+declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
+    [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
+notices_type=application/vnd.fuzzypeanut.notices.v1+tar
+trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
+mounts=(-v "$repo:$repo:ro")
+
+say() { printf '==> %s\n' "$*"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+py() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" "${mounts[@]}" -w "$PWD" "$python_image" python -B "$@"
+}
+# ORAS reads registry credentials from the Docker client configuration (docker login), read-only.
+oras() {
+    local config=${DOCKER_CONFIG:-$HOME/.docker}
+    mkdir -p "$config"
+    docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/oras -v "$config:/oras/.docker:ro" \
+        "${mounts[@]}" -w "$PWD" "$oras_image" "$@"
+}
+registry_tool() {
+    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --user "$(id -u):$(id -g)" "$@"
+}
+base_version() { awk -v name="$1" '$1 == name { print $5; exit }' tools/distribution/images.tsv; }
+digest_of() { printf 'sha256:%s' "$(sha256sum "$1" | cut -d' ' -f1)"; }
+verify_file() {
+    py -c 'import subprocess, sys; subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", sys.argv[1],
+        "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
+        fail "$2: the signature does not verify with the committed publisher key"
+}
+load_keys() {
+    keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
+    [[ -f "$keys/publisher/publisher.key" && -f "$keys/index/index.key" ]] || fail 'FP_RELEASE_KEYS lacks a key'
+    mounts+=(-v "$keys:$keys:ro")
+    # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
+    py tools/distribution/release-keys.py check "$official" "$keys/publisher/publisher.key" "$keys/index/index.key"
+    py tools/distribution/release-keys.py pem "$official" >"$out/publisher.pem"
+    py tools/distribution/release-keys.py trust "$official" >"$out/trust.json"
+    fingerprint=$(py tools/distribution/release-keys.py fingerprint "$official")
+    key_id=$(jq -er .publisher.keyId "$official")
+    days=$(jq -er .source.expiresDays "$official")
+    [[ "$(jq -er .namespace "$official")" == org.fuzzypeanut && "$(jq -er .registry "$official")" == "$official_registry" ]] ||
+        fail 'official-release.json must name the org.fuzzypeanut namespace and ghcr.io/fuzzypeanut'
+}
+sign_index() {
+    registry_tool -v "$1:/index.json:ro" -v "$keys/index/index.key:/index.key:ro" "$registry_image" sign-index /index.json /index.key
+}
+verify_index() {
+    local summary
+    summary=$(registry_tool -v "$1:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint")
+    [[ "$(jq -r '.serial, .expired' <<<"$summary" | paste -sd' ')" == "$2 false" ]] ||
+        fail "The signed index does not have serial $2: $summary"
+}
+# Searches every output for the private keys themselves (A-7).
+no_key_material() {
+    ! grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$keys/publisher/publisher.key" "$keys/index/index.key") "$@" ||
+        fail 'Key material found in the release output'
+}
+# Every tag of the release, checked before anything is pushed: absent, or already this release's digest (a rerun).
+guard() {
+    local reference=$1 digest=$2 descriptor error
+    if descriptor=$(oras manifest fetch "${destination_http[@]}" --descriptor "$reference" 2>"$out/guard.err"); then
+        [[ "$(jq -r .digest <<<"$descriptor")" == "$digest" ]] || fail "$reference already exists with another digest"
+        return 1
+    fi
+    error=$(cat "$out/guard.err")
+    # A missing repository or tag. GHCR answers DENIED for a package that does not exist yet.
+    [[ "$error" =~ (not\ found|NOT_FOUND|NAME_UNKNOWN|MANIFEST_UNKNOWN|DENIED|denied) ]] || fail "$reference: $error"
+}
+check_pushed() {
+    local plain=("${@:3}") descriptor
+    descriptor=$(oras manifest fetch "${plain[@]}" --descriptor "$1")
+    [[ "$(jq -r .digest <<<"$descriptor")" == "$2" ]] || fail "$1 does not resolve to $2"
+}
+check_referrers() {
+    oras discover "${@:2}" --format json "$1" >"$out/referrers.json"
+    py tools/distribution/release-image.py referrers "$out/referrers.json"
+}
+
+stage() {
+    [[ $# == 4 && "$2" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: release.sh stage ARTIFACTS N OFFICIAL OUT'
+    artifacts=$(realpath "$1") n=$2 official=$(realpath "$3")
+    mkdir -p "$4"
+    out=$(realpath "$4")
+    [[ ! -e "$out/site" ]] || fail "$out already holds a release"
+    mounts+=(-v "$artifacts:$artifacts:ro" -v "$official:$official:ro" -v "$out:$out")
+    load_keys
+    local revision name arch tag digest app suite_version
+    revision=$(git rev-parse HEAD)
+    suite_version=0.1.0-dev.$n
+    mapfile -t names < <(awk '!/^#/ && NF { print $1 }' tools/distribution/images.tsv)
+
+    say "Checking both architectures' build outputs ($revision)"
+    for arch in amd64 arm64; do
+        for name in "${names[@]}"; do
+            for file in oci.tar revision notices.tar vulnerabilities.json; do
+                [[ -s "$artifacts/$arch/$name.$file" ]] || fail "Missing $arch/$name.$file"
+            done
+            [[ "$(cat "$artifacts/$arch/$name.revision")" == "$revision" ]] || fail "$arch/$name was built from another revision"
+        done
+    done
+    for app in "${apps[@]}"; do
+        cmp -s "$artifacts/amd64/$app.main.js" "$artifacts/arm64/$app.main.js" ||
+            fail "$app: the AMD64 and ARM64 frontend builds differ"
+    done
+
+    say 'Combining each image into a two-platform index and staging it'
+    mkdir "$out/layouts"
+    : >"$out/images.txt"
+    for name in "${names[@]}"; do
+        tag=$(base_version "$name")-dev.$n
+        [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || fail "$name has no base version in images.tsv"
+        digest=$(py tools/distribution/release-image.py merge "$name" "$tag" "$revision" \
+            "$artifacts/amd64/$name.oci.tar" "$artifacts/arm64/$name.oci.tar" "$out/layouts/$name")
+        oras cp --from-oci-layout "$out/layouts/$name:$tag" --to-plain-http "$staging/$name:$tag" >/dev/null
+        for arch in amd64 arm64; do
+            (cd "$artifacts" && oras attach --plain-http --artifact-type "$notices_type" \
+                --annotation "org.fuzzypeanut.platform=linux/$arch" "$staging/$name@$digest" \
+                "$arch/$name.notices.tar:application/x-tar" >/dev/null)
+            (cd "$artifacts" && oras attach --plain-http --artifact-type "$trivy_type" \
+                --annotation "org.fuzzypeanut.platform=linux/$arch" "$staging/$name@$digest" \
+                "$arch/$name.vulnerabilities.json:application/json" >/dev/null)
+        done
+        printf '%s %s %s\n' "$name" "$tag" "$digest" >>"$out/images.txt"
+        printf '    %s:%s %s\n' "$name" "$tag" "$digest"
+    done
+    registry_image=$staging/registry@$(awk '$1 == "registry" { print $3 }' "$out/images.txt")
+    docker pull -q "$registry_image" >/dev/null
+
+    say 'Signing the seven packages with the publisher key'
+    local root="$out/publisher" incoming
+    mkdir -p "$root/operator" "$root/sources" "$root/ca"
+    cp "$out/trust.json" "$root/operator/publisher-trust.json"
+    for app in "${apps[@]}"; do
+        digest=$(awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt")
+        incoming="$root/sources/.incoming-$app"
+        mkdir -p "$incoming/blobs"
+        cp "$out/layouts/$app/blobs/sha256/${digest#sha256:}" "$incoming/blobs/"
+        cp "$artifacts/amd64/$app.main.js" "$incoming/main.js"
+        # The key directory is the packagers' ca/, where some write their signing payload; nothing else is in it.
+        docker run --rm --network none -v "$root:/owner" -v "$keys/publisher:/owner/ca" \
+            -v "$repo/components:/components:ro" -v "$repo/tools/installer/publish.py:/publish.py:ro" \
+            -e "FP_PUBLISHER_KEY_ID=$key_id" "$python_image" python -B /publish.py package "$app" "${source_dir[$app]}" \
+            "$(base_version "$app")-dev.$n" "$official_registry/$app@$digest" amd64,arm64 "$(id -u)"
+        rm -rf "$incoming"
+    done
+    docker run --rm --network none -v "$root:/owner" -v "$official:/official.json:ro" \
+        -v "$repo/tools/installer/publish.py:/publish.py:ro" "$python_image" python -B /publish.py index "$n" "$(id -u)" \
+        /official.json
+
+    say 'Signing the source index with the index key'
+    mkdir -p "$out/site/blobs/sha256"
+    sign_index "$root/sources/.index-unsigned.json" >"$out/site/index.json"
+    verify_index "$out/site/index.json" "$n"
+    for app in "${apps[@]}"; do
+        registry_tool -v "$out/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" \
+            --select "org.fuzzypeanut.$app" "$(base_version "$app")-dev.$n" >/dev/null
+    done
+    cp "$root/sources/local/blobs/sha256/"* "$out/site/blobs/sha256/"
+
+    say 'Registry admission of every package on both architectures (verify-packages.sh)'
+    local admission="$out/admission"
+    mkdir -p "$admission/packages/blobs" "$admission/digests"
+    for blob in "$out"/layouts/*/blobs/sha256/* "$out"/site/blobs/sha256/*; do
+        [[ -e "$admission/packages/blobs/${blob##*/}" ]] || cp -l "$blob" "$admission/packages/blobs/"
+    done
+    for app in "${apps[@]}"; do
+        cp "$root/operator/$app-manifest.json" "$admission/packages/$app.json"
+        awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt" >"$admission/digests/$app.digest"
+    done
+    chmod -R a+rX "$admission"
+    for arch in amd64 arm64; do
+        bash tools/distribution/verify-packages.sh "$registry_image" "$arch" "$admission/packages" "$out/trust.json" \
+            "$admission/digests" >"$out/packages-$arch.json"
+    done
+    rm -rf "$admission"
+
+    say 'Building and signing the installer bundle and install.sh (R-14)'
+    git archive --format=tar HEAD -- tools/installer components/deploy LICENSE NOTICE INSTALL.md \
+        ':(exclude)tools/installer/tests' ':(exclude)components/deploy/tests' | gzip -9n >"$out/site/fuzzypeanut-installer.tar.gz"
+    py -c 'import sys; from pathlib import Path
+template, url, version, pem = sys.argv[1:]
+text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
+sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip()))' \
+        tools/installer/install.sh.in "$(jq -er .source.url "$official")" "$suite_version" "$out/publisher.pem" \
+        >"$out/site/install.sh"
+    for file in fuzzypeanut-installer.tar.gz install.sh; do
+        bash tools/distribution/sign-suite-candidate.sh "$out/site/$file" "$keys/publisher/publisher.key" >"$out/site/$file.sig"
+        verify_file "$out/publisher.pem" "$out/site/$file"
+    done
+
+    say "Assembling and signing suite.json $suite_version"
+    jq -n --arg version "$suite_version" \
+        --arg bundle "$(digest_of "$out/site/fuzzypeanut-installer.tar.gz")" --arg bootstrap "$(digest_of "$out/site/install.sh")" \
+        --arg postgres "docker.io/library/postgres@$(grep -oPm1 'postgres:[^@\s]*@\Ksha256:[a-f0-9]{64}' components/deploy/compose.yaml)" \
+        --arg storage "docker.io/versity/versitygw@$(grep -oPm1 'versitygw@\Ksha256:[a-f0-9]{64}' tools/installer/compose.yaml)" \
+        --slurpfile amd64 "$out/packages-amd64.json" --slurpfile arm64 "$out/packages-arm64.json" '
+        {version: $version, installer: {"fuzzypeanut-installer.tar.gz": $bundle, "install.sh": $bootstrap},
+         platforms: {amd64: {infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: $amd64[0]},
+                     arm64: {infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: $arm64[0]}}}' \
+        >"$out/suite-inputs.json"
+    py tools/distribution/assemble-suite.py "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
+    bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
+    for arch in amd64 arm64; do
+        bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" >/dev/null
+    done
+    [[ "$(jq -r .channel "$out/site/suite.json")" == development ]] || fail 'suite.json is not marked development'
+    no_key_material "$out" "$artifacts"
+
+    say "Staging the source tree as source:dev.$n"
+    chmod -R a+rX "$out/site"
+    (cd "$out" && oras push --plain-http --artifact-type application/vnd.fuzzypeanut.source.v1 \
+        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: development release, not for production" \
+        "$staging/source:dev.$n" site >/dev/null)
+    digest=$(oras manifest fetch --plain-http --descriptor "$staging/source:dev.$n" | jq -er .digest)
+    printf 'source dev.%s %s\n' "$n" "$digest" >>"$out/images.txt"
+
+    say 'Verifying the staged release'
+    while read -r name tag digest; do
+        check_pushed "$staging/$name:$tag" "$digest" --plain-http
+        [[ "$name" == source ]] || check_referrers "$staging/$name@$digest" --plain-http
+    done <"$out/images.txt"
+    say "Staged release $suite_version: $(wc -l <"$out/images.txt") artifacts"
+}
+
+publish() {
+    [[ $# == 2 ]] || fail 'Usage: release.sh publish OUT DESTINATION'
+    out=$(realpath "$1") destination=$2
+    mounts+=(-v "$out:$out")
+    destination_http=()
+    [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
+    local name tag digest pending=()
+    [[ -s "$out/images.txt" ]] || fail "$out holds no staged release"
+    say "Checking every tag at $destination before pushing"
+    while read -r name tag digest; do
+        if guard "$destination/$name:$tag" "$digest"; then pending+=("$name $tag $digest"); else
+            echo "    $name:$tag is already published with this digest"
+        fi
+    done <"$out/images.txt"
+    say "Pushing ${#pending[@]} artifacts with their referrers"
+    local to=()
+    [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || to=(--to-plain-http)
+    for entry in "${pending[@]}"; do
+        read -r name tag digest <<<"$entry"
+        oras cp -r --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
+        printf '    %s/%s:%s %s\n' "$destination" "$name" "$tag" "$digest"
+    done
+    tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")
+    oras tag "${destination_http[@]}" "$destination/source:$tag" dev >/dev/null
+    say 'Verifying the published release'
+    while read -r name tag digest; do
+        check_pushed "$destination/$name:$tag" "$digest" "${destination_http[@]}"
+        [[ "$name" == source ]] || check_referrers "$destination/$name@$digest" "${destination_http[@]}"
+    done <"$out/images.txt"
+    check_pushed "$destination/source:dev" "$(awk '$1 == "source" { print $3 }' "$out/images.txt")" "${destination_http[@]}"
+}
+
+resign() {
+    [[ $# == 4 && "$2" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: release.sh resign DESTINATION N OFFICIAL OUT'
+    destination=$1 n=$2 official=$(realpath "$3")
+    mkdir -p "$4"
+    out=$(realpath "$4")
+    [[ ! -e "$out/site" ]] || fail "$out already holds a release"
+    mounts+=(-v "$official:$official:ro" -v "$out:$out")
+    destination_http=()
+    [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
+    load_keys
+    local digest serial arch
+    say "Re-signing $destination/source:dev with serial $n"
+    mkdir "$out/pulled"
+    (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:dev" >/dev/null)
+    [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail 'source:dev holds no source tree'
+    # The published release's own Registry, from its verified suite.json, signs and verifies the new index.
+    arch=$(docker version --format '{{.Server.Arch}}')
+    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" >/dev/null
+    registry_image=$(jq -er --arg arch "$arch" '.platforms[$arch].images.registry' "$out/pulled/site/suite.json")
+    registry_image=$destination/${registry_image#"$official_registry/"}
+    docker pull -q "$registry_image" >/dev/null
+    serial=$(registry_tool -v "$out/pulled/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json \
+        "$fingerprint" --local | jq -er .serial)
+    py tools/distribution/release-image.py reindex "$out/pulled/site/index.json" "$n" "$days" >"$out/index-unsigned.json"
+    mv "$out/pulled/site" "$out/site"
+    sign_index "$out/index-unsigned.json" >"$out/site/index.json"
+    verify_index "$out/site/index.json" "$n"
+    no_key_material "$out"
+    printf '    serial %s -> %s\n' "$serial" "$n"
+    guard "$destination/source:dev.$n" none || fail "source:dev.$n already exists"
+    chmod -R a+rX "$out/site"
+    (cd "$out" && oras push "${destination_http[@]}" --artifact-type application/vnd.fuzzypeanut.source.v1 \
+        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: development release, not for production" \
+        "$destination/source:dev.$n" site >/dev/null)
+    digest=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:dev.$n" | jq -er .digest)
+    oras tag "${destination_http[@]}" "$destination/source:dev.$n" dev >/dev/null
+    check_pushed "$destination/source:dev" "$digest" "${destination_http[@]}"
+}
+
+case "${1:-}" in
+    stage | publish | resign) command=$1; shift; "$command" "$@" ;;
+    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
+esac
