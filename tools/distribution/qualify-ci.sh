@@ -71,6 +71,18 @@ case "${1:-}" in
       mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash components/mail/tests/run.sh ;;
     esac
     ;;
+  mail-browser|mail-performance)
+    # Mail's Chromium suite (GreenMail) or its Dovecot performance suite with browser frame timing.
+    build_frontend mail
+    build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
+    build . components/mail/Dockerfile fp-ci-app:local
+    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+    suite=ui; [[ "$1" == mail-performance ]] && suite=performance
+    mkdir -p "$RUNNER_TEMP/mail-evidence"
+    FP_TEST_SUITE=$suite FP_TEST_DIST="$work/tree/app/dist" FP_MAIL_SCREENSHOTS="$RUNNER_TEMP/mail-evidence" \
+      FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local \
+      bash components/mail/tests/run.sh
+    ;;
   platform)
     case "$default_app" in
       fp-auth)
@@ -244,20 +256,11 @@ case "${1:-}" in
       FP_TEST_SHELL_IMAGE=fp-ci-shell:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local \
       bash components/deployment-controller/tests/live_automatic_compose.sh
     ;;
-  mail-browser)
-    # Chromium against the real Mail service, Authorization and a test mail server, mounted by the fixture host.
-    build_frontend mail
-    build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
-    build . components/mail/Dockerfile fp-ci-app:local
-    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-    FP_TEST_SUITE=ui FP_TEST_DIST="$work/tree/app/dist" FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local \
-      FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local bash components/mail/tests/run.sh
-    ;;
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
-  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | mail-browser | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
+  *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | mail-browser | mail-performance | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
 esac
