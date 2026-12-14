@@ -72,7 +72,7 @@ These are planning baselines. Each milestone must be refined into independently 
 1. [0040 Official container distribution](Todo/0040-official-container-distribution.md), next (owner decision 2026-12-13).
 2. [0041 External identity provider](Todo/0041-external-identity-provider.md).
 3. [0042 Cross-app contextual actions](Todo/0042-cross-app-contextual-actions.md).
-4. Application increments: [0043 Office editors require Files](Todo/0043-office-editors-require-files.md) (needs 0042), Mail [0044](Todo/0044-mail-organize-and-find.md), [0045](Todo/0045-mail-daily-productivity.md) and [0046](Todo/0046-mail-automation-and-collaboration.md), Files [0047](Todo/0047-files-storage-and-administration.md) and [0048](Todo/0048-files-interoperability.md), [0049 Documents Office fidelity](Todo/0049-documents-office-fidelity.md) and [0050 Spreadsheets Office fidelity](Todo/0050-spreadsheets-office-fidelity.md). Mail's increments only lack verification, so they come first among the apps; 0049 and 0050 need the owner to lift the Office feature freeze.
+4. Application increments: [0043 Office editors require Files](Todo/0043-office-editors-require-files.md) (needs 0042), Mail [0044](Todo/0044-mail-organize-and-find.md), [0045](Done/0045-mail-daily-productivity.md) and [0046](Todo/0046-mail-automation-and-collaboration.md), Files [0047](Todo/0047-files-storage-and-administration.md) and [0048](Todo/0048-files-interoperability.md), [0049 Documents Office fidelity](Todo/0049-documents-office-fidelity.md) and [0050 Spreadsheets Office fidelity](Todo/0050-spreadsheets-office-fidelity.md). Mail's increments only lack verification, so they come first among the apps; 0049 and 0050 need the owner to lift the Office feature freeze.
 5. The rest, in dependency order:
    - [0051 Complete-suite installation](Todo/0051-installation-complete-suite.md) closes once 0040 publishes the packages it verifies.
    - [0052 Component repositories](Todo/0052-component-repositories.md) needs 0040's release scheme and 0031's install path.
@@ -91,7 +91,7 @@ These are planning baselines. Each milestone must be refined into independently 
 | 0007 | 0051 |
 | 0009 | 0061 |
 | 0010 | 0040 |
-| 0011 | Done: 0011 (increment 1). Todo: 0044, 0045, 0046 (increments 2 to 4) |
+| 0011 | Done: 0011 (increment 1), 0045 (increment 3). Todo: 0044, 0046 (increments 2 and 4) |
 | 0012 | Done: 0012, 0012-2, 0012-3, 0012-4 |
 | 0013 | Done: 0013, 0013-2, 0013-3. Todo: 0047 (follow-ups), 0048 (increment 4) |
 | 0014 | Done: 0014, 0014-2, 0014-3, 0014-4. Todo: 0049 |
