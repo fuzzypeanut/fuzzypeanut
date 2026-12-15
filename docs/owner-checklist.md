@@ -25,6 +25,7 @@ A client on another device needs an installation it can reach: install with `FP_
 - [ ] CalDAV with DAVx5. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
 - [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](../prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
 - [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](../prds/Done/0016-4-presentations-office-interoperability.md).
+- [ ] WebDAV for Files with Windows Explorer, macOS Finder and GNOME Files at `https://<app host>/dav/webdav/`, with an application password from **Connected devices** in Files: mount, browse, upload a large file, edit a file (a new revision appears in Files), rename, move, delete (the item goes to the trash), and revocation (the next request fails). Record client version and platform. [PRD 0048](../prds/Todo/0048-files-interoperability.md) D-3; record in [Files verification](../components/files/VERIFICATION.md#prd-0048-traceability-webdav-and-desktop-sync).
 
 ## Signed releases in owner-dev
 

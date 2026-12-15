@@ -131,6 +131,7 @@ services:
       FP_FRONTEND_BLOBS: /packages
       FP_CARDDAV_ENABLED: ${FP_OWNER_CARDDAV_ENABLED:-1}
       FP_CALDAV_ENABLED: ${FP_OWNER_CALDAV_ENABLED:-1}
+      FP_WEBDAV_ENABLED: ${FP_OWNER_WEBDAV_ENABLED:-1}
     volumes: ["${FP_SECRETS_DIR}/app:/run/fp:ro", "${FP_SECRETS_DIR}/packages:/packages:ro"]
     networks: [postgres, ingress, connected]
     ports: ["127.0.0.1:18443:8443"]

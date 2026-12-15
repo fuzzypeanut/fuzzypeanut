@@ -6,11 +6,12 @@ enum Protocol {
     #[default]
     CardDav,
     CalDav,
+    WebDav,
 }
 
 impl Protocol {
     fn name(self) -> &'static str {
-        match self { Self::CardDav => "carddav", Self::CalDav => "caldav" }
+        match self { Self::CardDav => "carddav", Self::CalDav => "caldav", Self::WebDav => "webdav" }
     }
 }
 
@@ -311,7 +312,16 @@ async fn audit(
 
 #[cfg(test)]
 mod tests {
-    use super::Route;
+    use super::{Protocol, Route};
+
+    #[test]
+    fn webdav_is_a_separate_device_protocol() {
+        for (text, name) in [("\"carddav\"", "carddav"), ("\"caldav\"", "caldav"), ("\"webdav\"", "webdav")] {
+            assert_eq!(serde_json::from_str::<Protocol>(text).unwrap().name(), name);
+        }
+        assert_eq!(Protocol::default().name(), "carddav");
+        assert!(serde_json::from_str::<Protocol>("\"WebDAV\"").is_err() && serde_json::from_str::<Protocol>("\"dav\"").is_err());
+    }
 
     fn route(owner: &str, action: &str, id: &str) -> Route {
         Route { owner: owner.into(), action: action.into(), id: id.into() }

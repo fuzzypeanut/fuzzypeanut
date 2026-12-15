@@ -200,6 +200,9 @@ workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 docker rm -f "$mail_server" >/dev/null
 browser carddav
+browser webdav
+bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
+browser webdav_revoke
 browser seed
 browser verify
 

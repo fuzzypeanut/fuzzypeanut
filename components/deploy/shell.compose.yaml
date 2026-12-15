@@ -14,6 +14,7 @@ services:
       FP_FRONTEND_BLOBS: /var/lib/fp/frontend
       FP_CARDDAV_ENABLED: ${FP_SHELL_CARDDAV_ENABLED:-0}
       FP_CALDAV_ENABLED: ${FP_SHELL_CALDAV_ENABLED:-0}
+      FP_WEBDAV_ENABLED: ${FP_SHELL_WEBDAV_ENABLED:-0}
     volumes:
       - type: bind
         source: "${FP_SHELL_RUNTIME_SECRETS_DIR:?Set the scoped Shell input directory}"

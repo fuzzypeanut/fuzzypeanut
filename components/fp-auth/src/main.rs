@@ -244,7 +244,7 @@ async fn issue_device(app:&App,subject:Uuid,handle:&str,input:DeviceIssue) -> Re
     let Ok(url) = app.identity.join("/internal/v1/identity/devices/issue") else {return unavailable()};
     let mut data = json!({"handle":handle,"organization":input.organization,"name":input.name,"books":input.books});
     if let Some(protocol) = input.protocol {
-        if !matches!(protocol.as_str(), "carddav" | "caldav") { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST") }
+        if !matches!(protocol.as_str(), "carddav" | "caldav" | "webdav") { return failure(StatusCode::BAD_REQUEST,"INVALID_REQUEST") }
         data["protocol"] = json!(protocol);
     }
     let Ok(bytes) = serde_json::to_vec(&data) else {return unavailable()};

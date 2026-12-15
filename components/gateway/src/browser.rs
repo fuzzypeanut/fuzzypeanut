@@ -458,6 +458,7 @@ pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
         "providers": providers,
         "carddav":super::carddav::enabled(&app),
         "caldav":super::carddav::calendar_enabled(&app),
+        "webdav":super::carddav::files_enabled(&app),
         "administration":app.administration_only,"accountAdministration":app.account_administration_key.is_some(),
         "federatedAccountLinking":app.federated_account_linking,
         "federatedAccountUnlinking":app.federated_account_unlinking,

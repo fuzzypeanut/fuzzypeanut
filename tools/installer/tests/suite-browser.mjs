@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | carddav | seed | verify | recover
+// Phases: enroll | signin | apps | members | carddav | webdav | webdav_revoke | seed | verify | recover
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -11,6 +11,8 @@
 //           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
+//   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
+//   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
@@ -740,6 +742,84 @@ try {
     }
   }
 
+  // PRD 0048: a connected device issued in Files reaches My files over WebDAV through the Gateway. The webdav phase
+  // issues it and checks the protocol edges with raw requests; qualify.sh and helm.sh then synchronize a tree with
+  // rclone, a standard WebDAV client, and webdav_revoke checks the result in the Files API and revokes the device.
+  const files = 'org.fuzzypeanut.files'
+  const devicesDialog = async () => {
+    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${files}`)
+    await tab.getByRole('button', {name: 'Connected devices'}).click()
+    return tab.getByRole('dialog', {name: 'Connected devices'})
+  }
+  const webdavRequest = async (credential, method, path, headers = {}) => {
+    const device = await browser.newContext({ignoreHTTPSErrors: true})
+    try {
+      const response = await device.request.fetch(origin + '/dav/webdav/' + path, {method, maxRedirects: 0,
+        headers: {...(credential ? {Authorization: 'Basic ' + Buffer.from(`${credential.username}:${credential.password}`)
+          .toString('base64')} : {}), ...headers}})
+      return {status: response.status(), headers: response.headers(), text: await response.text()}
+    } finally {
+      await device.close()
+    }
+  }
+
+  async function webdav() {
+    const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const dialog = await devicesDialog()
+    await dialog.getByLabel('Device or app name').fill('Suite WebDAV device')
+    await dialog.getByLabel('Sign-in name').fill(account.login)
+    await dialog.getByLabel('Password', {exact: true}).fill(account.password)
+    await dialog.getByLabel('Verification code').fill(await freshCode(account.key))
+    const issuing = tab.waitForResponse(response => response.url() === origin + '/api/v1/auth/local/devices')
+    await dialog.getByRole('button', {name: 'Generate application password'}).click()
+    const issued = await issuing
+    assert.equal(issued.status(), 201, `device issuance: ${issued.status()} ${await issued.text()}`)
+    await dialog.getByText('Save this application password now. It is shown once.').waitFor()
+    const credential = {username: await dialog.locator('dd code').nth(0).textContent(),
+      password: await dialog.locator('dd code').nth(1).textContent(), folder: 'Suite WebDAV ' + randomUUID().slice(0, 8)}
+    await dialog.getByRole('button', {name: 'Done'}).click()
+    assert.equal(await dialog.locator('dd code').count(), 0, 'the application password is shown again')
+    await writeFile('/state/webdav.json', JSON.stringify(credential), {mode: 0o600})
+    pass('Files issued a WebDAV application password for My files after fresh password and authenticator verification, shown once')
+
+    const anonymous = await webdavRequest(undefined, 'PROPFIND', '', {Depth: '0'})
+    assert.equal(anonymous.status, 401, `anonymous PROPFIND: ${anonymous.status}`)
+    assert.match(anonymous.headers['www-authenticate'] ?? '', /^Basic /)
+    const options = await webdavRequest(credential, 'OPTIONS', '')
+    assert.ok([200, 204].includes(options.status), `OPTIONS: ${options.status} ${options.text}`)
+    assert.match(options.headers.dav ?? '', /\b1\b/)
+    const root = await webdavRequest(credential, 'PROPFIND', '', {Depth: '0'})
+    assert.equal(root.status, 207, `PROPFIND Depth 0: ${root.status} ${root.text}`)
+    assert.match(root.text, /<(?:\w+:)?href>\/dav\/webdav\/<\/(?:\w+:)?href>/)
+    assert.equal((await webdavRequest(credential, 'PROPFIND', '', {Depth: 'infinity'})).status, 403, 'PROPFIND Depth infinity')
+    assert.equal((await webdavRequest(credential, 'PROPFIND', '..%2Fnodes', {Depth: '0'})).status, 400, 'an encoded separator')
+    pass('WebDAV challenged an anonymous request for Basic credentials, advertised DAV class 1 and answered PROPFIND for My files through the Gateway, refusing infinite depth and an encoded path separator')
+  }
+
+  async function webdavRevoke() {
+    const credential = JSON.parse(await readFile('/state/webdav.json', 'utf8'))
+    // The tree rclone left behind (qualify.sh and helm.sh): edited.txt was overwritten once and removed.txt deleted.
+    const top = await api('GET', files, '/nodes?parent=root&limit=500')
+    const folder = top.items.find(node => node.name === credential.folder)
+    assert.ok(folder, 'the folder rclone synchronized is not in My files')
+    const listed = (await api('GET', files, `/nodes?parent=${folder.id}&limit=500`)).items
+    const children = listed.map(node => node.name).sort()
+    assert.deepEqual(children, ['Café notes', 'added.txt', 'edited.txt', 'empty.bin', 'large.bin'].sort(), `the synchronized folder holds ${JSON.stringify(children)}`)
+    const edited = listed.find(node => node.name === 'edited.txt')
+    assert.equal((await api('GET', files, `/revisions?id=${edited.id}`)).items.length, 2, 'the overwritten file has no second revision')
+    const trash = await api('GET', files, '/trash?limit=500')
+    assert.ok(trash.items.some(node => node.name === 'removed.txt'), 'the file rclone deleted is not in the trash')
+    pass('in the Files API the rclone-synchronized tree is complete, the file overwritten over WebDAV kept its earlier revision and the deleted file is in the trash')
+
+    const dialog = await devicesDialog()
+    await dialog.getByRole('button', {name: 'Revoke', exact: true}).click()
+    await dialog.getByRole('button', {name: 'Revoke device', exact: true}).click()
+    await dialog.getByRole('heading', {name: 'Connect a device'}).waitFor()
+    assert.equal((await webdavRequest(credential, 'PROPFIND', '', {Depth: '0'})).status, 401, 'PROPFIND after revocation')
+    await tab.keyboard.press('Escape')
+    pass('revoking the device in Files refused its next WebDAV request')
+  }
+
   if (phase === 'recover') {
     const previous = JSON.parse(await readFile('/state/account.json', 'utf8'))
     // AR-4: the sessions held at both Shell origins before recovery (signin proved them live) are refused, and the
@@ -931,6 +1011,10 @@ try {
     if (process.env.FP_TEST_MAIL_PASSWORD) await mailProductivity()
   } else if (phase === 'carddav') {
     await carddav()
+  } else if (phase === 'webdav') {
+    await webdav()
+  } else if (phase === 'webdav_revoke') {
+    await webdavRevoke()
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',

@@ -3,6 +3,7 @@ runtimeSecret: ""
 frontendArtifactsClaim: ""
 carddavEnabled: false
 caldavEnabled: false
+webdavEnabled: false
 # Kubernetes ingress and egress rules are supplied by the installation administrator.
 # Empty rules deny traffic. Add the authorized ingress route and only the necessary peers.
 ingress: []

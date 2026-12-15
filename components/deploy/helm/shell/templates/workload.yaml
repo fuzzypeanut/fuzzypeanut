@@ -45,6 +45,7 @@ spec:
             - {name: FP_FRONTEND_BLOBS, value: /var/lib/fp/frontend}
             - {name: FP_CARDDAV_ENABLED, value: {{ ternary "1" "0" .Values.carddavEnabled | quote }}}
             - {name: FP_CALDAV_ENABLED, value: {{ ternary "1" "0" .Values.caldavEnabled | quote }}}
+            - {name: FP_WEBDAV_ENABLED, value: {{ ternary "1" "0" .Values.webdavEnabled | quote }}}
           readinessProbe:
             httpGet: {path: /, port: https, scheme: HTTPS}
           resources:
