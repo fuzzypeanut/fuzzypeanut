@@ -6,7 +6,8 @@ official-release.json at /official.json.
 
   trust              the Registry trust file for the release publisher key, for exactly the org.fuzzypeanut namespace
   source UID ARCH    the official local directory source, /owner/sources/official (file:///sources/official/): the
-                     verified index and, for each plugin version it lists, its manifest, frontend assets, image index
+                     verified index and, for each plugin version it lists, its manifest, every blob the manifest
+                     names by {path, digest} (frontend assets, migrations), its image index
                      and ARCH's platform manifest, configuration and layers, each checked against its digest. The
                      fetcher (group 999) reads it; nothing else does.
 """
@@ -49,6 +50,16 @@ def blob(digest):
     return path
 
 
+def references(node):
+    """Every blob a manifest names by {path, digest}, as the Registry collects them (migrations, assets and more)."""
+    if isinstance(node, list):
+        return [digest for item in node for digest in references(item)]
+    if isinstance(node, dict):
+        found = [node["digest"]] if isinstance(node.get("path"), str) and isinstance(node.get("digest"), str) else []
+        return found + [digest for value in node.values() for digest in references(value)]
+    return []
+
+
 def source(uid, arch):
     uid = int(uid)
     index = (release / "index.json").read_bytes()
@@ -56,6 +67,7 @@ def source(uid, arch):
     for plugin in json.loads(index)["plugins"]:
         for version in plugin["versions"]:
             wanted.append(version["manifest"]["digest"])
+            wanted += references(json.loads(blob(version["manifest"]["digest"]).read_bytes()))
             wanted += [asset["digest"] for asset in version["frontend"]]
             for image in version["images"]:
                 platform = image["platforms"][arch]

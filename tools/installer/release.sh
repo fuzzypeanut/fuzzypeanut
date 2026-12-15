@@ -148,6 +148,13 @@ release_verify() {
         fail "Refused: suite.json from $tree names another installer than this one. Nothing was installed."
 }
 
+# Every blob the manifest names by {path, digest}, as the Registry collects them: frontend assets, migrations and
+# other packaged files.
+manifest_references() {
+    jq -r '[.. | objects | select((.path | type) == "string" and (.digest | type) == "string") | .digest] | unique[]' \
+        "$store/blobs/sha256/${1#sha256:}"
+}
+
 # Fetches, verifies and loads this installer's release; the applications' blobs stay in FP_HOME/release.
 release_fetch() {
     local arch name reference plugin version entry summary fingerprint
@@ -196,7 +203,9 @@ release_fetch() {
 
     say 'Fetching the seven applications by digest'
     while read -r entry; do
-        release_blob "$(jq -r .manifest.digest <<<"$entry")"
+        reference=$(jq -r .manifest.digest <<<"$entry")
+        release_blob "$reference"
+        for reference in $(manifest_references "$reference"); do release_blob "$reference"; done
         for reference in $(jq -r '.frontend[].digest' <<<"$entry"); do release_blob "$reference"; done
         while read -r name reference version; do
             release_image "$name" "$reference" "$arch"
@@ -237,6 +246,9 @@ release_mirror() {
     done
     for reference in $(jq -r '.plugins[].versions[] | .manifest.digest, .frontend[].digest, .images[].index.digest' "$store/index.json"); do
         release_blob "$reference"
+    done
+    for name in $(jq -r '.plugins[].versions[].manifest.digest' "$store/index.json"); do
+        for reference in $(manifest_references "$name"); do release_blob "$reference"; done
     done
     for arch in "${arches[@]}"; do
         say "Copying every image of $arch"
