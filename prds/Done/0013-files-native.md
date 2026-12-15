@@ -1,6 +1,6 @@
 # Native Files
 
-Status: **Increment 1 done** (accepted at `903bbed`). This PRD holds the shared Files context. [0013-2 sharing and revisions](0013-2-files-sharing-and-revisions.md) and [0013-3 application integration](0013-3-files-application-integration.md) are done. The open work is [PRD 0047](../Todo/0047-files-storage-and-administration.md) (storage and administration follow-ups) and [PRD 0048](../Todo/0048-files-interoperability.md) (Increment 4). Owner directive 2026-12-07 with the storage decision recorded below. Production release remains blocked.
+Status: **Increment 1 done** (accepted at `903bbed`). This PRD holds the shared Files context. [0013-2 sharing and revisions](0013-2-files-sharing-and-revisions.md) and [0013-3 application integration](0013-3-files-application-integration.md) are done. The storage and administration follow-ups are done as [PRD 0047](0047-files-storage-and-administration.md). The open work is [PRD 0048](../Todo/0048-files-interoperability.md) (Increment 4). Owner directive 2026-12-07 with the storage decision recorded below. Production release remains blocked.
 
 Files is the FuzzyPeanut file management and discovery application. Functional and usability benchmarks are Google Drive, Microsoft OneDrive and Dropbox. It is a native application: a Rust service with application-owned PostgreSQL metadata, a Svelte 5 module mounted by the Shell, the existing design system, Identity, Authorization and signed lifecycle. It does not wrap an existing file manager or object-storage console.
 

@@ -1,6 +1,6 @@
 # PRD 0013-2 — Files increment 2: sharing and revision management
 
-Status: **Done.** Increment 2 of the [Files PRD](0013-files-native.md), which holds the shared context. Signed `1.0.0-dev.2` qualified on isolated Compose and Restricted K3s; integrated into main at `498f544` and deployed in owner-dev ([verification](../../components/files/VERIFICATION.md#increment-2-traceability)). The follow-ups the owner recorded at integration are [PRD 0047](../Todo/0047-files-storage-and-administration.md).
+Status: **Done.** Increment 2 of the [Files PRD](0013-files-native.md), which holds the shared context. Signed `1.0.0-dev.2` qualified on isolated Compose and Restricted K3s; integrated into main at `498f544` and deployed in owner-dev ([verification](../../components/files/VERIFICATION.md#increment-2-traceability)). The follow-ups the owner recorded at integration are [PRD 0047](0047-files-storage-and-administration.md) (done).
 
 ## Increment 2 — Sharing and revision management (qualified; [verification](../../components/files/VERIFICATION.md))
 

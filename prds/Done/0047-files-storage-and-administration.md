@@ -1,12 +1,12 @@
 # PRD 0047 — Files storage and administration follow-ups
 
-Status: **In progress.** The owner recorded these requirements when approving Files integration on 2026-12-07. The [Files PRD](../Done/0013-files-native.md) holds the shared context, storage decision and transfer design. Authorized search across shared items is done (Files capabilities C-2). WebDAV, desktop sync and external providers are [PRD 0048](0048-files-interoperability.md). Production qualification is in [PRD 0061](0061-foundation-release-qualification.md).
+Status: **Done** (2026-12-15). R1, R2 and R4 are implemented and verified in CI (PRs #101, #102, #103); R3 is met by the bundled object storage (owner decision 2026-12-15). The owner recorded these requirements when approving Files integration on 2026-12-07. The [Files PRD](../Done/0013-files-native.md) holds the shared context, storage decision and transfer design. Authorized search across shared items is done (Files capabilities C-2). WebDAV, desktop sync and external providers are [PRD 0048](../Todo/0048-files-interoperability.md). Production qualification is in [PRD 0061](../Todo/0061-foundation-release-qualification.md).
 
 ## Requirements
 
 - **Browser-based quota administration** (required administrative follow-up). It needs a separately permissioned administrative route or capability. Until then operators use `fp-files quota`.
 - **Storage object consolidation** into complete objects or storage-native multipart uploads, behind the content-store interface, without raising the Gateway request limit.
-- **Local filesystem storage support** (deployment contract for an isolated writable storage location).
+- **Local filesystem storage support.** Met by the bundled versitygw POSIX backend; see R3.
 - **Media previews:** audio, video and PDF (Gateway or CSP review).
 
 Each requirement ships as its own pull request from `main`.
@@ -48,13 +48,7 @@ Reads of consolidated content use ranged GETs and verify every chunk range again
 
 ## R3 — Local filesystem storage
 
-Design. Local storage needs a platform deployment contract for an isolated writable storage location, on Compose and on Kubernetes (Helm). This increment writes its acceptance criteria. They cover:
-
-- the manifest declaration;
-- controller provisioning of one private, persistent volume per installation and service;
-- read-only root filesystems everywhere else;
-- retention on uninstall and deletion on purge;
-- Files running against the volume with the same suites as S3.
+**Met by the bundled object storage (owner decision, 2026-12-15).** The bundled versitygw provider already stores Files content as ordinary files in a local directory through its POSIX backend, and the same backend serves a NAS-mounted directory ([PRD 0013](../Done/0013-files-native.md)). Files keeps one storage path, the S3 content-store interface. No workload gains writable volumes: the controller's read-only roots and the 2026-12-12 persistent-state answer (one database per module plus bundled object storage) are unchanged, and no workload volume contract is built.
 
 ## R4 — Media previews
 
