@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# Qualifies a published release's installer on a disposable Compose host with no clone (PRD 0040 increment 4:
-# A-8, A-14 and A-15 for a real release; A-27 to A-30 for the pull-request dry-run release). Only this harness and the
-# browser test come from a checkout; the installer under test is the one the release's install.sh downloads, verifies
-# and unpacks. Destroys the installation it creates.
+# Qualifies a published release's installer on a disposable host with no clone (PRD 0040 increments 4 and 5: A-8,
+# A-11, A-14 and A-15 for a real release; A-27 to A-30 and A-32 to A-35 for the pull-request dry-run release). Only
+# this harness and the browser test come from a checkout; the installer under test is the one the release's
+# install.sh downloads, verifies and unpacks. Destroys the installation it creates.
 #
+#   FP_TARGET            compose (default), or helm: a disposable Restricted K3s node in Docker (k3s-node.sh)
 #   FP_RELEASE_URL       the release's source tree, served over HTTPS (ending in /); CURL_CA_BUNDLE for a test server
 #   FP_IMAGE_REGISTRY    optional: a stand-in registry holding the release's images (pull requests)
 #   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/ and
-#                        other-index/ (A-28; only the dry-run has the test key that signs other-installer)
+#                        other-index/ (A-28, A-33; only the dry-run has the test key that signs other-installer)
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
-# Needs passwordless sudo for iptables.
+# Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
 set -euo pipefail
 harness=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 url=${FP_RELEASE_URL:?Set FP_RELEASE_URL to the served release tree}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
+target=${FP_TARGET:-compose}
+[[ "$target" =~ ^(compose|helm)$ ]] || { echo 'FP_TARGET must be compose or helm.' >&2; exit 2; }
+export FP_TARGET=$target
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 mkdir -p "$evidence"
 work=$(mktemp -d)
@@ -23,6 +27,8 @@ chmod 0755 "$work"
 results="$evidence/release-smoke.txt"
 arch=$(docker version --format '{{.Server.Arch}}')
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
+# The acceptance IDs of increment 5, on Helm only.
+on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
 settle() {
     local deadline=$((SECONDS + 120))
     while (( SECONDS < deadline )); do
@@ -40,12 +46,29 @@ browser() {
         -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
+# On Helm the Shells are ClusterIP Services, reached through suite.sh forward, which follows only the Pods that exist
+# when it starts, so it restarts whenever they may have changed. Compose publishes the Shells itself.
+forwarder=
+forward() {
+    [[ "$target" == helm ]] || return 0
+    [[ -z "$forwarder" ]] || { kill "$forwarder" 2>/dev/null || true; wait "$forwarder" 2>/dev/null || true; }
+    bash "$suite" forward >"$work/forward.log" 2>&1 &
+    forwarder=$!
+    for _ in $(seq 1 30); do
+        curl -sk --max-time 2 -o /dev/null https://127.0.0.1:8443/ && curl -sk --max-time 2 -o /dev/null https://127.0.0.1:8444/ && return
+        sleep 1
+    done
+    cat "$work/forward.log" >&2
+    return 1
+}
+healthy() { forward; bash "$suite" health; }
 enroll() {
     mkdir -p "$state"
     install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$state/enrollment-invitation"
     browser enroll
 }
-# Every container's traffic to public addresses is rejected, as in qualify.sh (PRD 0031 acceptance 7).
+# Every container's traffic to public addresses is rejected, as in qualify.sh (PRD 0031 acceptance 7). The K3s node
+# is such a container, so its kubelet and Pods are cut off as well.
 rules=('-d 10.0.0.0/8 -j ACCEPT' '-d 172.16.0.0/12 -j ACCEPT' '-d 192.168.0.0/16 -j ACCEPT'
     '-j REJECT --reject-with icmp-port-unreachable')
 online() { local rule; for rule in "${rules[@]}"; do sudo iptables -D DOCKER-USER $rule 2>/dev/null || true; done; }
@@ -56,16 +79,57 @@ offline() {
         .on('connect', () => process.exit(0)).on('error', () => process.exit(1)); setTimeout(() => process.exit(1), 5000)" ||
         { echo 'a container reached the internet' >&2; exit 1; }
 }
-trap online EXIT
+cleanup() {
+    [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
+    online
+}
+trap cleanup EXIT
+# On Helm: the kubelet never pulled an image for the installation's Pods.
+no_kubelet_pulls() {
+    [[ "$target" == helm ]] || return 0
+    local pulls
+    pulls=$(kubectl get events -A --field-selector reason=Pulling -o json |
+        jq -r '.items[] | select(.metadata.namespace == "fuzzypeanut-system" or .metadata.namespace == "fp-workloads") | .message')
+    [[ -z "$pulls" ]] || { printf 'the kubelet pulled: %s\n' "$pulls" >&2; exit 1; }
+}
+# No image pulled by Docker since SINCE, nor by the kubelet.
 no_pulls() {
     local pulls
     pulls=$(docker events --since "$1" --until "$(date +%s)" --filter type=image --filter event=pull --format '{{.Actor.ID}}')
     [[ -z "$pulls" ]] || { printf 'pulled: %s\n' "$pulls" >&2; exit 1; }
+    no_kubelet_pulls
 }
 release_images() { docker image ls --format '{{.Repository}}' | grep -c '^fuzzypeanut-' || true; }
 
+# The cluster node's images that belong to the release, and the digest NAME refers to there.
+release_pattern='^(ghcr\.io/fuzzypeanut/|docker\.io/library/fuzzypeanut-|docker\.io/library/(postgres|python)[@:]|docker\.io/versity/versitygw[@:])'
+node_images() {
+    [[ "$target" == helm ]] || return 0
+    local names
+    names=$($FP_CTR -n k8s.io images ls -q)
+    grep -E "$release_pattern" <<<"$names" || true
+}
+node_target() { $FP_CTR -n k8s.io images ls | awk -v name="$1" '$1 == name {print $3}'; }
+# On Helm: no namespace, admission policy or node image of the installation exists.
+cluster_untouched() {
+    [[ "$target" == helm ]] || return 0
+    local name
+    for name in namespace/fuzzypeanut-system namespace/fp-workloads validatingadmissionpolicy/fp-connected-workloads; do
+        if kubectl get "$name" >/dev/null 2>&1; then echo "$name exists" >&2; return 1; fi
+    done
+    [[ -z "$(node_images)" ]] || { node_images >&2; echo 'the node holds images of the release' >&2; return 1; }
+}
+
+if [[ "$target" == helm ]]; then
+    node=fp-ci-k3s
+    bash "$harness/k3s-node.sh" "$node" "$work/kubeconfig"
+    export KUBECONFIG=$work/kubeconfig FP_CTR="docker exec -i $node ctr"
+    kubectl version | tee -a "$results"
+fi
+
 if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
-    # A-28: each refused before anything is installed; the first two before any image is fetched.
+    # A-28 / A-33: each refused before anything is installed (on Helm, before the cluster changes); the first two
+    # before any image is fetched.
     refused() {
         local variant=$1 expected=$2 status=0
         curl -fsSL "${url}install.sh" | FP_RELEASE_URL="$FP_TEST_REFUSALS$variant/" FP_HOME="$work/refused-$variant" \
@@ -73,6 +137,7 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
         cat "$work/$variant.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/$variant.log" || { echo "$variant was not refused" >&2; exit 1; }
         [[ ! -e "$work/refused-$variant/runtime" && ! -e "$work/refused-$variant/state/initialized" ]]
+        cluster_untouched || { echo "$variant changed the cluster" >&2; exit 1; }
     }
     [[ $(release_images) == 0 ]]
     refused tampered-suite 'suite.json from .* is not a release signed'
@@ -82,16 +147,27 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
     [[ "$(docker image ls --format '{{.Repository}}' | grep '^fuzzypeanut-' | sort -u)" == fuzzypeanut-registry ]] ||
         { echo 'an image other than the verifying Registry was loaded before the index was accepted' >&2; exit 1; }
     docker image rm -f "$(docker image ls -q fuzzypeanut-registry | head -1)" >/dev/null
-    pass 'A-28: a tampered suite.json and one naming another installer were refused before any image was fetched, and an index signed by another key before any image but its verifying Registry; nothing was installed'
+    pass "A-28$(on_helm ' / A-33') ($target): a tampered suite.json and one naming another installer were refused before any image was fetched, and an index signed by another key before any image but its verifying Registry; nothing was installed$(on_helm ', and no namespace, admission policy or node image was created')"
 fi
 
-# A-8 / A-27: the curl line, no clone, nothing built.
+if [[ "$target" == helm ]]; then
+    # A-33: a node image that already carries one of the release's digest references but holds other content (here
+    # K3s's own pause image under the release's Identity reference) must be replaced by the verified image.
+    curl -fsS -o "$work/suite.json" "${url}suite.json"
+    seeded=$(jq -er --arg arch "$arch" '.platforms[$arch].images.identity' "$work/suite.json")
+    names=$($FP_CTR -n k8s.io images ls -q)
+    impostor=$(grep -m1 pause <<<"$names")
+    $FP_CTR -n k8s.io images tag --force "$impostor" "$seeded" >/dev/null
+    [[ "$(node_target "$seeded")" != "${seeded#*@}" ]]
+fi
+
+# A-8 / A-27 (Compose), A-11 / A-32 (Helm): the curl line, no clone, nothing built.
 installer=$work/installer
+suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
 curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash 2>&1 | tee "$work/install.out"
 grep -q 'development release, not for production' "$work/install.out"
 grep -q 'installed with all seven applications' "$work/install.out"
-suite=$installer/tools/installer/suite.sh
 version=$(cat "$installer/tools/installer/RELEASE")
 plan=$FP_HOME/verified-plan/plan.json
 [[ "$(jq -r .suite "$plan")" == "$version" ]]
@@ -104,34 +180,69 @@ while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
 [[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
+
+# Every container of the running Pods in NAMESPACE (optionally only those matching SELECTOR) as {image, id}: its Pod
+# spec image and the image ID the node reports for it.
+containers() {
+    kubectl -n "$1" get pods ${2:+-l "$2"} --field-selector=status.phase=Running -o json |
+        jq -c '[.items[] | .status.containerStatuses as $status | .spec.containers[] | .name as $name
+            | {image, id: ([$status[] | select(.name == $name)][0].imageID)}]'
+}
+# Fails unless CONTAINERS (JSON from containers) run exactly the references of the JSON array EXPECTED, each under its
+# own digest, and the node holds each reference with exactly that digest.
+runs_exactly() {
+    local reference
+    jq -e --argjson expected "$2" '([.[].image] | unique) == ($expected | unique) and
+        all(.[]; .id | endswith("@" + (.image | split("@")[1])))' <<<"$1" >/dev/null ||
+        { printf 'running: %s\nexpected: %s\n' "$1" "$2" >&2; return 1; }
+    for reference in $(jq -r '.[]' <<<"$2"); do
+        [[ "$(node_target "$reference")" == "${reference#*@}" ]] || { echo "the node does not hold $reference" >&2; return 1; }
+    done
+}
+if [[ "$target" == helm ]]; then
+    # A-32: the platform runs exactly what suite.json pins (the Gateway is part of the Shell image), the applications
+    # what the verified index names for this architecture, and the kubelet pulled nothing.
+    runs_exactly "$(containers fuzzypeanut-system 'app.kubernetes.io/part-of=fuzzypeanut,app.kubernetes.io/name!=operator')" \
+        "$(jq -c '[.images | (."identity", ."fp-auth", ."authorization", ."audit", ."registry", ."shell",
+            ."deployment-controller", ."postgres", ."object-storage")]' "$plan")"
+    runs_exactly "$(containers fp-workloads)" \
+        "$(jq -c --arg arch "$arch" '[.plugins[].versions[].images[] | "\(.repository)@\(.platforms[$arch])"]' "$FP_HOME/release/index.json")"
+    [[ $(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o name | wc -l) == 7 ]]
+    for namespace in fuzzypeanut-system fp-workloads; do
+        [[ $(kubectl get namespace "$namespace" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]
+    done
+    no_kubelet_pulls
+    pass "A-33: the node image seeded under $seeded with other content was replaced by the verified image"
+    pass "A-32: every fuzzypeanut-system container runs a suite.json reference under its digest and every pinned reference runs, the seven workloads run their index's $arch digests, both namespaces enforce Restricted, and the kubelet pulled nothing"
+fi
 # A-31: the released installer has no source to build.
 status=0
 FP_SOURCE=local bash "$suite" status >/dev/null 2>"$work/local.err" || status=$?
 [[ $status == 2 ]] || exit 1
 grep -q 'has no source to build' "$work/local.err"
-bash "$suite" health
-pass "installed $version on $arch in $(( $(date +%s) - started )) s with no clone: every platform image is the suite.json digest (nothing built), and the seven applications run the pinned versions from the official source"
+healthy
+pass "installed $version on $target $arch in $(( $(date +%s) - started )) s with no clone: every platform image is the suite.json digest (nothing built), and the seven applications run the pinned versions from the official source"
 enroll
 browser apps
-pass "A-8 / A-27: the seven applications of release $version open in Chromium"
+pass "A-8 / A-27$(on_helm ' / A-11 / A-32') ($target): the seven applications of release $version open in Chromium"
 
-# A-14 / A-29: no public network after installation.
+# A-14 / A-29 / A-34: no public network after installation.
 offline
 since=$(date +%s)
 bash "$suite" stop
 bash "$suite" start
-bash "$suite" health
+healthy
 browser apps
 bash "$suite" backup "$work/backup"
 bash "$suite" restore "$work/backup" --replace-data
-bash "$suite" health
+healthy
 browser signin
 browser apps
 no_pulls "$since"
 online
-pass 'A-14 / A-29: with container egress rejected, stop, start, backup and restore succeeded with no image pulled, and the applications open'
+pass "A-14 / A-29$(on_helm ' / A-34') ($target): with container egress rejected, stop, start, backup and restore succeeded with no image pulled, and the applications open"
 
-# A-15 / A-30: a mirror, installed with nothing else reachable.
+# A-15 / A-30 / A-35: a mirror, installed with nothing else reachable.
 mirror=$work/mirror
 bash "$suite" mirror "$mirror" "$arch"
 bash "$suite" remove --delete-data
@@ -142,6 +253,12 @@ mapfile -t images < <(docker image ls --format '{{.Repository}} {{.ID}}' |
 (( ${#images[@]} > 0 ))
 docker image rm -f "${images[@]}" >/dev/null
 [[ -z "$(docker image ls --format '{{.Repository}}' | grep -E '^(fuzzypeanut-|python$|postgres$|ghcr\.io/oras-project/oras$)' || true)" ]]
+if [[ "$target" == helm ]]; then
+    mapfile -t images < <(node_images)
+    (( ${#images[@]} > 0 ))
+    $FP_CTR -n k8s.io images rm "${images[@]}" >/dev/null
+    [[ -z "$(node_images)" ]]
+fi
 offline
 # The installer may not call curl at all; a stand-in records any attempt.
 mkdir "$work/no-network"
@@ -154,11 +271,11 @@ grep -q 'installed with all seven applications' "$work/mirror.out"
 [[ ! -s "$work/curl.log" ]] || { cat "$work/curl.log" >&2; exit 1; }
 no_pulls "$since"
 suite=$work/installer-mirror/tools/installer/suite.sh
-bash "$suite" health
+healthy
 state=$work/browser-mirror
 enroll
 browser apps
 online
-pass "A-15 / A-30: from a mirror of $arch, with the tree and registry servers stopped, container egress rejected, no curl and no image pulled, the installer installed $version and the seven applications open"
+pass "A-15 / A-30$(on_helm ' / A-35') ($target): from a mirror of $arch, with the tree and registry servers stopped, container egress rejected, the release's images removed$(on_helm ' from Docker and the node'), no curl and no image pulled, the installer installed $version and the seven applications open"
 bash "$suite" remove --delete-data >/dev/null
-echo "PASS release installer qualification ($version, $arch)" | tee -a "$results"
+echo "PASS release installer qualification ($version, $target, $arch)" | tee -a "$results"

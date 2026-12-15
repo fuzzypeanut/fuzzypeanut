@@ -210,7 +210,9 @@ stage() {
     say 'Building and signing the installer bundle and install.sh (R-14)'
     # The bundle carries the official-release.json this release is signed against (the committed one on main) and
     # tools/installer/RELEASE, its version, which makes its suite.sh install this release (increment 4).
-    git archive --format=tar HEAD -- tools/installer tools/distribution/release-keys.py components/deploy LICENSE NOTICE \
+    # FP_TARGET=helm also applies the deployment controller's admission policy, so the bundle carries it (increment 5).
+    git archive --format=tar HEAD -- tools/installer tools/distribution/release-keys.py components/deploy \
+        components/deployment-controller/kubernetes/connected-admission.yaml LICENSE NOTICE \
         INSTALL.md ':(exclude)tools/installer/tests' ':(exclude)components/deploy/tests' \
         ':(exclude)tools/installer/official-release.json' >"$out/installer.tar"
     mkdir -p "$out/installer-release/tools/installer"

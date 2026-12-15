@@ -1,4 +1,7 @@
-{{- define "fp.image" -}}{{ .root.Values.imagePrefix }}{{ .name }}:{{ required "Set tag to the installed release" .root.Values.tag }}{{- end }}
+{{- /* A platform image: the digest reference platformImages names for it (a published release), else <imagePrefix><name>:<tag>. */ -}}
+{{- define "fp.image" -}}
+{{- with index .root.Values.platformImages .name }}{{ . }}{{ else }}{{ .root.Values.imagePrefix }}{{ .name }}:{{ required "Set tag to the installed release" .root.Values.tag }}{{ end }}
+{{- end }}
 {{- define "fp.labels" -}}app.kubernetes.io/name: {{ . }}
 app.kubernetes.io/part-of: fuzzypeanut{{- end }}
 {{- /* The installation that owns every object the release, the installer and the controller create. */ -}}

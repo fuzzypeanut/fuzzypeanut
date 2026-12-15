@@ -2,9 +2,10 @@
 # frontend on AMD64 and ARM64, then the `publish` job in the `release` environment signs and publishes the release
 # to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/. A weekly run
 # re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
-# logic with test-only keys and throwaway local registries, then install that release on AMD64 and ARM64 with its own
-# installer (`release-install`); they never reach the environment or its secrets. On main, `release-smoke` installs
-# the published release the same way, with images from GHCR, and Pages deploys only if it passes (increment 4).
+# logic with test-only keys and throwaway local registries, then install that release on AMD64 and ARM64, on Compose
+# and on Restricted K3s, with its own installer (`release-install`); they never reach the environment or its secrets.
+# On main, `release-smoke` installs the published release the same way, with images from GHCR, and Pages deploys only
+# if it passes (increments 4 and 5).
 #
 # The real path runs only once the owner has set the repository variable FP_RELEASE_ENABLED to true, after the
 # one-time setup on docs/owner-checklist.md (the environment, both keys and the committed public keys, Pages).
@@ -32,6 +33,11 @@ on:
       - 'tools/installer/compose.yaml'
       - 'tools/installer/tests/release-smoke.sh'
       - 'tools/installer/tests/serve-release.sh'
+      # Helm from a release (increment 5).
+      - 'tools/installer/kubernetes.sh'
+      - 'tools/installer/tests/k3s-node.sh'
+      - 'components/deploy/helm/**'
+      - 'components/deployment-controller/kubernetes/connected-admission.yaml'
       - 'components/deploy/compose.yaml'
       - 'components/deploy/owner-dev.compose.yaml'
       - 'tools/installer/official-release.json'
@@ -280,9 +286,10 @@ jobs:
           rm -rf "$RUNNER_TEMP/test-keys"
           docker rm -f fp-staging fp-destination fp-pages >/dev/null 2>&1 || true
 
-  # Pull requests (PRD 0040 increment 4, A-27 to A-31): the dry-run release installed on AMD64 and ARM64 by its own
-  # install.sh, with no clone. The tree is served from a local HTTPS copy and the images from the stand-in registry
-  # the dry-run published to. Only the test harness and the browser test come from a checkout.
+  # Pull requests (PRD 0040 increments 4 and 5, A-27 to A-35): the dry-run release installed on AMD64 and ARM64, on
+  # Compose and on a Restricted K3s node (FP_TARGET=helm), by its own install.sh, with no clone. The tree is served
+  # from a local HTTPS copy and the images from the stand-in registry the dry-run published to. Only the test harness
+  # and the browser test come from a checkout.
   release-install:
     if: github.event_name == 'pull_request'
     needs: dry-run
@@ -290,8 +297,10 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # Increment 5: the same release on Restricted K3s with FP_TARGET=helm.
+        target: [compose, helm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -309,7 +318,7 @@ jobs:
             sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
             sudo systemctl restart docker
           fi
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
           df -h "$RUNNER_TEMP"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -329,6 +338,7 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_RELEASE_URL: https://localhost:9443/release/
+          FP_TARGET: ${{ matrix.target }}
           FP_IMAGE_REGISTRY: localhost:5001/fuzzypeanut
           FP_TEST_REFUSALS: https://localhost:9443/
           FP_TEST_SERVERS: fp-pages fp-destination
@@ -340,10 +350,22 @@ jobs:
             echo "== $(docker inspect --format '{{.Name}} {{.State.Status}}' "$c")"; docker logs --tail 40 "$c" 2>&1 || true
           done
           docker image ls
+          if [[ "${{ matrix.target }}" == helm ]]; then
+            KUBECONFIG=$(find /tmp -maxdepth 2 -path '/tmp/tmp.*/kubeconfig' 2>/dev/null | head -1)
+            export KUBECONFIG
+            kubectl get pods,pvc -A -o wide || true
+            kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+            for namespace in fuzzypeanut-system fp-workloads; do
+              for pod in $(kubectl -n "$namespace" get pods -o name 2>/dev/null); do
+                echo "== $namespace $pod"; kubectl -n "$namespace" logs "$pod" --tail 40 --all-containers 2>&1 || true
+              done
+            done
+            docker exec fp-ci-k3s ctr -n k8s.io images ls -q || true
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: release-install-evidence-${{ matrix.runner }}
+          name: release-install-evidence-${{ matrix.runner }}-${{ matrix.target }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
 
@@ -454,10 +476,11 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           rm -rf "$RUNNER_TEMP/docker-config"
 
-  # main and manual runs (PRD 0040 A-8, A-14, A-15): the just-published release installed on fresh AMD64 and ARM64
-  # hosts by its own install.sh, before Pages serves it. The verified tree (the Pages artifact) is served from a local
-  # HTTPS copy, and every image is pulled anonymously from GHCR. Only the test harness and the browser test come from
-  # a checkout. Pages deploys only if both pass.
+  # main and manual runs (PRD 0040 A-8, A-11, A-14, A-15): the just-published release installed on fresh AMD64 and
+  # ARM64 hosts, on Compose and on Restricted K3s (FP_TARGET=helm), by its own install.sh, before Pages serves it.
+  # The verified tree (the Pages artifact) is served from a local HTTPS copy, and every image blob is fetched
+  # anonymously from GHCR. Only the test harness and the browser test come from a checkout. Pages deploys only if all
+  # four pass.
   release-smoke:
     needs: publish
     if: needs.publish.result == 'success'
@@ -465,8 +488,9 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        target: [compose, helm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -484,7 +508,7 @@ jobs:
             sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
             sudo systemctl restart docker
           fi
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: github-pages
@@ -503,12 +527,13 @@ jobs:
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_RELEASE_URL: https://localhost:9443/release/
+          FP_TARGET: ${{ matrix.target }}
           FP_TEST_SERVERS: fp-pages
         run: bash tools/installer/tests/release-smoke.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: release-smoke-evidence-${{ matrix.runner }}
+          name: release-smoke-evidence-${{ matrix.runner }}-${{ matrix.target }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
 

@@ -8,7 +8,10 @@
 # procedures run as one-shot Pods made from the service's own Pod template, as Compose runs them with `run`.
 # The cluster's node must be this host's Kubernetes (single-node K3s): images built here are loaded into its
 # containerd with FP_CTR, and each application's image is named there under the digest reference its signed release
-# approves, which the kubelet then runs (PRD 0031 decision Q5). The seven applications are installed from the local
+# approves, which the kubelet then runs (PRD 0031 decision Q5). A published release (PRD 0040 increment 5) instead
+# loads every platform, infrastructure, helper and application image from its verified blobs under the digest
+# reference its suite.json or source index names, and the chart runs those references, so nothing is pulled or built.
+# The seven applications are installed from the local (or official)
 # source as on Compose; the fetcher reads a copy of FP_HOME/runtime/sources in the `sources` claim, and the
 # controller provisions, enrolls and starts each workload. The secrets it generates live only in its fp-generated-*
 # Secrets, so backups carry them.
@@ -69,12 +72,15 @@ node_ctr() { $FP_CTR -n k8s.io "$@"; }
 exposure() { if [[ "$FP_BIND" == 127.0.0.1 || "$FP_BIND" == ::1 ]]; then echo ClusterIP; else echo LoadBalancer; fi; }
 
 preflight() {
-    local tool
-    for tool in docker kubectl helm git jq sha256sum stat curl od; do
+    local tool tools=(docker kubectl helm jq sha256sum stat od tar)
+    # A release builds nothing; from a mirror directory it downloads nothing either (as on Compose).
+    if [[ "$fp_source" == local ]]; then tools+=(git curl); elif [[ ! -d "${FP_MIRROR:-}" ]]; then tools+=(curl); fi
+    for tool in "${tools[@]}"; do
         command -v "$tool" >/dev/null || fail "$tool is required on the host for FP_TARGET=helm."
     done
-    docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon, which builds the images.'
-    docker buildx version >/dev/null 2>&1 || fail 'Building images requires the Docker buildx plugin (BuildKit).'
+    docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon, which runs the installer helpers.'
+    [[ "$fp_source" != local ]] || docker buildx version >/dev/null 2>&1 ||
+        fail 'Building images requires the Docker buildx plugin (BuildKit).'
     docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
         fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
     [[ "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" =~ ^linux/(amd64|arm64)$ ]] ||
@@ -96,7 +102,10 @@ preflight() {
 }
 
 # Loads this release's platform and application images into the node, under the names the chart and controller use.
+# A published release loads each from its verified blobs under its digest reference (release.sh); a checkout loads
+# its own builds.
 import_images() {
+    if [[ "$fp_source" == release ]]; then release_node_images; return; fi
     local image missing=() component app
     local images=()
     for component in identity fp-auth authorization audit registry shell deployment-controller "${apps[@]}"; do
@@ -186,6 +195,15 @@ chart_values() {
         --set "expose.appPort=$FP_APP_PORT" --set "expose.adminPort=$FP_ADMIN_PORT" --set-string "podCidr=$FP_POD_CIDR"
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
+    # A published release runs exactly the references its verified suite.json pins (R-9).
+    if [[ "$fp_source" == release ]]; then
+        local plan=$home/verified-plan/plan.json name
+        for name in identity fp-auth authorization audit registry shell deployment-controller; do
+            chart_args+=(--set-string "platformImages.$name=$(jq -er --arg name "$name" '.images[$name]' "$plan")")
+        done
+        chart_args+=(--set-string "images.postgres=$(jq -er '.images.postgres' "$plan")"
+            --set-string "images.storage=$(jq -er '.images["object-storage"]' "$plan")")
+    fi
 }
 # Installs or upgrades the release; PLATFORM=false runs only PostgreSQL, storage and the access policies.
 release() {
@@ -413,6 +431,8 @@ platform_stop() {
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
 # image index or one of that index's manifests, is ever named, so the node never runs an image under another's digest.
 prepare_image() {
+    # A published release's application images are already in the node under their digest references (import_images).
+    [[ "$fp_source" == local ]] || return 0
     local app=$1 reference=${2:-} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
     if [[ -z "$reference" ]]; then
         [[ -f "$entry" ]] || return 0
