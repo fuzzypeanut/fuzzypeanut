@@ -77,4 +77,8 @@ The owner answered four questions that the product architecture directive (12 De
 
 ## Files media previews (owner-directed, 2026-12-14)
 
-Files media previews: Shell CSP allows `media-src 'self' blob:`; audio/video previews capped at 25 MiB; signed media URLs not adopted. The module fetches the verified chunks through the normal authenticated API, plays a blob URL and revokes it when the preview closes. Larger files offer Download only. See [PRD 0047](../prds/Todo/0047-files-storage-and-administration.md) R4-2.
+Files media previews: Shell CSP allows `media-src 'self' blob:`; audio/video previews capped at 25 MiB; signed media URLs not adopted. The module fetches the verified chunks through the normal authenticated API, plays a blob URL and revokes it when the preview closes. Larger files offer Download only. See [PRD 0047](../prds/Done/0047-files-storage-and-administration.md) R4-2.
+
+## Files local storage (owner-directed, 2026-12-15)
+
+Local filesystem storage for Files ([PRD 0047](../prds/Done/0047-files-storage-and-administration.md) R3) is met by the bundled versitygw POSIX backend, which stores content as files in a local or NAS-mounted directory. No workload volume contract is built: workloads keep read-only roots, and persistent state stays one database per module plus bundled object storage.
