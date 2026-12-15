@@ -149,6 +149,9 @@ kubectl -n fp-workloads get secret "$credentials" -o jsonpath='{.data.applicatio
 pass 'the running Ledger Pod mounts its administrator secret from the controller'"'"'s projected fp-generated Secret, and its enrolled application.json carries the derived runtime databaseUrl at the cluster name of PostgreSQL'
 browser members
 browser carddav
+browser webdav
+bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
+browser webdav_revoke
 browser seed
 browser verify
 

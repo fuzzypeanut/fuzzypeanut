@@ -2,45 +2,59 @@ use super::*;
 use axum::extract::State;
 use base64::engine::general_purpose::STANDARD;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Dav {
     Contacts,
     Calendar,
+    /// Files WebDAV (PRD 0048): the member's own files, with streamed bodies.
+    Files,
 }
 
 impl Dav {
     fn request(path: &str) -> Self {
         if path == "/.well-known/caldav" || path == "/dav/caldav" || path.starts_with("/dav/caldav/") {
             Self::Calendar
+        } else if path == "/dav/webdav" || path.starts_with("/dav/webdav/") {
+            Self::Files
         } else {
             Self::Contacts
         }
     }
 
     fn protocol(self) -> &'static str {
-        match self { Self::Contacts => "carddav", Self::Calendar => "caldav" }
+        match self { Self::Contacts => "carddav", Self::Calendar => "caldav", Self::Files => "webdav" }
     }
 
     fn public(self) -> &'static str {
-        match self { Self::Contacts => "/dav/carddav/", Self::Calendar => "/dav/caldav/" }
+        match self { Self::Contacts => "/dav/carddav/", Self::Calendar => "/dav/caldav/", Self::Files => "/dav/webdav/" }
     }
 
     /// The collection list and device-scope check the provider serves below its route prefix, read when a
     /// connected device is issued (contracts/capabilities/dav-v1.md).
     fn issue_paths(self) -> (&'static str, &'static str) {
-        match self { Self::Contacts => ("/books", "/device-books"), Self::Calendar => ("/calendars", "/device-calendars") }
+        match self {
+            Self::Contacts => ("/books", "/device-books"),
+            Self::Calendar => ("/calendars", "/device-calendars"),
+            Self::Files => ("/usage", "/device-scope"),
+        }
     }
 
-    fn collection(self) -> &'static str {
-        match self { Self::Contacts => "books/", Self::Calendar => "calendars/" }
+    /// The path segment whose next segment names the book a request is scoped to. WebDAV credentials have one
+    /// scope, the member's own files, so no request path names a book.
+    fn collection(self) -> Option<&'static str> {
+        match self { Self::Contacts => Some("books/"), Self::Calendar => Some("calendars/"), Self::Files => None }
     }
 
     /// Methods forwarded to the application. Contacts also receives the remaining WebDAV Class 1 methods, ACL, and
-    /// the locking and collection methods it answers with 405 itself.
+    /// the locking and collection methods it answers with 405 itself. Files receives WebDAV Class 1 and 2.
     fn allows(self, method: &str) -> bool {
-        matches!(method, "OPTIONS" | "PROPFIND" | "REPORT" | "GET" | "HEAD" | "PUT" | "DELETE")
-            || (self == Self::Contacts
-                && matches!(method, "PROPPATCH" | "COPY" | "MOVE" | "ACL" | "LOCK" | "UNLOCK" | "MKCOL"))
+        match self {
+            Self::Files => matches!(method, "OPTIONS" | "PROPFIND" | "PROPPATCH" | "GET" | "HEAD" | "PUT" | "DELETE"
+                | "MKCOL" | "COPY" | "MOVE" | "LOCK" | "UNLOCK"),
+            _ => matches!(method, "OPTIONS" | "PROPFIND" | "REPORT" | "GET" | "HEAD" | "PUT" | "DELETE")
+                || (self == Self::Contacts
+                    && matches!(method, "PROPPATCH" | "COPY" | "MOVE" | "ACL" | "LOCK" | "UNLOCK" | "MKCOL")),
+        }
     }
 
     /// Request headers forwarded to the application.
@@ -48,11 +62,27 @@ impl Dav {
         match self {
             Self::Contacts => &["depth", "content-type", "if-match", "if-none-match", "if", "destination", "overwrite", "accept"],
             Self::Calendar => &["depth", "content-type", "if-match", "if-none-match"],
+            Self::Files => &["depth", "content-type", "content-length", "if", "if-match", "if-none-match", "destination",
+                "overwrite", "timeout", "lock-token", "range"],
         }
     }
 
+    /// Response headers returned to the device.
+    fn reply_headers(self) -> &'static [&'static str] {
+        match self {
+            Self::Files => &["content-type", "content-length", "etag", "last-modified", "dav", "allow", "location",
+                "lock-token", "content-range", "accept-ranges"],
+            _ => &["content-type", "etag", "dav", "allow", "location"],
+        }
+    }
+
+    /// A path below the DAV namespace, before any lookup.
+    fn suffix(self, suffix: &str) -> bool {
+        match self { Self::Files => webdav_suffix(suffix), _ => canonical_suffix(suffix) }
+    }
+
     fn enabled(self, app: &App) -> bool {
-        let key = match self { Self::Contacts => "FP_CARDDAV_ENABLED", Self::Calendar => "FP_CALDAV_ENABLED" };
+        let key = match self { Self::Contacts => "FP_CARDDAV_ENABLED", Self::Calendar => "FP_CALDAV_ENABLED", Self::Files => "FP_WEBDAV_ENABLED" };
         !app.administration_only && env::var(key).as_deref() == Ok("1")
     }
 
@@ -61,11 +91,11 @@ impl Dav {
             None => Ok(Self::Contacts),
             Some(protocol) if protocol == "carddav" => Ok(Self::Contacts),
             Some(protocol) if protocol == "caldav" => Ok(Self::Calendar),
+            Some(protocol) if protocol == "webdav" => Ok(Self::Files),
             _ => Err(INVALID),
         }
     }
 }
-
 /// The application that provides a protocol in an organization: the one active application whose signed manifest
 /// declares the capability `<its plugin ID>.carddav` or `.caldav`, version 1 (contracts/capabilities/dav-v1.md).
 /// The Registry resolves it; no plugin ID is configured here.
@@ -139,6 +169,38 @@ fn canonical_suffix(suffix: &str) -> bool {
     suffix.is_empty() || canonical_path(&format!("/api/v1/plugins/dav/{}", suffix.trim_end_matches('/')))
 }
 
+/// A path below the WebDAV namespace: empty, or segments separated by `/` with an optional trailing `/`. Each segment
+/// is percent-encoded UTF-8 that decodes to a valid Files name (no `/`, `\`, controls, `.` or `..`, at most 255
+/// bytes). The suffix is forwarded as sent; the checks here keep dot segments and encoded separators out.
+fn webdav_suffix(suffix: &str) -> bool {
+    let trimmed = suffix.strip_suffix('/').unwrap_or(suffix);
+    suffix.len() <= 4096 && (suffix.is_empty() || (!trimmed.is_empty() && trimmed.split('/').all(webdav_segment)))
+}
+
+fn webdav_segment(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'%' {
+            let Some(value) = bytes.get(index + 1..index + 3).and_then(|hex| std::str::from_utf8(hex).ok())
+                .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit())).and_then(|hex| u8::from_str_radix(hex, 16).ok()) else {
+                return false;
+            };
+            decoded.push(value);
+            index += 3;
+        } else if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@".contains(&byte) {
+            decoded.push(byte);
+            index += 1;
+        } else {
+            return false;
+        }
+    }
+    std::str::from_utf8(&decoded).is_ok_and(|name| !name.is_empty() && name.len() <= 255 && name != "." && name != ".."
+        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control()))
+}
+
 const BODY_LIMIT: usize = 256 * 1024;
 const REPLY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -147,6 +209,8 @@ pub(crate) fn enabled(app: &App) -> bool {
 }
 
 pub(crate) fn calendar_enabled(app: &App) -> bool { Dav::Calendar.enabled(app) }
+
+pub(crate) fn files_enabled(app: &App) -> bool { Dav::Files.enabled(app) }
 
 pub(crate) async fn discover(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     let dav = Dav::request(request.uri().path());
@@ -192,11 +256,57 @@ fn authenticate(dav: Dav) -> Response {
             match dav {
                 Dav::Contacts => r#"Basic realm="FuzzyPeanut Contacts", charset="UTF-8""#,
                 Dav::Calendar => r#"Basic realm="FuzzyPeanut Calendar", charset="UTF-8""#,
+                Dav::Files => r#"Basic realm="FuzzyPeanut Files", charset="UTF-8""#,
             },
         )
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::empty())
         .expect("fixed response")
+}
+
+/// Identity's check of the device credential, the provider the Registry resolves in the credential's organization,
+/// and the delegated proof bound to that provider's route: the proof, the provider's workload and its DAV namespace.
+/// `None` means the credential was refused.
+async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<&str>)
+    -> Result<Option<(String, Arc<Workload>, String)>>
+{
+    // The credential names its organization, in which the Registry then resolves the protocol's provider.
+    let mut command = json!({"id":id.to_string(),"password":password,"book":book});
+    if dav != Dav::Contacts { command["protocol"] = json!(dav.protocol()); }
+    let Some(found) = device(app, &command).await? else { return Ok(None) };
+    let org = found["organization"].as_str().filter(|value| identifier(value)).ok_or(UNAVAILABLE)?;
+    let provider = Provider::resolve(app, org, dav).await?;
+    let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new() };
+    let binding = provider.route(&access).await?;
+    command["route"] = device_route(&binding)?;
+    let Some(credential) = device(app, &command).await? else { return Ok(None) };
+    if credential["organization"] != org { return Err(UNAVAILABLE) }
+    let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
+    access.check_delegation(&binding, &proof).await?;
+    let (workload, _) = access.peer(&binding)?;
+    Ok(Some((proof, workload, provider.dav())))
+}
+
+/// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
+fn outbound(workload: &Workload, parts: &axum::http::request::Parts, dav: Dav, path: &str, proof: &str) -> Result<reqwest::RequestBuilder> {
+    let peer = &workload.peer;
+    let mut outbound = peer.client.request(parts.method.clone(), peer.url(path, None)).bearer_auth(proof);
+    for &name in dav.headers() {
+        if let Some(value) = unique_header(&parts.headers, name) { outbound = outbound.header(name, value); }
+        else if parts.headers.contains_key(name) { return Err(INVALID); }
+    }
+    Ok(outbound)
+}
+
+/// The device's response head: the provider's status and the protocol's reply headers. Redirects are refused.
+fn reply(upstream: &reqwest::Response, dav: Dav) -> Result<axum::http::response::Builder> {
+    if upstream.status().is_redirection() && upstream.status() != StatusCode::NOT_MODIFIED { return Err(UNAVAILABLE) }
+    let mut response = Response::builder().status(upstream.status()).header(header::CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox");
+    for &name in dav.reply_headers() {
+        if let Some(value) = upstream.headers().get(name) { response = response.header(name, value); }
+    }
+    Ok(response)
 }
 
 pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -212,15 +322,15 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         || (parts.headers.contains_key(header::ORIGIN)
             && unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()))
         || !dav.allows(parts.method.as_str())
-        || !canonical_suffix(suffix)
+        || !dav.suffix(suffix)
     {
         return Err(INVALID);
     }
-    if dav == Dav::Contacts && let Some(value) = parts.headers.get("destination") {
-        destination(value.to_str().map_err(|_| INVALID)?, &app.public_origin)?;
+    if dav.headers().contains(&"destination") && let Some(value) = parts.headers.get("destination") {
+        destination(value.to_str().map_err(|_| INVALID)?, &app.public_origin, dav)?;
     }
-    let book = suffix
-        .strip_prefix(dav.collection())
+    let book = dav.collection()
+        .and_then(|collection| suffix.strip_prefix(collection))
         .and_then(|value| value.split('/').next())
         .filter(|value| !value.is_empty());
     let Some((id, password)) = reader(&parts.headers) else {
@@ -231,36 +341,25 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         .clone()
         .try_acquire_owned()
         .map_err(|_| UNAVAILABLE)?;
+    if dav == Dav::Files {
+        // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
+        // are never buffered here. Files bounds each request by the member's quota and its own size limits.
+        let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
+        let Some((proof, workload, namespace)) = admitted else { return Ok(authenticate(dav)) };
+        let mut outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
+        if parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING) {
+            outbound = outbound.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+        }
+        let upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
+        let response = reply(&upstream, dav)?;
+        return response.body(Body::from_stream(upstream.bytes_stream())).map_err(|_| UNAVAILABLE);
+    }
     timeout(CHECK_TIMEOUT,async {
-        // The credential names its organization, in which the Registry then resolves the protocol's provider.
-        let mut command = json!({"id":id.to_string(),"password":password,"book":book});
-        if dav == Dav::Calendar { command["protocol"] = json!(dav.protocol()); }
-        let Some(found)=device(&app,&command).await? else { return Ok(authenticate(dav)) };
-        let org=found["organization"].as_str().filter(|value|identifier(value)).ok_or(UNAVAILABLE)?;
-        let provider=Provider::resolve(&app,org,dav).await?;
-        let access=Access{app:app.clone(),org:org.into(),method:Method::GET,path:provider.dav(),handle:String::new()};
-        let binding=provider.route(&access).await?;
-        command["route"]=device_route(&binding)?;
-        let Some(credential)=device(&app,&command).await? else { return Ok(authenticate(dav)) };
-        if credential["organization"]!=org {return Err(UNAVAILABLE)}
-        let proof=credential["proof"].as_str().ok_or(UNAVAILABLE)?;
-        access.check_delegation(&binding,proof).await?;
-        let (workload,_)=access.peer(&binding)?;
-        let peer=&workload.peer;
-        let path=format!("{}/{suffix}",provider.dav());
+        let Some((proof, workload, namespace)) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
         let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
-        let mut outbound=peer.client.request(parts.method,peer.url(&path,None)).bearer_auth(proof).body(bytes);
-        for &name in dav.headers() {
-            if let Some(value)=unique_header(&parts.headers,name) {outbound=outbound.header(name,value);}
-            else if parts.headers.contains_key(name) {return Err(INVALID);}
-        }
-        let mut upstream=outbound.send().await.map_err(|_|UNAVAILABLE)?;
-        if upstream.status().is_redirection() && upstream.status()!=StatusCode::NOT_MODIFIED {return Err(UNAVAILABLE)}
-        let mut response=Response::builder().status(upstream.status()).header(header::CACHE_CONTROL,"no-store")
-            .header("x-content-type-options","nosniff").header("content-security-policy","default-src 'none'; sandbox");
-        for name in ["content-type","etag","dav","allow","location"] {
-            if let Some(value)=upstream.headers().get(name) {response=response.header(name,value);}
-        }
+        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(bytes).send().await
+            .map_err(|_|UNAVAILABLE)?;
+        let response=reply(&upstream, dav)?;
         let mut data=Vec::new();
         while let Some(chunk)=upstream.chunk().await.map_err(|_|UNAVAILABLE)? {
             if data.len()+chunk.len()>REPLY_LIMIT {return Err(UNAVAILABLE)}
@@ -270,9 +369,10 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     }).await.map_err(|_|UNAVAILABLE)?
 }
 
-/// A COPY or MOVE Destination must name this service's own CardDAV namespace (RFC 4918 §10.3). Another origin is
-/// a different server (502); anything unparseable or outside the canonical path form is malformed (400).
-fn destination(value: &str, public_origin: &str) -> Result<()> {
+/// A COPY or MOVE Destination must name this service's own namespace of the same protocol (RFC 4918 §10.3). Another
+/// origin or namespace is a different server (502); anything unparseable or outside the protocol's path form is
+/// malformed (400).
+fn destination(value: &str, public_origin: &str, dav: Dav) -> Result<()> {
     let base = Url::parse(public_origin).map_err(|_| UNAVAILABLE)?;
     // The origin comes from the parsed URL; the path is checked as sent, before any dot-segment resolution.
     let (url, raw) = if value.starts_with('/') && !value.starts_with("//") {
@@ -288,8 +388,8 @@ fn destination(value: &str, public_origin: &str) -> Result<()> {
     if url.origin().ascii_serialization() != base.origin().ascii_serialization() {
         return Err(StatusCode::BAD_GATEWAY);
     }
-    let suffix = raw.strip_prefix(Dav::Contacts.public()).ok_or(StatusCode::BAD_GATEWAY)?;
-    if !canonical_suffix(suffix) {
+    let suffix = raw.strip_prefix(dav.public()).ok_or(StatusCode::BAD_GATEWAY)?;
+    if !dav.suffix(suffix) {
         return Err(INVALID);
     }
     Ok(())
@@ -367,7 +467,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, request: Request) -> Res
         json!({"jti":Uuid::new_v4().to_string()}),
     )?;
     let mut command = json!({"handle":handle,"organization":input.organization,"revoke":input.revoke});
-    if dav == Dav::Calendar { command["protocol"] = json!(dav.protocol()); }
+    if dav != Dav::Contacts { command["protocol"] = json!(dav.protocol()); }
     let output=timeout(CHECK_TIMEOUT,json_reply(identity.client.post(identity.url("/internal/v1/identity/devices/manage",None))
         .bearer_auth(key).json(&command)))
         .await.map_err(|_|UNAVAILABLE)??;
@@ -442,9 +542,9 @@ mod tests {
 
     #[test]
     fn destination_same_origin_canonical_path() {
-        assert_eq!(destination("https://fuzzypeanut.example/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
-        assert_eq!(destination("/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
-        assert_eq!(destination("https://fuzzypeanut.example:443/dav/carddav/books/personal/a.vcf", ORIGIN), Ok(()));
+        assert_eq!(destination("https://fuzzypeanut.example/dav/carddav/books/personal/a.vcf", ORIGIN, Dav::Contacts), Ok(()));
+        assert_eq!(destination("/dav/carddav/books/personal/a.vcf", ORIGIN, Dav::Contacts), Ok(()));
+        assert_eq!(destination("https://fuzzypeanut.example:443/dav/carddav/books/personal/a.vcf", ORIGIN, Dav::Contacts), Ok(()));
     }
 
     #[test]
@@ -452,7 +552,7 @@ mod tests {
         for value in ["https://other.example/dav/carddav/books/personal/a.vcf", "http://fuzzypeanut.example/dav/carddav/books/personal/a.vcf",
             "https://fuzzypeanut.example:8443/dav/carddav/books/personal/a.vcf", "https://fuzzypeanut.example/dav/caldav/calendars/a/b.ics",
             "/api/v1/plugins/org.fuzzypeanut.contacts/contacts"] {
-            assert_eq!(destination(value, ORIGIN), Err(StatusCode::BAD_GATEWAY), "{value}");
+            assert_eq!(destination(value, ORIGIN, Dav::Contacts), Err(StatusCode::BAD_GATEWAY), "{value}");
         }
     }
 
@@ -461,7 +561,64 @@ mod tests {
         for value in ["not a url", "/dav/carddav/books/personal/a.vcf?x=1", "/dav/carddav/books/personal/a.vcf#f",
             "https://user@fuzzypeanut.example/dav/carddav/books/personal/a.vcf", "/dav/carddav/books/%2e%2e/a.vcf",
             "/dav/carddav/books//a.vcf", "/dav/carddav/books/personal/a%20b.vcf"] {
-            assert_eq!(destination(value, ORIGIN), Err(INVALID), "{value}");
+            assert_eq!(destination(value, ORIGIN, Dav::Contacts), Err(INVALID), "{value}");
+        }
+    }
+
+    #[test]
+    fn webdav_requests_are_files_and_use_their_own_credentials_and_paths() {
+        for path in ["/dav/webdav", "/dav/webdav/", "/dav/webdav/Documents/a.txt"] {
+            assert_eq!(Dav::request(path), Dav::Files, "{path}");
+        }
+        assert_eq!(Dav::request("/dav/webdavx/"), Dav::Contacts);
+        assert_eq!(Dav::Files.protocol(), "webdav");
+        assert_eq!(Dav::from_protocol(Some(&json!("webdav"))), Ok(Dav::Files));
+        assert_eq!(Dav::Files.collection(), None, "a WebDAV request names no book");
+        let (collection, check) = Dav::Files.issue_paths();
+        let provider = Provider::from_reply(&reply("net.household.drive")).unwrap();
+        assert!(canonical_path(&format!("{}{collection}", provider.prefix)) && canonical_path(&format!("{}{check}", provider.prefix)));
+    }
+
+    #[test]
+    fn webdav_methods_and_headers() {
+        for method in ["OPTIONS", "PROPFIND", "PROPPATCH", "GET", "HEAD", "PUT", "DELETE", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK"] {
+            assert!(Dav::Files.allows(method), "{method}");
+        }
+        for method in ["REPORT", "ACL", "POST", "PATCH", "TRACE", "CONNECT", "SEARCH", "BIND"] {
+            assert!(!Dav::Files.allows(method), "{method}");
+        }
+        for name in ["content-length", "range", "lock-token", "timeout", "destination", "overwrite", "if"] {
+            assert!(Dav::Files.headers().contains(&name), "{name}");
+        }
+        for name in ["cookie", "authorization", "origin", "x-fp-organization", "transfer-encoding"] {
+            assert!(!Dav::Files.headers().contains(&name), "{name}");
+        }
+        for name in ["content-length", "content-range", "accept-ranges", "lock-token", "last-modified"] {
+            assert!(Dav::Files.reply_headers().contains(&name) && !Dav::Contacts.reply_headers().contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn webdav_paths_are_encoded_valid_names() {
+        for suffix in ["", "a.txt", "Documents/", "Documents/Report%202026.pdf", "caf%C3%A9/na%C3%AFve.txt", "100%25",
+            "(draft)%20v1~.md", "a/b/c/"] {
+            assert!(webdav_suffix(suffix), "{suffix}");
+        }
+        for suffix in ["/", "a//b", "//a", ".", "..", "a/./b", "a/../b", "%2e%2e", "%2E", "a%2Fb", "a%5Cb", "a%00b", "a%0Ab",
+            "a%zz", "a%2", "a b", "a?b", "a#b", "%C3", "a\\b", &"x".repeat(256), &format!("{}/", "a/".repeat(2100))] {
+            assert!(!webdav_suffix(suffix), "{suffix}");
+        }
+    }
+
+    #[test]
+    fn webdav_destination_stays_in_the_files_namespace() {
+        assert_eq!(destination("https://fuzzypeanut.example/dav/webdav/Docs/a%20b.txt", ORIGIN, Dav::Files), Ok(()));
+        assert_eq!(destination("/dav/webdav/Docs/", ORIGIN, Dav::Files), Ok(()));
+        for value in ["https://other.example/dav/webdav/a.txt", "/dav/carddav/books/personal/a.vcf", "/api/v1/plugins/x/dav/a"] {
+            assert_eq!(destination(value, ORIGIN, Dav::Files), Err(StatusCode::BAD_GATEWAY), "{value}");
+        }
+        for value in ["/dav/webdav/a/../b", "/dav/webdav/%2e%2e/b", "/dav/webdav/a%2Fb", "/dav/webdav/a?x=1", "/dav/webdav//a"] {
+            assert_eq!(destination(value, ORIGIN, Dav::Files), Err(INVALID), "{value}");
         }
     }
 }
