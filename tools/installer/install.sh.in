@@ -56,7 +56,8 @@ if ! openssl pkeyutl -verify -rawin -pubin -inkey "$work/publisher.pem" -sigfile
 fi
 mkdir "$work/installer"
 tar -xzf "$work/$bundle" -C "$work/installer" --no-same-owner --no-same-permissions
-chmod -R u+rwX,go-rwx "$work/installer"
+# Public files, readable like a clone's: the installer bind-mounts some into containers that run as other users.
+chmod -R u+rwX,go+rX,go-w "$work/installer"
 # The installer checks that the release it installs names this bundle's digest.
 mv "$work/$bundle" "$work/$bundle.sig" "$work/installer/"
 # Replace only an earlier unpacked installer, never another directory.
