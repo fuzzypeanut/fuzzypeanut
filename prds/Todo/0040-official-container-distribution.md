@@ -260,7 +260,7 @@ Status: implemented in PR #96. The pull-request build and dry-run are the verifi
 
 ## Increment 4: the released installer installs releases on Compose
 
-Status: implemented; pull-request verification is the `release-install` job (A-27 to A-31). The real `release-smoke` on `main` (A-8, A-14, A-15) has never run: it needs owner actions 1 to 7.
+Status: implemented in PR #105. Pull-request verification is the `release-install` job (A-27 to A-31): `Release` run 49617361544 passed it on AMD64 (installed in 129 s) and ARM64 (245 s) against the dry-run release `0.1.0-dev.40`, and the A-31 refusal also passed in `installer`. The real `release-smoke` on `main` (A-8, A-14, A-15) has never run: it needs owner actions 1 to 7.
 
 **Release or source.** `release.sh` stage now puts `tools/installer/RELEASE` (the suite version) and the `official-release.json` the release is signed against into the bundle, and adds `tools/distribution/release-keys.py`. On `main` that file is the committed one; in the dry-run it is the test copy, so the dry-run's bundle installs the dry-run's release. A `suite.sh` with `RELEASE` takes the release path (`FP_SOURCE=release`); a clone takes the local path (`FP_SOURCE=local`), and each refuses the other. `install.sh` keeps the verified bundle next to the unpacked installer, so the installer can check that `suite.json` names its own bundle.
 
