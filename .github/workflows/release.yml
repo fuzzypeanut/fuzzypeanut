@@ -241,7 +241,7 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$FP_RELEASE_KEYS:/keys" "$PYTHON_IMAGE" sh -ec '
             umask 077; mkdir -p /keys/other; openssl genpkey -algorithm ED25519 -out /keys/other/index.key'
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$fixtures:/www" "$PYTHON_IMAGE" \
-            python -B /repo/tools/distribution/release-image.py reindex /www/release/index.json "$GITHUB_RUN_NUMBER" 30 \
+            python -B /repo/tools/distribution/release-image.py reindex /www/release/index.json "$((GITHUB_RUN_NUMBER + 2))" 30 \
             >"$RUNNER_TEMP/other-unsigned.json"
           registry=localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")
           docker run --rm --pull never --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/other-unsigned.json:/index.json:ro" \
