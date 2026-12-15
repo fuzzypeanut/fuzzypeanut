@@ -60,10 +60,10 @@ Design. Local storage needs a platform deployment contract for an isolated writa
 
 Design.
 
-- **PDF:** pdf.js (Apache-2.0) renders pages to a canvas inside the existing module, with evaluation and scripting disabled. This works under the current Shell CSP (`default-src 'self'`): it needs no blob, data, frame or worker source.
-- **Audio and video:** the Shell CSP allows no `blob:` media source. The Gateway also requires the `X-FP-Organization` header, which a media element cannot send. Either change is a CSP or Gateway decision for the owner. This increment records the review and the question.
+- **PDF:** pdf.js (Apache-2.0) renders pages to a canvas inside the existing module, with evaluation and scripting disabled. It needs no blob, data, frame or worker source.
+- **Audio and video:** a media element cannot send the `X-FP-Organization` header the Gateway requires, so it cannot load the content API directly. Owner decision (2026-12-14, `docs/decisions.md`): the Shell CSP adds `media-src 'self' blob:` and nothing else. The module fetches the verified chunks through the normal authenticated API and plays a blob URL, revoked when the preview closes. Audio and video previews are capped at 25 MiB, like PDF; larger files offer Download only. Signed media URLs are not adopted.
 
 | ID | Acceptance criterion (measurable) | Verification |
 | --- | --- | --- |
-| R4-1 | PDF files (sniffed as `application/pdf`, ≤ 25 MiB) preview as rendered pages under the unchanged Shell CSP. Page navigation works, with no CSP violation and no request outside the origin. | Browser suite |
-| R4-2 | Audio and video previews: pending the owner's CSP or Gateway decision. | — |
+| R4-1 | PDF files (sniffed as `application/pdf`, ≤ 25 MiB) preview as rendered pages; PDF needs no CSP change. Page navigation works, with no CSP violation and no request outside the origin. | Browser suite |
+| R4-2 | Audio and video files (sniffed `audio/*` or `video/*`, ≤ 25 MiB) play in the preview from a `blob:` URL that is revoked when the preview closes. Playback records no CSP violation and no request outside the origin. A larger media file offers Download only. The Shell CSP is exactly `default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`. | Unit (Files, Gateway), browser suite |

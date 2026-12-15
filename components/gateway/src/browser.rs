@@ -157,8 +157,17 @@ pub async fn shell(request: Request) -> Result<Response> {
     static_shell(request.uri().path(), false).await
 }
 
+/// The Shell's Content Security Policy. `media-src 'self' blob:` lets application modules play audio and video they
+/// fetched through their authenticated API as blob URLs (owner decision 2026-12-14, PRD 0047 R4-2).
+pub(crate) const SHELL_CSP: &str =
+    "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
 async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
     let root = std::env::var("FP_SHELL_DIST").map_err(|_| StatusCode::NOT_FOUND)?;
+    serve_shell(&root, path, workspace).await
+}
+
+async fn serve_shell(root: &str, path: &str, workspace: bool) -> Result<Response> {
     let (relative, mime) = if workspace || path == "/" {
         ("index.html", "text/html; charset=utf-8")
     } else {
@@ -174,13 +183,12 @@ async fn static_shell(path: &str, workspace: bool) -> Result<Response> {
         };
         (&path[1..], mime)
     };
-    let bytes = tokio::fs::read(std::path::Path::new(&root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(std::path::Path::new(root).join(relative)).await.map_err(|_| StatusCode::NOT_FOUND)?;
     Response::builder().header(header::CONTENT_TYPE, mime)
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
-        .header("content-security-policy",
-            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        .header("content-security-policy", SHELL_CSP)
         .body(Body::from(bytes)).map_err(|_| UNAVAILABLE)
 }
 
@@ -1694,5 +1702,26 @@ mod catalog_tests {
         assert_eq!(plugins(&visible), ["mail"]);
         let (visible, _) = assemble_catalog(vec![(route("mail", false), RouteCheck::Denied)], Some("mail")).unwrap();
         assert!(visible.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod shell_csp_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_shell_and_its_assets_carry_the_exact_policy() {
+        let root = std::env::temp_dir().join(format!("fp-shell-csp-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(root.join("assets/app.js"), "export {}").unwrap();
+        let root = root.to_str().unwrap();
+        for (path, workspace) in [("/", false), ("/w/files", true), ("/assets/app.js", false)] {
+            let response = serve_shell(root, path, workspace).await.unwrap();
+            assert_eq!(response.headers()["content-security-policy"],
+                "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                "{path}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

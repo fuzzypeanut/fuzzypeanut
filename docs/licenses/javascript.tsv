@@ -54,6 +54,18 @@ package	version	license	scope	components
 @jridgewell/trace-mapping	0.3.31	MIT	runtime	calendar,contacts-starter,documents,files,shell
 @lucide/svelte	1.88.0	ISC	runtime	documents,files
 @mdi/js	7.4.47	Apache-2.0	runtime	spreadsheets
+@napi-rs/canvas	1.2.1	MIT	runtime	files
+@napi-rs/canvas-android-arm64	1.2.1	MIT	runtime	files
+@napi-rs/canvas-darwin-arm64	1.2.1	MIT	runtime	files
+@napi-rs/canvas-darwin-x64	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-arm-gnueabihf	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-arm64-gnu	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-arm64-musl	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-riscv64-gnu	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-x64-gnu	1.2.1	MIT	runtime	files
+@napi-rs/canvas-linux-x64-musl	1.2.1	MIT	runtime	files
+@napi-rs/canvas-win32-arm64-msvc	1.2.1	MIT	runtime	files
+@napi-rs/canvas-win32-x64-msvc	1.2.1	MIT	runtime	files
 @noble/hashes	1.8.0	MIT	runtime	mail
 @oxc-project/types	0.160.0	MIT	dev-only	documents,presentations,spreadsheets
 @playwright/test	1.65.2	Apache-2.0	dev-only	documents,presentations,spreadsheets
@@ -283,6 +295,7 @@ pako	2.2.0	(MIT AND Zlib)	runtime	documents,presentations
 parse5	8.1.1	MIT	dev-only	documents
 path-exists	4.0.0	MIT	runtime	calendar,contacts-starter,shell
 path-is-absolute	1.0.1	MIT	runtime	spreadsheets
+pdfjs-dist	6.5.438	Apache-2.0	runtime	files
 performance-now	2.1.0	MIT	runtime	documents,presentations
 picocolors	1.1.1	ISC	dev-only	calendar,contacts-starter,documents,files,mail,presentations,shell,spreadsheets
 picomatch	4.0.7	MIT	dev-only	calendar,contacts-starter,documents,files,mail,presentations,shell,spreadsheets

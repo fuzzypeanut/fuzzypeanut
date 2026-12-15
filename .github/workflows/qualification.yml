@@ -82,6 +82,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       sdk: ${{ steps.paths.outputs.sdk }}
+      files: ${{ steps.paths.outputs.files }}
       identity: ${{ steps.paths.outputs.identity }}
       oidc: ${{ steps.paths.outputs.oidc }}
       audit: ${{ steps.paths.outputs.audit }}
@@ -114,6 +115,7 @@ jobs:
             fi
           }
           choose sdk 'sdk-python|sdk-rust|sdk-typescript'
+          choose files 'files|design-system|authorization|sdk-rust'
           choose identity 'identity|authorization'
           choose oidc 'oidc-wrapper|identity'
           choose audit 'audit'
@@ -137,6 +139,28 @@ jobs:
           path: ${{ runner.temp }}/fp-npm
           key: npm-sdk-typescript-${{ hashFiles('components/sdk-typescript/package-lock.json') }}
       - run: bash tools/distribution/qualify-ci.sh sdk
+  files-browser:
+    # The Files module in Chromium under the Shell CSP against the real service, Authorization and storage.
+    needs: changes
+    if: needs.changes.outputs.files == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/fp-npm
+          key: npm-files-browser-${{ hashFiles('components/files/package-lock.json', 'components/shell/package-lock.json') }}
+      - run: bash tools/distribution/qualify-ci.sh files-browser
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: files-browser-screenshots
+          path: ${{ runner.temp }}/files-evidence
+          retention-days: 14
+          if-no-files-found: ignore
   platform-identity:
     needs: changes
     if: needs.changes.outputs.identity == 'true'
