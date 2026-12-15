@@ -388,8 +388,8 @@ def files_external_storage(scope, uid):
         raise SystemExit("Files has no approved inputs yet; finish install first.")
     document = json.dumps(dict(destinations=destinations))
     secure(target / "secret.files-external-storage-credential", json.dumps(credentials), 0o440, int(uid))
-    if KUBERNETES:
-        secure(target / "egress.files-external-storage.json", document, 0o440, int(uid))
+    # On Compose the controller copied the profile document here when it provisioned Files; replace that copy too.
+    secure(target / "egress.files-external-storage.json", document, 0o440, int(uid))
     # The operator's profile document, which the controller delivers whenever it provisions Files again.
     profile = root / "controller" / "egress" / "files-external-storage.json"
     if profile.exists():
