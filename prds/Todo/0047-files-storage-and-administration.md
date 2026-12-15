@@ -65,5 +65,5 @@ Design.
 
 | ID | Acceptance criterion (measurable) | Verification |
 | --- | --- | --- |
-| R4-1 | PDF files (sniffed as `application/pdf`, ≤ 25 MiB) preview as rendered pages under the unchanged Shell CSP. Page navigation works, with no CSP violation and no request outside the origin. | Browser suite |
+| R4-1 | PDF files (sniffed as `application/pdf`, ≤ 25 MiB) preview as rendered pages; PDF needs no CSP change. Page navigation works, with no CSP violation and no request outside the origin. | Browser suite |
 | R4-2 | Audio and video files (sniffed `audio/*` or `video/*`, ≤ 25 MiB) play in the preview from a `blob:` URL that is revoked when the preview closes. Playback records no CSP violation and no request outside the origin. A larger media file offers Download only. The Shell CSP is exactly `default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`. | Unit (Files, Gateway), browser suite |
