@@ -1,14 +1,24 @@
 # Installing and operating FuzzyPeanut (development preview)
 
-> **Read this first.** FuzzyPeanut is a development preview. Production release is blocked. The installer described here builds the complete suite from source on one Linux machine with Docker Compose. It uses a local development certificate authority and a locally generated publisher key. Keep it on loopback or a trusted private network, keep data synthetic, and do not connect real email accounts.
+> **Read this first.** FuzzyPeanut is a development preview. Production release is blocked. The installer described here installs the complete suite on one Linux machine with Docker Compose, either from a published development release or by building from source. It uses a local development certificate authority. Keep it on loopback or a trusted private network, keep data synthetic, and do not connect real email accounts.
 
 One command installs the platform and all seven native applications: Contacts, Documents, Spreadsheets, Presentations, Files, Mail and Calendar. It then prints a one-time invitation for the first administrator.
+
+From a published development release, with no clone and no build ([section 3](#3-install)):
+
+```bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+```
+
+From source, building every image on this machine:
 
 ```bash
 git clone https://github.com/fuzzypeanut/fuzzypeanut.git
 cd fuzzypeanut
 bash tools/installer/suite.sh install
 ```
+
+> **No release is published yet.** The release workflow cannot publish until the project's one-time GitHub setup and release keys exist ([PRD 0040](prds/Todo/0040-official-container-distribution.md), owner actions). Until then the `curl` line fails to download, and installing from source is the only way.
 
 ## Contents
 
@@ -59,11 +69,47 @@ bash tools/installer/suite.sh install
 
 ## 3. Install
 
+### From a published development release
+
+Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes.
+
+```bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+```
+
+`install.sh` downloads the installer bundle, `fuzzypeanut-installer.tar.gz`, and verifies its signature with the FuzzyPeanut publisher key it carries. Nothing is unpacked or run unless the signature verifies. It then unpacks the bundle to `~/.local/share/fuzzypeanut-installer/<version>` (or `FP_INSTALLER_DIR`) and runs its `suite.sh install`. That installer installs its own release and no other:
+
+1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, or one that names another installer bundle than its own.
+2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. An expired index is refused.
+3. It fetches every platform, infrastructure and application image by digest, checks every blob against its digest, and loads the images into Docker's image store. Nothing pulls them again later, so running, `start`, `stop`, `backup`, `restore` and `reissue-certificates` need neither GitHub Pages nor GHCR.
+4. It installs the seven applications from the release's tree, copied to `FP_HOME/runtime/sources/official` as the **official** local directory source. The platform fetches, verifies, provisions and activates each one, trusting the release publisher key for the `org.fuzzypeanut` namespace.
+
+The rest of the installation is the same as from source, below. Run later commands with the unpacked installer, for example `bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh status`.
+
+**Verifying the files yourself.** If you do not want to pipe `curl` into `bash`, download `install.sh` and `install.sh.sig` (or the bundle and its `.sig`) from the same address, save the publisher public key printed in `install.sh` as `publisher.pem`, check its fingerprint against the one in `tools/installer/official-release.json` in the repository, and run, for each file:
+
+```bash
+openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.sig -in install.sh
+```
+
+**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (default both), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that.
+
+| Variable | Meaning |
+| --- | --- |
+| `FP_MIRROR` | A mirror directory or an HTTPS copy of one; nothing else is contacted |
+| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/`) |
+| `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
+| `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
+
+**Not yet available for a release installation:** `update` and `rollback`, so an installation from a release cannot yet move to a newer release (a backup restores only with the same release's installer), and `FP_TARGET=helm` ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 5). The installer refuses them and changes nothing.
+
+### From source
+
 ```bash
 bash tools/installer/suite.sh install
 ```
 
-`install` does the following:
+In a clone, `FP_SOURCE=local` is the default and the only choice: the clone installs what it builds. `install` does the following:
 
 1. Builds every platform and application image from this checkout.
 2. Generates a local certificate authority, server certificates, database credentials, platform keys, a local publisher key, a local index key and the deployment controller's workload certificate authority.
@@ -72,7 +118,7 @@ bash tools/installer/suite.sh install
 5. Publishes the seven applications, signed with the local publisher key, to the installation's local source, and installs each from it as an administrator would in the Shell. The platform fetches and verifies each package; the deployment controller creates its database and roles, runs its migrations, and generates its secrets and egress settings, then enrolls and starts it. Files object storage, the Mail and Calendar egress networks and the cross-application sharing directory are set up too.
 6. Prints the workspace address and a one-time enrollment invitation.
 
-**Sources.** The local source is a signed directory, `FP_HOME/runtime/sources/local`. It is the installation's only source, and its applications are signed with the local publisher key under the `org.fuzzypeanut` namespace. The official FuzzyPeanut source and its keys are configured only once [official container distribution](prds/Todo/0040-official-container-distribution.md) supplies them. In the Administrative Shell, **Sources** lists it, and **Available plugins** installs plugins from any source an administrator adds. Installing needs no network: the local source works offline.
+**Sources.** The local source is a signed directory, `FP_HOME/runtime/sources/local`. It is the installation's only source, and its applications are signed with the local publisher key under the `org.fuzzypeanut` namespace. An installation from a published release has the official source instead (above). In the Administrative Shell, **Sources** lists it, and **Available plugins** installs plugins from any source an administrator adds. Installing needs no network: the local source works offline.
 
 Every stage records its completion, so rerunning `install` after an interruption resumes where it stopped, and rerunning it on a finished installation changes nothing.
 

@@ -2,7 +2,9 @@
 # frontend on AMD64 and ARM64, then the `publish` job in the `release` environment signs and publishes the release
 # to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/. A weekly run
 # re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
-# logic with test-only keys and throwaway local registries; they never reach the environment or its secrets.
+# logic with test-only keys and throwaway local registries, then install that release on AMD64 and ARM64 with its own
+# installer (`release-install`); they never reach the environment or its secrets. On main, `release-smoke` installs
+# the published release the same way, with images from GHCR, and Pages deploys only if it passes (increment 4).
 #
 # The real path runs only once the owner has set the repository variable FP_RELEASE_ENABLED to true, after the
 # one-time setup on docs/owner-checklist.md (the environment, both keys and the committed public keys, Pages).
@@ -20,6 +22,18 @@ on:
       - 'tools/installer/publish.py'
       - 'tools/installer/plan.py'
       - 'tools/installer/install.sh.in'
+      # The released installer's release path (increment 4).
+      - 'tools/installer/suite.sh'
+      - 'tools/installer/release.sh'
+      - 'tools/installer/release.py'
+      - 'tools/installer/configure.py'
+      - 'tools/installer/fp.sh'
+      - 'tools/installer/plan.sh'
+      - 'tools/installer/compose.yaml'
+      - 'tools/installer/tests/release-smoke.sh'
+      - 'tools/installer/tests/serve-release.sh'
+      - 'components/deploy/compose.yaml'
+      - 'components/deploy/owner-dev.compose.yaml'
       - 'tools/installer/official-release.json'
       - 'tools/installer/web.Dockerfile'
       - 'components/*/package.py'
@@ -115,7 +129,7 @@ jobs:
       - name: Start the throwaway staging and destination registries
         run: |
           docker run -d --name fp-staging -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
-          docker run -d --name fp-destination -p 127.0.0.1:5001:5000 "$REGISTRY_IMAGE"
+          docker run -d --name fp-destination -p 127.0.0.1:5001:5000 -v "$RUNNER_TEMP/registry-data:/var/lib/registry" "$REGISTRY_IMAGE"
       - name: Generate test-only keys (never release keys)
         run: |
           install -d -m 700 "$RUNNER_TEMP/test-keys" "$RUNNER_TEMP/test-keys/publisher" "$RUNNER_TEMP/test-keys/index"
@@ -135,7 +149,7 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
             "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py fill /work/official-test.json \
             /work/test-keys/publisher/publisher.key /work/test-keys/index/index.key
-          jq '.source.url = "https://localhost:8443/release/"' "$RUNNER_TEMP/official-test.json" >"$RUNNER_TEMP/official.json"
+          jq '.source.url = "https://localhost:9443/release/"' "$RUNNER_TEMP/official-test.json" >"$RUNNER_TEMP/official.json"
       - name: Stage the release (dry-run)
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
@@ -179,28 +193,16 @@ jobs:
       - name: Run the released install.sh from a local HTTPS copy, and refuse a tampered bundle
         run: |
           serve=$RUNNER_TEMP/serve
-          mkdir -p "$serve/tls" "$serve/www"
-          cp -r "$RUNNER_TEMP/release/site" "$serve/www/release"
-          cp -r "$RUNNER_TEMP/release/site" "$serve/www/tampered"
-          printf 'x' >>"$serve/www/tampered/fuzzypeanut-installer.tar.gz"
-          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$serve/tls:/tls" "$PYTHON_IMAGE" \
-            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost \
-            -addext subjectAltName=DNS:localhost -keyout /tls/key.pem -out /tls/cert.pem
-          docker run -d --name fp-pages -p 127.0.0.1:8443:8443 --user "$(id -u):$(id -g)" -v "$serve:/serve:ro" \
-            "$PYTHON_IMAGE" python -c '
-          import functools, http.server, ssl
-          handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory="/serve/www")
-          server = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), handler)
-          context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-          context.load_cert_chain("/serve/tls/cert.pem", "/serve/tls/key.pem")
-          server.socket = context.wrap_socket(server.socket, server_side=True)
-          server.serve_forever()'
-          export CURL_CA_BUNDLE=$serve/tls/cert.pem
-          for _ in $(seq 1 30); do curl -fsS -o /dev/null https://localhost:8443/release/index.json && break; sleep 1; done
+          mkdir -p "$serve"
+          cp -r "$RUNNER_TEMP/release/site" "$serve/release"
+          cp -r "$RUNNER_TEMP/release/site" "$serve/tampered"
+          printf 'x' >>"$serve/tampered/fuzzypeanut-installer.tar.gz"
+          CURL_CA_BUNDLE=$(bash tools/installer/tests/serve-release.sh "$serve")
+          export CURL_CA_BUNDLE
           # The curl line of R-14, against the local copy. Its suite.sh prints its usage for an unknown command (exit
           # 2): the bundle was downloaded, verified and unpacked, and its own suite.sh ran.
           set +e
-          curl -fsSL https://localhost:8443/release/install.sh |
+          curl -fsSL https://localhost:9443/release/install.sh |
             FP_INSTALLER_DIR="$RUNNER_TEMP/installer" bash -s usage >"$RUNNER_TEMP/install.log" 2>&1
           status=$?
           set -e
@@ -209,21 +211,53 @@ jobs:
           grep -q 'development release, not for production' "$RUNNER_TEMP/install.log"
           grep -q 'Verified installer unpacked' "$RUNNER_TEMP/install.log"
           grep -q 'suite.sh install | update' "$RUNNER_TEMP/install.log"
-          # The bundle carries the committed official-release.json.
-          cmp "$RUNNER_TEMP/installer/tools/installer/official-release.json" tools/installer/official-release.json
+          # The bundle carries the official-release.json the release was signed against, its version, and itself.
+          cmp "$RUNNER_TEMP/installer/tools/installer/official-release.json" "$RUNNER_TEMP/official.json"
+          [[ "$(cat "$RUNNER_TEMP/installer/tools/installer/RELEASE")" == "0.1.0-dev.$GITHUB_RUN_NUMBER" ]]
+          cmp "$RUNNER_TEMP/installer/fuzzypeanut-installer.tar.gz" "$RUNNER_TEMP/release/site/fuzzypeanut-installer.tar.gz"
           set +e
-          FP_RELEASE_URL=https://localhost:8443/tampered/ FP_INSTALLER_DIR="$RUNNER_TEMP/tampered-installer" \
+          FP_RELEASE_URL=https://localhost:9443/tampered/ FP_INSTALLER_DIR="$RUNNER_TEMP/tampered-installer" \
             bash "$RUNNER_TEMP/release/site/install.sh" >"$RUNNER_TEMP/tampered.log" 2>&1
           status=$?
           set -e
           cat "$RUNNER_TEMP/tampered.log"
           [[ $status == 1 && ! -e "$RUNNER_TEMP/tampered-installer" ]]
           grep -q 'Refused' "$RUNNER_TEMP/tampered.log"
+      # Test fixtures for release-install (A-28): the release tree, a suite.json changed by one byte, one correctly
+      # signed with the test publisher key but naming another installer, and the index signed by another key.
+      - name: Prepare the refusal fixtures for release-install
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
+        run: |
+          fixtures=$RUNNER_TEMP/release-fixtures/www
+          mkdir -p "$fixtures"
+          for variant in release tampered-suite other-installer other-index; do cp -r "$RUNNER_TEMP/release/site" "$fixtures/$variant"; done
+          sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/tampered-suite/suite.json"
+          if cmp -s "$fixtures/tampered-suite/suite.json" "$fixtures/release/suite.json"; then exit 1; fi
+          jq --arg zero "sha256:$(printf '%064d' 0)" '.installer["fuzzypeanut-installer.tar.gz"] = $zero' \
+            "$fixtures/release/suite.json" >"$fixtures/other-installer/suite.json"
+          bash tools/distribution/sign-suite-candidate.sh "$fixtures/other-installer/suite.json" \
+            "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/other-installer/suite.sig"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$FP_RELEASE_KEYS:/keys" "$PYTHON_IMAGE" sh -ec '
+            umask 077; mkdir -p /keys/other; openssl genpkey -algorithm ED25519 -out /keys/other/index.key'
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$fixtures:/www" "$PYTHON_IMAGE" \
+            python -B /repo/tools/distribution/release-image.py reindex /www/release/index.json "$GITHUB_RUN_NUMBER" 30 \
+            >"$RUNNER_TEMP/other-unsigned.json"
+          registry=localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")
+          docker run --rm --pull never --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/other-unsigned.json:/index.json:ro" \
+            -v "$FP_RELEASE_KEYS/other/index.key:/index.key:ro" "$registry" sign-index /index.json /index.key \
+            >"$fixtures/other-index/index.json"
+          if cmp -s "$fixtures/other-index/index.json" "$fixtures/release/index.json"; then exit 1; fi
+          # The stand-in registry's storage, with every image the release pushed; stopped so that it is complete.
+          docker stop fp-destination >/dev/null
+          sudo cp -a "$RUNNER_TEMP/registry-data" "$RUNNER_TEMP/release-fixtures/registry"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/release-fixtures/registry"
       # Searches for the keys themselves, so a library's PEM header constant in a frontend is no false positive.
       - name: No key material in the release output (A-7)
         run: |
           if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/test-keys/*/*.key) "$RUNNER_TEMP/release" \
-              "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer"; then
+              "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer" \
+              "$RUNNER_TEMP/release-fixtures"; then
             echo 'Key material found' >&2
             exit 1
           fi
@@ -232,11 +266,86 @@ jobs:
             echo
             sed 's/^/- /' "$RUNNER_TEMP/release/images.txt"
           } >>"$GITHUB_STEP_SUMMARY"
+      # Public, test-signed release data only: the keys stay in this job and are removed below.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-dry-run
+          path: ${{ runner.temp }}/release-fixtures
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Remove test keys and registries
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/test-keys"
           docker rm -f fp-staging fp-destination fp-pages >/dev/null 2>&1 || true
+
+  # Pull requests (PRD 0040 increment 4, A-27 to A-31): the dry-run release installed on AMD64 and ARM64 by its own
+  # install.sh, with no clone. The tree is served from a local HTTPS copy and the images from the stand-in registry
+  # the dry-run published to. Only the test harness and the browser test come from a checkout.
+  release-install:
+    if: github.event_name == 'pull_request'
+    needs: dry-run
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/installer/tests
+            components/shell
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-dry-run
+          path: ${{ runner.temp }}/release-fixtures
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Serve the release tree and start the stand-in registry
+        run: |
+          docker run -d --name fp-destination -p 127.0.0.1:5001:5000 \
+            -v "$RUNNER_TEMP/release-fixtures/registry:/var/lib/registry" "$REGISTRY_IMAGE"
+          ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/release-fixtures/www")
+          echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
+      - name: Install the release with its own installer; refusals, no network after installation, and a mirror
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_RELEASE_URL: https://localhost:9443/release/
+          FP_IMAGE_REGISTRY: localhost:5001/fuzzypeanut
+          FP_TEST_REFUSALS: https://localhost:9443/
+          FP_TEST_SERVERS: fp-pages fp-destination
+        run: bash tools/installer/tests/release-smoke.sh
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            echo "== $(docker inspect --format '{{.Name}} {{.State.Status}}' "$c")"; docker logs --tail 40 "$c" 2>&1 || true
+          done
+          docker image ls
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-install-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
 
   # main and manual runs: the real publication, in the `release` environment (main only, owner-reviewed).
   publish:
@@ -345,9 +454,67 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           rm -rf "$RUNNER_TEMP/docker-config"
 
+  # main and manual runs (PRD 0040 A-8, A-14, A-15): the just-published release installed on fresh AMD64 and ARM64
+  # hosts by its own install.sh, before Pages serves it. The verified tree (the Pages artifact) is served from a local
+  # HTTPS copy, and every image is pulled anonymously from GHCR. Only the test harness and the browser test come from
+  # a checkout. Pages deploys only if both pass.
+  release-smoke:
+    needs: publish
+    if: needs.publish.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/installer/tests
+            components/shell
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/pages
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Serve the verified release tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/www/release"
+          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/www/release"
+          ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/www")
+          echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
+      - name: Install the release with its own installer; no network after installation, and a mirror
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_RELEASE_URL: https://localhost:9443/release/
+          FP_TEST_SERVERS: fp-pages
+        run: bash tools/installer/tests/release-smoke.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-smoke-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+
   pages:
-    needs: [publish, resign]
-    if: always() && (needs.publish.result == 'success' || needs.resign.result == 'success')
+    needs: [publish, resign, release-smoke]
+    if: always() && ((needs.publish.result == 'success' && needs.release-smoke.result == 'success') || needs.resign.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
