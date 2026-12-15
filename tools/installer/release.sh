@@ -131,7 +131,7 @@ release_archive() {
 }
 
 # The digest an image of the cluster node named NAME refers to; empty if there is none.
-node_target() { node_ctr images ls | awk -v name="$1" '$1 == name {print $3}'; }
+node_target() { node_ctr images ls </dev/null | awk -v name="$1" '$1 == name {print $3}'; }
 
 # FP_TARGET=helm: loads REPOSITORY@TOP for ARCH from the store into the cluster node under REFERENCE, its digest
 # reference, which the chart or the controller's Deployment runs. A name the node already holds is kept only if it
@@ -145,8 +145,8 @@ release_node_load() {
     staging=${reference%@*}:fp-${top:7:12}
     release_archive "$staging" "$top" | node_ctr images import - >/dev/null || fail "Loading $reference into the cluster node failed."
     [[ "$(node_target "$staging")" == "$top" ]] || fail "The cluster node did not load $reference as $top."
-    node_ctr images tag --force "$staging" "$reference" >/dev/null
-    node_ctr images rm "$staging" >/dev/null
+    node_ctr images tag --force "$staging" "$reference" </dev/null >/dev/null
+    node_ctr images rm "$staging" </dev/null >/dev/null
     [[ "$(node_target "$reference")" == "$top" ]] || fail "The cluster node did not name $reference."
 }
 
@@ -162,9 +162,10 @@ release_node_images() {
         release_node_load "$reference" "${reference%@*}" "${reference#*@}" "$arch"
     done
     release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$arch"
-    while read -r name reference; do
+    # node_ctr may be `docker exec -i`, which would consume the list on standard input, so it is read from fd 3.
+    while read -r -u 3 name reference; do
         release_node_load "$(node_reference "$name@$reference")" "$name" "$reference" "$arch"
-    done < <(jq -r --arg arch "$arch" '.plugins[].versions[].images[] | "\(.repository) \(.platforms[$arch])"' "$store/index.json")
+    done 3< <(jq -r --arg arch "$arch" '.plugins[].versions[].images[] | "\(.repository) \(.platforms[$arch])"' "$store/index.json")
 }
 
 # The image store name of an infrastructure or helper image REPOSITORY@DIGEST, as the controller names loaded images.
