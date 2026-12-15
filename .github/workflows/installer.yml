@@ -28,6 +28,10 @@ jobs:
         run: |
           for script in tools/installer/*.sh tools/installer/tests/*.sh; do bash -n "$script"; done
           bash tools/distribution/check-namespace.sh
+          # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
+          status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
+          [[ $status == 2 ]] || exit 1
+          grep -q 'use its install.sh' "$RUNNER_TEMP/release.err"
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \

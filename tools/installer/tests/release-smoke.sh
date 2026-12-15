@@ -104,6 +104,11 @@ while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
 [[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
+# A-31: the released installer has no source to build.
+status=0
+FP_SOURCE=local bash "$suite" status >/dev/null 2>"$work/local.err" || status=$?
+[[ $status == 2 ]] || exit 1
+grep -q 'has no source to build' "$work/local.err"
 bash "$suite" health
 pass "installed $version on $arch in $(( $(date +%s) - started )) s with no clone: every platform image is the suite.json digest (nothing built), and the seven applications run the pinned versions from the official source"
 enroll
