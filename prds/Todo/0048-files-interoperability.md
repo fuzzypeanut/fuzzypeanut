@@ -1,6 +1,6 @@
 # PRD 0048 — Files increment 4: interoperability
 
-Status: **In progress.** WebDAV and desktop synchronization are implemented in increment 1 (branch `prd/0048-1-webdav`). External storage providers wait for an owner decision (below). Increment 4 of the [Files PRD](../Done/0013-files-native.md), which holds the shared context, storage decision and transfer design.
+Status: **In progress.** Increment 1 (WebDAV and desktop synchronization) is merged. Increment 2 (operator-approved S3-compatible external storage, owner decision 2026-12-15) is implemented on branch `prd/0048-2-external-storage`. Increment 4 of the [Files PRD](../Done/0013-files-native.md), which holds the shared context, storage decision and transfer design.
 
 ## Scope
 
@@ -54,17 +54,63 @@ WebDAV, desktop synchronization and external storage providers. These reuse the 
 | D-1, D-2 | `components/files/web/Devices.svelte`; `tools/installer/tests/suite-browser.mjs` phases `webdav` and `webdav_revoke`; `tools/installer/tests/webdav-sync.sh` (rclone), run by `qualify.sh` and `helm.sh` | Installer workflow `clean-install` (Compose) and `helm` (Restricted K3s), AMD64 and ARM64 |
 | D-3 | — | [Owner checklist](../../docs/owner-checklist.md) |
 
-## Increment 2 — External storage providers (owner decision required)
+## Increment 2 — External storage providers
 
-Mounting a member's external storage (another S3 bucket, an SMB share, a cloud drive such as Google Drive, OneDrive or Dropbox) inside Files is a new kind of outbound access. Files' only egress today is the operator-approved `files-object-storage` profile. The questions are who may add a destination, where its credential lives and which network policy admits it. The options:
+Owner decision (2026-12-15, [decisions](../../docs/decisions.md#files-external-storage-owner-directed-2026-12-15)): option A, **operator-approved external storage, limited to S3-compatible destinations** (for example Backblaze B2, Wasabi or MinIO). Member-added credentials (option B), consumer cloud drives (option C) and WebDAV-backed mounts are deferred. Before the decision the options were: A, operator-approved S3 or WebDAV mounts (recommended); B, member-added WebDAV or S3 with member credentials, which needs an SSRF-hardened outbound policy and per-member key custody; C, OAuth consumer drives, which are vendor-specific adapters and conflict with "no mandatory SaaS"; D, defer entirely.
 
-| Option | What it means | Assessment |
+### Design
+
+- **The operator approves destinations; nobody else names one.** Files requests a second egress profile, `files-external-storage`, and a second secret reference, `files-external-storage-credential`. Both use the delivery that `files-object-storage` already uses. The destination document is `{"destinations": [{"id", "name", "endpoint": {"host", "port"}, "bucket", "region"?, "prefix"?, "ca"?}]}`, with at most 16 destinations. The credential is `{"<id>": {"accessKeyId", "secretAccessKey"}}`, with exactly one entry per destination. Connections use HTTPS only. Without `ca`, Mozilla's public roots are trusted (`webpki-root-certs`); with `ca`, only that certificate authority is. A missing or empty document means no destinations. An invalid one stops Files at startup, as an invalid primary destination does. No administrator or member request carries a URL, host or credential, so there is no SSRF surface. An administrator chooses only among the operator's destination IDs.
+- **Network.** On Compose the profile is the `files-external` network. It is internal, and so reaches nothing, unless the installation was made with `FP_FILES_EXTERNAL_STORAGE=1`. On Helm the policy `fp-egress-profile-files-external-storage` exists only with `filesExternalStorage.enabled`. It admits public addresses on TCP 443, plus `filesExternalStorage.privatePorts` (default 443 and 9000) on any `filesExternalStorage.privateCidrs` (for example a NAS running MinIO). Otherwise the workload's default-deny egress applies. `suite.sh files-external-storage FILE` validates the operator's destinations and credentials, writes both inputs and restarts Files, on Compose and Helm.
+- **External folders.** The organization administrator, on the administration route, creates an *external folder*: a name, an approved destination and a quota. The administrator then grants viewer or editor access to account IDs or group IDs. The folder is a top-level Files folder whose owner is the folder itself, not a member. Members reach it through grants, so it appears in **Shared with me**. The existing access resolution (`nodes::access`, with inherited and group grants) authorizes every operation, exactly as for a shared native folder. A group grant takes effect only for a group the operator admitted for Files sharing.
+- **Content stays in Files' format.** A blob records its store (`blob.store`: none for the primary store, otherwise the destination ID). It is written under `<prefix>/<organization hash>/<blob>/` in the destination bucket, as in the primary store. Files keeps names, structure, revisions and chunk digests in PostgreSQL. The bucket is therefore not browsable as named files, and existing bucket content is not imported. The prefix must be dedicated to this installation, because the reconciler removes unreferenced objects under it after a day.
+- **Behaviour of external folders compared with native folders:**
+
+| Aspect | External folder |
+| --- | --- |
+| Quota | The folder's own quota, set by the administrator. Content in it never counts toward a member's quota. |
+| Revisions | As native: every upload over a file adds a revision; the default retention (25 revisions) applies. |
+| Trash | None. `POST /nodes/trash` returns `409 NO_TRASH`. Editors delete permanently with `POST /nodes/delete`, and the content is removed from the bucket. |
+| Sharing | Only the administrator grants access. Members cannot share items inside, and cannot rename, move or trash the folder itself. |
+| Copy and move | Copies into or out of the folder stream the verified chunks between stores and are charged to the destination's owner. Moves across the boundary are refused (`CROSS_OWNER_MOVE`), as between members. |
+| Previews, downloads, archives, search, favorites, recent | As native. |
+| WebDAV | Not visible: WebDAV shows only the member's own files, as with other shared items. |
+| Integrity | As native: every read verifies each chunk against its digest in PostgreSQL, so an object altered at the provider fails with `502 CONTENT_CORRUPT`. Files does not encrypt content; the provider's encryption at rest applies. |
+| Outage or denied egress | Requests touching that folder's content fail with `503 STORAGE_UNAVAILABLE`. Native folders and Files' readiness are unaffected. |
+| Removal | Deleting the external folder removes its grants and queues its content for deletion from the bucket. If the operator withdraws a destination, its folders' content becomes unavailable, and nothing is deleted. |
+
+### Acceptance criteria
+
+| ID | Criterion (measurable) | Verification |
 | --- | --- | --- |
-| A. Operator-approved external S3 or WebDAV mounts | An operator approves a named destination with the existing secret-reference and egress-profile delivery. The organization's administrator then exposes it to chosen members or groups as a folder. Files reads and writes it through `object_store` (S3) or a WebDAV client. | Reuses the existing operator-approved mechanism. No member-supplied URLs (no SSRF surface) and no OAuth applications. Covers NAS, a second bucket and any WebDAV server, including Nextcloud. **Recommended.** |
-| B. Member-added WebDAV or S3 with member credentials | Members enter a URL and credentials themselves. | Needs a new SSRF-hardened outbound policy, per-member credential storage and key custody. These are significant security prerequisites for a household benefit. |
-| C. Consumer cloud drives (Google Drive, OneDrive, Dropbox) | OAuth connections per member. | Each provider needs an OAuth application registration and an outbound allowance, and is a vendor-specific adapter (ADR 009). It also conflicts with SPECIFICATION's "no mandatory SaaS". Defer until requested. |
-| D. Defer entirely | The NAS case is already met by versitygw's POSIX backend (PRD 0047 R3), and WebDAV gives desktop access. | Lowest cost. |
+| E-1 | The signed manifest requests the egress profile `files-external-storage` and the secret `files-external-storage-credential`. The administration route allows GET, POST, PUT and DELETE. | `tests/manifest.sh` |
+| E-2 | Destination loading: no document or an empty list yields no destinations. A destination without a credential, a credential without a destination, a duplicate or malformed ID, an invalid host, bucket or prefix, an unknown field and more than 16 destinations are each refused. | `cargo test` in CI job `unit (files)` |
+| E-3 | `GET /admin/external` lists the operator's destinations (ID and name only) and the organization's external folders, with destination, quota, usage and grants. `POST /admin/external` creates a folder. `PUT /admin/external` changes its quota. `DELETE /admin/external` removes it. A destination ID the operator did not approve returns `400 UNKNOWN_DESTINATION`. A body naming an endpoint, host, bucket or credential returns `400 INVALID_REQUEST`. | Service `external` |
+| E-4 | Every external-folder administration endpoint returns `403 ACCESS_DENIED` to a workspace delegation, to a member without the administrative entitlement and to another organization. Each change writes a content-free audit record. | Service `external`; audit shape check in `run.sh` |
+| E-5 | A member without a grant gets `404`, and the folder is absent from their Shared with me. An account grant gives viewer or editor access with inheritance. An admitted group grant gives access to the group's current members. Withdrawing a grant denies the next request. Another organization never sees the folder. | Service `external` |
+| E-6 | Content uploaded into an external folder is stored under the destination's bucket and prefix, and nothing new appears in the primary bucket. It downloads identically, including ranges, chunked reads and consolidation into one object. | Service `external` |
+| E-7 | Quota: uploads are charged to the folder's quota (`507 QUOTA_EXCEEDED` beyond it), and the uploading member's `/usage` is unchanged. | Service `external` |
+| E-8 | Revisions: an upload over an external file adds a revision, and earlier revisions download and restore. | Service `external` |
+| E-9 | Trash: `POST /nodes/trash` on an item in an external folder returns `409 NO_TRASH` and changes nothing. `POST /nodes/delete` by an editor removes it permanently, and its objects leave the bucket. Viewers cannot delete. | Service `external` |
+| E-10 | Members cannot share inside an external folder (`404`). They cannot rename, move or trash its root (`403`). | Service `external` |
+| E-11 | A copy from My files into an external folder, and from it back to My files, is byte-identical and charged to the destination. A move across the boundary returns `400 CROSS_OWNER_MOVE`. | Service `external` |
+| E-12 | WebDAV `PROPFIND` of the member's root does not list external folders. | Service `external` |
+| E-13 | One altered byte in an external object fails that chunk's read with `502 CONTENT_CORRUPT`. | Service `external` |
+| E-14 | Egress denial: a folder on an approved destination that Files' network does not admit fails uploads and downloads with `503 STORAGE_UNAVAILABLE`, and stores nothing. Native folders and readiness keep working. | Service `external` (test-only `denied` destination) |
+| E-15 | Deleting an external folder removes its grants and node tree, and its content leaves the bucket. | Service `external` |
+| E-16 | Delivery: on Compose the installer binds `files-external-storage` to the internal `files-external` network and delivers an empty destination list and credential; an update from the previous revision still succeeds. Helm delivers both in the application Secret and labels the Pod for the profile, and renders the egress policy only when enabled. `suite.sh files-external-storage` validates and applies an operator file, and Files restarts with it: on Compose a test-only S3-compatible server on the `files-external` network is approved, offered as an external folder, and stores and returns a file. | Installer workflow jobs `clean-install` (`tools/installer/tests/qualify.sh`, browser phase `external`), `upgrade` and `helm` (`tools/installer/tests/helm.sh`) |
+| E-17 | Browser: the administrator creates an external folder and grants a member access. The member sees it in Shared with me, marked as external storage, uploads into it, and is offered permanent deletion instead of the trash. | Browser suite (CI job `files-browser`) |
+| E-18 | A real external provider (for example Backblaze B2 or Wasabi) works as a destination. | Manual owner gate ([owner checklist](../../docs/owner-checklist.md)) |
 
-**Recommendation:** A, limited to S3-compatible destinations first. Defer B and C. Nothing in increment 2 is implemented until the owner decides.
+### Traceability
 
-Done when: increment 1 is CI-verified and increment 2 is either implemented after the owner's decision or explicitly withdrawn by the owner.
+| ID | Implementation | Test |
+| --- | --- | --- |
+| E-1 | `components/files/package.py`, `files-admin.openapi.json` | `components/files/tests/manifest.sh`; CI job `frontend (files)` |
+| E-2 | `components/files/src/store.rs` (`external`) | `cargo test`; CI job `unit (files)` |
+| E-3 to E-15 | `components/files/src/external.rs`, `store.rs`, `transfer.rs`, `nodes.rs`, `consolidate.rs`, `worker.rs`, `groups.rs`, migration `0007` | `components/files/tests/files.py` phase `external`, run by `run.sh`; CI job `service (files)` |
+| E-16 | `tools/installer/configure.py`, `suite.sh`, `kubernetes.sh`, `components/deploy/helm/suite/templates/access.yaml`, `values.yaml`; the signed harnesses under `components/files/tests/signed`, `components/mail/tests/signed/files-interop.sh` and `components/deploy/owner-dev-files.*` bind the new inputs | `tools/installer/tests/qualify.sh`, `helm.sh`, `suite-browser.mjs` phase `external`; installer workflow jobs `clean-install`, `upgrade`, `helm` |
+| E-17 | `components/files/web/External.svelte`, `Admin.svelte`, `Files.svelte` | `components/files/tests/ui/browser.mjs`; CI job `files-browser` |
+| E-18 | — | [Owner checklist](../../docs/owner-checklist.md) |
+
+Done when: increment 1 is CI-verified and E-1 to E-17 pass in CI. E-18 and D-3 are owner gates.

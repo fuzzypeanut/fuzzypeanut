@@ -185,6 +185,7 @@ chart_values() {
         --set-string "adminOrigin=https://$FP_ADMIN_HOST:$FP_ADMIN_PORT" --set-string "expose.type=$(exposure)"
         --set "expose.appPort=$FP_APP_PORT" --set "expose.adminPort=$FP_ADMIN_PORT" --set-string "podCidr=$FP_POD_CIDR"
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
+        --set "filesExternalStorage.enabled=$([[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && echo true || echo false)"
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
 }
 # Installs or upgrades the release; PLATFORM=false runs only PostgreSQL, storage and the access policies.

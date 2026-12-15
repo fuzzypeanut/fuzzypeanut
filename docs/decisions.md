@@ -82,3 +82,7 @@ Files media previews: Shell CSP allows `media-src 'self' blob:`; audio/video pre
 ## Files local storage (owner-directed, 2026-12-15)
 
 Local filesystem storage for Files ([PRD 0047](../prds/Done/0047-files-storage-and-administration.md) R3) is met by the bundled versitygw POSIX backend, which stores content as files in a local or NAS-mounted directory. No workload volume contract is built: workloads keep read-only roots, and persistent state stays one database per module plus bundled object storage.
+
+## Files external storage (owner-directed, 2026-12-15)
+
+External storage for Files ([PRD 0048](../prds/Todo/0048-files-interoperability.md) increment 2) is option A: operator-approved external storage, limited to S3-compatible destinations in this increment (for example Backblaze B2, Wasabi or MinIO). The operator approves each named destination with the existing secret-reference and egress-profile delivery, on Compose and Helm. Members and administrators supply no URLs or credentials at runtime. The organization administrator exposes an approved destination to chosen members or groups as a folder in Files. Member-added credentials (option B), consumer cloud drives (option C) and WebDAV-backed mounts are deferred.
