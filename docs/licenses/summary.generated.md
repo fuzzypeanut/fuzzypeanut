@@ -35,14 +35,14 @@
 | Zlib OR Apache-2.0 OR MIT | 1 |
 | Apache-2.0 OR BSL-1.0 OR MIT | 1 |
 
-## JavaScript packages that may be bundled (206)
+## JavaScript packages that may be bundled (219)
 
 | License | Packages |
 | --- | --- |
-| MIT | 169 |
+| MIT | 181 |
 | ISC | 17 |
 | OFL-1.1 | 7 |
-| Apache-2.0 | 5 |
+| Apache-2.0 | 6 |
 | BSD-3-Clause | 2 |
 | (MIT AND Zlib) | 2 |
 | (MPL-2.0 OR Apache-2.0) | 1 |
