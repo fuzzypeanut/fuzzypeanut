@@ -103,3 +103,4 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
 - [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
+- [ ] After the first publish, check that the run's `release-smoke` jobs (AMD64 and ARM64) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.

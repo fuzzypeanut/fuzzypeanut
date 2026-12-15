@@ -3,20 +3,33 @@
 #
 #   curl -fsSL @FP_RELEASE_URL@install.sh | bash
 #   bash install.sh [SUITE_COMMAND ...]           default: install
+#   FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh  from a mirror made by `suite.sh mirror`, with no network
 #
-# Downloads this release's installer bundle, verifies its Ed25519 signature with the FuzzyPeanut publisher key
-# below, unpacks it to FP_INSTALLER_DIR (default ~/.local/share/fuzzypeanut-installer/@FP_RELEASE_VERSION@) and runs
-# its suite.sh with the given command. Nothing is unpacked or run unless the signature verifies. To verify this file
-# or the bundle yourself, save the key below as publisher.pem and run, for each file:
+# Downloads this release's installer bundle (or copies it from FP_MIRROR, a mirror directory or an HTTPS copy of
+# one), verifies its Ed25519 signature with the FuzzyPeanut publisher key below, unpacks it to FP_INSTALLER_DIR
+# (default ~/.local/share/fuzzypeanut-installer/@FP_RELEASE_VERSION@) beside the verified bundle, and runs its
+# suite.sh with the given command, which installs this release and no other. Nothing is unpacked or run unless the
+# signature verifies. To verify this file or the bundle yourself, save the key below as publisher.pem and run, for
+# each file:
 #   openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile FILE.sig -in FILE
 # The key's fingerprint is published in INSTALL.md and tools/installer/official-release.json.
 set -euo pipefail
 umask 077
 release=@FP_RELEASE_VERSION@
-url=${FP_RELEASE_URL:-@FP_RELEASE_URL@}
+from=${FP_MIRROR:-${FP_RELEASE_URL:-@FP_RELEASE_URL@}}
 bundle=fuzzypeanut-installer.tar.gz
-[[ "$url" =~ ^https://[^/?#]+/([^?#]*/)?$ ]] || { echo 'FP_RELEASE_URL must be an https:// URL ending in /.' >&2; exit 2; }
-for tool in curl openssl tar; do
+tools=(openssl tar)
+if [[ -d "$from" ]]; then
+    # suite.sh reads the same mirror.
+    FP_MIRROR=$(cd "$from" && pwd -P)
+    export FP_MIRROR
+    from=$FP_MIRROR
+else
+    [[ "$from" =~ ^https://[^/?#]+/([^?#]*/)?$ ]] ||
+        { echo 'FP_MIRROR must be a directory or an https:// URL ending in /; so must FP_RELEASE_URL.' >&2; exit 2; }
+    tools+=(curl)
+fi
+for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 2; }
 done
 [[ "$(openssl version)" =~ ^OpenSSL\ [3-9] ]] || { echo 'OpenSSL 3 or later is required to verify Ed25519 signatures.' >&2; exit 2; }
@@ -25,21 +38,28 @@ target=${FP_INSTALLER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut-inst
 [[ "$target" == /* ]] || { echo 'FP_INSTALLER_DIR must be an absolute path.' >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-cat >"$work/publisher.pem" <<'EOF'
+cat >"$work/publisher.pem" <<'PEM'
 @FP_PUBLISHER_PEM@
-EOF
+PEM
 for file in "$bundle" "$bundle.sig"; do
-    # The release is served directly; a redirect is refused, as the platform's source fetcher refuses it.
-    curl --proto '=https' --tlsv1.2 --max-redirs 0 -fsS -o "$work/$file" "$url$file"
+    if [[ -d "$from" ]]; then
+        cp "$from/$file" "$work/$file"
+    else
+        # The release is served directly; a redirect is refused, as the platform's source fetcher refuses it.
+        curl --proto '=https' --tlsv1.2 --max-redirs 0 -fsS -o "$work/$file" "$from$file"
+    fi
 done
 if ! openssl pkeyutl -verify -rawin -pubin -inkey "$work/publisher.pem" -sigfile "$work/$bundle.sig" \
     -in "$work/$bundle" >/dev/null 2>&1; then
-    echo "Refused: $url$bundle is not signed by the FuzzyPeanut publisher key. Nothing was installed." >&2
+    echo "Refused: $from$bundle is not signed by the FuzzyPeanut publisher key. Nothing was installed." >&2
     exit 1
 fi
 mkdir "$work/installer"
 tar -xzf "$work/$bundle" -C "$work/installer" --no-same-owner --no-same-permissions
-chmod -R u+rwX,go-rwx "$work/installer"
+# Public files, readable like a clone's: the installer bind-mounts some into containers that run as other users.
+chmod -R u+rwX,go+rX,go-w "$work/installer"
+# The installer checks that the release it installs names this bundle's digest.
+mv "$work/$bundle" "$work/$bundle.sig" "$work/installer/"
 # Replace only an earlier unpacked installer, never another directory.
 if [[ -e "$target" ]]; then
     [[ -f "$target/tools/installer/suite.sh" ]] || { echo "$target exists and is not an installer directory." >&2; exit 2; }

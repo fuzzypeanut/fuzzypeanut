@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
-# Install and operate the complete native suite from this public source checkout on Docker Compose.
+# Install and operate the complete native suite on Docker Compose, from a published release or a source checkout.
 #
 #   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
 #            | files-external-storage FILE
-#            | sync-sources | remove [--delete-data] | build-images
+#            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
 #
 # Configuration (environment, all optional):
+#   FP_SOURCE        release: install this installer's own published release (the default of an installer unpacked
+#                    by a release's install.sh); local: build this source checkout (the default, and only choice, in
+#                    a clone)
+#   FP_MIRROR        release only: install from a directory made by `suite.sh mirror`, or an HTTPS copy of one,
+#                    contacting nothing else (air-gapped hosts)
+#   FP_RELEASE_URL   release only: where the release's source tree is served   default: the official source URL
+#   FP_IMAGE_REGISTRY  release only: a registry holding the release's images by digest  default ghcr.io/fuzzypeanut
 #   FP_HOME          private installation directory      default ~/.local/share/fuzzypeanut
 #   FP_PROJECT       Compose project name                 default fuzzypeanut
 #   FP_ORGANIZATION  default organization identifier      default household
@@ -36,17 +43,29 @@
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
 # permissions; only the one-time enrollment invitation is ever printed.
 #
-# The seven applications are installed from the installation's local directory source
-# (FP_HOME/runtime/sources/local, PRD 0031 increment 7): this checkout's builds are signed with the local org.fuzzypeanut
-# publisher key, listed in an index signed with the local index key, then fetched, verified, provisioned, enrolled and
-# activated by the platform exactly as a plugin an administrator installs in the Shell. The official fuzzypeanut.org
-# source is configured only once PRD 0010 supplies it (decision Q7). Both targets take this path; on Kubernetes the
-# local source is copied into the cluster's local-source volume (sync-sources).
+# FP_SOURCE=release (PRD 0040 increment 4, release.sh): the installer fetches and verifies its own signed release,
+# loads every image by digest and builds nothing; the seven applications come from the release's tree as the official
+# local directory source (FP_HOME/runtime/sources/official), trusted by the index key and publisher key the installer
+# carries. FP_SOURCE=local (PRD 0031 increment 7): this checkout's builds are signed with the local org.fuzzypeanut
+# publisher key, listed in an index signed with the local index key (FP_HOME/runtime/sources/local). Either way the
+# platform fetches, verifies, provisions, enrolls and activates them exactly as a plugin an administrator installs in
+# the Shell. FP_TARGET=helm takes the local path; on Kubernetes the local source is copied into the cluster's
+# local-source volume (sync-sources).
 set -euo pipefail
 umask 077
+[[ -z "${FP_MIRROR:-}" || ! -d "$FP_MIRROR" ]] || FP_MIRROR=$(cd "$FP_MIRROR" && pwd -P)
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 checkout=$PWD
 installer=tools/installer
+# A release bundle carries its release version; a clone does not.
+if [[ -f "$installer/RELEASE" ]]; then fp_source=${FP_SOURCE:-release}; else fp_source=${FP_SOURCE:-local}; fi
+case "$fp_source" in
+  release) [[ -f "$installer/RELEASE" ]] || { echo 'This is a source checkout, which installs what it builds (FP_SOURCE=local). To install a published release, use its install.sh (INSTALL.md).' >&2; exit 2; } ;;
+  local) [[ ! -f "$installer/RELEASE" ]] || { echo 'This installer belongs to a published release and has no source to build (FP_SOURCE=local needs a clone of the repository).' >&2; exit 2; } ;;
+  *) echo 'FP_SOURCE must be release or local.' >&2; exit 2 ;;
+esac
+source_name=local
+[[ "$fp_source" == local ]] || source_name=official
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 node_image=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
@@ -86,7 +105,11 @@ done
 FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
 export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
-export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || git -C "$checkout" rev-parse --short=12 HEAD)}
+# What this installer installs: its release's version, or this checkout's revision.
+installer_revision() {
+    if [[ "$fp_source" == release ]]; then cat "$installer/RELEASE"; else git -C "$checkout" rev-parse --short=12 HEAD; fi
+}
+export FP_SUITE_TAG=${FP_SUITE_TAG:-$(cat "$home/tag" 2>/dev/null || installer_revision)}
 export FP_CONNECTED_ID FP_POSTGRES_ID FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)
 FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
@@ -177,7 +200,9 @@ workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha2
 preflight() {
     command -v docker >/dev/null || fail 'Docker Engine is required. See INSTALL.md, Prerequisites.'
     docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
-    for tool in git jq sha256sum stat; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
+    local tools=(jq sha256sum stat tar)
+    if [[ "$fp_source" == local ]]; then tools+=(git); elif [[ ! -d "${FP_MIRROR:-}" ]]; then tools+=(curl); fi
+    for tool in "${tools[@]}"; do command -v "$tool" >/dev/null || fail "$tool is required on the host."; done
     docker info >/dev/null 2>&1 || fail 'This account cannot use the Docker daemon.'
     # Images built by BuildKit are OCI indexes; verifying their platform manifest needs Engine API 1.48 (Docker 28).
     [[ "$(docker version --format '{{.Server.Version}}' | cut -d. -f1)" -ge 28 ]] 2>/dev/null ||
@@ -257,12 +282,17 @@ initialize() {
     docker run --rm --network none -v "$FP_OWNER_DEV_POSTGRES_CONFIG_DIR:/config" --entrypoint chown "$postgres_image" \
         -R "$(id -u):999" /config
     mkdir -p "$FP_SECRETS_DIR/application-inputs" "$FP_SECRETS_DIR/packages" "$FP_SECRETS_DIR/workload-credentials"
-    configure publisher
+    # A release installation trusts the release publisher key for org.fuzzypeanut; a checkout its local key.
+    if [[ "$fp_source" == release ]]; then release_py trust; else configure publisher; fi
     configure storage
     configure broker
     # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
     configure provisioner
-    publisher index-key "$(id -u)" >"$state/index-fingerprint"
+    if [[ "$fp_source" == release ]]; then
+        jq -er .source.indexKeyFingerprint "$official" >"$state/index-fingerprint"
+    else
+        publisher index-key "$(id -u)" >"$state/index-fingerprint"
+    fi
 }
 
 provision() {
@@ -462,15 +492,15 @@ publish() {
     mark source-index "$serial $digest"
 }
 
-# The local source, trusted by its index key's fingerprint; the platform fetches its index into the catalog.
+# The local or official source, trusted by its index key's fingerprint; the platform fetches its index into the catalog.
 configure_source() {
     local fingerprint
     fingerprint=$(cat "$state/index-fingerprint")
     if ! done_stage source; then
-        sources source add local file:///sources/local/ "$fingerprint" >/dev/null
+        sources source add "$source_name" "file:///sources/$source_name/" "$fingerprint" >/dev/null
         mark source
     fi
-    sources source refresh local >/dev/null || fail 'The platform could not read the local source. See suite.sh status.'
+    sources source refresh "$source_name" >/dev/null || fail "The platform could not read the $source_name source. See suite.sh status."
 }
 
 # The operator's inputs of APP, before the controller provisions it: Files' object-storage credential, the one
@@ -491,7 +521,7 @@ source_install() {
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
     prepare_image "$app"
-    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" local \
+    registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
@@ -539,10 +569,10 @@ directory() {
 
 source_applications() {
     secure_packages
-    publish
+    if [[ "$fp_source" == release ]]; then release_py source "$(id -u)" "$(architecture)"; else publish; fi
     secure_sources
     configure_source
-    say 'Installing applications from the local source (providers first)'
+    say "Installing applications from the $source_name source (providers first)"
     local app
     for app in "${apps[@]}"; do
         done_stage "active/$app" && continue
@@ -696,6 +726,8 @@ installed_apps() {
 require_images() {
     local tag=$1 image missing=()
     shift
+    # A release installation's application images live in its package store, from which the controller loads them.
+    [[ "$fp_source" == local ]] || set --
     for image in identity fp-auth authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
     done
@@ -719,7 +751,7 @@ restore() {
         fail 'Usage: suite.sh restore BACKUP_DIRECTORY --replace-data (replaces all data of this installation).'
     source=$(realpath "$source")
     # Everything that can refuse the restore is checked before anything is stopped or deleted.
-    check_backup "$source" "$(git -C "$checkout" rev-parse --short=12 HEAD)"
+    check_backup "$source" "$(installer_revision)"
     say "Restoring $source"
     teardown
     reset_data
@@ -748,9 +780,12 @@ restore() {
     echo 'Restore complete.'
 }
 
-# Signed release version this checkout builds for APP, and the version the installation runs.
+# Signed release version this installer installs for APP (pinned by the verified suite.json of a release, or built by
+# this checkout), and the version the installation runs.
 source_version() {
-    if [[ $1 == calendar ]]; then jq -er .version components/calendar/manifest.template.json; else echo "${release[$1]}"; fi
+    if [[ "$fp_source" == release ]]; then
+        jq -er --arg app "$1" '.activation[] | select(.application == $app) | .version' "$home/verified-plan/plan.json"
+    elif [[ $1 == calendar ]]; then jq -er .version components/calendar/manifest.template.json; else echo "${release[$1]}"; fi
 }
 installed_version() { jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; }
 
@@ -1006,9 +1041,19 @@ forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP
 
 # FP_TARGET=helm replaces the Compose steps above with their Kubernetes equivalents; every stage below is shared.
 if [[ "$FP_TARGET" == helm ]]; then
+    [[ "$fp_source" == local ]] ||
+        fail 'Installing a published release with FP_TARGET=helm is not available yet (PRD 0040 increment 5); install from a clone.'
     # shellcheck source=tools/installer/kubernetes.sh
     source "$installer/kubernetes.sh"
     bind_cluster "${1:-}"
+fi
+if [[ "$fp_source" == release ]]; then
+    # shellcheck source=tools/installer/release.sh
+    source "$installer/release.sh"
+    case "${1:-}" in
+      update | rollback | build-images)
+        fail "$1 is not available yet for an installation made from a published release (PRD 0040, increment 4 limits). Nothing was changed." ;;
+    esac
 fi
 
 case "${1:-}" in
@@ -1026,8 +1071,12 @@ case "${1:-}" in
         exit 0
     fi
     # Scratch files an interrupted run left behind.
-    rm -rf "$home"/.artifact.* "$home"/.Dockerfile.*
-    build_images
+    rm -rf "$home"/.artifact.* "$home"/.Dockerfile.* "$home"/.layout.*
+    if [[ "$fp_source" == release ]]; then
+        done_stage release || { release_fetch; mark release "$release_version"; }
+    else
+        build_images
+    fi
     import_images
     done_stage initialized || { initialize; mark initialized; }
     done_stage databases || { databases; mark databases; }
@@ -1114,6 +1163,12 @@ case "${1:-}" in
     install -d -m 700 "$home"
     build_images
     ;;
+  mirror)
+    [[ "$fp_source" == release ]] || fail 'mirror copies a published release; run it with the installer from that release.'
+    preflight
+    shift
+    release_mirror "$@"
+    ;;
   forward) forward ;;
   update) update ;;
   rollback) rollback_update ;;
@@ -1171,5 +1226,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,4p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,6p' "$0" >&2; exit 2 ;;
 esac

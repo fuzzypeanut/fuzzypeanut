@@ -1,6 +1,6 @@
 # PRD — Official container distribution: published development releases
 
-Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented in PR #96 and its pull-request dry-run passed (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increments 4 to 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
+Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented in PR #96 and its pull-request dry-run passed (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increment 4, the released installer on Compose, is implemented (see [below](#increment-4-the-released-installer-installs-releases-on-compose)); its pull-request verification runs on the dry-run release, and its real smoke run on `main` is pending the same owner actions. Increments 5 and 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
 
 ## Decision (owner, 2026-12-12)
 
@@ -156,6 +156,11 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | A-24 | 3 | Publishing to a stand-in registry copies every image with its referrers and the source artifact (`dev.N`, `dev`), and checks each pushed digest. A second publish of the same release pushes nothing, and a release whose tag already exists with another digest is refused before any push. | `release.yml` `dry-run` (`release.sh publish` three times) |
 | A-25 | 3 | The weekly path re-signs the published index with a higher serial and a new expiry, without rebuilding: `suite.json` and every blob stay unchanged. | `release.yml` `dry-run` (`release.sh resign`) |
 | A-26 | 3 | The released `install.sh`, piped from `curl` against an HTTPS copy of the tree, prints the development-release notice, verifies the bundle, unpacks it (with the committed `official-release.json`) and runs its `suite.sh`. A bundle changed by one byte is refused and nothing is unpacked. | `release.yml` `dry-run` |
+| A-27 | 4 | On a pull request, on AMD64 and ARM64 with no clone: the `install.sh` of the dry-run release (test-only keys), piped from `curl` against a local HTTPS copy of its tree, verifies and unpacks the bundle; its `suite.sh` verifies `suite.json` through `fp.sh prepare`, checks that it names this bundle's digest and version, verifies the index against the index key fingerprint `official-release.json` carries, loads every core and infrastructure image by its `suite.json` digest from the stand-in registry, builds nothing (each `fuzzypeanut-*` image has exactly the `suite.json` digest), installs the seven applications at the `suite.json` versions from the release's own tree as the `official` local directory source, trusting the release publisher key for `org.fuzzypeanut`, and all seven applications open in Chromium. | `release.yml` `release-install` (`tools/installer/tests/release-smoke.sh`) |
+| A-28 | 4 | Each is refused and installs nothing: `suite.json` changed by one byte, a correctly signed `suite.json` naming another installer digest, and an index signed by another key. The first two are refused before any image is fetched; the index before any image except the release's own Registry image, its verifier, pinned by the verified `suite.json`. A tampered bundle stays refused by `install.sh` (A-26). | `release-install` refusal phase |
+| A-29 | 4 | With every container's traffic to public addresses rejected after installation and no image pulled, `stop`, `start`, `backup` and `restore` succeed and the applications open (R-15 on a pull request). | `release-install` egress phase |
+| A-30 | 4 | `suite.sh mirror DIRECTORY ARCH` copies the release (tree, installer files and every image blob of ARCH, the installer's helper image included). With the tree server and stand-in registry stopped, container egress rejected, the release's images and ORAS removed from the host, and `curl` unavailable to the installer, `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh` installs, pulls no image, and all seven applications open (R-16 on a pull request). | `release-install` mirror leg |
+| A-31 | 4 | A clone still installs from source: `FP_SOURCE=local` is its default, and a clone refuses `FP_SOURCE=release`, a bundle `FP_SOURCE=local`. | `installer.yml`; `release-install` |
 | A-21 | 2 | `suite.sh update` refuses an installation of `main`'s `org.example` applications before it changes anything, and that installation keeps running with every write. The rest of the upgrade qualification is rebaselined and reported `REBASELINED`, not `PASS`. | `installer.yml` `upgrade` (AMD64, ARM64): the namespace refusal phase and the `REBASELINED` line |
 
 ## Traceability
@@ -169,15 +174,15 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | R-5 Custody | 3 | `release` environment; job permissions; key files under `RUNNER_TEMP`; key search | A-6, A-7, A-23 |
 | R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5, A-24, A-25 |
 | R-7 Marking | 3 | Labels, index name, `suite.json` channel, installer output | A-13, A-22, A-26 |
-| R-8 Compose | 4 | Released `suite.sh` release path; `fp.sh prepare` | A-8, A-9 |
+| R-8 Compose | 4 | Released `suite.sh` release path (`tools/installer/release.sh`, `release.py`); `fp.sh prepare`; `release-keys.py` in the bundle | A-8, A-9, A-27, A-28 |
 | R-9 Helm | 5 | Chart values from `suite.json` | A-11 |
-| R-10 Local path | 4 | `FP_SOURCE=local` | A-10 |
+| R-10 Local path | 4 | `FP_SOURCE=local` | A-10, A-31 |
 | R-11 Keys | 6 | `docs/release-keys.md`; rotation test | A-12 |
 | R-12 Namespace | 2 | Rename in manifests, packagers, sources, contracts, installer and tests; `check-namespace.sh`; `suite.sh update` refusal; `upgrade.sh` refusal phase | A-3, A-18 to A-21 |
 | R-13 Production blocked | all | No production channel | A-13 |
 | R-14 Released installer | 3, 4 | Bundle, `install.sh`, detached signatures, digests in `suite.json` | A-8, A-9, A-22, A-26 |
-| R-15 Independent operation | 4 | No re-pull; local image store | A-14 |
-| R-16 Mirrors | 4 (Compose), 5 (Helm via Q5) | `suite.sh mirror`, `FP_MIRROR` | A-15, A-11 |
+| R-15 Independent operation | 4 | No re-pull; local image store | A-14, A-29 |
+| R-16 Mirrors | 4 (Compose), 5 (Helm via Q5) | `suite.sh mirror`, `FP_MIRROR` | A-15, A-30, A-11 |
 
 ## Increment 1: notice bundles and SBOM coverage
 
@@ -240,7 +245,7 @@ Status: implemented in PR #96. The pull-request build and dry-run are the verifi
 
 **What the dry-run proves** (A-22 to A-26): the build outputs of both architectures combine into valid two-platform indexes with all evidence; the packagers sign with an official key ID and the packages pass Registry admission on both architectures; the index, pin list, bundle and `install.sh` are signed and verify against the public parts recorded in an `official-release.json`; the committed placeholders are refused; ORAS publication with referrers, the tag guard, an idempotent rerun and the weekly re-sign work against a real OCI registry; the curl path of `install.sh` verifies and unpacks the bundle, and a tampered bundle is refused. It does not prove GHCR authentication or package creation, the `release` environment's branch restriction (A-6), anonymous pulls (owner action 7), or the Pages deployment (A-5).
 
-**Limits.** The bundle's `suite.sh` still installs from a checkout; the release path is increment 4, so `install.sh` from a published release verifies and unpacks the installer but cannot yet complete an installation. Pull requests run the dry-run only when they change release paths (`release.yml`, `tools/distribution/`, `publish.py`, `plan.py`, `install.sh.in`, `official-release.json`, `web.Dockerfile`, the packagers).
+**Limits.** At increment 3 the bundle's `suite.sh` still installed from a checkout; increment 4 adds the release path. Pull requests run the dry-run only when they change release paths (`release.yml`, `tools/distribution/`, `publish.py`, `plan.py`, `install.sh.in`, `official-release.json`, `web.Dockerfile`, the packagers).
 
 | Requirement | Implementation | Acceptance |
 | --- | --- | --- |
@@ -252,6 +257,33 @@ Status: implemented in PR #96. The pull-request build and dry-run are the verifi
 | R-6 | `oras cp -r`, `source:dev.N` and `dev`, `pages` job, `resign` job | A-24, A-25; A-5 on `main` |
 | R-7 | Image labels and index annotation, `source.name`, `suite.json` channel, `install.sh` notice | A-22, A-26; A-13 |
 | R-14 | Bundle, `install.sh.in`, detached signatures, digests in `suite.json` | A-22, A-26 |
+
+## Increment 4: the released installer installs releases on Compose
+
+Status: implemented in PR #105. Pull-request verification is the `release-install` job (A-27 to A-31): `Release` run 49617361544 passed it on AMD64 (installed in 129 s) and ARM64 (245 s) against the dry-run release `0.1.0-dev.40`, and the A-31 refusal also passed in `installer`. The real `release-smoke` on `main` (A-8, A-14, A-15) has never run: it needs owner actions 1 to 7.
+
+**Release or source.** `release.sh` stage now puts `tools/installer/RELEASE` (the suite version) and the `official-release.json` the release is signed against into the bundle, and adds `tools/distribution/release-keys.py`. On `main` that file is the committed one; in the dry-run it is the test copy, so the dry-run's bundle installs the dry-run's release. A `suite.sh` with `RELEASE` takes the release path (`FP_SOURCE=release`); a clone takes the local path (`FP_SOURCE=local`), and each refuses the other. `install.sh` keeps the verified bundle next to the unpacked installer, so the installer can check that `suite.json` names its own bundle.
+
+**Release path** (`tools/installer/release.sh`, sourced by `suite.sh`; `release.py`).
+
+1. `suite.json` and `suite.sig` are verified with the publisher key from `official-release.json` by `plan.sh`. The version must be the installer's own, and the bundle digest its own bundle's; only then is the plan recorded with `fp.sh prepare`.
+2. The index is fetched, and the release's Registry image, the first image fetched, verifies it with `verify-index` against the carried fingerprint (expiry enforced) and `--select` for each pinned version. This is the order behind A-28: the index check needs that one verifier image, pinned by the verified `suite.json`.
+3. Images are fetched blob by blob by digest with ORAS (the release workflow's pinned image), from the tree when it has the blob and otherwise from the registry (`FP_IMAGE_REGISTRY`, default `ghcr.io/fuzzypeanut`), and every blob is checked against its digest. Each image is loaded with `docker load` from an OCI layout of exactly those blobs, named as the Compose files expect: `fuzzypeanut-<image>:<version>` for the platform, the controller's `repository:fp-<12 hex>` convention for PostgreSQL, VersityGW and the helper Python image. No `docker pull` and no build happens.
+4. `release.py source` copies the verified index and every blob of the seven pinned versions for the host's architecture into `runtime/sources/official`, which is added as the local directory source `official` with the carried index fingerprint. `release.py trust` makes the Registry trust the release publisher key for exactly `org.fuzzypeanut`. The applications are then installed exactly as before, through PRD 0031's fetch, provisioning and activation.
+
+**Mirrors** (R-16). `suite.sh mirror DIRECTORY [ARCH...]` writes the tree unchanged plus every image blob of each architecture, and Python's, into the tree's own `blobs/sha256`. A mirror is therefore itself a valid static tree. With `FP_MIRROR` (a directory or an HTTPS copy), the helper image is loaded from it first, everything else comes from it, and a missing blob fails instead of falling back to a registry. `install.sh` accepts `FP_MIRROR` too, so `FP_MIRROR=DIR bash DIR/install.sh` installs offline.
+
+**Verification.** `release-install` (pull requests, AMD64 and ARM64) gets the dry-run's tree, refusal fixtures and the stand-in registry's storage as an artifact, and runs `tools/installer/tests/release-smoke.sh` from a sparse checkout that holds only the harness and the browser test. The installer under test is the one `install.sh` unpacks. `release-smoke` (main) runs the same script against the Pages artifact served locally, with images from GHCR, and `pages` now waits for it. The egress phases block containers with `DOCKER-USER`, as `qualify.sh` does, and check that no image was pulled. Host processes are not blocked, because the runner must keep its connection. Instead, the mirror leg stops the tree server and the stand-in registry, removes ORAS, so that using it would show up as a pull, and gives the installer a `curl` that records any call.
+
+**Limits.** `update` and `rollback` of a release installation (R-8's "update downloads and verifies the newer release's installer") are not implemented. The released installer refuses them and changes nothing. That remains to do before this PRD is done, together with increments 5 and 6. `FP_TARGET=helm` from a release is increment 5.
+
+| Requirement | Implementation | Acceptance |
+| --- | --- | --- |
+| R-8 | `release.sh` (installer), `release.py`, `plan.sh`, `fp.sh prepare`, bundle `RELEASE` and `official-release.json`; update not yet | A-27, A-28; A-8, A-9 on `main` |
+| R-10 | `FP_SOURCE`; the local path unchanged | A-10, A-31 |
+| R-14 | `install.sh` keeps the verified bundle and reads `FP_MIRROR` | A-26, A-27, A-30 |
+| R-15 | Images loaded once into the local image store; official source under `runtime` | A-29; A-14 on `main` |
+| R-16 | `suite.sh mirror`, `FP_MIRROR` in `suite.sh` and `install.sh` | A-30; A-15 on `main` |
 
 ## Dependencies
 
