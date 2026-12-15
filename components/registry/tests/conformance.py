@@ -63,12 +63,15 @@ with tempfile.TemporaryDirectory() as directory:
     run("validate-local", put("reference", bad), error="REFERENCE_UNKNOWN")
     bad = copy.deepcopy(original)
     route = copy.deepcopy(bad["registrations"]["routes"][0])
-    route.update(id="another", prefix=route["prefix"] + "/nested", methods=["HEAD"])
+    route.update(id="another", methods=["HEAD"])
     bad["registrations"]["routes"].append(route)
     run("validate-local", put("overlap", bad), error="ROUTE_CONFLICT")
     bad["registrations"]["routes"][-1]["methods"] = ["POST"]
     run("validate-local", put("different-methods", bad))
-    print("PASS duplicate identifiers, namespace ownership, unknown workloads and implicit HEAD conflicts")
+    # A route nested beneath another of the same plugin resolves by the longest prefix (PRD 0047).
+    bad["registrations"]["routes"][-1].update(prefix=route["prefix"] + "/nested", methods=["HEAD"])
+    run("validate-local", put("nested", bad))
+    print("PASS duplicate identifiers, namespace ownership, unknown workloads, implicit HEAD conflicts and nested routes")
 
     provider = copy.deepcopy(original)
     provider["category"] = "infrastructure-provider"

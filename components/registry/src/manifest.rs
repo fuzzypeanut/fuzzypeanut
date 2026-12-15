@@ -126,11 +126,11 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
         if !services.contains(text(route, "service")) || !grants.contains(text(route, "permission")) {
             return Err("REFERENCE_UNKNOWN");
         }
+        // A route may sit beneath another route of the same plugin (for example a separately permissioned
+        // administrative route); the Registry resolves a request to the longest matching prefix. Equal prefixes
+        // with intersecting methods stay ambiguous.
         for previous in items(&registration["routes"]).take(index) {
-            let earlier = text(previous, "prefix");
-            if (nested(prefix, earlier) || nested(earlier, prefix))
-                && !methods(route).is_disjoint(&methods(previous))
-            {
+            if prefix == text(previous, "prefix") && !methods(route).is_disjoint(&methods(previous)) {
                 return Err("ROUTE_CONFLICT");
             }
         }
@@ -165,6 +165,23 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
 mod tests {
     use super::validate;
     use serde_json::json;
+
+    #[test]
+    fn nested_routes_are_allowed_and_equal_prefixes_conflict() {
+        let manifest = |second: &str, methods: serde_json::Value| json!({"id":"org.example.app",
+            "services":[{"id":"api","storage":{"database":false}}],
+            "permissions":{"definitions":[{"id":"org.example.app.open"},{"id":"org.example.app.administer"}],
+                "requests":[{"id":"org.example.app.open"},{"id":"org.example.app.administer"}]},
+            "registrations":{"routes":[
+                {"id":"workspace","prefix":"/api/v1/plugins/org.example.app","service":"api","methods":["GET","PUT"],
+                 "permission":"org.example.app.open"},
+                {"id":"administration","prefix":second,"service":"api","methods":methods,
+                 "permission":"org.example.app.administer"}]}});
+        assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app/admin", json!(["GET","PUT"]))), Ok(()));
+        assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["HEAD"]))), Err("ROUTE_CONFLICT"));
+        assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["POST"]))), Ok(()));
+        assert_eq!(validate(&manifest("/api/v1/plugins/org.example.other/admin", json!(["GET"]))), Err("ROUTE_CONFLICT"));
+    }
 
     #[test]
     fn generated_secrets_are_a_subset_of_the_service_references() {

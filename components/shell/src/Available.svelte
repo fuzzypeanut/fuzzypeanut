@@ -24,6 +24,9 @@
   let actions = $state<ApplicationActions>()
   let allowMembers = $state(false)
   let group = $state('')
+  // Routes whose permission is optional (for example an application's administration) are never admitted with the
+  // members' access: only to the group chosen for each one, or to no group.
+  let optionalGroups = $state<Record<string, string>>({})
   // One request ID per confirmation: a retry after an unconfirmed answer repeats the same request.
   let confirmation = $state<{requestId: string; revision: number}>()
   const scope = new AbortController()
@@ -103,6 +106,7 @@
     values = {}
     allowMembers = false
     group = ''
+    optionalGroups = {}
     confirmation = undefined
     open = true
     void administration.applicationActions(organization, scope.signal)
@@ -130,6 +134,9 @@
     }
   }
 
+  const isOptional = (action: string) => !!review?.permissions.some(item => item.id === action && item.optional)
+  let memberRoutes = $derived(review?.routes.filter(route => !isOptional(route.action)) ?? [])
+  let optionalRoutes = $derived(review?.routes.filter(route => isOptional(route.action) && optional.includes(route.action)) ?? [])
   let blocked = $derived(!!review && review.provisioning.required && !review.provisioning.available)
   let administratorSecrets = $derived(review?.provisioning.available ? review.secrets.filter(item => !item.generated) : [])
 
@@ -147,13 +154,22 @@
         frontend, grants: [...review.permissions.filter(item => !item.optional).map(item => item.id), ...optional],
         ...(review.provisioning.available ? {egress: Object.fromEntries(review.egress.map(item => [item.profile, item.binding])),
           secrets, values} : {})}, confirmation.revision, confirmation.requestId, scope.signal)
-      if (allowMembers && actions?.administratorApproved && review.routes.length) {
-        try {
-          await administration.admitApplicationActions(organization, plugin.pluginId,
-            review.routes.map(route => ({action: route.action, routeId: route.routeId})), group || null,
-            actions.revision, crypto.randomUUID(), scope.signal)
-        } catch {
-          message = `${plugin.name ?? plugin.pluginId} is being installed, but members could not be allowed to open it. Use Application access.`
+      if (actions?.administratorApproved) {
+        let revision = actions.revision
+        const admit = async (routes: typeof memberRoutes, groupId: string | null) => {
+          revision = (await administration.admitApplicationActions(organization, plugin.pluginId,
+            routes.map(route => ({action: route.action, routeId: route.routeId})), groupId,
+            revision, crypto.randomUUID(), scope.signal)).revision
+        }
+        if (allowMembers && memberRoutes.length) {
+          try { await admit(memberRoutes, group || null) } catch {
+            message = `${plugin.name ?? plugin.pluginId} is being installed, but members could not be allowed to open it. Use Application access.`
+          }
+        }
+        for (const route of optionalRoutes) {
+          try { await admit([route], optionalGroups[route.action] || null) } catch {
+            message = `${plugin.name ?? plugin.pluginId} is being installed, but ${route.action} could not be admitted. Use Application access.`
+          }
         }
       }
       if (scope.signal.aborted) return
@@ -283,7 +299,7 @@
           <label class="consent"><input type="checkbox" bind:checked={frontend} disabled={busy || !!confirmation}>
             <span>Allow the signed frontend to run in the application Shell</span></label>
         {/if}
-        {#if actions?.administratorApproved && review.routes.length}
+        {#if actions?.administratorApproved && memberRoutes.length}
           <label class="consent"><input type="checkbox" bind:checked={allowMembers} disabled={busy || !!confirmation}>
             <span>Allow members to open {review.name ?? review.pluginId}</span></label>
           {#if allowMembers && actions.groups.length}
@@ -291,6 +307,15 @@
               {#each actions.groups as id (id)}<option value={id}>{id}</option>{/each}
             </select></label>
           {/if}
+        {/if}
+        {#if actions?.administratorApproved}
+          {#each optionalRoutes as route (route.routeId)}
+            <label>Group allowed to use <code>{route.action}</code>
+              <select bind:value={optionalGroups[route.action]} disabled={busy || !!confirmation}>
+                <option value="">No group yet (grant it later in Application access)</option>
+                {#each actions.groups as id (id)}<option value={id}>{id}</option>{/each}
+              </select></label>
+          {/each}
         {/if}
       {/if}
       {#if reviewError}<Status kind="error">{reviewError}</Status>{/if}
