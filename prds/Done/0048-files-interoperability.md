@@ -1,6 +1,6 @@
 # PRD 0048 — Files increment 4: interoperability
 
-Status: **In progress.** Increment 1 (WebDAV and desktop synchronization) is merged. Increment 2 (operator-approved S3-compatible external storage, owner decision 2026-12-15) is implemented on branch `prd/0048-2-external-storage`. Increment 4 of the [Files PRD](../Done/0013-files-native.md), which holds the shared context, storage decision and transfer design.
+Status: **Done** (2026-12-15). Increment 1 (WebDAV and desktop synchronization, PR #106) and increment 2 (operator-approved S3-compatible external storage, owner decision 2026-12-15, PR #108) are verified in CI. Real desktop clients (D-3) and a real external provider (E-18) are owner gates on the [owner checklist](../../docs/owner-checklist.md). Increment 4 of the [Files PRD](0013-files-native.md), which holds the shared context, storage decision and transfer design.
 
 ## Scope
 

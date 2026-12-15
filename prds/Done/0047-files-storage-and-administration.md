@@ -1,6 +1,6 @@
 # PRD 0047 — Files storage and administration follow-ups
 
-Status: **Done** (2026-12-15). R1, R2 and R4 are implemented and verified in CI (PRs #101, #102, #103); R3 is met by the bundled object storage (owner decision 2026-12-15). The owner recorded these requirements when approving Files integration on 2026-12-07. The [Files PRD](../Done/0013-files-native.md) holds the shared context, storage decision and transfer design. Authorized search across shared items is done (Files capabilities C-2). WebDAV, desktop sync and external providers are [PRD 0048](../Todo/0048-files-interoperability.md). Production qualification is in [PRD 0061](../Todo/0061-foundation-release-qualification.md).
+Status: **Done** (2026-12-15). R1, R2 and R4 are implemented and verified in CI (PRs #101, #102, #103); R3 is met by the bundled object storage (owner decision 2026-12-15). The owner recorded these requirements when approving Files integration on 2026-12-07. The [Files PRD](../Done/0013-files-native.md) holds the shared context, storage decision and transfer design. Authorized search across shared items is done (Files capabilities C-2). WebDAV, desktop sync and external providers are [PRD 0048](0048-files-interoperability.md). Production qualification is in [PRD 0061](../Todo/0061-foundation-release-qualification.md).
 
 ## Requirements
 
