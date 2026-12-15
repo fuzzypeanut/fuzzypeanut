@@ -1,6 +1,6 @@
 # Complete-suite installer
 
-`suite.sh` installs and operates the complete native suite from this source checkout on Docker Compose. [INSTALL.md](../../INSTALL.md) is the user guide.
+`suite.sh` installs and operates the complete native suite on Docker Compose, from a published release (the installer a release's `install.sh` unpacks) or from this source checkout. [INSTALL.md](../../INSTALL.md) is the user guide.
 
 | File | Role |
 | --- | --- |
@@ -10,10 +10,13 @@
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `web.Dockerfile` | Builds the Spreadsheets and Presentations front ends, which embed native modules |
 | `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
-| `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle |
+| `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
+| `release.sh`, `release.py` | The release path (PRD 0040 increment 4): fetch, verify and load the installer's own release by digest, the official local directory source and publisher trust, and `suite.sh mirror` |
+| `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+| `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
 
-The remaining files inspect a signed release manifest for the future published-package path described below. No official trust root exists yet, so that path is not usable for installation.
+The release path verifies `suite.json` with `plan.sh` and records it with `fp.sh prepare`, described below.
 
 ## Inspect a published complete-suite candidate
 

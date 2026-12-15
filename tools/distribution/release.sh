@@ -208,8 +208,18 @@ stage() {
     rm -rf "$admission"
 
     say 'Building and signing the installer bundle and install.sh (R-14)'
-    git archive --format=tar HEAD -- tools/installer components/deploy LICENSE NOTICE INSTALL.md \
-        ':(exclude)tools/installer/tests' ':(exclude)components/deploy/tests' | gzip -9n >"$out/site/fuzzypeanut-installer.tar.gz"
+    # The bundle carries the official-release.json this release is signed against (the committed one on main) and
+    # tools/installer/RELEASE, its version, which makes its suite.sh install this release (increment 4).
+    git archive --format=tar HEAD -- tools/installer tools/distribution/release-keys.py components/deploy LICENSE NOTICE \
+        INSTALL.md ':(exclude)tools/installer/tests' ':(exclude)components/deploy/tests' \
+        ':(exclude)tools/installer/official-release.json' >"$out/installer.tar"
+    mkdir -p "$out/installer-release/tools/installer"
+    cp "$official" "$out/installer-release/tools/installer/official-release.json"
+    printf '%s\n' "$suite_version" >"$out/installer-release/tools/installer/RELEASE"
+    tar -rf "$out/installer.tar" -C "$out/installer-release" --owner=0 --group=0 --numeric-owner --mode=0644 \
+        --mtime="@$(git log -1 --format=%ct HEAD)" tools/installer/official-release.json tools/installer/RELEASE
+    gzip -9n <"$out/installer.tar" >"$out/site/fuzzypeanut-installer.tar.gz"
+    rm -rf "$out/installer.tar" "$out/installer-release"
     py -c 'import sys; from pathlib import Path
 template, url, version, pem = sys.argv[1:]
 text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
