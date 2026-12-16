@@ -193,7 +193,7 @@ containers() {
 runs_exactly() {
     local reference
     jq -e --argjson expected "$2" '([.[].image] | unique) == ($expected | unique) and
-        all(.[]; .id | endswith("@" + (.image | split("@")[1])))' <<<"$1" >/dev/null ||
+        all(.[]; (.image | split("@")[1]) as $digest | (.id // "") | endswith("@" + $digest))' <<<"$1" >/dev/null ||
         { printf 'running: %s\nexpected: %s\n' "$1" "$2" >&2; return 1; }
     for reference in $(jq -r '.[]' <<<"$2"); do
         [[ "$(node_target "$reference")" == "${reference#*@}" ]] || { echo "the node does not hold $reference" >&2; return 1; }
