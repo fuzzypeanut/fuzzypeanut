@@ -132,20 +132,22 @@ grep -qF "https://fp-admin.localhost:8444/#invitation=" "$work/install.out"
 pass 'FP_IDENTITY=oidc install completed unattended and printed both redirect URIs and the one-time invitation link'
 
 # IDP-1 / IDP-2: nothing of fp_auth exists.
-[[ "$(psql_count "SELECT 1 FROM pg_database WHERE datname LIKE '%fp_auth%'")" == 0 ]]
-[[ "$(psql_count "SELECT 1 FROM pg_roles WHERE rolname LIKE '%fp_auth%'")" == 0 ]]
-[[ "$(psql_count "SELECT 1 FROM pg_database WHERE datname = 'fp_oidc_wrapper'")" == 1 ]]
+# fp_auth's database is fp_fp_auth with roles fp_fp_auth_migration and fp_fp_auth_runtime (provision-db.sh); a LIKE
+# pattern would also match fp_authorization.
+[[ "$(psql_count "SELECT 1 FROM pg_database WHERE datname ~ '^fp_fp_auth'")" == 0 ]] || { echo 'an fp_auth database exists'; exit 1; }
+[[ "$(psql_count "SELECT 1 FROM pg_roles WHERE rolname ~ '^fp_fp_auth'")" == 0 ]] || { echo 'an fp_auth role exists'; exit 1; }
+[[ "$(psql_count "SELECT 1 FROM pg_database WHERE datname = 'fp_oidc_wrapper'")" == 1 ]] || { echo 'no fp_oidc_wrapper database'; exit 1; }
 if [[ "$target" == compose ]]; then
     services=$(docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}')
     ! grep -qxE 'fp-auth|admin-auth' <<<"$services" || { echo "$services"; exit 1; }
-    for service in oidc-app oidc-admin; do grep -qx "$service" <<<"$services"; done
-    [[ -z "$(docker image ls -q fuzzypeanut-fp-auth)" ]]
+    for service in oidc-app oidc-admin; do grep -qx "$service" <<<"$services" || { echo "no $service container"; exit 1; }; done
+    [[ -z "$(docker image ls -q fuzzypeanut-fp-auth)" ]] || { echo "a fuzzypeanut-fp-auth image exists"; exit 1; }
     pass 'no fp-auth or admin-auth container, no fuzzypeanut-fp-auth image, no fp_auth database or role; both OIDC adapters run with their own database'
 else
     objects=$(kubectl -n fuzzypeanut-system get deployments,secrets,services -o name)
     ! grep -qE '/(fp-auth|admin-auth)' <<<"$objects" || { echo "$objects"; exit 1; }
     for deployment in oidc-app oidc-admin; do kubectl -n fuzzypeanut-system rollout status "deployment/$deployment" --timeout=120s >/dev/null; done
-    [[ -z "$(docker exec "$node" ctr -n k8s.io images ls -q | grep fuzzypeanut-fp-auth || true)" ]]
+    [[ -z "$(docker exec "$node" ctr -n k8s.io images ls -q | grep fuzzypeanut-fp-auth || true)" ]] || { echo "an fp-auth image is in the node"; exit 1; }
     pass 'no fp-auth or admin-auth Deployment, Secret or Service on Restricted K3s, no fp-auth image in the node, no fp_auth database or role; both OIDC adapters are ready'
 fi
 
