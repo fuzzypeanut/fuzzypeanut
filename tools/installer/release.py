@@ -10,6 +10,7 @@ official-release.json at /official.json.
                      names by {path, digest} (frontend assets, migrations), its image index
                      and ARCH's platform manifest, configuration and layers, each checked against its digest. The
                      fetcher (group 999) reads it; nothing else does.
+  approvals UID      operator/APP-approval.json of each application version the index lists, for `suite.sh update`
 """
 from hashlib import sha256
 import json
@@ -94,7 +95,33 @@ def source(uid, arch):
     secure(target / "index.json", index, uid)
 
 
-COMMANDS = {"trust": (trust, 0), "source": (source, 2)}
+def approval(manifest):
+    """What the installer confirms, exactly as publish.py's approval() for a checkout and `catalog source-install`
+    derive it: every requested permission, the signed frontend, each egress profile bound to the operator profile of
+    the same name, and each secret generated where the manifest declares it, otherwise supplied by the operator."""
+    def declared(field):
+        return sorted({name for service in manifest["services"] for name in service.get(field, [])})
+    generated = set(declared("generatedSecrets"))
+    return {"grants": [request["id"] for request in manifest["permissions"]["requests"]],
+            "frontend": "frontend" in manifest,
+            "inputs": {"egress": {profile: profile for profile in declared("egressProfiles")},
+                       "secrets": {name: "generated" if name in generated else "operator"
+                                   for name in declared("secretRefs")}}}
+
+
+def approvals(uid):
+    """operator/APP-approval.json for the one version of each application the verified index lists, which
+    `suite.sh update` approves when it replaces the application."""
+    prefix = official["namespace"] + "."
+    for plugin in json.loads((release / "index.json").read_bytes())["plugins"]:
+        if not plugin["id"].startswith(prefix) or len(plugin["versions"]) != 1:
+            raise SystemExit(f"the release index lists an unexpected plugin entry: {plugin['id']}")
+        manifest = json.loads(blob(plugin["versions"][0]["manifest"]["digest"]).read_bytes())
+        secure(owner / "operator" / f"{plugin['id'].removeprefix(prefix)}-approval.json",
+               json.dumps(approval(manifest)).encode(), int(uid))
+
+
+COMMANDS = {"trust": (trust, 0), "source": (source, 2), "approvals": (approvals, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

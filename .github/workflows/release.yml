@@ -223,6 +223,31 @@ jobs:
           cat "$RUNNER_TEMP/tampered.log"
           [[ $status == 1 && ! -e "$RUNNER_TEMP/tampered-installer" ]]
           grep -q 'Refused' "$RUNNER_TEMP/tampered.log"
+      # A later release of the same build for release-install's update and rollback (A-50 to A-53): N+2, because the
+      # re-signed index above is source:dev.N+1. Its image digests equal N's, since both come from one build, but its
+      # versions, packages, index and installer are its own. Fixtures: its tree, its suite.json changed by one byte,
+      # and its suite.json correctly signed with the test publisher key but naming another installer.
+      - name: Stage and publish a later release for the update test
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
+          FP_PLAIN_HTTP: '1'
+        run: |
+          rm -rf "$RUNNER_TEMP/release/layouts"
+          later=$((GITHUB_RUN_NUMBER + 2))
+          bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/later"
+          rm -rf "$RUNNER_TEMP/later/layouts"
+          bash tools/distribution/release.sh publish "$RUNNER_TEMP/later" localhost:5001/fuzzypeanut
+          [[ "$(jq -r .version "$RUNNER_TEMP/later/site/suite.json")" == "0.1.0-dev.$later" ]]
+          fixtures=$RUNNER_TEMP/release-fixtures/www
+          mkdir -p "$fixtures"
+          for variant in update update-tampered update-other-installer; do cp -r "$RUNNER_TEMP/later/site" "$fixtures/$variant"; done
+          sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/update-tampered/suite.json"
+          if cmp -s "$fixtures/update-tampered/suite.json" "$fixtures/update/suite.json"; then exit 1; fi
+          jq --arg zero "sha256:$(printf '%064d' 0)" '.installer["fuzzypeanut-installer.tar.gz"] = $zero' \
+            "$fixtures/update/suite.json" >"$fixtures/update-other-installer/suite.json"
+          bash tools/distribution/sign-suite-candidate.sh "$fixtures/update-other-installer/suite.json" \
+            "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/update-other-installer/suite.sig"
+          df -h "$RUNNER_TEMP"
       # Test fixtures for release-install (A-28): the release tree, a suite.json changed by one byte, one correctly
       # signed with the test publisher key but naming another installer, and the index signed by another key.
       - name: Prepare the refusal fixtures for release-install
@@ -256,7 +281,7 @@ jobs:
       - name: No key material in the release output (A-7)
         run: |
           if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/test-keys/*/*.key) "$RUNNER_TEMP/release" \
-              "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer" \
+              "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/later" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer" \
               "$RUNNER_TEMP/release-fixtures"; then
             echo 'Key material found' >&2
             exit 1
@@ -323,7 +348,7 @@ jobs:
             -v "$RUNNER_TEMP/release-fixtures/registry:/var/lib/registry" "$REGISTRY_IMAGE"
           ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/release-fixtures/www")
           echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
-      - name: Install the release with its own installer; refusals, no network after installation, and a mirror
+      - name: Install the release with its own installer; refusals, no network after installation, update and rollback, and a mirror
         env:
           FP_HOME: ${{ runner.temp }}/fuzzypeanut
           FP_EVIDENCE: ${{ runner.temp }}/evidence
@@ -331,6 +356,7 @@ jobs:
           FP_RELEASE_URL: https://localhost:9443/release/
           FP_IMAGE_REGISTRY: localhost:5001/fuzzypeanut
           FP_TEST_REFUSALS: https://localhost:9443/
+          FP_TEST_UPDATE: https://localhost:9443/
           FP_TEST_SERVERS: fp-pages fp-destination
         run: bash tools/installer/tests/release-smoke.sh
       - name: Collect diagnostics

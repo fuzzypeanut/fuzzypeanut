@@ -1,6 +1,6 @@
 # PRD — Official container distribution: published development releases
 
-Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented in PR #96 and its pull-request dry-run passed (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increment 4, the released installer on Compose, is implemented (see [below](#increment-4-the-released-installer-installs-releases-on-compose)); its pull-request verification runs on the dry-run release, and its real smoke run on `main` is pending the same owner actions. Increments 5 and 6 are not started. Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
+Status: **In progress; owner decisions D-A to D-C approved 2026-12-12. Increments 1 and 2 are done: increment 1 in PR #94 (see [below](#increment-1-notice-bundles-and-sbom-coverage)) and increment 2 in PR #93 (see [below](#increment-2-notes-official-namespace)). Increment 3, the release workflow, is implemented in PR #96 and its pull-request dry-run passed (see [below](#increment-3-release-workflow)); the real publication has never run and cannot run until owner actions 1 to 5 are done. Increment 4, the released installer on Compose, is implemented (see [below](#increment-4-the-released-installer-installs-releases-on-compose)); its pull-request verification runs on the dry-run release, and its real smoke run on `main` is pending the same owner actions. Increments 5 and 6 are not started. Increment 7, update and rollback of release installations on Compose, is implemented (see [below](#increment-7-update-and-rollback-of-release-installations)). Runs next** (owner decision 2026-12-13, [decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). Every increment can start: PRD 0031 increment 7 merged in PRs #83 (part A) and #88 (part B). The northstar is the owner's product architecture (12 Dec 2026), sections 04 and 05, which this plan follows without building beyond them.
 
 ## Decision (owner, 2026-12-12)
 
@@ -126,6 +126,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
    - after the old key is removed, a package it signed is refused;
    - an index signed by a new index key is refused with `INDEX_KEY_MISMATCH` until `suite.sh update` changes the fingerprint;
    - a revoked version is refused with `VERSION_REVOKED`.
+7. **Update and rollback of release installations** (the rest of R-8). `suite.sh update` on a release installation verifies the newer release's `suite.json` and installer bundle and continues with that installer, which updates in place from its own release; `rollback` returns to the earlier release with its own installer. Compose first; Helm follows increment 5.
 
 ## Acceptance
 
@@ -162,6 +163,10 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | A-30 | 4 | `suite.sh mirror DIRECTORY ARCH` copies the release (tree, installer files and every image blob of ARCH, the installer's helper image included). With the tree server and stand-in registry stopped, container egress rejected, the release's images and ORAS removed from the host, and `curl` unavailable to the installer, `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh` installs, pulls no image, and all seven applications open (R-16 on a pull request). | `release-install` mirror leg |
 | A-31 | 4 | A clone still installs from source: `FP_SOURCE=local` is its default, and a clone refuses `FP_SOURCE=release`, a bundle `FP_SOURCE=local`. | `installer.yml`; `release-install` |
 | A-21 | 2 | `suite.sh update` refuses an installation of `main`'s `org.example` applications before it changes anything, and that installation keeps running with every write. The rest of the upgrade qualification is rebaselined and reported `REBASELINED`, not `PASS`. | `installer.yml` `upgrade` (AMD64, ARM64): the namespace refusal phase and the `REBASELINED` line |
+| A-50 | 7 | On a pull request, on AMD64 and ARM64: an installation of the dry-run release N (test-only keys) with seeded data is updated by N's own `suite.sh update` from the tree of a later dry-run release N+2. N's installer verifies N+2's `suite.json` with its publisher key, fetches N+2's bundle, checks it against the digest that `suite.json` names, unpacks it beside itself and hands over. N+2's installer fetches and verifies its own release as install does and builds nothing. Afterwards every platform image is N+2's `suite.json` digest under N+2's tag, every running platform container runs it, every application runs N+2's pinned version (all seven changed), the seeded contact, folder and file are intact, and all seven applications open in Chromium. Rerunning `update` changes nothing. | `release.yml` `release-install` update phase (`release-smoke.sh`) |
+| A-51 | 7 | `suite.sh rollback`, run by N+2's installer with container egress rejected, `curl` replaced by a recorder and no image pulled, restores the pre-update backup with N's own installer, which the installation kept in `FP_HOME/installers` and checks against its kept `suite.json`. Afterwards the platform images, running containers and application versions are N's again, the seeded data is intact and all seven applications open. | `release-install` rollback phase |
+| A-52 | 7 | Each is refused and changes nothing (no container or volume restarted, recreated or removed, no installer unpacked, no update record): N+2's `suite.json` changed by one byte, N+2's `suite.json` correctly signed but naming another installer bundle, and, from N+2, release N (a downgrade). | `release-install` update refusal phase |
+| A-53 | 7 | A source checkout's `update`, its automatic rollback after a failure, the interrupted-update recovery and `rollback`, which share the changed code, still pass their qualification (reported `REBASELINED` as under A-21). | `installer.yml` `upgrade` (AMD64, ARM64) |
 
 ## Traceability
 
@@ -174,7 +179,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | R-5 Custody | 3 | `release` environment; job permissions; key files under `RUNNER_TEMP`; key search | A-6, A-7, A-23 |
 | R-6 Publication | 3 | GHCR images and `source`; Pages; weekly re-sign | A-4, A-5, A-24, A-25 |
 | R-7 Marking | 3 | Labels, index name, `suite.json` channel, installer output | A-13, A-22, A-26 |
-| R-8 Compose | 4 | Released `suite.sh` release path (`tools/installer/release.sh`, `release.py`); `fp.sh prepare`; `release-keys.py` in the bundle | A-8, A-9, A-27, A-28 |
+| R-8 Compose | 4, 7 | Released `suite.sh` release path (`tools/installer/release.sh`, `release.py`); `fp.sh prepare`; `release-keys.py` in the bundle; `release_update`, `release_previous` and `FP_HOME/installers` for update and rollback | A-8, A-9, A-27, A-28, A-50 to A-53 |
 | R-9 Helm | 5 | Chart values from `suite.json` | A-11 |
 | R-10 Local path | 4 | `FP_SOURCE=local` | A-10, A-31 |
 | R-11 Keys | 6 | `docs/release-keys.md`; rotation test | A-12 |
@@ -275,15 +280,36 @@ Status: implemented in PR #105. Pull-request verification is the `release-instal
 
 **Verification.** `release-install` (pull requests, AMD64 and ARM64) gets the dry-run's tree, refusal fixtures and the stand-in registry's storage as an artifact, and runs `tools/installer/tests/release-smoke.sh` from a sparse checkout that holds only the harness and the browser test. The installer under test is the one `install.sh` unpacks. `release-smoke` (main) runs the same script against the Pages artifact served locally, with images from GHCR, and `pages` now waits for it. The egress phases block containers with `DOCKER-USER`, as `qualify.sh` does, and check that no image was pulled. Host processes are not blocked, because the runner must keep its connection. Instead, the mirror leg stops the tree server and the stand-in registry, removes ORAS, so that using it would show up as a pull, and gives the installer a `curl` that records any call.
 
-**Limits.** `update` and `rollback` of a release installation (R-8's "update downloads and verifies the newer release's installer") are not implemented. The released installer refuses them and changes nothing. That remains to do before this PRD is done, together with increments 5 and 6. `FP_TARGET=helm` from a release is increment 5.
+**Limits.** Update and rollback of a release installation on Compose (R-8's "update downloads and verifies the newer release's installer") are [increment 7](#increment-7-update-and-rollback-of-release-installations). `FP_TARGET=helm` from a release is increment 5.
 
 | Requirement | Implementation | Acceptance |
 | --- | --- | --- |
-| R-8 | `release.sh` (installer), `release.py`, `plan.sh`, `fp.sh prepare`, bundle `RELEASE` and `official-release.json`; update not yet | A-27, A-28; A-8, A-9 on `main` |
+| R-8 | `release.sh` (installer), `release.py`, `plan.sh`, `fp.sh prepare`, bundle `RELEASE` and `official-release.json`; update and rollback in increment 7 | A-27, A-28; A-8, A-9 on `main` |
 | R-10 | `FP_SOURCE`; the local path unchanged | A-10, A-31 |
 | R-14 | `install.sh` keeps the verified bundle and reads `FP_MIRROR` | A-26, A-27, A-30 |
 | R-15 | Images loaded once into the local image store; official source under `runtime` | A-29; A-14 on `main` |
 | R-16 | `suite.sh mirror`, `FP_MIRROR` in `suite.sh` and `install.sh` | A-30; A-15 on `main` |
+
+## Increment 7: update and rollback of release installations
+
+Status: implemented on Compose in PR #PRNUM. Pull-request verification is the `release-install` update and rollback phase (A-50 to A-52) and `installer.yml` `upgrade` (A-53). No release update has run on `main`: that needs two published releases, so owner actions 1 to 7 first.
+
+**Update** (`release_update` in `tools/installer/release.sh`). `suite.sh update` fetches `suite.json` and `suite.sig` from the tree (`FP_MIRROR`, `FP_RELEASE_URL` or the official source) and verifies them with the publisher key the installer carries, through `plan.sh`. An older release is refused, and the installed one is already up to date. A newer release's bundle must have the digest its verified `suite.json` names. It is unpacked beside the running installer, in a directory named by its version (the layout `install.sh` uses), with the bundle beside it, and that installer continues with `update`. Nothing is unpacked or changed before these checks pass. The installer of the offered release then runs the existing update path with release steps in place of the build. It fetches, verifies and loads its own release exactly as install does (`release_fetch`), preparing the verified plan beside the installed one while the installation still serves. It stops everything and takes the pre-update backup, which now includes the verified plan. Then it migrates the platform, switches to the new plan, refreshes the `official` source with the new index and approvals (`release.py source`, `release.py approvals`), and replaces each application whose pinned version changed, keeping its data. A failure after the backup rolls back automatically, as from a clone.
+
+**Rollback.** Each install and update keeps its bundle and `suite.json` in `FP_HOME/installers/VERSION`; update refuses to start without the installed release's copy. Before it stops anything, `rollback` checks the backup and the earlier images, and unpacks the earlier installer beside the current one after checking it against its kept `suite.json`. That installer restores the backup. Rollback uses no network.
+
+**Verification.** The dry-run stages and publishes a second release, N+2 (N+1 is the re-signed index), from the same build with the same test-only keys, plus two refusal trees. `release-smoke.sh` (with `FP_TEST_UPDATE`) seeds data on the installation of N and checks both refusals. It then updates to N+2 and checks images, running containers, versions, data and the applications, refuses the downgrade, and rolls back with egress rejected and no `curl`. Finally it checks N again.
+
+**Limits.**
+- Both dry-run releases come from one build, so their platform images have equal digests. The pull request proves that the installation follows the newer `suite.json` (each image under its version, every application replaced). It does not prove a platform image change across releases on the release path. The clone `upgrade` job exercises that through the same update code.
+- `release-smoke` on `main` does not update: only one release exists there.
+- **Helm.** PR #107 (increment 5) has not merged, so a release installation on Helm does not exist yet. `release_update` refuses `FP_TARGET=helm`. Once #107 merges, three things remain. Update must import the new release's images into the node through `kubernetes.sh` (`import_images` and `prepare_image` from the release store, as increment 5 installs them). The `official` source copy must be synchronised into the cluster after `release.py source` (`secure_sources`). And the K3s legs of `release-install` need the same update and rollback phase.
+- Updating across a publisher key rotation, where the installed installer does not carry the key that signs the newer `suite.json`, is increment 6.
+
+| Requirement | Implementation | Acceptance |
+| --- | --- | --- |
+| R-8 (update) | `release_update`, `version_before`, `release_unpack`; `update` with `release_fetch` and the plan switch; `release.py approvals`; `installed_version` from `state/active` | A-50, A-52, A-53 |
+| R-8 (rollback) | `FP_HOME/installers`, `release_previous`, `rollback_update` with the earlier installer; verified plan in backups | A-51, A-53 |
 
 ## Dependencies
 

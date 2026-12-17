@@ -92,7 +92,7 @@ The rest of the installation is the same as from source, below. Run later comman
 openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.sig -in install.sh
 ```
 
-**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (default both), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that.
+**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (default both), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that. To update an air-gapped installation, make a mirror of the newer release with that release's installer (`bash install.sh mirror DIRECTORY` on a connected host), then run `FP_MIRROR=DIRECTORY suite.sh update` with the installed one.
 
 | Variable | Meaning |
 | --- | --- |
@@ -101,7 +101,13 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
-**Not yet available for a release installation:** `update` and `rollback`, so an installation from a release cannot yet move to a newer release (a backup restores only with the same release's installer), and `FP_TARGET=helm` ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 5). The installer refuses them and changes nothing.
+**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json` or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
+
+```bash
+bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
+```
+
+**Not yet available for a release installation:** `FP_TARGET=helm` ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 5), and with it update and rollback on Helm. The installer refuses them and changes nothing.
 
 ### From source
 
@@ -252,7 +258,7 @@ Backups contain credentials and are written with owner-only permissions. Keep th
 
 ### Updating and rolling back
 
-To update, bring the checkout to the new release (for example `git pull`), then run:
+To update a source installation, bring the checkout to the new release (for example `git pull`), then run the command below. A release installation runs `update` with its installer instead ([section 3](#from-a-published-development-release)); the steps are the same, except that step 2 downloads and verifies the new release's images by digest instead of building them.
 
 ```bash
 bash tools/installer/suite.sh update
@@ -271,7 +277,7 @@ An installation made before the applications moved to the `org.fuzzypeanut` name
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
-To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files, checked out temporarily from this Git checkout, so that revision must still be in it. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 
 ## 11. Certificates and enrollment renewal
 
