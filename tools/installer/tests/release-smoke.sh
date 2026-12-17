@@ -6,8 +6,9 @@
 #
 #   FP_RELEASE_URL       the release's source tree, served over HTTPS (ending in /); CURL_CA_BUNDLE for a test server
 #   FP_IMAGE_REGISTRY    optional: a stand-in registry holding the release's images (pull requests)
-#   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/ and
-#                        other-index/ (A-28; only the dry-run has the test key that signs other-installer)
+#   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/,
+#                        other-index/ (A-28; only the dry-run has the test key that signs other-installer) and
+#                        revoked-version/, an index that revokes the pinned versions (A-45, PRD 0040 R-11)
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables.
@@ -78,11 +79,14 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
     refused tampered-suite 'suite.json from .* is not a release signed'
     refused other-installer 'suite.json from .* names another installer'
     [[ $(release_images) == 0 ]] || { echo 'an image was loaded before suite.json was accepted' >&2; exit 1; }
-    refused other-index 'the source index from .* is not signed by the official index key'
+    refused other-index 'the source index from .* is not signed by the official index key.* (INDEX_KEY_MISMATCH)'
+    # A-45 (R-11): an index, signed with the official index key, that revokes the versions suite.json pins.
+    refused revoked-version 'the source index does not offer .* which suite.json pins (VERSION_REVOKED)'
     [[ "$(docker image ls --format '{{.Repository}}' | grep '^fuzzypeanut-' | sort -u)" == fuzzypeanut-registry ]] ||
         { echo 'an image other than the verifying Registry was loaded before the index was accepted' >&2; exit 1; }
     docker image rm -f "$(docker image ls -q fuzzypeanut-registry | head -1)" >/dev/null
     pass 'A-28: a tampered suite.json and one naming another installer were refused before any image was fetched, and an index signed by another key before any image but its verifying Registry; nothing was installed'
+    pass 'A-45: the released installer named the refusal: INDEX_KEY_MISMATCH for the index signed by another key, and VERSION_REVOKED for an index that revokes the pinned versions; nothing was installed'
 fi
 
 # A-8 / A-27: the curl line, no clone, nothing built.

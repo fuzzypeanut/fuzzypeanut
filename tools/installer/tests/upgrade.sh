@@ -5,7 +5,8 @@
 #      keeping a write acknowledged while the new images were building, before maintenance began;
 #   2. an update killed after its platform migrations leaves the installation stopped, start refuses, and rerunning
 #      update restores it;
-#   3. an update to this checkout keeps the account and every write, and every application opens;
+#   3. an update to this checkout keeps the account and every write, and every application opens, after the
+#      installation's index key was replaced: the update configures the new index key's fingerprint (PRD 0040 R-11);
 #   4. rollback and restore refuse before stopping or deleting anything when an image they need is missing or the
 #      backup belongs to another revision, leaving the running installation and its data untouched;
 #   5. rollback returns to the earlier revision with its data.
@@ -204,6 +205,33 @@ browser "$earlier" signin
 verify_all "$earlier"
 pass "rerunning update after an interrupted update restored $old with every write"
 
+# PRD 0040 R-11 (A-44): a new index key. The installation's index key is replaced with a test-only key and its source
+# index re-signed with it, as when the index key of a source changes. The fingerprint the installation configured
+# refuses that index with INDEX_KEY_MISMATCH; the update below records the new fingerprint, re-signs and configures it,
+# and installs from the re-keyed source.
+python_image=$(sed -n "s/^python_image=//p" "$suite")
+installed_key=$(cat "$FP_HOME/state/index-fingerprint")
+docker run --rm --network none -v "$FP_HOME/runtime/ca:/ca" "$python_image" sh -ec '
+    umask 077
+    openssl genpkey -algorithm ED25519 -out /ca/.index.key.new
+    chown --reference=/ca/index.key /ca/.index.key.new
+    mv /ca/.index.key.new /ca/index.key'
+local_index=$FP_HOME/runtime/sources/local/index.json
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$current/tools/distribution:/tools:ro" -v "$local_index:/index.json:ro" \
+    "$python_image" python -B /tools/release-image.py reindex /index.json "$(( $(jq -r .source.serial "$local_index") + 1 ))" 3650 \
+    >"$work/index-unsigned.json"
+docker run --rm --network none --user 0 -v "$work/index-unsigned.json:/index.json:ro" -v "$FP_HOME/runtime/ca/index.key:/index.key:ro" \
+    "fuzzypeanut-registry:$old" sign-index /index.json /index.key >"$work/index-new-key.json"
+docker run --rm --network none -v "$work/index-new-key.json:/new.json:ro" -v "$FP_HOME/runtime/sources/local:/local" \
+    --entrypoint cp "$python_image" /new.json /local/index.json
+if docker run --rm --network none --user "$(id -u):$(id -g)" -v "$local_index:/index.json:ro" "fuzzypeanut-registry:$old" \
+    verify-index /index.json "$installed_key" --local >/dev/null 2>"$work/index-refused.err"; then
+    echo 'The installed fingerprint accepted an index signed with another key.' >&2
+    exit 1
+fi
+grep -qx INDEX_KEY_MISMATCH "$work/index-refused.err"
+pass 'an index signed with a new index key is refused with INDEX_KEY_MISMATCH against the fingerprint the installation configured'
+
 # 3. The update.
 started=$(date +%s)
 bash "$suite" update | tee "$evidence/update.out"
@@ -215,6 +243,10 @@ browser "$current" signin
 browser "$current" apps
 verify_all "$current"
 pass "update to $new kept the account and every write, and every application opens"
+grep -q "The local source has a new index key: trusting $(cat "$FP_HOME/state/index-fingerprint") instead of $installed_key" \
+    "$evidence/update.out"
+[[ "$(cat "$FP_HOME/state/index-fingerprint")" != "$installed_key" ]]
+pass 'A-44: update recorded the new index key, re-signed the source index with it and configured its fingerprint, and the applications installed from the re-keyed source'
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
 if [[ "$current" == "$target" ]]; then
     grep -q 'contacts' "$evidence/update.out" || { echo 'The update did not reinstall Contacts from the source.' >&2; exit 1; }

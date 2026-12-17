@@ -288,6 +288,12 @@ initialize() {
     configure broker
     # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
     configure provisioner
+    index_fingerprint
+}
+
+# Records the fingerprint of the index key this installer trusts for its source: the release's committed index key,
+# or the installation's local index key. update records it again, so a new index key reaches the platform (R-11).
+index_fingerprint() {
     if [[ "$fp_source" == release ]]; then
         jq -er .source.indexKeyFingerprint "$official" >"$state/index-fingerprint"
     else
@@ -476,26 +482,39 @@ publish_app() {
 # Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
 publish() {
     say 'Publishing the seven applications to the local source'
-    local app image digest serial=0 recorded=
+    local app image digest serial=0 recorded='' signer='' key
     for app in "${apps[@]}"; do
         image=$(image_reference "$app")
         [[ "$(cat "$state/published/$app" 2>/dev/null)" == "$(source_version "$app") $image" ]] || publish_app "$app"
     done
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
-    [[ -f "$state/source-index" ]] && read -r serial recorded <"$state/source-index"
-    [[ "$digest" == "$recorded" && -f "$FP_SECRETS_DIR/sources/local/index.json" ]] && return
+    key=$(cat "$state/index-fingerprint")
+    [[ -f "$state/source-index" ]] && read -r serial recorded signer <"$state/source-index"
+    # A new index key (R-11) re-signs the index even when no entry changed.
+    [[ "$digest" == "$recorded" && "$key" == "$signer" && -f "$FP_SECRETS_DIR/sources/local/index.json" ]] && return
     serial=$((serial + 1))
     publisher index "$serial" "$(id -u)"
     docker run --rm --network none --user "$(id -u):999" -v "$FP_SECRETS_DIR/sources/.index-unsigned.json:/index.json:ro" \
         -v "$FP_SECRETS_DIR/ca/index.key:/index.key:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" sign-index /index.json /index.key |
         publisher install-index "$(id -u)"
-    mark source-index "$serial $digest"
+    mark source-index "$serial $digest $key"
 }
 
 # The local or official source, trusted by its index key's fingerprint; the platform fetches its index into the catalog.
+# When this installer trusts another index key than the platform has configured for the source (an index key changed,
+# R-11), the source is removed and added again with the new fingerprint: until then the platform refuses the index
+# with INDEX_KEY_MISMATCH. Removing a source keeps every installed application; only its cached index and fetches go.
 configure_source() {
-    local fingerprint
+    local fingerprint configured
     fingerprint=$(cat "$state/index-fingerprint")
+    if done_stage source; then
+        configured=$(sources source list | jq -r --arg name "$source_name" '.sources[] | select(.name == $name) | .fingerprint')
+        if [[ -n "$configured" && "$configured" != "$fingerprint" ]]; then
+            say "The $source_name source has a new index key: trusting $fingerprint instead of $configured"
+            sources source remove "$source_name" >/dev/null
+            rm -f "$state/source"
+        fi
+    fi
     if ! done_stage source; then
         sources source add "$source_name" "file:///sources/$source_name/" "$fingerprint" >/dev/null
         mark source
@@ -913,6 +932,8 @@ update() {
             [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
         done
         secure_packages
+        # A new index key (R-11, docs/release-keys.md) re-signs the index and is configured for the source here.
+        index_fingerprint
         publish
         secure_sources
         configure_source

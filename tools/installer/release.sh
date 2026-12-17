@@ -174,13 +174,16 @@ release_fetch() {
     verify_index() {
         docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" \
-            verify-index /index.json "$fingerprint" "$@"
+            verify-index /index.json "$fingerprint" "$@" 2>"$store/index.refusal"
     }
+    # The refusal names the Registry's code: INDEX_KEY_MISMATCH for an index signed by another key than this
+    # installer's (after an index key change, the newer release's installer carries the new fingerprint; R-11), and
+    # VERSION_REVOKED for a pinned version the publisher revoked.
     summary=$(verify_index) ||
-        fail "Refused: the source index from $tree is not signed by the official index key, or has expired. Nothing was installed."
+        fail "Refused: the source index from $tree is not signed by the official index key, or has expired ($(cat "$store/index.refusal")). Nothing was installed."
     while read -r plugin version; do
         verify_index --select "org.fuzzypeanut.$plugin" "$version" >/dev/null ||
-            fail "Refused: the source index does not offer $plugin $version, which suite.json pins. Nothing was installed."
+            fail "Refused: the source index does not offer $plugin $version, which suite.json pins ($(cat "$store/index.refusal")). Nothing was installed."
     done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
     printf '    source index serial %s, verified\n' "$(jq -r .serial <<<"$summary")"
 
@@ -212,7 +215,7 @@ release_fetch() {
             [[ "$release_manifest" == "$version" ]] || fail "The source index names another $arch image than its own index."
         done < <(jq -r --arg arch "$arch" '.images[] | "\(.repository) \(.index.digest) \(.platforms[$arch])"' <<<"$entry")
         printf '    %s\n' "$(jq -r '.version' <<<"$entry")"
-    done < <(jq -c '.plugins[].versions[]' "$store/index.json")
+    done < <(jq -c '.plugins[].versions[] | select(.revoked | not)' "$store/index.json")
 }
 
 # The official local directory source and the Registry trust in the release publisher key (release.py).
@@ -244,10 +247,10 @@ release_mirror() {
         [[ "$(jq -r --arg name "$name" '.installer[$name]' "$store/suite.json")" == "sha256:$(sha256sum "$store/$name" | cut -d' ' -f1)" ]] ||
             fail "$name from $tree is not the one suite.json pins."
     done
-    for reference in $(jq -r '.plugins[].versions[] | .manifest.digest, .frontend[].digest, .images[].index.digest' "$store/index.json"); do
+    for reference in $(jq -r '.plugins[].versions[] | select(.revoked | not) | .manifest.digest, .frontend[].digest, .images[].index.digest' "$store/index.json"); do
         release_blob "$reference"
     done
-    for name in $(jq -r '.plugins[].versions[].manifest.digest' "$store/index.json"); do
+    for name in $(jq -r '.plugins[].versions[] | select(.revoked | not) | .manifest.digest' "$store/index.json"); do
         for reference in $(manifest_references "$name"); do release_blob "$reference"; done
     done
     for arch in "${arches[@]}"; do
