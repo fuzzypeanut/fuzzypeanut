@@ -274,23 +274,9 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             [[ "$(docker image inspect "fuzzypeanut-$name:$1" --format '{{.Id}}')" == "$digest" ]] ||
                 { echo "fuzzypeanut-$name:$1 is not the release's image $digest" >&2; exit 1; }
         done
-        # Every running platform container runs VERSION's image: on Compose under VERSION's tag; on Helm exactly the
-        # references the plan pins, under their digests, once Pods of the previous release have gone.
-        if [[ "$target" == helm ]]; then
-            local expected attempt
-            expected=$(jq -c '[.images | (."identity", ."fp-auth", ."authorization", ."audit", ."registry", ."shell",
-                ."deployment-controller", ."postgres", ."object-storage")]' "$plan")
-            for attempt in $(seq 1 36); do
-                runs_exactly "$(containers fuzzypeanut-system 'app.kubernetes.io/part-of=fuzzypeanut,app.kubernetes.io/name!=operator')" \
-                    "$expected" 2>/dev/null && break
-                (( attempt < 36 )) || runs_exactly "$(containers fuzzypeanut-system 'app.kubernetes.io/part-of=fuzzypeanut,app.kubernetes.io/name!=operator')" \
-                    "$expected" || exit 1
-                sleep 5
-            done
-        else
-            images=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Image}}' | grep '^fuzzypeanut-' | sort -u)
-            [[ -n "$images" && -z "$(grep -v ":$1\$" <<<"$images" || true)" ]] || { printf 'running: %s\n' $images >&2; exit 1; }
-        fi
+        # Every running platform container runs VERSION's image.
+        images=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Image}}' | grep '^fuzzypeanut-' | sort -u)
+        [[ -n "$images" && -z "$(grep -v ":$1\$" <<<"$images" || true)" ]] || { printf 'running: %s\n' $images >&2; exit 1; }
         while read -r app pinned; do
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
@@ -320,6 +306,21 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     later_url=${FP_TEST_UPDATE}update/
     later=$(curl -fsS "${later_url}suite.json" | jq -er .version)
     later_installer=$(dirname "$installer")/$later
+fi
+# On Helm, updating a release installation is not available yet (PRD 0040 increment 7, Limits): it is refused and
+# changes nothing.
+if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == helm ]]; then
+    before=$(snapshot)
+    status=0
+    FP_RELEASE_URL=$later_url bash "$suite" update >"$work/update-helm.log" 2>&1 || status=$?
+    cat "$work/update-helm.log"
+    [[ $status != 0 ]] && grep -q 'Updating a release installation on Kubernetes is not available yet' "$work/update-helm.log" &&
+        grep -q 'Nothing was changed' "$work/update-helm.log" || { echo 'the update on Helm was not refused' >&2; exit 1; }
+    [[ "$(snapshot)" == "$before" && ! -e "$later_installer" && ! -e "$FP_HOME/update-in-progress" ]] ||
+        { echo 'the refused update on Helm changed the installation' >&2; exit 1; }
+    pass "(helm): update of the release installation to $later was refused as not yet available on Kubernetes and changed nothing"
+fi
+if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
     jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json" >"$work/versions-before"
     browser seed
     update_refused "${FP_TEST_UPDATE}update-tampered/" 'suite.json from .* is not a release signed' "$suite"

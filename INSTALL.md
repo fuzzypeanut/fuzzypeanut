@@ -107,7 +107,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. `update` and `rollback` work as above; the update loads the newer release's images into the node the same way.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. `update` of a release installation is not available on Kubernetes yet ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 7): the installer refuses it and changes nothing.
 
 ### From source
 
@@ -370,7 +370,7 @@ The installation is bound to the cluster it was installed on. `install` records 
 
 Everything the installation creates carries the label `fuzzypeanut.io/installation` with its identifier: the release's kept volume claims and the `fp-workloads` namespace, the installer's Secrets, egress policies and operator Pods, and the controller's workloads, Services and policies. `update`, `restore`, `rollback` and `remove` delete only objects with this label, and only after confirming that the `fuzzypeanut` release belongs to this installation. `remove --delete-data` deletes a namespace only if this installation created it and nothing else is left in it, and the admission policy only if this installation created it and no connected-workload namespace remains. It reports any namespace it kept. A namespace that already existed is used but never labelled or deleted.
 
-`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git (for a release installation, the earlier release's installer kept in `FP_HOME/installers`), so the release is recreated from the definitions it was backed up with.
+`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git, so the release is recreated from the definitions it was backed up with.
 
 Not yet on Helm: `mail-servers`, because a Kubernetes egress profile admits address blocks only, so private mail servers need an operator NetworkPolicy. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) are supported.
 

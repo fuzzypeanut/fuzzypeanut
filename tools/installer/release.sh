@@ -396,6 +396,9 @@ release_unpack() {
 # installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
 release_update() {
     local installed offered work name target key verified
+    # On Kubernetes, replacing an application during an update is denied at activation (PRD 0040 increment 7).
+    [[ "$FP_TARGET" == compose ]] ||
+        fail 'Updating a release installation on Kubernetes is not available yet (PRD 0040). Nothing was changed.'
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
