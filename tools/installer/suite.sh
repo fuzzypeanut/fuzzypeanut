@@ -43,6 +43,7 @@
 #   FP_OIDC_CLIENT_SECRET_FILE  that client's secret, for a confidential client                default: public client
 #   FP_OIDC_EGRESS   the one approved IP address of the issuer's host; every provider connection is pinned to it
 #   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
+#   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
 #                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET and FP_FILES_EXTERNAL_SUBNET give the egress
 #                    networks their subnets
@@ -120,7 +121,7 @@ for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
 done
 FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
 export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY
-export FP_OIDC_ISSUER=${FP_OIDC_ISSUER:-} FP_OIDC_CLIENT_ID=${FP_OIDC_CLIENT_ID:-} FP_OIDC_EGRESS=${FP_OIDC_EGRESS:-}
+export FP_OIDC_ISSUER=${FP_OIDC_ISSUER:-} FP_OIDC_CLIENT_ID=${FP_OIDC_CLIENT_ID:-} FP_OIDC_EGRESS=${FP_OIDC_EGRESS:-} FP_OIDC_STEP_UP_ACR=${FP_OIDC_STEP_UP_ACR:-}
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 # What this installer installs: its release's version, or this checkout's revision.
 installer_revision() {
@@ -1162,10 +1163,10 @@ case "${1:-}" in
     [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
             "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
-            "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" >"$settings"
+            "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
     if [[ -f "$state/directory" ]]; then

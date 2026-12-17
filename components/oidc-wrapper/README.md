@@ -41,3 +41,10 @@ Alternatively, mount a deployment-approved JSON catalog and set `FP_OIDC_PROFILE
 ```
 
 Omit `credentialRef` for a public client and `caFile` to use standard TLS roots. Credential references resolve to absolute file paths in the adapter's deployment. The Shell shows approved aliases during staging. The adapter retains the pinned address, credential path and secret, and uses the same issuer and origin checks for discovery and token exchange. An operator updates the mounted catalog or selects a different profile before restarting the adapter. The new process must complete a fresh browser sign-in test before activation.
+
+## Installation without fp_auth (PRD 0041)
+
+When the installation selects an external provider, two adapters serve the same profile, one per Shell origin. They share one provider ID, proof issuer, proof key and database, because Identity admits one asserting workload per provider. Each adds two routes:
+
+- `/internal/v1/oidc/invitation/begin` accepts a bootstrap, organization or recovery invitation. Its callback submits the verified subject and the invitation digest to Identity under `identity:accept-federated-invitation`.
+- `/internal/v1/oidc/step-up/begin` requests a fresh sign-in (`prompt=login`, `max_age=300`, and the `acr` value in `FP_OIDC_STEP_UP_ACR` when set). Its callback submits the verified `auth_time` and `acr` under `identity:step-up-account-administrators`. Identity refuses an `auth_time` older than 300 seconds with `STEP_UP_REQUIRED`. The result reports whether the ID token showed multi-factor authentication (`mfa`, two or more `amr` methods, or the required `acr`), so the administrative Shell can warn when it did not.

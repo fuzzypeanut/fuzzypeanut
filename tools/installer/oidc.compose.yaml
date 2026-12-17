@@ -23,6 +23,8 @@ x-oidc-env: &oidc-env
   FP_PROVIDER_ID: oidc
   FP_OIDC_PROFILE_CATALOG_FILE: /run/fp/oidc-profiles.json
   FP_OIDC_PROFILE: default
+  # Optional acr value the provider must report for an administrator step-up (suite.sh FP_OIDC_STEP_UP_ACR).
+  FP_OIDC_STEP_UP_ACR: "${FP_OIDC_STEP_UP_ACR:-}"
 services:
   identity:
     environment: {FP_ENROLLMENT_PROVIDER_ID: oidc}
