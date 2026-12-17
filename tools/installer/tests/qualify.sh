@@ -278,12 +278,9 @@ grep -q 'The first administrator is contained' "$work/recover.out"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
 browser apps
-browser verify
-bash "$suite" recover-administrator >/dev/null
-bash "$suite" recover-administrator >/dev/null
-pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
-# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It runs last because the
-# Shell cannot yet re-enable a plugin with input bindings. Only the two providers' workloads may go; the Shell
+# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It needs the re-enrolled
+# administrator, so it runs before the recovery reruns (which contain the administrator again), and nothing later needs
+# the providers, which the Shell cannot yet re-enable. Only the two providers' workloads may go; the Shell
 # container and the Contacts workload and activation must stay as they were.
 registry_sql() {
     docker exec "$(service_container postgres)" sh -c \
@@ -310,6 +307,10 @@ done
 [[ $(wc -l <<<"$gone") == 2 && -z "$(comm -13 <(echo "$workloads_before") <(execution_containers))" ]] ||
     { echo "Workloads changed beyond Calendar and Mail: $gone" >&2; exit 1; }
 pass 'disabling Calendar and Mail removed exactly their two workloads; every other workload, the Shell container and the Contacts activation were unchanged'
+browser verify
+bash "$suite" recover-administrator >/dev/null
+bash "$suite" recover-administrator >/dev/null
+pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
 if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
     # PRD 0031 acceptance 7: with this host's images present, a clean install through the local directory source
     # needs no outbound network. DOCKER-USER sees every packet a container sends off its bridge; everything but

@@ -157,7 +157,7 @@ Two browser harnesses prove the behaviour:
 
 Deviations and blockers:
 
-- **Re-enable defect (blocks CA-2 on real installations).** Re-enabling a disabled native application from Installed plugins sends no `inputs`. The controller then refuses with `WORKLOAD_POLICY`, because the installer never wrote `FP_APPLICATION_INPUT_POLICY` approvals. Reinstalling from Available plugins is refused, because the `registry_intent` row survives the disable (`0030_source_install.sql`). This is a platform defect outside this PRD. Until it is fixed, the installers cannot time a real provider appearing in an open host. They disable the providers at the end of the run instead.
+- **Re-enable defect (blocks CA-2 on real installations).** Re-enabling a disabled native application from Installed plugins sends no `inputs`. The controller then refuses with `WORKLOAD_POLICY`, because the installer never wrote `FP_APPLICATION_INPUT_POLICY` approvals. Reinstalling from Available plugins is refused, because the `registry_intent` row survives the disable (`0030_source_install.sql`). This is a platform defect outside this PRD. Until it is fixed, the installers cannot time a real provider appearing in an open host. They disable the providers near the end of the run instead, and nothing after that needs them.
 - **Mail draft.** Compose email opens Mail's composer exactly as New message does. That composer creates a server-side draft, so "nothing is created until the user confirms" holds for sending but not for the draft.
 
 ## Dependencies
