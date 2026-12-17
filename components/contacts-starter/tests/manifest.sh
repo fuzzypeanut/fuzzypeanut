@@ -31,4 +31,12 @@ assert set(provided) == {manifest["id"] + ".lookup", manifest["id"] + ".carddav"
 carddav = provided[manifest["id"] + ".carddav"]
 assert carddav["version"] == "1.0.0" and carddav["route"] == route["id"] and carddav["contract"] == route["contract"], carddav
 print("PASS Contacts provides recipient lookup and CardDAV through its personal route and depends on nothing")
+# PRD 0042: Contacts owns the contact-actions point and contributes nothing, so it carries no Calendar or Mail code.
+points = manifest["registrations"]["extensionPoints"]
+assert [(p["id"], p["version"], p["contract"]["path"]) for p in points] == \
+    [(manifest["id"] + ".contact-actions", "1.0.0", "/contact-actions.schema.json")], points
+contract = json.load(open("/contacts/contact-actions.schema.json"))
+assert sorted(contract["properties"]) == ["displayName", "email", "id"] and contract["additionalProperties"] is False
+assert not manifest["registrations"].get("contributions"), manifest["registrations"]
+print("PASS Contacts declares contact-actions 1.0.0 with its signed contract and contributes no action")
 PY'

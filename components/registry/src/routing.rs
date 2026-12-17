@@ -186,11 +186,22 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
             .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
             .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
         let optional = resolve_optional(rows).0;
-        Ok(Some((routes,optional)))
+        let offers = sqlx::query_as::<_, crate::actions::Offer>(
+            "SELECT c.provider,c.provider_candidate,c.contribution,c.permission_path,c.host,c.host_candidate,c.point
+             FROM registry_live_contributions c
+             JOIN registry_controller_key k ON k.organization=c.organization AND k.issuer=$2
+                 AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
+             WHERE c.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
+             ORDER BY c.provider,c.contribution->>'id' LIMIT 257")
+            .bind(&request.organization).bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
+            .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_all(&db).await?;
+        let actions = tokio::task::block_in_place(|| crate::actions::resolve(offers, crate::actions::stored_profile));
+        Ok(Some((routes,optional,actions)))
     }).await;
     match result {
-        Ok(Ok(Some((routes,optional)))) if routes.len() <= 100 =>
-            reply(StatusCode::OK, json!({"routes":routes,"optional":optional})),
+        Ok(Ok(Some((routes,optional,actions)))) if routes.len() <= 100 =>
+            reply(StatusCode::OK, json!({"routes":routes,"optional":optional,
+                "actions":actions.actions,"points":actions.points})),
         Ok(Ok(None)) => reply(StatusCode::FORBIDDEN,json!({"code":"CATALOG_ACCESS_DENIED"})),
         _ => reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"})),
     }
@@ -324,7 +335,13 @@ pub(crate) async fn optional_diagnostics(db: &PgPool, organization: &str) -> Res
          FROM registry_live_optional_routes WHERE organization=$1 LIMIT 257")
         .bind(organization).fetch_all(db).await?;
     let (bindings, diagnostics) = resolve_optional(rows);
-    Ok(json!({"bindings":bindings,"diagnostics":diagnostics}))
+    // Contextual actions: why each contribution is served or left out (contracts/contextual-actions-v1.md).
+    let offers = sqlx::query_as::<_, crate::actions::Offer>(
+        "SELECT provider,provider_candidate,contribution,permission_path,host,host_candidate,point
+         FROM registry_live_contributions WHERE organization=$1 ORDER BY provider,contribution->>'id' LIMIT 257")
+        .bind(organization).fetch_all(db).await?;
+    let actions = crate::actions::resolve(offers, crate::actions::stored_profile).diagnostics;
+    Ok(json!({"bindings":bindings,"diagnostics":diagnostics,"actions":actions}))
 }
 
 #[cfg(test)]

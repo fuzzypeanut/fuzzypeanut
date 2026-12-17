@@ -937,6 +937,23 @@ export type ListApplicationsResponse = {
     configurationPath?: string | null
     optionalCapabilities?: Record<string, string>
   })[]
+  actions?: {
+    id: string
+    host: string
+    point: string
+    pointVersion: string
+    provider: string
+    label: string
+    order: number
+    handler: string
+    context: string[]
+  }[]
+  points?: Record<string, {
+    fields: Record<string, {
+      maxLength: number
+      format?: 'uuid' | 'email'
+    }>
+  }>
 }
 
 export const OPERATIONS = [

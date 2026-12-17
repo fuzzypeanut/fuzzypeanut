@@ -1,6 +1,6 @@
 # PRD — Cross-app contextual actions
 
-Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implementation not started.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented; partially verified (see [Implementation and evidence](#implementation-and-evidence)). Not done: CA-2 and CA-11 are not met on real installations.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -131,6 +131,34 @@ There is no new state and no push channel. Appearance and withdrawal follow the 
 | CA-R4 | CA-2, CA-6, CA-11 | No new mechanism: the catalog refresh | Installer Chromium on Compose and Helm, AMD64 and ARM64 |
 | CA-R5 | CA-1, CA-4, CA-7 | Contacts, Calendar and Mail manifests and frontends | Installer Chromium; application suites |
 | CA-R6 | CA-9 | Contract documents, `components/sdk-typescript` types, `generate_sdk.py` | `generate_sdk.py --check`; `sdk` job |
+
+## Implementation and evidence
+
+Implemented in [PR #113](https://github.com/fuzzypeanut/fuzzypeanut/pull/113). New releases: Contacts `1.0.0-dev.26` (declares `contact-actions` 1.0.0), Calendar `1.0.0-dev.17` (Create meeting) and Mail `1.0.0-dev.9` (Compose email). Contacts has no code or manifest reference to Calendar or Mail. The Registry serves contributions through `registry_live_contributions` (migration 0034) and checks the point profile at admission. The Gateway filters actions per user within 650 ms. The Shell renders and dispatches them (`contextual-actions.ts`, `ContextualActions.svelte`).
+
+Two browser harnesses prove the behaviour:
+
+- **Shell fixture (`shell-browser` job, mode `FP_TEST_CONTEXTUAL_ACTIONS=1`).** It runs the real Identity, Authorization, Registry and Gateway with a clearly identified test host and test provider (`components/shell/tests/contextual-actions-live.mjs`). It measures appearance against the Registry activation row and withdrawal against the entitlement revocation commit.
+- **Installers (`installer` phases `actions` and `actions_withdraw`).** These use real Contacts, Calendar and Mail on Compose and on Helm on Restricted K3s.
+
+| Criterion | Result | Evidence |
+| --- | --- | --- |
+| CA-1 | Met | Fixture: no menu and an empty `actions` array before the provider is activated. Installers: after Calendar and Mail are disabled, the contact view shows no menu, `actions` and `points` are empty, and the contact can still be edited. |
+| CA-2 | **Fixture only** | Fixture run 50098081334: the action appeared 2044 ms after activation, with no reload or remount. The installers cannot measure this on real Calendar: a disabled Calendar cannot be re-enabled from the Shell (see the deviations below). |
+| CA-3 | Met (fixture) | An ungranted member watched the host the whole time, with a DOM observer and the API. It never received the action, and the Gateway refused its provider route and module. |
+| CA-4 | Met | Installers, AMD64 and ARM64, Compose and Helm: the composer is pre-filled, no event exists before Save, and Calendar audits the saved event. |
+| CA-5 | Met | Shell unit tests (`tests/contextual-actions.mjs`) and the fixture. Only the declared fields arrive. Oversized and malformed values are refused. No value appears in the address bar, in history or after a reload. A scan of the Gateway, Registry, Authorization and Identity logs finds none. |
+| CA-6 | Met | Fixture: withdrawal 1347 ms after the entitlement revocation commit, and a stale click shows the message without navigating. Installers: disabling Calendar, then Mail, removes each action within 5 s of the confirm click (earlier runs measured 0.8 s to 2.4 s). The Contacts tab stays mounted, a stale menu shows "This action is no longer available.", and the platform and Contacts workloads keep the same IDs and start times. |
+| CA-7 | Met on Compose | The composer opens with To filled and nothing is submitted. Helm runs have no mailbox, so the To check prints `NOT RUN`, and the dispatch reaches Mail's "Connect a mailbox" view. |
+| CA-8 | Met | Shell unit tests and the fixture: anchors naming a plugin, an action ID, a path, a URL or an undeclared point, or sitting outside the host, stay empty. |
+| CA-9 | Met | Registry unit tests and the `contracts/conformance/validate.py` context vectors. |
+| CA-10 | Met | Gateway test `a_stalled_or_failed_action_check_drops_only_that_action`. |
+| CA-11 | **Partial** | CA-1 and CA-4 to CA-7 run on Compose and Helm, AMD64 and ARM64. CA-2 and CA-3 run only in the fixture. |
+
+Deviations and blockers:
+
+- **Re-enable defect (blocks CA-2 on real installations).** Re-enabling a disabled native application from Installed plugins sends no `inputs`. The controller then refuses with `WORKLOAD_POLICY`, because the installer never wrote `FP_APPLICATION_INPUT_POLICY` approvals. Reinstalling from Available plugins is refused, because the `registry_intent` row survives the disable (`0030_source_install.sql`). This is a platform defect outside this PRD. Until it is fixed, the installers cannot time a real provider appearing in an open host. They disable the providers near the end of the run instead, and nothing after that needs them.
+- **Mail draft.** Compose email opens Mail's composer exactly as New message does. That composer creates a server-side draft, so "nothing is created until the user confirms" holds for sending but not for the draft.
 
 ## Dependencies
 

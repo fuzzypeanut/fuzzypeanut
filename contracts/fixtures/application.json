@@ -151,7 +151,8 @@
         "order": 100,
         "permission": "org.fuzzypeanut.calendar.read",
         "capability": "org.fuzzypeanut.contacts.lookup",
-        "resourceType": "org.fuzzypeanut.contacts.contact"
+        "resourceType": "org.fuzzypeanut.contacts.contact",
+        "context": ["email", "displayName"]
       }
     ],
     "resourceTypes": [

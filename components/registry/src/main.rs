@@ -1,4 +1,5 @@
 mod routing;
+mod actions;
 mod artifact;
 mod audit;
 mod catalog;

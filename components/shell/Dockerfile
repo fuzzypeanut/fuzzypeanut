@@ -6,7 +6,7 @@ RUN npm ci && ln -s shell/node_modules ../node_modules
 COPY components/shell/ ./
 COPY components/design-system ../design-system/
 COPY components/sdk-typescript ../sdk-typescript/
-RUN npm run check && npm run build
+RUN npm run check && npm test && npm run build
 
 FROM ${FP_GATEWAY_IMAGE}
 COPY --from=web /work/components/shell/dist /usr/share/fuzzypeanut/shell

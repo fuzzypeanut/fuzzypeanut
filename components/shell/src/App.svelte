@@ -11,7 +11,9 @@
   function applicationIcon(pluginId: string) {
     return Object.hasOwn(applicationIcons, pluginId) ? applicationIcons[pluginId as keyof typeof applicationIcons] : 'applications'
   }
-  import { onMount, untrack } from 'svelte'
+  import { mount as mountComponent, onMount, unmount as unmountComponent, untrack } from 'svelte'
+  import ContextualActions from './ContextualActions.svelte'
+  import {actionsFor, prepareDispatch, type ActionCatalog} from './contextual-actions'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
@@ -42,7 +44,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
   import Menu from '../../design-system/src/Menu.svelte'
-  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditFilter, type AuditPage, type ApplicationModule, type ApplicationSummary, type MountHandle, type Session } from '../../sdk-typescript/src/index'
+  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditFilter, type AuditPage, type ApplicationModule, type ApplicationSummary, type ContextualAction, type MountHandle, type Session } from '../../sdk-typescript/src/index'
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
@@ -236,6 +238,20 @@
     for (const receive of bindingListeners) untrack(() => receive(bindings))
   })
 
+  // Contextual actions (PRD 0042): the latest Gateway-served snapshot, the menus mounted in hosts, and the one-shot
+  // action for the provider the member chose. The values stay in memory only.
+  const noActions: ActionCatalog = Object.freeze({actions: [], points: {}})
+  let actionCatalog = $state.raw<ActionCatalog>(noActions)
+  const actionMenus = new Set<(catalog: ActionCatalog) => void>()
+  let pendingAction: {organization: string; plugin: string; handler: string; values: Readonly<Record<string, string>>} | undefined
+  $effect(() => {
+    const current = actionCatalog
+    for (const update of actionMenus) untrack(() => update(current))
+  })
+  function catalogActions(result: {actions?: ContextualAction[]; points?: ActionCatalog['points']}): ActionCatalog {
+    return Object.freeze({actions: Object.freeze([...result.actions ?? []]), points: Object.freeze({...result.points})})
+  }
+
 
   const refreshInterval = 2000
   function refreshSignal(parent: AbortSignal) {
@@ -398,6 +414,7 @@
   $effect(() => {
     const selected = organization
     catalog = []
+    actionCatalog = noActions
     catalogOrganization = ''
     catalogStatus = 'loading'
     if (!session || !selected || methods?.administration) return
@@ -405,7 +422,8 @@
     let timer: ReturnType<typeof setTimeout>
     async function refreshApplications() {
       try {
-        const {applications} = await discovery.applications(selected, refreshSignal(controller.signal))
+        const result = await discovery.applications(selected, refreshSignal(controller.signal))
+        const {applications} = result
         if (controller.signal.aborted) return
         if ([...loaded].some(([plugin, digest]) => !applications.some(app =>
           app.pluginId === plugin && app.entryDigest === digest))) {
@@ -414,11 +432,13 @@
           return
         }
         catalog = applications
+        actionCatalog = catalogActions(result)
         catalogOrganization = selected
         catalogStatus = 'ready'
       } catch (failure) {
         if (controller.signal.aborted) return
         catalog = []
+        actionCatalog = noActions
         if (loaded.size) { window.location.reload(); return }
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
@@ -481,6 +501,60 @@
     let mounted: MountHandle | undefined
     const route = `/api/v1/plugins/${plugin}`
     const uri = `/api/v1/ui/${encodeURIComponent(org)}/${plugin}/${digest.slice(7)}`
+    // A one-shot action reaches only the provider the member chose, in this organization, on its next mount.
+    const chosen = pendingAction
+    pendingAction = undefined
+    const action = chosen?.plugin === plugin && chosen.organization === org
+      ? Object.freeze({handler: chosen.handler, values: chosen.values}) : undefined
+    const menus = new Set<() => void>()
+    function mountActions(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}) {
+      const point = typeof options?.point === 'string' ? options.point : ''
+      const supply = options?.values
+      if (controller.signal.aborted || !(element instanceof HTMLElement) || !host.contains(element) ||
+          typeof supply !== 'function' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(point)) return () => {}
+      const menu = $state({actions: [] as ContextualAction[], message: '', busy: false})
+      const update = (current: ActionCatalog) => { menu.actions = actionsFor(current, plugin!, point) }
+      async function select(id: string) {
+        if (menu.busy || controller.signal.aborted) return
+        menu.busy = true
+        menu.message = ''
+        let supplied: unknown
+        try { supplied = supply() } catch { supplied = null }
+        try {
+          // The action is looked up in a catalog fetched now, so a withdrawn action never navigates.
+          const latest = catalogActions(await discovery.applications(org, refreshSignal(controller.signal)))
+          if (controller.signal.aborted) return
+          actionCatalog = latest
+          const dispatch = prepareDispatch(latest, plugin!, point, id, supplied)
+          if (dispatch === 'unavailable' || (typeof dispatch === 'object' && !launchable.some(app => app.pluginId === dispatch.provider))) {
+            menu.message = 'This action is no longer available.'
+          } else if (dispatch === 'invalid') {
+            menu.message = 'This action cannot be used with this item.'
+          } else {
+            pendingAction = {organization: org, plugin: dispatch.provider, handler: dispatch.handler, values: dispatch.values}
+            navigate({organization: org, plugin: dispatch.provider, path: '/'})
+          }
+        } catch {
+          if (!controller.signal.aborted) menu.message = 'This action is no longer available.'
+        } finally {
+          menu.busy = false
+        }
+      }
+      update(actionCatalog)
+      const instance = mountComponent(ContextualActions, {target: element, props: {menu, select: id => void select(id)}})
+      let removed = false
+      const remove = () => {
+        if (removed) return
+        removed = true
+        actionMenus.delete(update)
+        menus.delete(remove)
+        void Promise.resolve(unmountComponent(instance)).catch(() => {})
+      }
+      actionMenus.add(update)
+      menus.add(remove)
+      return remove
+    }
+    controller.signal.addEventListener('abort', () => { for (const remove of [...menus]) remove() }, {once: true})
     async function loadModule() {
       try {
         loaded.set(plugin!, digest!)
@@ -514,6 +588,8 @@
             navigate({organization: org, plugin: plugin!, path})
             return true
           },
+          actions: Object.freeze({mount: mountActions}),
+          ...(action ? {action} : {}),
           organization: org, signal: controller.signal, user: Object.freeze({actorId: actor!}),
           request: <T,>(path: string, options: RequestInit = {}) => {
             if (controller.signal.aborted) return Promise.reject(new DOMException('Application closed', 'AbortError'))

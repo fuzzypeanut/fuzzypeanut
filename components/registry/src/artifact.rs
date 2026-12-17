@@ -92,6 +92,11 @@ pub fn verify(manifest: &Value, root: &Path, architecture: &str) -> Result<BTree
     for digest in referenced.into_values().collect::<BTreeSet<_>>() {
         blob(root, digest, &mut remaining, false, None)?;
     }
+    // A host's extension point contracts must keep to the contextual actions version 1 profile.
+    for point in items(&manifest["registrations"]["extensionPoints"]) {
+        let digest = point["contract"]["digest"].as_str().ok_or("CONTRACT_MISMATCH")?;
+        crate::actions::point_profile(&blob(root, digest, &mut remaining, true, None)?)?;
+    }
     let mut checked_layers = BTreeSet::new();
     let mut workloads = BTreeMap::new();
     for service in items(&manifest["services"]) {

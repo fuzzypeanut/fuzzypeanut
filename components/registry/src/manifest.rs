@@ -135,6 +135,11 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
             }
         }
     }
+    // A contribution is authorized like the provider route that carries its permission (contextual actions 1.0.0).
+    let route_permissions: BTreeSet<_> = items(&registration["routes"]).map(|route| text(route, "permission")).collect();
+    if items(&registration["contributions"]).any(|contribution| !route_permissions.contains(text(contribution, "permission"))) {
+        return Err("REFERENCE_UNKNOWN");
+    }
     for capability in items(&capabilities["provided"]) {
         if !routes.contains(text(capability, "route")) {
             return Err("REFERENCE_UNKNOWN");
@@ -181,6 +186,21 @@ mod tests {
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["HEAD"]))), Err("ROUTE_CONFLICT"));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.app", json!(["POST"]))), Ok(()));
         assert_eq!(validate(&manifest("/api/v1/plugins/org.example.other/admin", json!(["GET"]))), Err("ROUTE_CONFLICT"));
+    }
+
+    #[test]
+    fn a_contribution_permission_names_a_provider_route_permission() {
+        let manifest = |permission: &str| json!({"id":"org.example.app",
+            "services":[{"id":"api","storage":{"database":false}}],
+            "permissions":{"definitions":[{"id":"org.example.app.open"},{"id":"org.example.app.other"}],
+                "requests":[{"id":"org.example.app.open"},{"id":"org.example.app.other"}]},
+            "registrations":{"routes":[{"id":"workspace","prefix":"/api/v1/plugins/org.example.app","service":"api",
+                "methods":["GET"],"permission":"org.example.app.open"}],
+                "contributions":[{"id":"open","point":"org.example.host.item-actions","version":"1.0.0",
+                    "handler":"open","label":"Open","order":1,"permission":permission,"context":["email"]}]}});
+        assert_eq!(validate(&manifest("org.example.app.open")), Ok(()));
+        assert_eq!(validate(&manifest("org.example.app.other")), Err("REFERENCE_UNKNOWN"));
+        assert_eq!(validate(&manifest("org.example.host.read")), Err("REFERENCE_UNKNOWN"));
     }
 
     #[test]
