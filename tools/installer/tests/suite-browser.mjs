@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | carddav | webdav | webdav_revoke | seed | verify | recover
+// Phases: enroll | signin | apps | members | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -13,6 +13,8 @@
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
 //   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
+//   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
+//           back a file (PRD 0048)
 //   seed    synthetic records in Contacts and Files, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
@@ -1015,6 +1017,27 @@ try {
     await webdav()
   } else if (phase === 'webdav_revoke') {
     await webdavRevoke()
+  } else if (phase === 'external') {
+    // PRD 0048 E-16: after suite.sh files-external-storage approved the test-only "household" destination, the
+    // administrator offers it as an external folder, and a file stored there reads back identically.
+    const listing = await api('GET', files, '/admin/external')
+    assert.deepEqual(listing.destinations, [{id: 'household', name: 'Household bucket (test)'}])
+    const folder = await api('POST', files, '/admin/external', {name: 'Suite external ' + randomUUID().slice(0, 8),
+      destination: 'household', quotaBytes: 1 << 30}, [201])
+    const session = await context.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
+    await api('PUT', files, `/admin/external/access?id=${folder.id}`, {granteeId: (await session.json()).actorId, role: 'editor'})
+    const content = randomBytes(64 * 1024)
+    const digest = createHash('sha256').update(content).digest('hex')
+    const upload = await api('POST', files, '/uploads', {parent: folder.id, name: 'external.bin', size: content.length}, [200, 201])
+    const stored = await context.request.fetch(`${origin}/api/v1/plugins/${files}/upload?id=${upload.id}&offset=0&sha256=${digest}`,
+      {method: 'PUT', data: content, headers: {'X-FP-Organization': organization, Origin: origin, 'Idempotency-Key': randomUUID(),
+        'Content-Type': 'application/octet-stream'}})
+    assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
+    const file = await api('POST', files, `/upload/complete?id=${upload.id}`, undefined, [200, 201])
+    assert.equal(file.external, true)
+    const chunk = await api('GET', files, `/content/chunk?id=${file.id}&seq=0`)
+    assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), digest)
+    pass('the administrator offered the operator-approved destination as an external folder, and a file stored there read back identically')
   } else if (phase === 'seed') {
     const name = 'Suite Persistence ' + randomUUID().slice(0, 8)
     const contact = await api('POST', 'org.fuzzypeanut.contacts', '/contacts',

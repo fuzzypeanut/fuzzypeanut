@@ -207,7 +207,7 @@ Signed `1.0.0-dev.2` keeps its metadata in its own `fp_files` database on the pe
 
 - **Data:** content lives in the persistent named volume `fuzzypeanut-owner-dev-storage_data`, as organization-namespaced chunk objects.
 - **Exposure:** the provider publishes no ports. It is reachable only on its internal `fuzzypeanut-owner-dev-storage_storage` network.
-- **Approval:** the operator approves that network as Files' single `files-object-storage` egress profile, and the controller delivers the `files-storage-credential` secret.
+- **Approval:** the operator approves that network as Files' `files-object-storage` egress profile, and the controller delivers the `files-storage-credential` secret. Files' `files-external-storage` profile is bound to an internal network with no member and an empty destination list, so owner-dev approves no external storage.
 - **Credentials:** the provider's TLS certificate and root credentials stay in the private `storage/` directory. Browsers never receive them.
 
 `start`, `stop` and `update` handle the provider and the Files workload. Restarting the provider or Files keeps credentials and content.

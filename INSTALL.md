@@ -137,8 +137,9 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_APP_PORT`, `FP_ADMIN_PORT` | `8443`, `8444` | HTTPS ports |
 | `FP_BIND` | `127.0.0.1` | Listen address for both Shells |
 | `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. |
+| `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
-| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
+| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
 
 Keep `FP_HOME` private and out of shared folders and Git. The installer creates it with owner-only permissions. Only the enrollment invitation is ever printed.
 
@@ -210,6 +211,15 @@ Sharing a calendar, folder, document, workbook, deck or mailbox happens inside t
 
   `security` is `tls` or `starttls`. `ca` is optional; leave it out for a server with a publicly trusted certificate. `domains` optionally suggests the server for addresses in one domain. Mail may connect to private addresses only for servers listed here. Mail reaches servers through its egress network, which reaches only containers attached to it unless you installed with `FP_MAIL_PUBLIC_HOSTS=1`. A server elsewhere on your network therefore needs that setting.
 - **Calendar subscriptions** have a dedicated egress network with no approved destinations by default.
+- **External storage for Files.** An operator can let Files keep some folders on an S3-compatible service, such as Backblaze B2, Wasabi or a MinIO server on your network. Install with `FP_FILES_EXTERNAL_STORAGE=1`, which gives Files outbound network access on its external storage network (no other application gains it, and Files connects only to the endpoints you list). Then describe the destinations and their credentials in a JSON file and run `bash tools/installer/suite.sh files-external-storage FILE`. The command validates the list, replaces any earlier one with its credentials, and restarts Files. An administrator then creates external folders on these destinations in Files' **Storage administration** and gives members or groups access.
+
+  ```json
+  {"destinations": [{"id": "b2", "name": "Household B2", "endpoint": {"host": "s3.us-west-004.backblazeb2.com", "port": 443},
+                     "bucket": "household-files", "region": "us-west-004", "prefix": "fuzzypeanut",
+                     "accessKeyId": "...", "secretAccessKey": "..."}]}
+  ```
+
+  `id` is up to 40 lower-case letters, digits and hyphens. Files always uses HTTPS. `ca` (PEM text) is optional: without it the provider must present a publicly trusted certificate, and with it only that certificate authority is trusted. `region` defaults to `us-east-1`, `prefix` to none. Use a bucket or prefix only for this installation: Files stores content there in its own format (not browsable as named files), and removes objects under the prefix that it no longer references. External folders have their own quota and no trash. The credential file stays in `FP_HOME/runtime` with owner-only permissions. Real providers are an owner check ([owner checklist](docs/owner-checklist.md)).
 
 ## 9. Start, stop, status and health
 
@@ -359,6 +369,8 @@ Everything the installation creates carries the label `fuzzypeanut.io/installati
 `rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git, so the release is recreated from the definitions it was backed up with.
 
 Not yet on Helm: `mail-servers`, because a Kubernetes egress profile admits address blocks only, so private mail servers need an operator NetworkPolicy. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) are supported.
+
+`files-external-storage` works on Helm too. With `FP_FILES_EXTERNAL_STORAGE=1` the chart's `fp-egress-profile-files-external-storage` policy lets Files reach public addresses on port 443. The chart can also admit destinations on your own network (`filesExternalStorage.privateCidrs` and `privatePorts`, default 443 and 9000), but `suite.sh` does not set these values yet, so with `suite.sh` on Helm external storage must be a public service.
 
 ## 15. The private development deployment
 

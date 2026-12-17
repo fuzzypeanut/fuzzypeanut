@@ -1,0 +1,110 @@
+# Release keys: rotation and revocation
+
+How the owner rotates or revokes the official release keys of [PRD 0040](../prds/Todo/0040-official-container-distribution.md) (R-5, R-11), and what installations do. The release workflow's pull-request dry-run follows each procedure below with test-only keys (`tools/distribution/tests/key-rotation.sh`, acceptance A-40 to A-45).
+
+| Key | Secret in the `release` environment | Signs | Installations hold |
+| --- | --- | --- | --- |
+| Publisher | `FP_RELEASE_PUBLISHER_KEY` or `FP_RELEASE_PUBLISHER_KEY_NEXT` | The seven packages, `suite.json`, the installer bundle and `install.sh` | Publisher trust for `org.fuzzypeanut`, one entry per key ID, in the Registry |
+| Index | `FP_RELEASE_INDEX_KEY` | The source index | The official source's index key fingerprint |
+
+The public parts are committed in `tools/installer/official-release.json`. `publisher` is the key releases are signed with, and `overlapPublishers` lists further keys that installations trust during a rotation. Releases carry that file in their installer, so a release changes what installations trust only when they install or update to it.
+
+Rules:
+
+- **A key ID is never reused.** An installation's Registry keeps every publisher key it ever trusted under its key ID and can only mark it revoked. The next publisher key is `org.fuzzypeanut.release-2`, then `-3`, and the next index key is `org.fuzzypeanut.index-2`.
+- **Two publisher secrets.** The publish and re-sign jobs read both publisher secrets and sign with the one whose public key is the committed `publisher` (`tools/distribution/write-keys.sh`). The run log names the secret it used. During a rotation the new key waits in the secret not in use, so no private key is ever kept outside the environment.
+- **Nothing publishes with a key that does not match.** Until the commit that names a new key has merged, every publish is refused before anything is signed (`release-keys.py check`, A-23).
+
+Run the commands in `bash` as `trollboy`. The private keys exist only in the pipe into `gh secret set`; only public halves reach the disk. Make the commits in a worktree on a new branch and open a PR, as for any change. This helper runs the key tool in a container:
+
+```bash
+keys() {
+  docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+    python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+    python -B tools/distribution/release-keys.py "$@"
+}
+new_key() {   # new_key SECRET PUBLIC_FILE: a new Ed25519 key straight into SECRET
+  set -o pipefail
+  openssl genpkey -algorithm ED25519 | tee >(openssl pkey -pubout -out "$2") \
+    | gh secret set "$1" --env release --repo fuzzypeanut/fuzzypeanut
+  sleep 1
+  openssl pkey -pubin -in "$2" -outform DER | tail -c 32 | sha256sum
+}
+```
+
+## Rotating the publisher key
+
+Rotation takes three releases, so that every installation can follow it with `suite.sh update`.
+
+1. **Commit the new key beside the old one.** Store the new key in the publisher secret that is not in use, here `FP_RELEASE_PUBLISHER_KEY_NEXT`, and commit its public half as an overlap key:
+
+   ```bash
+   new_key FP_RELEASE_PUBLISHER_KEY_NEXT release-publisher-2.pub
+   keys add-publisher tools/installer/official-release.json release-publisher-2.pub org.fuzzypeanut.release-2
+   ```
+
+   The merge publishes the **overlap release**. It is still signed with the old key, so installations that trust only the old key can verify it. Its installer trusts both keys.
+2. **Sign with the new key.** Once installations have updated to the overlap release:
+
+   ```bash
+   keys sign-with tools/installer/official-release.json org.fuzzypeanut.release-2
+   ```
+
+   The merge publishes a release signed with the new key, from the secret that holds it. The old key stays trusted, so applications installed from packages it signed keep their approval while `update` replaces them with packages signed with the new key. The Registry carries an approval forward only while the key that signed the package is active.
+3. **Remove the old key.** Once installations have updated past step 2:
+
+   ```bash
+   keys remove-publisher tools/installer/official-release.json org.fuzzypeanut.release-1
+   gh secret delete FP_RELEASE_PUBLISHER_KEY --env release --repo fuzzypeanut/fuzzypeanut   # the old key's secret
+   ```
+
+   From this release on, the installer's trust holds the old key ID as revoked (`release.py trust`), and a package it signed is refused with `PUBLISHER_UNTRUSTED`. A new installation never trusts it. The free secret takes the key of the next rotation.
+
+An installation still on a release from before step 1 cannot verify a release signed only with the new key. Reinstall it: check the publisher fingerprint in `install.sh` against the committed `official-release.json` (INSTALL.md, "Verifying the files yourself"), then back up and install. The weekly re-signing verifies the published `suite.json` with the committed signing key. Merging step 2 publishes at once, so this matters only while releases are paused.
+
+## Revoking the publisher key
+
+Use this when the key may be compromised. There is no overlap.
+
+1. **Delete the secret.** Nothing more is signed with it. Until step 2 merges, every publish is refused, because no secret holds the committed signing key.
+
+   ```bash
+   gh secret delete FP_RELEASE_PUBLISHER_KEY --env release --repo fuzzypeanut/fuzzypeanut   # the compromised key's secret
+   ```
+
+2. **Replace and remove the key in one change.** Then merge the PR:
+
+   ```bash
+   new_key FP_RELEASE_PUBLISHER_KEY_NEXT release-publisher-2.pub
+   keys add-publisher tools/installer/official-release.json release-publisher-2.pub org.fuzzypeanut.release-2
+   keys sign-with tools/installer/official-release.json org.fuzzypeanut.release-2
+   keys remove-publisher tools/installer/official-release.json org.fuzzypeanut.release-1
+   ```
+
+   **Affected versions are marked `revoked`.** The publish job reads the previous published release (`FP_PREVIOUS_SOURCE`, `ghcr.io/fuzzypeanut/source:dev`). The new index lists every version that release listed and the removed key signed, with `revoked: true` and the reason "signed by a withdrawn publisher key". It also carries forward any version already revoked. A fetch of such a version is refused with `VERSION_REVOKED` before anything is downloaded. An installation whose official source is the HTTPS source flags each installed revoked version. The released installer refuses to install a release whose pinned versions are revoked.
+3. **Apply ADR 008's emergency trust removal on installations at once**, without waiting for an update. An administrator signs in to the Administrative Shell, opens **Publishers**, and selects **Revoke** for `org.fuzzypeanut.release-1`, after checking that the fingerprint shown is the compromised key's. The Registry marks the key revoked and, in the same transaction, stops carrying forward the approvals of every package it signed. Those applications are withdrawn until `suite.sh update` installs the new release, whose packages are signed with the new key. The change is audited. An update to the new release revokes the key too, because the new installer no longer commits it.
+
+## Rotating or revoking the index key
+
+An installation configures its source with exactly one index key fingerprint, so the index key has no overlap. Rotation and revocation are the same change. A compromised index key cannot forge a package, because every manifest is verified with the publisher trust. It can hide versions, mark them revoked or withhold updates.
+
+1. Replace the secret and commit the new fingerprint in one change, then merge the PR. Until it merges, every publish is refused.
+
+   ```bash
+   new_key FP_RELEASE_INDEX_KEY release-index-2.pub
+   keys index-key tools/installer/official-release.json release-index-2.pub org.fuzzypeanut.index-2
+   ```
+
+   The first release after the change cannot verify the previous index against the new fingerprint, so it carries no revoked versions forward. Its stage log says so.
+2. **On installations**, the installer of an earlier release refuses the new index with `INDEX_KEY_MISMATCH`, and so does the platform for the configured source. `suite.sh update`, run by the newer release's installer, records the fingerprint that installer carries. It removes the source and adds it again with the new fingerprint, then refreshes it. Removing a source keeps every installed application, and only its cached index and fetches go. The update prints `The official source has a new index key`. If the old key was compromised, an administrator can first disable the official source in the Administrative Shell (**Sources**, **Disable**), so that nothing from it is fetched until the update.
+3. **Mirrors** (`suite.sh mirror`) hold the index of the release they copy. Make a new mirror from the new release.
+
+## Dependencies on the release update
+
+`suite.sh update` of an installation made from a published release (PRD 0040, R-8) is being implemented separately. It must:
+
+- verify the newer release with any publisher key its installer commits, not only the signing key, so that step 2 of a rotation can be followed by update;
+- apply `release.py trust` to the Registry, through `catalog trust`, so that keys the new release no longer commits become revoked;
+- run the shared `index_fingerprint` and `configure_source` steps, as the source update already does, so that a new index key reaches the platform.
+
+The checkout's `suite.sh update` already runs those last steps. Its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).

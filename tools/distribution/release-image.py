@@ -7,6 +7,9 @@
       labelled as a development release. Prints the multi-architecture index digest.
   reindex INDEX SERIAL DAYS
       Print INDEX unsigned, with a new serial, generatedAt now and expiresAt DAYS later (the weekly re-signing).
+  revoked UNSIGNED PREVIOUS TRUST
+      Print the unsigned index with the previous release's revoked versions carried forward, and the versions it
+      lists that a publisher key no longer in TRUST signed marked revoked (R-11). PREVIOUS is its verified tree.
   referrers DISCOVERED
       Check `oras discover --format json` output: per platform, one notice bundle and one Trivy report.
 """
@@ -105,6 +108,33 @@ def reindex(path, serial, days):
     print(json.dumps(document))
 
 
+def revoked(path, previous, trust):
+    """Prints the unsigned index PATH with the revoked versions of the previous release's verified tree PREVIOUS
+    carried forward (R-11): every version it already marked revoked, and every version whose signed manifest names a
+    publisher key TRUST, the committed trust, no longer holds active. A version PATH lists itself is never replaced,
+    and a plugin keeps at most 32 versions, its newest revoked ones."""
+    document = json.loads(Path(path).read_text())
+    active = {key_id for key_id, key in json.loads(Path(trust).read_text()).items() if key["status"] == "active"}
+    plugins = {plugin["id"]: plugin for plugin in document["plugins"]}
+    for plugin in json.loads((Path(previous) / "index.json").read_text())["plugins"]:
+        for version in plugin["versions"]:
+            if not version["revoked"]:
+                if json.loads(blob(Path(previous), version["manifest"]))["integrity"]["keyId"] in active:
+                    continue
+                version = {**version, "revoked": True, "revokedReason": "signed by a withdrawn publisher key"}
+            target = plugins.setdefault(plugin["id"], {"id": plugin["id"], "publisher": plugin["publisher"],
+                                                      "name": plugin["name"], "versions": []})
+            if version["version"] not in {listed["version"] for listed in target["versions"]}:
+                target["versions"].append(version)
+                print(f"revoked {plugin['id']} {version['version']}", file=sys.stderr)
+    for plugin in plugins.values():
+        current = [version for version in plugin["versions"] if not version["revoked"]]
+        withdrawn = [version for version in plugin["versions"] if version["revoked"]]
+        plugin["versions"] = current + withdrawn[max(0, len(withdrawn) + len(current) - 32):]
+    document["plugins"] = sorted(plugins.values(), key=lambda plugin: plugin["id"])
+    print(json.dumps(document))
+
+
 def referrers(path):
     found = json.loads(Path(path).read_text()).get("referrers") or []
     seen = sorted((r.get("artifactType"), r.get("annotations", {}).get(PLATFORM)) for r in found)
@@ -113,7 +143,7 @@ def referrers(path):
         raise SystemExit(f"Expected referrers {expected}, found {seen}")
 
 
-COMMANDS = {"merge": (merge, 6), "reindex": (reindex, 3), "referrers": (referrers, 1)}
+COMMANDS = {"merge": (merge, 6), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

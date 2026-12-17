@@ -4,6 +4,7 @@
 #   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
+#            | files-external-storage FILE
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
 #
 # Configuration (environment, all optional):
@@ -23,6 +24,8 @@
 #   FP_APP_PORT / FP_ADMIN_PORT   HTTPS ports             default 8443 / 8444
 #   FP_BIND          listen address                       default 127.0.0.1 (loopback only)
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
+#   FP_FILES_EXTERNAL_STORAGE=1   let Files reach the external storage an operator approves with files-external-storage
+#                                 (default: no outbound storage traffic; INSTALL.md, "External storage for Files")
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
 #                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
@@ -33,7 +36,7 @@
 #   FP_CTR           helm only: the node's containerd client, to load images    default "k3s ctr"
 #   FP_POD_CIDR      helm only: the cluster's Pod address block                default 10.42.0.0/16 (K3s)
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
-#                    pools are exhausted; FP_MAIL_SUBNET and FP_CALENDAR_SUBNET then give the two egress
+#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET and FP_FILES_EXTERNAL_SUBNET give the egress
 #                    networks their subnets
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
@@ -99,7 +102,8 @@ done
 for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
     [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
 done
-export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_TARGET
+FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 # What this installer installs: its release's version, or this checkout's revision.
 installer_revision() {
@@ -284,6 +288,12 @@ initialize() {
     configure broker
     # The controller provisions each application's database as fp_provisioner (PRD 0031 D-1).
     configure provisioner
+    index_fingerprint
+}
+
+# Records the fingerprint of the index key this installer trusts for its source: the release's committed index key,
+# or the installation's local index key. update records it again, so a new index key reaches the platform (R-11).
+index_fingerprint() {
     if [[ "$fp_source" == release ]]; then
         jq -er .source.indexKeyFingerprint "$official" >"$state/index-fingerprint"
     else
@@ -393,15 +403,18 @@ start_platform() {
             'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
         mark storage-volume
     fi
-    # Mail's and Calendar's approved egress networks have no member until those workloads run, so Compose would
-    # not create them. Both are internal; Mail's is not if the operator allowed public mail hosts at installation.
+    # The approved egress networks of Mail, Calendar and Files' external storage have no member until those workloads
+    # run, so Compose would not create them. All are internal; Mail's is not if the operator allowed public mail hosts at
+    # installation, nor is external storage's if the operator allowed it (FP_FILES_EXTERNAL_STORAGE=1).
     local name options
-    for name in mail calendar; do
+    for name in mail calendar files-external; do
         docker network inspect "${project}_$name" >/dev/null 2>&1 && continue
         options=(--internal)
         [[ "$name" == mail && "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && options=()
         [[ "$name" == mail && -n "${FP_MAIL_SUBNET:-}" ]] && options+=(--subnet "$FP_MAIL_SUBNET")
         [[ "$name" == calendar && -n "${FP_CALENDAR_SUBNET:-}" ]] && options+=(--subnet "$FP_CALENDAR_SUBNET")
+        [[ "$name" == files-external && "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && options=()
+        [[ "$name" == files-external && -n "${FP_FILES_EXTERNAL_SUBNET:-}" ]] && options+=(--subnet "$FP_FILES_EXTERNAL_SUBNET")
         docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
     done
     # An installation made by an earlier release receives the Identity scopes this release grants.
@@ -442,7 +455,8 @@ platform_ready() {
 approve_inputs() {
     configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
-        "$(docker network inspect "${project}_calendar" --format '{{.Id}}')"
+        "$(docker network inspect "${project}_calendar" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_files-external" --format '{{.Id}}')"
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
@@ -468,26 +482,39 @@ publish_app() {
 # Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
 publish() {
     say 'Publishing the seven applications to the local source'
-    local app image digest serial=0 recorded=
+    local app image digest serial=0 recorded='' signer='' key
     for app in "${apps[@]}"; do
         image=$(image_reference "$app")
         [[ "$(cat "$state/published/$app" 2>/dev/null)" == "$(source_version "$app") $image" ]] || publish_app "$app"
     done
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
-    [[ -f "$state/source-index" ]] && read -r serial recorded <"$state/source-index"
-    [[ "$digest" == "$recorded" && -f "$FP_SECRETS_DIR/sources/local/index.json" ]] && return
+    key=$(cat "$state/index-fingerprint")
+    [[ -f "$state/source-index" ]] && read -r serial recorded signer <"$state/source-index"
+    # A new index key (R-11) re-signs the index even when no entry changed.
+    [[ "$digest" == "$recorded" && "$key" == "$signer" && -f "$FP_SECRETS_DIR/sources/local/index.json" ]] && return
     serial=$((serial + 1))
     publisher index "$serial" "$(id -u)"
     docker run --rm --network none --user "$(id -u):999" -v "$FP_SECRETS_DIR/sources/.index-unsigned.json:/index.json:ro" \
         -v "$FP_SECRETS_DIR/ca/index.key:/index.key:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" sign-index /index.json /index.key |
         publisher install-index "$(id -u)"
-    mark source-index "$serial $digest"
+    mark source-index "$serial $digest $key"
 }
 
 # The local or official source, trusted by its index key's fingerprint; the platform fetches its index into the catalog.
+# When this installer trusts another index key than the platform has configured for the source (an index key changed,
+# R-11), the source is removed and added again with the new fingerprint: until then the platform refuses the index
+# with INDEX_KEY_MISMATCH. Removing a source keeps every installed application; only its cached index and fetches go.
 configure_source() {
-    local fingerprint
+    local fingerprint configured
     fingerprint=$(cat "$state/index-fingerprint")
+    if done_stage source; then
+        configured=$(sources source list | jq -r --arg name "$source_name" '.sources[] | select(.name == $name) | .fingerprint')
+        if [[ -n "$configured" && "$configured" != "$fingerprint" ]]; then
+            say "The $source_name source has a new index key: trusting $fingerprint instead of $configured"
+            sources source remove "$source_name" >/dev/null
+            rm -f "$state/source"
+        fi
+    fi
     if ! done_stage source; then
         sources source add "$source_name" "file:///sources/$source_name/" "$fingerprint" >/dev/null
         mark source
@@ -800,6 +827,9 @@ source_upgrade_app() {
         sleep 2
     done
     candidate=$(jq -er 'select(.state == "staged") | .candidate' <<<"$status") || fail "$app $version was not fetched in time."
+    # A release may declare operator inputs its predecessor did not (Files' external storage, PRD 0048); existing
+    # values are kept.
+    operator_inputs "$app"
     prepare_image "$app"
     generation=$(registry generation "$FP_ORGANIZATION" | jq -er .generation)
     generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
@@ -902,6 +932,8 @@ update() {
             [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
         done
         secure_packages
+        # A new index key (R-11, docs/release-keys.md) re-signs the index and is configured for the source here.
+        index_fingerprint
         publish
         secure_sources
         configure_source
@@ -1016,7 +1048,7 @@ remove_installation() {
     if [[ "${1:-}" == --delete-data ]]; then
         [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
         dc down --volumes --remove-orphans >/dev/null
-        docker network rm "${project}_mail" "${project}_calendar" >/dev/null 2>&1 || true
+        docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" >/dev/null 2>&1 || true
         docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
             'rm -rf "/parent/$1"' sh "$(basename "$home")"
         echo 'Removed the installation and deleted all of its data.'
@@ -1049,9 +1081,9 @@ case "${1:-}" in
     preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\n' \
-            "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" \
-            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" >"$settings"
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\n' \
+            "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
     if [[ -f "$state/directory" ]]; then
@@ -1118,6 +1150,25 @@ case "${1:-}" in
         fail 'Mail did not restart. See suite.sh status.'
     workload_ready "$host" || fail 'Mail did not become ready. See suite.sh status.'
     echo 'Mail restarted with the approved servers.'
+    ;;
+  files-external-storage)
+    # Approve S3-compatible external storage for Files (INSTALL.md, "External storage for Files"), replacing any earlier
+    # list and its credentials, then restart Files so it loads them.
+    [[ -f "$state/workload-files" ]] || fail 'Files is not installed. Run install first.'
+    [[ -f "${2:-}" ]] || fail 'Usage: suite.sh files-external-storage FILE'
+    [[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] ||
+        echo 'Warning: this installation was made without FP_FILES_EXTERNAL_STORAGE=1, so Files cannot reach external storage.' >&2
+    scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.files | tr -d '\r')
+    docker run --rm -i --network none -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" \
+        python -B /configure.py files-external-storage "$scope" "$(id -u)" <"$2"
+    { read -r fence; read -r host; read -r request; } <"$state/workload-files"
+    sync_inputs
+    stop_workload files
+    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail 'Files did not restart. See suite.sh status.'
+    workload_ready "$host" || fail 'Files did not become ready. See suite.sh status.'
+    echo 'Files restarted with the approved external storage.'
     ;;
   sync-sources)
     # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the

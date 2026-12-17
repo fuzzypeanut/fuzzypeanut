@@ -149,6 +149,33 @@ spec:
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}}]
       ports: [{protocol: TCP, port: 25}, {protocol: TCP, port: 143}, {protocol: TCP, port: 465}, {protocol: TCP, port: 587}, {protocol: TCP, port: 993}]
 {{- end }}
+{{- if .Values.filesExternalStorage.enabled }}
+---
+# Files reaches the S3-compatible external storage an operator approved (suite.sh files-external-storage) only when
+# the operator allowed it at installation: public HTTPS, and privatePorts on the operator's privateCidrs (a NAS on the
+# local network). Files connects only to the endpoints in its operator-written destination document.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-files-external-storage
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/files-external-storage: approved}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8, {{ .Values.podCidr }}]}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- with .Values.filesExternalStorage.privateCidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        {{- range $.Values.filesExternalStorage.privatePorts }}
+        - {protocol: TCP, port: {{ int . }}}
+        {{- end }}
+    {{- end }}
+{{- end }}
 {{- if .Values.sources.enabled }}
 ---
 # The fetcher reaches HTTPS sources and registries outside the cluster, and operator mirrors on privateCidrs. A
