@@ -862,8 +862,11 @@ try {
     const meeting = calendar + '/create-meeting'
     const compose = mail + '/compose-email'
     const suffix = randomUUID().slice(0, 8)
-    const person = {name: 'Ada Contextual ' + suffix, email: `ada-${suffix}@example.test`}
-    await api('POST', contacts, '/contacts', {...person, telephone: '+1 555 0142'}, [201])
+    // The withdrawal runs after recover-administrator, so it reuses the seeded contact instead of writing a new one.
+    const person = withdrawal
+      ? {name: JSON.parse(await readFile('/state/seed.json', 'utf8')).name, email: 'persistence@example.invalid'}
+      : {name: 'Ada Contextual ' + suffix, email: `ada-${suffix}@example.test`}
+    if (!withdrawal) await api('POST', contacts, '/contacts', {...person, telephone: '+1 555 0142'}, [201])
     const served = async () => {
       const response = await context.request.get(origin + '/api/v1/registry/contributions',
         {headers: {Origin: origin, 'X-FP-Organization': organization}})
