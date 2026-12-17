@@ -13,7 +13,6 @@ evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
 suite=tools/installer/suite.sh
 node=fp-ci-k3s
-k3s_image=rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65
 mkdir -p "$evidence"
 work=$(mktemp -d)
 chmod 0755 "$work"
@@ -77,15 +76,8 @@ trap cleanup EXIT
 
 # The disposable node: K3s with its Restricted-capable admission, kube-router NetworkPolicy enforcement and
 # local-path volumes. Its API is published on loopback only.
-docker run -d --privileged --name "$node" -p 127.0.0.1:6443:6443 "$k3s_image" \
-    server --disable traefik --disable servicelb --disable metrics-server >/dev/null
-for _ in $(seq 1 90); do docker exec "$node" kubectl get node -o name 2>/dev/null | grep -q '^node/' && break; sleep 2; done
-docker exec "$node" kubectl wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
-docker exec "$node" cat /etc/rancher/k3s/k3s.yaml >"$work/kubeconfig"
-chmod 0600 "$work/kubeconfig"
+bash tools/installer/tests/k3s-node.sh "$node" "$work/kubeconfig"
 export KUBECONFIG=$work/kubeconfig FP_TARGET=helm FP_CTR="docker exec -i $node ctr"
-for _ in $(seq 1 90); do kubectl -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 2; done
-kubectl -n kube-system rollout status deployment/coredns --timeout=180s >/dev/null
 kubectl version | tee -a "$results"
 
 started=$(date +%s)

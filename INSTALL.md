@@ -101,7 +101,9 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
-**Not yet available for a release installation:** `update` and `rollback`, so an installation from a release cannot yet move to a newer release (a backup restores only with the same release's installer), and `FP_TARGET=helm` ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 5). The installer refuses them and changes nothing.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed.
+
+**Not yet available for a release installation:** `update` and `rollback`, so an installation from a release cannot yet move to a newer release (a backup restores only with the same release's installer). The installer refuses them and changes nothing.
 
 ### From source
 
@@ -343,10 +345,10 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 - The applications run in `fp-workloads` through the deployment controller's Kubernetes adapter. Both namespaces enforce the Restricted Pod Security Standard, and the controller's [admission policy](components/deployment-controller/kubernetes/connected-admission.yaml) applies to the workload namespace.
 - The controller can create and remove workloads, but it can read no Secret. It enrolls each workload into a credential Secret of its own and gives it egress to DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage. The secrets it generates, such as Mail's sealing key, live only in its `fp-generated-*` Secrets, so `backup` saves them, with the package store, and `restore` writes them back.
 - The fetcher reads local sources from the `sources` volume claim, a copy of `FP_HOME/runtime/sources`. To offer another local directory source, put it in `FP_HOME/runtime/sources/NAME` as on Compose, then run `suite.sh sync-sources`; the Administrative Shell then adds it as `file:///sources/NAME/`.
-- The kubelet runs each application by the digest reference its signed release approves. The installer loads this checkout's images into the node and names each under that reference. A plugin from another source needs its image in the node or in a registry mirror the node uses.
+- The kubelet runs each application by the digest reference its signed release approves. From a clone, the installer loads this checkout's images into the node and names each under that reference. From a published release ([section 3](#from-a-published-development-release)), it loads the verified platform, infrastructure, helper and application images under the exact references `suite.json` and the source index name, and the chart runs the platform by those references; a node image already holding other content under one of those names is replaced. A plugin from another source needs its image in the node or in a registry mirror the node uses.
 
 Requirements:
-- Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. Docker still builds the images.
+- Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. From a clone, Docker still builds the images; a published release needs neither `git` nor buildx.
 - `kubectl` and `helm` on the PATH, with cluster-administrator access through the current context of `KUBECONFIG` (absolute paths), or the context named by `FP_KUBE_CONTEXT`. The installer creates two namespaces and a ValidatingAdmissionPolicy, so the cluster needs Kubernetes 1.30 or later.
 - The node's containerd client, which receives the locally built images. The default is `k3s ctr`. Set `FP_CTR`, for example `FP_CTR="sudo k3s ctr"`.
 - `FP_POD_CIDR`, the cluster's Pod address block, if it differs from the K3s default `10.42.0.0/16`. Files' object-storage egress is limited to port 7070 within it.

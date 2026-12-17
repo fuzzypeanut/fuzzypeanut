@@ -7,6 +7,10 @@
 imagePrefix: docker.io/library/fuzzypeanut-
 tag: ""
 pullPolicy: Never
+# A published release (PRD 0040 R-9): each platform image by the digest reference its verified suite.json pins, keyed
+# by image name (identity, fp-auth, authorization, audit, registry, shell, deployment-controller); the installer
+# loads each into the node under exactly that reference. Unset: <imagePrefix><name>:<tag>.
+platformImages: {}
 images:
   postgres: docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
   # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0).

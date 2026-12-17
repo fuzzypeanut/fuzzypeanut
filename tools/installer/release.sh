@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# The release path of the released installer (PRD 0040 increment 4: R-8, R-15, R-16). suite.sh sources this file
-# when it runs from a release bundle, which carries tools/installer/RELEASE (its release version) and the
+# The release path of the released installer (PRD 0040 increments 4 and 5: R-8, R-9, R-15, R-16). suite.sh sources
+# this file when it runs from a release bundle, which carries tools/installer/RELEASE (its release version) and the
 # official-release.json it was signed against.
 #
 # The installer fetches its own release: suite.json and suite.sig, verified with the publisher key it carries
@@ -10,6 +10,10 @@
 # Compose files use; nothing pulls them again (R-15). The seven applications are installed from the release's own
 # tree, copied with their image blobs into FP_HOME/runtime/sources/official, a local directory source the platform
 # fetches, verifies, provisions and activates from like any other.
+#
+# With FP_TARGET=helm (increment 5, R-9) the same verified blobs are also imported into the cluster node, each under
+# the digest reference suite.json or the source index names, and the chart runs exactly those references; neither the
+# kubelet nor Docker pulls anything.
 #
 # Where the release comes from: FP_MIRROR, a directory made by `suite.sh mirror` or an HTTPS copy of one, from which
 # everything is taken and nothing else is contacted (R-16); otherwise FP_RELEASE_URL, by default the official source
@@ -96,11 +100,19 @@ release_image() {
 # Loads REPOSITORY@TOP for ARCH from the store into the image store as NAME (a full repository:tag), unless it is
 # already there. The engine checks every blob against its digest while loading; NAME must then resolve to TOP.
 release_load() {
-    local name=$1 repository=$2 top=$3 arch=$4 layout digest media
+    local name=$1 repository=$2 top=$3 arch=$4
     if docker image inspect "${name%:*}@$top" >/dev/null 2>&1 && docker image inspect "$name" >/dev/null 2>&1; then
         return
     fi
     release_image "$repository" "$top" "$arch"
+    release_archive "$name" "$top" | docker load -q >/dev/null || fail "Loading $name failed."
+    docker image inspect "${name%:*}@$top" >/dev/null 2>&1 || fail "$name was not loaded as $top."
+}
+
+# Writes an OCI layout archive of TOP, which release_image just fetched (with release_manifest, its platform
+# manifest), named NAME (a full repository:tag), to standard output.
+release_archive() {
+    local name=$1 top=$2 layout digest media
     layout=$(mktemp -d "$home/.layout.XXXXXX")
     mkdir -p "$layout/blobs/sha256"
     for digest in "$top" "$release_manifest" $(jq -r '.config.digest, .layers[].digest' "$store/blobs/sha256/${release_manifest#sha256:}"); do
@@ -114,9 +126,46 @@ release_load() {
         '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [{mediaType: $media,
           digest: $digest, size: $size, annotations: {"io.containerd.image.name": $name,
           "org.opencontainers.image.ref.name": $tag}}]}' >"$layout/index.json"
-    tar -cf - -C "$layout" oci-layout index.json blobs | docker load -q >/dev/null || fail "Loading $name failed."
+    tar -cf - -C "$layout" oci-layout index.json blobs
     rm -rf "$layout"
-    docker image inspect "${name%:*}@$top" >/dev/null 2>&1 || fail "$name was not loaded as $top."
+}
+
+# The digest an image of the cluster node named NAME refers to; empty if there is none.
+node_target() { node_ctr images ls </dev/null | awk -v name="$1" '$1 == name {print $3}'; }
+
+# FP_TARGET=helm: loads REPOSITORY@TOP for ARCH from the store into the cluster node under REFERENCE, its digest
+# reference, which the chart or the controller's Deployment runs. A name the node already holds is kept only if it
+# refers to exactly TOP; anything else under it is replaced, so the kubelet never runs other content under a digest
+# of this release. The node's containerd checks every blob against its digest while importing.
+release_node_load() {
+    local reference=$1 repository=$2 top=$3 arch=$4 staging
+    [[ "$(node_target "$reference")" == "$top" ]] && return
+    release_image "$repository" "$top" "$arch"
+    # Imported under a plain tag, as `docker save` names images, then named by digest as prepare_image names a build.
+    staging=${reference%@*}:fp-${top:7:12}
+    release_archive "$staging" "$top" | node_ctr images import - >/dev/null || fail "Loading $reference into the cluster node failed."
+    [[ "$(node_target "$staging")" == "$top" ]] || fail "The cluster node did not load $reference as $top."
+    node_ctr images tag --force "$staging" "$reference" </dev/null >/dev/null
+    node_ctr images rm "$staging" </dev/null >/dev/null
+    [[ "$(node_target "$reference")" == "$top" ]] || fail "The cluster node did not name $reference."
+}
+
+# FP_TARGET=helm: every image the installation runs, from this release's verified blobs, into the cluster node: the
+# platform and infrastructure images suite.json pins, the installer's helper image (its operator Pods), and each
+# application's image at the platform manifest the verified source index names for this architecture.
+release_node_images() {
+    local arch name reference verified=$home/verified-plan/plan.json
+    arch=$(architecture)
+    say 'Loading the release images into the cluster node by digest'
+    for name in identity fp-auth authorization audit registry shell deployment-controller postgres object-storage; do
+        reference=$(jq -er --arg name "$name" '.images[$name]' "$verified")
+        release_node_load "$reference" "${reference%@*}" "${reference#*@}" "$arch"
+    done
+    release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$arch"
+    # node_ctr may be `docker exec -i`, which would consume the list on standard input, so it is read from fd 3.
+    while read -r -u 3 name reference; do
+        release_node_load "$(node_reference "$name@$reference")" "$name" "$reference" "$arch"
+    done 3< <(jq -r --arg arch "$arch" '.plugins[].versions[].images[] | "\(.repository) \(.platforms[$arch])"' "$store/index.json")
 }
 
 # The image store name of an infrastructure or helper image REPOSITORY@DIGEST, as the controller names loaded images.
