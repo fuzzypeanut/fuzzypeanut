@@ -93,3 +93,44 @@ Each step is its own reviewable change set, and this repository stays releasable
 - [Official container distribution](0040-official-container-distribution.md) (release trust, signing and publication gates).
 - [SDK contract completion](../Done/0021-sdk-contract-completion.md) (publishable, versioned SDKs).
 - [One-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6: moved applications install through sources).
+
+## Progress
+
+### 2026-12-17: template (R-1) and the `fp-auth` pilot repository (step 3)
+
+Under the owner decisions of 2026-12-17 (D-2 one template with a provider option; D-3 nothing published to package or image registries before the beta, container builds only; D-4 repository creation authorized; D-5 pinned suite manifest plus a scheduled latest run, each compatibility bug a regression test in every repository involved).
+
+- **R-1, Rust template** ([plugin-template-rust#3](https://github.com/fuzzypeanut/plugin-template-rust/pull/3)). The template already had the manifest and signing layout, Rust and Svelte skeletons with migrations, the multi-stage scratch Dockerfile with four Cargo jobs, CI on both architectures with DCO and history checks, the signed-release workflow, licensing with the inventory, CONTRIBUTING and SECURITY. Added:
+  - a `kind` option: `provider` renders a `shared-capability-service` that provides a versioned capability on its route and has no frontend;
+  - the D-5 harness: `compat/suite.json`, `tests/compat.sh` (manifest against the platform's schema, backend built and unit-tested against that platform's SDK, and `tests/compat/*.sh`), and a `Compatibility` workflow that runs pinned on every change and against the latest platform weekly;
+  - `tools/protect-main.sh` for branch protection.
+
+  Template CI renders both kinds and runs each generated suite on AMD64 and ARM64.
+- **R-3/R-4/R-8, `fp-auth` pilot** ([fuzzypeanut/fp-auth](https://github.com/fuzzypeanut/fp-auth), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/fp-auth` split of this repository at `4a14be4`. It has 16 commits, and its single root is the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and every blob in the split history and found no leaks. The only commit addresses are the public noreply addresses. The only paths are fp_auth source, migrations, tests and packaging.
+  - [fp-auth#1](https://github.com/fuzzypeanut/fp-auth/pull/1) adds the template layout:
+    - CI: the scratch image on both architectures with an image-contents check, and the license inventory;
+    - DCO and public-history checks pinned to the publication root;
+    - the D-5 harness: conformance against Identity and the Compose PostgreSQL deployment at the pinned platform commit, on AMD64 and ARM64, plus a weekly run against the latest platform.
+  - Branch protection on `main` is applied: pull requests, the seven required checks, enforced for administrators, no force pushes or deletion.
+
+**CI evidence.**
+- plugin-template-rust#3 at `7768a74`: `generated application` and `generated provider` passed on `ubuntu-24.04` and `ubuntu-24.04-arm`, each with "All tests passed". The license inventory and `tests/compat.sh` (pinned) also passed on AMD64, and `sign-off` and `public-history` passed. Run locally, `tests/compat.sh latest` on a generated provider also passed, against platform `main` at `4a14be4`.
+- fp-auth#1 at `09bab3c`: `build` on both architectures, `licenses`, `sign-off`, `public-history`, `conformance (pinned, ubuntu-24.04)` (12m48s) and `conformance (pinned, ubuntu-24.04-arm)` (13m32s) all passed.
+- This is the first ARM64 run of the fp_auth conformance suite. It needed the aarch64 wheel hashes in `tests/rust-requirements.lock`, because this repository runs that suite on AMD64 only.
+- The weekly latest-platform workflow runs once fp-auth#1 is merged.
+
+**Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). Until R-7, `components/fp-auth` here and `fuzzypeanut/fp-auth` both exist. A change to fp_auth must land in both, in the same form, so that the later cleanup loses nothing.
+
+**Remaining.**
+- Port the provider option and the harness to plugin-template-typescript and plugin-template-python.
+- R-2 publication at the beta (D-3).
+- R-5: `fp-auth` signed releases once the PRD 0040 owner setup is done.
+- R-6: the installer bootstraps `fp-auth` from its release.
+- R-7: `components/fp-auth` stays here until R-6 passes.
+- Steps 4 and 5 for the applications.
+
+**Owner actions.**
+- Merge the two PRs above.
+- Optionally run `tools/protect-main.sh` on plugin-template-rust, whose `main` is unprotected.
