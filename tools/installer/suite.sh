@@ -931,7 +931,7 @@ update() {
         if [[ "$fp_source" == release ]]; then
             rm -rf -- "$home/verified-plan"
             mv "$home/.update-plan/verified-plan" "$home/verified-plan"
-            rmdir "$home/.update-plan"
+            rm -rf -- "$home/.update-plan"
         fi
         start_platform
         reconcile_applications
