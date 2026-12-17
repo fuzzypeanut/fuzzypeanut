@@ -226,10 +226,10 @@ actions_timing() {
         seen=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/actions-timing.json")
         activated=$(registry_sql "SELECT round(extract(epoch FROM activated_at) * 1000) FROM registry_runtime_activation WHERE organization='household' AND plugin='$plugin'")
         delay=$((seen - activated))
-        measure "the open Contacts tab showed the $plugin action $delay ms after the Registry activated the re-enabled provider"
+        measure "the open Contacts tab showed the $plugin action $delay ms after the Registry activated the reinstalled provider"
         (( delay >= 0 && delay <= 5000 )) || { echo "The $plugin action appeared $delay ms after activation" >&2; exit 1; }
     done
-    pass 'each re-enabled provider action appeared in the open Contacts tab within 5 s of its activation'
+    pass 'the action of each reinstalled provider appeared in the open Contacts tab within 5 s of its activation'
 }
 actions_checks
 workloads_running 'after contextual actions'

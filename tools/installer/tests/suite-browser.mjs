@@ -10,8 +10,8 @@
 //           third account that joins the organization (PRD 0008). With that mailbox, the administrator's Mail also
 //           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
 //   actions PRD 0042: Contacts shows Create meeting (Calendar) and Compose email (Mail) on an open contact; each
-//           dispatches into its provider's composer; disabling and re-enabling the provider in the Administrative
-//           Shell withdraws and restores the action in the open tab without a reload (timings in /state)
+//           dispatches into its provider's composer; disabling the provider in the Administrative Shell and installing
+//           it again from Available plugins withdraws and restores the action in the open tab without a reload
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -849,7 +849,7 @@ try {
     pass('after recover-administrator the old sessions at both Shells, the old password and the old authenticator are refused')
   }
   // PRD 0042: Contacts shows the actions Calendar and Mail contribute to its contact view. With a contact open in a
-  // workspace tab, Calendar and Mail are disabled and re-enabled in the Administrative Shell; every action appears or
+  // workspace tab, Calendar and Mail are disabled and installed again in the Administrative Shell; every action appears or
   // disappears while Contacts stays mounted, with no reload. qualify.sh and helm.sh compare the appearance times this
   // phase writes to /state/actions-timing.json with the Registry's activation times, and check that the Contacts
   // workload and release did not change.
@@ -873,7 +873,7 @@ try {
     const servedIds = async () => ((await served()).actions ?? []).map(action => action.id).sort()
     const workspace = `/apps/${encodeURIComponent(organization)}/`
 
-    // The Administrative Shell, which disables and re-enables the providers, and reads Audit.
+    // The Administrative Shell, which disables and reinstalls the providers, and reads Audit.
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
     try {
       const shell = await shellContext.newPage()
@@ -1029,20 +1029,34 @@ try {
       pass('without Calendar and Mail the contact view has no action menu and the catalog serves no action; Contacts '
         + 'stayed mounted and usable')
 
-      // CA-2: re-enabling each provider in the Shell shows its action in the open tab, with no reload.
+      // CA-2: installing each provider again from Available plugins (PRD 0031 one-click installation) shows its action
+      // in the open tab, with no reload. Disablement removed the approval, so this is a fresh installation of the
+      // same release over the retained data.
       const appeared = {}
+      await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
       for (const [name, label, plugin] of [['Calendar', 'Create meeting', calendar], ['Mail', 'Compose email', mail]]) {
-        const enable = shell.getByRole('button', {name: new RegExp(`^Re-enable ${name} `)})
-        await enable.waitFor({timeout: 60000})
-        await enable.click()
-        const review = shell.getByRole('dialog', {name: 'Review plugin release change'})
+        const install = shell.getByRole('table', {name: 'Available plugins'}).getByRole('button', {name: new RegExp(`^Install ${name} `)})
+        await install.waitFor({timeout: 180_000})
+        await install.click()
+        const review = shell.getByRole('dialog', {name: 'Review plugin installation'})
+        await review.getByText('Plugin permissions', {exact: true}).waitFor({timeout: 120_000})
+        for (const optional of await review.getByRole('group', {name: 'Plugin permissions'}).getByRole('checkbox').all()) {
+          await optional.check()
+        }
         await review.getByLabel('Allow the signed frontend to run in the application Shell').check()
-        await review.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+        await review.getByLabel(`Allow members to open ${name}`).check()
+        await review.getByLabel('Group', {exact: true}).selectOption('members')
+        await review.getByRole('button', {name: 'Confirm installation', exact: true}).click()
         await review.waitFor({state: 'hidden'})
-        await item(tab, label).waitFor({state: 'attached', timeout: 600_000})
+        try {
+          await item(tab, label).waitFor({state: 'attached', timeout: 600_000})
+        } finally {
+          await shell.screenshot({path: `/evidence/actions-install-${name}.png`})
+        }
         appeared[plugin] = Date.now()
         await stillMounted()
-        pass(`re-enabling ${name} in the Administrative Shell showed ${label} in the open Contacts tab with no reload`)
+        pass(`installing ${name} from Available plugins in the Administrative Shell showed ${label} in the open Contacts `
+          + 'tab with no reload')
       }
       await writeFile('/state/actions-timing.json', JSON.stringify(appeared), {mode: 0o600})
       assert.deepEqual(await servedIds(), [meeting, compose])
