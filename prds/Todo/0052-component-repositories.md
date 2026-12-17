@@ -1,6 +1,6 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **Draft — owner-directed, awaiting approval.** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
+Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
 ## Decision
 
@@ -82,10 +82,10 @@ Each step is its own reviewable change set, and this repository stays releasable
 ## Open decisions
 
 - **D-1 Contacts.** Resolved 2026-12-10: Contacts moves.
-- **D-2 Template.** The template's design, and whether providers get a variant of it or a second template (R-1).
-- **D-3 Package hosting.** Where the SDKs and design system are published (crates.io and npm, or GitHub Packages), and the version scheme. Public registries make third-party plugins reproducible; publishing anywhere requires owner authorization.
-- **D-4 Repository creation and visibility.** Creating public repositories and splitting history into them publishes code, and needs owner authorization per repository.
-- **D-5 Cross-repository qualification.** Which platform release each component's CI qualifies against (the latest release, or a pinned suite manifest), and how a platform change that breaks a component is caught before release.
+- **D-2 Template.** Resolved 2026-12-17: one template, with a provider option rather than a second template.
+- **D-3 Package hosting.** Resolved 2026-12-17: crates.io, npm and PyPI, but only at the official beta release. Until then only container builds are published, and moved components keep exact-commit Git pins.
+- **D-4 Repository creation and visibility.** Resolved 2026-12-17: the owner authorizes creating the component repositories in the `fuzzypeanut` organization and splitting their history into them.
+- **D-5 Cross-repository qualification.** Resolved 2026-12-17: a pinned suite manifest, plus a scheduled run against the latest platform release. Each compatibility bug becomes a regression test in every repository involved.
 
 ## Dependencies
 

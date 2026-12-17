@@ -1,6 +1,6 @@
 # PRD — External identity provider without fp_auth
 
-Status: **Draft, awaiting owner approval. Implementation not started.** It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implementation not started.** It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -120,7 +120,9 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 - [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md) adapter, profile catalog and Helm template. [PRD 0008](../Done/0008-native-enrollment-completion.md) invitations. [PRD 0006](../Done/0006-initial-administrator-recovery.md) recovery.
 - [PRD 0031](../Done/0031-installation-from-sources.md) increment 7 PR B and [PRD 0040](0040-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
 
-## Questions for the owner
+## Owner answers (2026-12-17)
+
+Both questions below take the recommendation, open to revision later: device credentials are refused in `oidc` mode with a documented code, and a fresh IdP sign-in is the step-up for appointing administrators, with MFA left to the IdP and a warning in the administrative Shell when the IdP does not report MFA (`amr`/`acr`).
 
 1. **Device credentials without fp_auth.** CardDAV/CalDAV device passwords live in fp_auth. This PRD refuses them in `oidc` mode with a documented code, so phones can't sync contacts or calendars on such an installation. The alternative is to move device credentials into Identity, which is a separate PRD. Is refusal acceptable for now?
 2. **Step-up.** Is a fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`) an acceptable equivalent of fp_auth's password-plus-TOTP for appointing administrators, with MFA left to the IdP's configuration?
