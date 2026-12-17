@@ -57,6 +57,8 @@ stage() {
     local m=$1 stage_keys=$2 stage_official=$3 previous=$4
     FP_RELEASE_KEYS=$stage_keys FP_PREVIOUS_SOURCE=$previous \
         bash tools/distribution/release.sh stage "$artifacts" "$m" "$stage_official" "$work/release-$m" | tee "$work/stage-$m.log"
+    # The merged image layouts are not needed further; the runner's disk holds the release and four more.
+    rm -rf "$work/release-$m/layouts"
 }
 base() { awk -v name="$1" '$1 == name { print $5; exit }' tools/distribution/images.tsv; }
 
