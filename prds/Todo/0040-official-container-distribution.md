@@ -91,7 +91,7 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
    gh secret list --env release --repo fuzzypeanut/fuzzypeanut
    ```
 
-   `release-publisher.pub` and `release-index.pub` are public. To rotate a key, run the loop body for that key only. To revoke one, run `gh secret delete FP_RELEASE_<NAME>_KEY --env release --repo fuzzypeanut/fuzzypeanut`, then follow R-11.
+   `release-publisher.pub` and `release-index.pub` are public. To rotate or revoke a key, follow [docs/release-keys.md](../../docs/release-keys.md) (R-11).
 3. **Commit the public keys.** In a worktree on a new branch, write both public parts into `tools/installer/official-release.json`, then open a PR (an agent may do this step with the two `.pub` files, which are public):
 
    ```bash
@@ -162,6 +162,13 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | A-30 | 4 | `suite.sh mirror DIRECTORY ARCH` copies the release (tree, installer files and every image blob of ARCH, the installer's helper image included). With the tree server and stand-in registry stopped, container egress rejected, the release's images and ORAS removed from the host, and `curl` unavailable to the installer, `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh` installs, pulls no image, and all seven applications open (R-16 on a pull request). | `release-install` mirror leg |
 | A-31 | 4 | A clone still installs from source: `FP_SOURCE=local` is its default, and a clone refuses `FP_SOURCE=release`, a bundle `FP_SOURCE=local`. | `installer.yml`; `release-install` |
 | A-21 | 2 | `suite.sh update` refuses an installation of `main`'s `org.example` applications before it changes anything, and that installation keeps running with every write. The rest of the upgrade qualification is rebaselined and reported `REBASELINED`, not `PASS`. | `installer.yml` `upgrade` (AMD64, ARM64): the namespace refusal phase and the `REBASELINED` line |
+| A-40 | 6 | Publisher key rotation, overlap: the overlap release is still signed with the old key and commits the new key beside it. An installation's trust (`release.py trust`) then holds both keys active, packages signed with either are admitted, and the overlap revokes nothing. Without the overlap, a package signed with the new key is refused (`PUBLISHER_UNTRUSTED`). The publish job signs with whichever of the two publisher secrets holds the committed signing key, and refuses when neither does. | `release.yml` `dry-run`: `tools/distribution/tests/key-rotation.sh` (`write-keys.sh`, `release.sh stage` with `FP_PREVIOUS_SOURCE`) |
+| A-41 | 6 | After the old key is removed from the committed trust, an updated installation's trust holds it revoked and a new installation's does not hold it at all. A package it signed is refused (`PUBLISHER_UNTRUSTED`) on both, while a package signed with the new key is admitted. The old key can no longer publish (`release-keys.py check`). | `key-rotation.sh` |
+| A-42 | 6 | A release made with a new index key: its index is refused with `INDEX_KEY_MISMATCH` against the installed fingerprint, and verifies against the new fingerprint, which its installer bundle carries. | `key-rotation.sh` |
+| A-43 | 6 | The first release after the publisher key is revoked lists, as revoked, every version of the previous release that the key signed. Selecting each one is refused with `VERSION_REVOKED`, and the release's own versions select. | `key-rotation.sh` |
+| A-44 | 6 | An index signed with a new index key is refused with `INDEX_KEY_MISMATCH` against the fingerprint the installation configured, until `suite.sh update` changes it. The update records the new fingerprint, re-signs the index, removes the source and adds it back with the new fingerprint, and installs from it, keeping every write. | `installer.yml` `upgrade` (`upgrade.sh`, the installation's local source; AMD64, ARM64) |
+| A-45 | 6 | The released installer names each refusal and installs nothing: `INDEX_KEY_MISMATCH` for an index signed by another key, and `VERSION_REVOKED` for an index, signed with the official index key, that revokes the pinned versions. | `release.yml` `release-install` refusal phase |
+| A-46 | 6 | `docs/release-keys.md` gives, for the publisher key and the index key, the exact rotation and revocation commands, what installations do (update, and ADR 008 trust removal in the Shell), and what each step changes. | Review |
 
 ## Traceability
 
@@ -177,7 +184,7 @@ Each increment is one PR from its own worktree, carries its own acceptance rows,
 | R-8 Compose | 4 | Released `suite.sh` release path (`tools/installer/release.sh`, `release.py`); `fp.sh prepare`; `release-keys.py` in the bundle | A-8, A-9, A-27, A-28 |
 | R-9 Helm | 5 | Chart values from `suite.json` | A-11 |
 | R-10 Local path | 4 | `FP_SOURCE=local` | A-10, A-31 |
-| R-11 Keys | 6 | `docs/release-keys.md`; rotation test | A-12 |
+| R-11 Keys | 6 | `docs/release-keys.md`; `release-keys.py` (overlap keys), `write-keys.sh`, `release.py trust`, revoked versions carried by `release.sh stage`, `suite.sh update` re-keys the source; `key-rotation.sh` | A-12, A-40 to A-46 |
 | R-12 Namespace | 2 | Rename in manifests, packagers, sources, contracts, installer and tests; `check-namespace.sh`; `suite.sh update` refusal; `upgrade.sh` refusal phase | A-3, A-18 to A-21 |
 | R-13 Production blocked | all | No production channel | A-13 |
 | R-14 Released installer | 3, 4 | Bundle, `install.sh`, detached signatures, digests in `suite.json` | A-8, A-9, A-22, A-26 |
@@ -284,6 +291,28 @@ Status: implemented in PR #105. Pull-request verification is the `release-instal
 | R-14 | `install.sh` keeps the verified bundle and reads `FP_MIRROR` | A-26, A-27, A-30 |
 | R-15 | Images loaded once into the local image store; official source under `runtime` | A-29; A-14 on `main` |
 | R-16 | `suite.sh mirror`, `FP_MIRROR` in `suite.sh` and `install.sh` | A-30; A-15 on `main` |
+
+## Increment 6: rotation and revocation
+
+Status: implemented on branch `prd/0040-6-key-rotation`; CI verification pending. No real key, secret or environment was created or changed.
+
+The procedure for each key is [docs/release-keys.md](../../docs/release-keys.md). It reuses the existing mechanisms: the Registry's publisher trust, which only grows or revokes and withdraws approvals of packages a revoked key signed (ADR 008); the index `revoked` flag and `VERSION_REVOKED`; the source fingerprint and `INDEX_KEY_MISMATCH`; and source removal and re-adding.
+
+- **Overlap keys.** `official-release.json` gains `overlapPublishers`: committed keys installations trust beside the signing key `publisher`. `release-keys.py` adds `add-publisher`, `sign-with`, `remove-publisher` and `index-key`, and `trust` covers every committed key. A key ID is never reused.
+- **The overlap is signed with the old key.** An installation can verify a newer release only with a key it already trusts, so a rotation takes three releases: commit the new key (still signed with the old key), sign with it, then remove the old key. While it waits, the new private key is kept in a second environment secret, `FP_RELEASE_PUBLISHER_KEY_NEXT`, so it never sits outside the environment. `write-keys.sh` gives the publish and re-sign jobs the secret that holds the committed signing key.
+- **Installer trust.** `release.py trust` writes every committed key as active. A key the installation trusted before and the release no longer commits stays in the file, revoked, because the Registry accepts no other transition.
+- **Revoked versions.** The publish job's `stage` reads the previous published release (`FP_PREVIOUS_SOURCE`) and verifies its index against the committed index key. It carries its revoked versions forward, and marks revoked every version it lists that a key no longer committed signed (`release-image.py revoked`). The installer, `release.py source` and `mirror` skip revoked versions, whose blobs the release no longer carries.
+- **New index key.** `suite.sh update` records the fingerprint the installer trusts (`index_fingerprint`) and re-signs the local index when its key changed. When the platform's configured fingerprint differs, `configure_source` removes the source and adds it back with the new fingerprint. The released installer's refusals now name the Registry's code.
+
+**Verification.** In the pull-request `dry-run`, `key-rotation.sh` follows the documented steps with test-only keys. It stages four further releases with `release.sh stage`, as the publish job does, with keys written by `write-keys.sh`: the overlap release, one signed with the new key, one with a new index key, and the release that revokes the old key (A-40 to A-43). `release-install` refuses the revoking release's index with `VERSION_REVOKED` (A-45). The `upgrade` qualification replaces an installation's index key before its update (A-44).
+
+**Limits.** `update` of an installation made from a published release is being added separately. That update must verify a newer release with any committed publisher key, apply `release.py trust` to the Registry, and run the shared `index_fingerprint` and `configure_source` steps (docs/release-keys.md, "Dependencies on the release update"). Until then, A-44 is verified on the installation's local source, which runs the same steps. The publish job's read of `ghcr.io/fuzzypeanut/source:dev` first runs on `main`, like the rest of the real publication (owner actions 1 to 7).
+
+| Requirement | Implementation | Acceptance |
+| --- | --- | --- |
+| R-11 rotation | `overlapPublishers`, `release-keys.py`, `write-keys.sh`, `release.py trust` | A-40, A-41, A-46 |
+| R-11 revocation | `release-keys.py`, `release.sh stage` (`FP_PREVIOUS_SOURCE`), `release-image.py revoked`, Shell publisher revocation (ADR 008) | A-41, A-43, A-45, A-46 |
+| R-11 index key | `release-keys.py index-key`, `suite.sh` `index_fingerprint`, `publish`, `configure_source` | A-42, A-44, A-45 |
 
 ## Dependencies
 

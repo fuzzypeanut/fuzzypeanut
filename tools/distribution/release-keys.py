@@ -1,10 +1,21 @@
-"""Public parts of the official release keys (PRD 0040 R-4, R-5), as committed in tools/installer/official-release.json.
+"""Public parts of the official release keys (PRD 0040 R-4, R-5, R-11), as committed in tools/installer/official-release.json.
 
   fill OFFICIAL PUBLISHER_KEY INDEX_KEY    write the keys' public parts into OFFICIAL (the owner's follow-up commit)
-  check OFFICIAL PUBLISHER_KEY INDEX_KEY   fail unless the keys' public parts equal OFFICIAL's
-  pem OFFICIAL                             print the publisher public key as PEM
-  trust OFFICIAL                           print the Registry trust file for the publisher key
+  check OFFICIAL PUBLISHER_KEY INDEX_KEY   fail unless the keys' public parts equal OFFICIAL's signing keys
+  pem OFFICIAL                             print the signing publisher public key as PEM
+  trust OFFICIAL                           print the Registry trust file: every committed publisher key, active
   fingerprint OFFICIAL                     print the index key fingerprint
+
+Rotation and revocation (docs/release-keys.md). `publisher` is the key releases are signed with; `overlapPublishers`
+are further keys that installations trust for the same namespace during a rotation. A key ID is never reused: the
+Registry keeps every key it ever trusted under its ID and can only mark it revoked.
+
+  add-publisher OFFICIAL PUBLIC_KEY KEY_ID   commit a new publisher key beside the signing key (trusted, not signing)
+  sign-with OFFICIAL KEY_ID                  make the committed key KEY_ID the signing key; the old one stays trusted
+  remove-publisher OFFICIAL KEY_ID           remove a key that no longer signs from the committed trust
+  index-key OFFICIAL INDEX_KEY KEY_ID        commit a new index key: its fingerprint and key ID replace the old ones
+  select OFFICIAL KEY KEY                    print which of the two publisher secrets (FP_RELEASE_PUBLISHER_KEY and
+                                             FP_RELEASE_PUBLISHER_KEY_NEXT; empty when unset) is the signing key
 
 A key file is a PEM private key (the release secrets) or a PEM public key (`release-*.pub`). Only public parts are
 printed or written, never key material.
@@ -19,6 +30,7 @@ import sys
 
 # RFC 8410 SubjectPublicKeyInfo of an Ed25519 key, without the 32 key bytes.
 PREFIX = bytes.fromhex("302a300506032b6570032100")
+KEY_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def raw_public(path):
@@ -47,24 +59,47 @@ def public_parts(publisher_key, index_key):
             "indexKeyFingerprint": sha256(raw_public(index_key)).hexdigest()}
 
 
-def committed(official):
+def load(official):
     document = json.loads(Path(official).read_text())
-    publisher, source = document["publisher"], document["source"]
-    raw = decoded(publisher["publicKey"])
-    if sha256(raw).hexdigest() != publisher["fingerprint"]:
-        raise SystemExit("official-release.json: the publisher fingerprint does not match its public key")
-    if not re.fullmatch(r"[a-f0-9]{64}", source["indexKeyFingerprint"]):
+    document.setdefault("overlapPublishers", [])
+    return document
+
+
+def publishers(document):
+    """Every committed publisher key, the signing key first."""
+    return [document["publisher"], *document["overlapPublishers"]]
+
+
+def validate(document):
+    seen = set()
+    for publisher in publishers(document):
+        raw = decoded(publisher["publicKey"])
+        if sha256(raw).hexdigest() != publisher["fingerprint"]:
+            raise SystemExit(f"official-release.json: the fingerprint of {publisher['keyId']} does not match its public key")
+        if not KEY_ID.fullmatch(publisher["keyId"]) or {publisher["keyId"], publisher["publicKey"]} & seen:
+            raise SystemExit(f"official-release.json: {publisher['keyId']} repeats a key ID or key, or is invalid")
+        seen |= {publisher["keyId"], publisher["publicKey"]}
+    if not re.fullmatch(r"[a-f0-9]{64}", document["source"]["indexKeyFingerprint"]):
         raise SystemExit("official-release.json has no index key fingerprint yet (PRD 0040 owner actions 2 and 3: generate the keys, then `fill`)")
-    return document, raw
+    return document
+
+
+def committed(official):
+    document = validate(load(official))
+    return document, decoded(document["publisher"]["publicKey"])
+
+
+def save(official, document):
+    Path(official).write_text(json.dumps(validate(document), indent=2) + "\n")
 
 
 def fill(official, publisher_key, index_key):
-    document = json.loads(Path(official).read_text())
+    document = load(official)
     parts = public_parts(publisher_key, index_key)
     document["publisher"]["publicKey"] = parts["publicKey"]
     document["publisher"]["fingerprint"] = parts["fingerprint"]
     document["source"]["indexKeyFingerprint"] = parts["indexKeyFingerprint"]
-    Path(official).write_text(json.dumps(document, indent=2) + "\n")
+    save(official, document)
 
 
 def check(official, publisher_key, index_key):
@@ -85,9 +120,9 @@ def pem(official):
 
 def trust(official):
     document, _ = committed(official)
-    publisher = document["publisher"]
-    print(json.dumps({publisher["keyId"]: {"publisher": document["namespace"], "namespace": document["namespace"],
-                                           "status": "active", "public_key": publisher["publicKey"]}}))
+    namespace = document["namespace"]
+    print(json.dumps({publisher["keyId"]: {"publisher": namespace, "namespace": namespace, "status": "active",
+                                           "public_key": publisher["publicKey"]} for publisher in publishers(document)}))
 
 
 def fingerprint(official):
@@ -95,8 +130,60 @@ def fingerprint(official):
     print(document["source"]["indexKeyFingerprint"])
 
 
+def add_publisher(official, public_key, key_id):
+    document, _ = committed(official)
+    raw = raw_public(public_key)
+    document["overlapPublishers"].append({"keyId": key_id, "publicKey": encoded(raw),
+                                          "fingerprint": sha256(raw).hexdigest()})
+    save(official, document)
+
+
+def sign_with(official, key_id):
+    document, _ = committed(official)
+    chosen = [publisher for publisher in document["overlapPublishers"] if publisher["keyId"] == key_id]
+    if not chosen:
+        raise SystemExit(f"{key_id} is not a committed overlap key; commit it with add-publisher first")
+    document["overlapPublishers"] = [document["publisher"], *(publisher for publisher in document["overlapPublishers"]
+                                                              if publisher["keyId"] != key_id)]
+    document["publisher"] = chosen[0]
+    save(official, document)
+
+
+def remove_publisher(official, key_id):
+    document, _ = committed(official)
+    if document["publisher"]["keyId"] == key_id:
+        raise SystemExit(f"{key_id} is the signing key; make another committed key the signing key first (sign-with)")
+    remaining = [publisher for publisher in document["overlapPublishers"] if publisher["keyId"] != key_id]
+    if len(remaining) == len(document["overlapPublishers"]):
+        raise SystemExit(f"{key_id} is not a committed publisher key")
+    document["overlapPublishers"] = remaining
+    save(official, document)
+
+
+def index_key(official, key, key_id):
+    document, _ = committed(official)
+    new = sha256(raw_public(key)).hexdigest()
+    if new == document["source"]["indexKeyFingerprint"] or key_id == document["source"]["indexKeyId"]:
+        raise SystemExit("A new index key needs a new key and a new key ID")
+    if not KEY_ID.fullmatch(key_id):
+        raise SystemExit(f"invalid key ID {key_id}")
+    document["source"].update(indexKeyId=key_id, indexKeyFingerprint=new)
+    save(official, document)
+
+
+def select(official, first, second):
+    """Prints which of the two publisher secret files holds the committed signing key; an empty file is an unset
+    secret. During a rotation the new key waits in the second secret until the commit makes it the signing key."""
+    _, raw = committed(official)
+    matching = [path for path in (first, second) if Path(path).stat().st_size and raw_public(path) == raw]
+    if len(matching) != 1:
+        raise SystemExit("No release publisher secret holds the signing key committed in official-release.json")
+    print(matching[0])
+
+
 COMMANDS = {"fill": (fill, 3), "check": (check, 3), "pem": (pem, 1), "trust": (trust, 1),
-            "fingerprint": (fingerprint, 1)}
+            "fingerprint": (fingerprint, 1), "add-publisher": (add_publisher, 3), "sign-with": (sign_with, 2),
+            "remove-publisher": (remove_publisher, 2), "index-key": (index_key, 3), "select": (select, 3)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

@@ -19,7 +19,8 @@
 # Environment: FP_RELEASE_KEYS, a private directory holding publisher/publisher.key and index/index.key (PKCS#8
 # PEM, mode 0600), which the caller creates and removes; no key is ever copied below OUT. FP_STAGING, the staging
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
-# registry (dry-run only).
+# registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
+# its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -109,6 +110,37 @@ check_referrers() {
     py tools/distribution/release-image.py referrers "$out/referrers.json"
 }
 
+# R-11: the revoked versions of the previous release (FP_PREVIOUS_SOURCE, a directory holding its tree or the
+# reference of its published source artifact) carry forward into the new index, and so do the versions it listed that
+# a publisher key no longer committed signed, marked revoked. The previous index must verify against the committed
+# index key; after an index key change it cannot, and nothing is carried.
+carry_revoked() {
+    local previous=${FP_PREVIOUS_SOURCE:-}
+    [[ -n "$previous" ]] || return 0
+    if [[ ! -d "$previous" ]]; then
+        if ! oras manifest fetch --descriptor "$previous" >/dev/null 2>"$out/previous.err"; then
+            [[ "$(cat "$out/previous.err")" =~ (not\ found|NOT_FOUND|NAME_UNKNOWN|MANIFEST_UNKNOWN|DENIED|denied) ]] ||
+                fail "$previous: $(cat "$out/previous.err")"
+            say "No previous release at $previous; nothing to carry forward"
+            return 0
+        fi
+        mkdir "$out/previous"
+        (cd "$out/previous" && oras pull "$previous" >/dev/null)
+        previous=$out/previous/site
+    fi
+    previous=$(realpath "$previous")
+    mounts+=(-v "$previous:$previous:ro")
+    if ! registry_tool -v "$previous/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" \
+        --local >/dev/null 2>"$out/previous.err"; then
+        say "The previous index does not verify with the committed index key ($(cat "$out/previous.err")); no revocation is carried forward"
+        return 0
+    fi
+    say 'Carrying forward the revoked versions of the previous release'
+    py tools/distribution/release-image.py revoked "$out/index-unsigned.json" "$previous" "$out/trust.json" \
+        >"$out/index-revoked.json"
+    mv "$out/index-revoked.json" "$out/index-unsigned.json"
+}
+
 stage() {
     [[ $# == 4 && "$2" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: release.sh stage ARTIFACTS N OFFICIAL OUT'
     artifacts=$(realpath "$1") n=$2 official=$(realpath "$3")
@@ -180,9 +212,12 @@ stage() {
         -v "$repo/tools/installer/publish.py:/publish.py:ro" "$python_image" python -B /publish.py index "$n" "$(id -u)" \
         /official.json
 
+    cp "$root/sources/.index-unsigned.json" "$out/index-unsigned.json"
+    carry_revoked
+
     say 'Signing the source index with the index key'
     mkdir -p "$out/site/blobs/sha256"
-    sign_index "$root/sources/.index-unsigned.json" >"$out/site/index.json"
+    sign_index "$out/index-unsigned.json" >"$out/site/index.json"
     verify_index "$out/site/index.json" "$n"
     for app in "${apps[@]}"; do
         registry_tool -v "$out/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" \
@@ -338,5 +373,5 @@ resign() {
 
 case "${1:-}" in
     stage | publish | resign) command=$1; shift; "$command" "$@" ;;
-    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,23p' "$0" >&2; exit 2 ;;
 esac
