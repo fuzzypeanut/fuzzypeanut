@@ -1,6 +1,6 @@
 # PRD — External identity provider without fp_auth
 
-Status: **Implemented; verification in CI ([PR #112](https://github.com/fuzzypeanut/fuzzypeanut/pull/112)).** Both owner questions were answered on 2026-12-17 (below). It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented; verification in CI ([PR #112](https://github.com/fuzzypeanut/fuzzypeanut/pull/112)).** It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -127,9 +127,9 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 - [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md) adapter, profile catalog and Helm template. [PRD 0008](../Done/0008-native-enrollment-completion.md) invitations. [PRD 0006](../Done/0006-initial-administrator-recovery.md) recovery.
 - [PRD 0031](../Done/0031-installation-from-sources.md) increment 7 PR B and [PRD 0040](0040-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
 
-## Owner decisions (2026-12-17)
+## Owner answers (2026-12-17)
 
-Both questions take this PRD's recommendation, open to revision later.
+Both questions take this PRD's recommendation, open to revision later ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).
 
 1. **Device credentials without fp_auth.** Refused in `oidc` mode with `DEVICE_CREDENTIALS_UNAVAILABLE` (HTTP 409), so phones can't sync contacts or calendars on such an installation. Moving device credentials into Identity would be a separate PRD. The refusal lives in `components/gateway/src/carddav.rs` and the two Connected devices panels.
 2. **Step-up.** A fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`, optional `acr`) is the equivalent of fp_auth's password-plus-TOTP for appointing administrators. MFA is left to the IdP's configuration. The administrative Shell warns when the IdP doesn't report MFA through `amr` or `acr`. The policy lives in Identity `step_up_administrator` and the oidc-wrapper step-up route.
