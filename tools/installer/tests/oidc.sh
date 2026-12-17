@@ -71,7 +71,18 @@ measure "test identity provider (Keycloak) ready in $(( $(date +%s) - started ))
 export FP_IDENTITY=oidc FP_OIDC_ISSUER=$issuer FP_OIDC_CLIENT_ID=fuzzypeanut FP_OIDC_EGRESS=$host_ip \
     FP_OIDC_CLIENT_SECRET_FILE=$work/client-secret FP_OIDC_CA_FILE=$work/idp/ca.crt
 
+# Containers that start after a command returns attach network interfaces, and the host-network browser aborts a load
+# with ERR_NETWORK_CHANGED when that happens mid-navigation: wait, up to two minutes, until Docker has reported no
+# network event for 10 seconds (as qualify.sh does).
+settle() {
+    local deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+        [[ -z $(docker events --since 10s --until "$(date +%s)" --filter type=network --format '{{.Action}}') ]] && return
+        sleep 2
+    done
+}
 browser() {
+    settle
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
         --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 --add-host idp.test:127.0.0.1 \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \

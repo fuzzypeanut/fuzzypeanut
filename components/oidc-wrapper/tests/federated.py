@@ -39,15 +39,21 @@ def run(t):
             return redirect.headers["Location"]
         raise AssertionError("the IdP did not redirect to the platform callback")
 
+    def merged(message):
+        """Response headers as a dict, with every Set-Cookie kept (the callback also retires its flow cookie)."""
+        headers = dict(message)
+        headers["Set-Cookie"] = "\n".join(message.get_all("Set-Cookie") or [])
+        return headers
+
     def callback(url, link_session=None):
         headers = {"x-fp-link-session": link_session} if link_session else {}
         try:
             with browser.open(Request(url, headers=headers), timeout=15) as reply:
                 body = reply.read()
-                return reply.status, dict(reply.headers), json.loads(body) if body else None
+                return reply.status, merged(reply.headers), json.loads(body) if body else None
         except HTTPError as failure:
             body = failure.read()
-            return failure.status, dict(failure.headers), json.loads(body) if body else None
+            return failure.status, merged(failure.headers), json.loads(body) if body else None
 
     def invitation(origin, token):
         code, payload = status(Request(origin + "/internal/v1/oidc/invitation/begin", method="POST",

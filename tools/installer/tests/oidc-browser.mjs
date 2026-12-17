@@ -73,7 +73,9 @@ async function newPage(context) {
 }
 // Submits the provider's login form as USER and waits for the return to SHELL.
 async function submitLogin(page, shell, user) {
-  await page.locator('#username').fill(user)
+  // A re-authentication (prompt=login with a live provider session) asks only for the password of the known user.
+  await page.locator('#password').waitFor()
+  if (await page.locator('#username').count()) await page.locator('#username').fill(user)
   await page.locator('#password').fill('password')
   await Promise.all([page.waitForURL(url => url.origin === shell, {timeout: 60000}), page.locator('#kc-login').click()])
 }
