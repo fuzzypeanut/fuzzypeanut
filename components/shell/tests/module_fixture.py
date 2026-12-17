@@ -361,7 +361,9 @@ export async function mount(container, context) {
             provider.pop("frontend")
         provider_server, activate_provider = publish(provider, generation, test_navigation or test_actions, 8451)
         servers.append(provider_server)
-        activate_provider()
+        if not test_actions:
+            # PRD 0042 activates its provider while the host is open (serve_browser.py, activate-provider).
+            activate_provider()
         generation += 1
     if test_optional:
         manifest["capabilities"]["consumed"] = [
@@ -381,4 +383,4 @@ export async function mount(container, context) {
     def disable():
         catalog("revoke-approval",org,plugin,generation)
 
-    return servers, activate, disable, disable_optional
+    return servers, activate, disable, disable_optional, activate_provider if test_actions else None

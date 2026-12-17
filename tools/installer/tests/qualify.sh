@@ -199,40 +199,7 @@ pass 'mail-servers approved a private mail server for Mail and restarted it'
 workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 # PRD 0042: contextual actions, with the administrator's mailbox still connected for Compose email.
-registry_sql() {
-    docker exec "$(service_container postgres)" sh -c \
-        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
-}
-execution_containers() {
-    docker ps -q --no-trunc --filter label=fuzzypeanut.io/execution --filter status=running |
-        xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
-}
-actions_checks() {
-    local before after replaced
-    before="$(execution_containers)|$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
-    browser actions
-    after="$(execution_containers)|$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
-    actions_timing
-    [[ "${before#*|}" == "${after#*|}" ]] || { echo 'The Shell or the Contacts activation changed' >&2; exit 1; }
-    replaced=$(comm -23 <(cut -d'|' -f1 <<<"$before") <(cut -d'|' -f1 <<<"$after") | wc -l)
-    (( replaced <= 2 )) || { echo "$replaced workloads were replaced; only Calendar and Mail may be" >&2; exit 1; }
-    pass 'the Shell container and the Contacts activation were unchanged and no workload but the two providers was replaced while contextual actions came and went'
-}
-contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
-# The open tab saw each action at most 5 s after the Registry recorded its provider's runtime activation.
-actions_timing() {
-    local plugin seen activated delay
-    for plugin in org.fuzzypeanut.calendar org.fuzzypeanut.mail; do
-        seen=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/actions-timing.json")
-        activated=$(registry_sql "SELECT round(extract(epoch FROM activated_at) * 1000) FROM registry_runtime_activation WHERE organization='household' AND plugin='$plugin'")
-        delay=$((seen - activated))
-        measure "the open Contacts tab showed the $plugin action $delay ms after the Registry activated the reinstalled provider"
-        (( delay >= 0 && delay <= 5000 )) || { echo "The $plugin action appeared $delay ms after activation" >&2; exit 1; }
-    done
-    pass 'the action of each reinstalled provider appeared in the open Contacts tab within 5 s of its activation'
-}
-actions_checks
-workloads_running 'after contextual actions'
+browser actions
 docker rm -f "$mail_server" >/dev/null
 browser carddav
 browser webdav
@@ -315,6 +282,34 @@ browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'
+# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It runs last because the
+# Shell cannot yet re-enable a plugin with input bindings. Only the two providers' workloads may go; the Shell
+# container and the Contacts workload and activation must stay as they were.
+registry_sql() {
+    docker exec "$(service_container postgres)" sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
+}
+execution_containers() {
+    docker ps -q --no-trunc --filter label=fuzzypeanut.io/execution --filter status=running |
+        xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
+}
+contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
+platform_state() {
+    echo "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
+}
+workloads_before=$(execution_containers)
+platform_before=$(platform_state)
+browser actions_withdraw
+[[ "$(platform_state)" == "$platform_before" ]] || { echo 'The Shell or the Contacts activation changed' >&2; exit 1; }
+# The controller removes the disabled workloads shortly after the disablement.
+for _ in $(seq 1 120); do
+    gone=$(comm -23 <(echo "$workloads_before") <(execution_containers))
+    [[ $(wc -l <<<"$gone") == 2 ]] && break
+    sleep 1
+done
+[[ $(wc -l <<<"$gone") == 2 && -z "$(comm -13 <(echo "$workloads_before") <(execution_containers))" ]] ||
+    { echo "Workloads changed beyond Calendar and Mail: $gone" >&2; exit 1; }
+pass 'disabling Calendar and Mail removed exactly their two workloads; every other workload, the Shell container and the Contacts activation were unchanged'
 if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
     # PRD 0031 acceptance 7: with this host's images present, a clean install through the local directory source
     # needs no outbound network. DOCKER-USER sees every packet a container sends off its bridge; everything but

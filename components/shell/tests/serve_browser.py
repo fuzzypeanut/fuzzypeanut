@@ -427,7 +427,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         admin("registry", "third", "catalog", "controller-key", "admit-gateway",
               "fixture-shell-session", organization, "default", str(folder/"shell.pub"))
     from module_fixture import prepare
-    servers, enable, disable, disable_optional = prepare(folder, admin, Path(database("registry","third","migration")).read_text())
+    servers, enable, disable, disable_optional, activate_provider = prepare(folder, admin, Path(database("registry","third","migration")).read_text())
     for server in servers:
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
@@ -587,6 +587,17 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         marker.write_text(str(timestamp))
         marker.replace("/fixture-ready/revocation-ms")
         print("PASS exactly three durable group receipts match the actor-attributed journal")
+    def install_provider():
+        # PRD 0042 CA-2: the provider's runtime activation, timed by the Registry's own record of it.
+        activate_provider()
+        from psycopg import connect
+        with connect(Path(database("registry","third","migration")).read_text()) as db:
+            activated = db.execute("""SELECT floor(extract(epoch FROM activated_at)*1000)::bigint
+                FROM registry_runtime_activation WHERE organization='org-household'
+                AND plugin='org.fuzzypeanut.provider'""").fetchone()[0]
+        marker = Path("/fixture-ready/provider-activation.tmp")
+        marker.write_text(str(activated))
+        marker.replace("/fixture-ready/provider-activation-ms")
     def revoke_provider():
         # PRD 0042 CA-6: the administrator loses the provider entitlement; the time is the policy journal entry.
         from psycopg import connect
@@ -700,7 +711,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                             print("PASS the OIDC test created no platform session, binding or activation",flush=True)
                     admin("identity","first","operator","fixture",operation,"fixture-oidc")
                     (state/f"{command}-complete").touch()
-        for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),("revoke-provider",revoke_provider),
+        for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),("revoke-provider",revoke_provider),("activate-provider",install_provider),
                                  ("pause-authorization",pause_authorization),("resume-authorization",restore_authorization)):
             pending = state/command
             if pending.exists():

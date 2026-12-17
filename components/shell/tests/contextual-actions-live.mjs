@@ -1,6 +1,6 @@
 // PRD 0042 contextual actions in the workspace Shell against real Identity, Authorization, Registry and Gateway
 // (run-browser.sh with FP_TEST_CONTEXTUAL_ACTIONS=1). The host is the fixture Calendar module; the provider is the
-// fixture "org.fuzzypeanut.provider" (TEST FIXTURES ONLY, module_fixture.py). Covers CA-3, CA-5, CA-6 (entitlement
+// fixture "org.fuzzypeanut.provider" (TEST FIXTURES ONLY, module_fixture.py). Covers CA-1, CA-2, CA-3, CA-5, CA-6 (entitlement
 // revocation and the stale click) and CA-8.
 import assert from 'node:assert/strict'
 import {readFile, writeFile, access} from 'node:fs/promises'
@@ -72,12 +72,6 @@ try {
   await writeFile(state + 'enable', '1')
   await until(async () => (await catalog(administrator)).applications.some(app => app.pluginId === host && app.entryDigest))
 
-  // The served action and point constraints.
-  const served = await catalog(administrator)
-  assert.deepEqual(served.actions, [{id: action, host, point, pointVersion: '1.0.0', provider, label, order: 10,
-    handler: 'open-fixture', context: ['email', 'displayName']}])
-  assert.deepEqual(served.points, {[point]: {fields: {email: {maxLength: 254, format: 'email'}, displayName: {maxLength: 200}}}})
-
   // CA-3: an ordinary member who may open the host but not the provider, in a concurrent session. A
   // MutationObserver records any button the Shell ever draws in its host anchor for the whole test.
   const member = await session(credentials.ordinary)
@@ -89,13 +83,39 @@ try {
     new MutationObserver(() => { window.fixtureSeen += anchor.querySelectorAll('button, details').length })
       .observe(anchor, {childList: true, subtree: true})
   })
+
+  // CA-1: before the provider is installed the host draws no menu and the catalog serves no action.
+  await openHost(tab)
+  await tab.evaluate(() => { window.fixtureMounted = true })
+  const unmounts = () => tab.evaluate(() => sessionStorage.getItem('fixture.unmounts') ?? '0')
+  const unmountsBefore = await unmounts()
+  assert.deepEqual(await catalog(administrator).then(body => [body.actions, body.points]), [[], {}])
+  assert.equal(await tab.locator('.fixture-actions *').count(), 0)
+  pass('without the provider the host has no action menu and the catalog serves no action')
+
+  // CA-2: the provider's activation shows the action in the open host within 5 s, without a reload.
+  await writeFile(state + 'activate-provider', '1')
+  await item(tab).waitFor({state: 'attached', timeout: 60000})
+  const appeared = Date.now()
+  await until(() => access(state + 'provider-activation-ms').then(() => true, () => false))
+  const activated = Number(await readFile(state + 'provider-activation-ms', 'utf8'))
+  console.log(`MEASURE action shown ${appeared - activated} ms after the Registry activated the provider`)
+  assert.ok(appeared - activated <= 5000, `shown after ${appeared - activated} ms`)
+  assert.equal(await tab.evaluate(() => window.fixtureMounted), true, 'the host tab reloaded')
+  assert.equal(await unmounts(), unmountsBefore, 'the host module was remounted')
+  pass('activating the provider showed its action in the open host within 5 s, with no reload or remount')
+
+  // The served action and point constraints.
+  const served = await catalog(administrator)
+  assert.deepEqual(served.actions, [{id: action, host, point, pointVersion: '1.0.0', provider, label, order: 10,
+    handler: 'open-fixture', context: ['email', 'displayName']}])
+  assert.deepEqual(served.points, {[point]: {fields: {email: {maxLength: 254, format: 'email'}, displayName: {maxLength: 200}}}})
   const memberCatalog = await catalog(member)
   assert.ok(memberCatalog.applications.some(app => app.pluginId === host))
   assert.ok(!memberCatalog.applications.some(app => app.pluginId === provider))
   assert.deepEqual([memberCatalog.actions, memberCatalog.points], [[], {}])
 
   // The administrator sees the Shell-drawn menu; the refused anchors stay empty (CA-8).
-  await openHost(tab)
   await menu(tab).click()
   assert.deepEqual(await tab.locator('.fixture-actions button').allTextContents(), [label])
   for (const anchor of await tab.locator('.fixture-refused').all()) {
