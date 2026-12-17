@@ -170,7 +170,7 @@ By default, people sign in with fp_auth, the bundled sign-in service (password, 
    | `FP_OIDC_CLIENT_ID` | The client from step 1 |
    | `FP_OIDC_CLIENT_SECRET_FILE` | Optional: the absolute path of a file holding the client's secret, for a confidential client. The installer copies it into `FP_HOME`. |
    | `FP_OIDC_EGRESS` | The one IP address of the issuer's host the installation may reach. Every connection to the provider goes to this address, and its certificate must be valid for the issuer's host name. |
-   | `FP_OIDC_CA_FILE` | Optional: the certificate authority of the provider's certificate, when it is not publicly trusted |
+   | `FP_OIDC_CA_FILE` | Optional: the certificate authority of the provider's certificate, when it is not publicly trusted. Preflight verifies strictly (RFC 5280): the CA needs a `keyUsage` extension and the server certificate an `authorityKeyIdentifier` |
 
    Before it creates anything, `install` fetches the provider's discovery document from `FP_OIDC_EGRESS` and stops, with a message beginning `OIDC_`, if the issuer differs, the provider is not on HTTPS, an endpoint is outside the issuer's origin, or the provider does not offer the code flow with PKCE `S256`.
 
