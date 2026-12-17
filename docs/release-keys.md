@@ -99,12 +99,12 @@ An installation configures its source with exactly one index key fingerprint, so
 2. **On installations**, the installer of an earlier release refuses the new index with `INDEX_KEY_MISMATCH`, and so does the platform for the configured source. `suite.sh update`, run by the newer release's installer, records the fingerprint that installer carries. It removes the source and adds it again with the new fingerprint, then refreshes it. Removing a source keeps every installed application, and only its cached index and fetches go. The update prints `The official source has a new index key`. If the old key was compromised, an administrator can first disable the official source in the Administrative Shell (**Sources**, **Disable**), so that nothing from it is fetched until the update.
 3. **Mirrors** (`suite.sh mirror`) hold the index of the release they copy. Make a new mirror from the new release.
 
-## Dependencies on the release update
+## The release update
 
-`suite.sh update` of an installation made from a published release (PRD 0040, R-8) is being implemented separately. It must:
+`suite.sh update` of an installation made from a published release (PRD 0040 increment 7) takes part in each step:
 
-- verify the newer release with any publisher key its installer commits, not only the signing key, so that step 2 of a rotation can be followed by update;
-- apply `release.py trust` to the Registry, through `catalog trust`, so that keys the new release no longer commits become revoked;
-- run the shared `index_fingerprint` and `configure_source` steps, as the source update already does, so that a new index key reaches the platform.
+- it verifies the newer release with any publisher key its installer commits, not only the signing key, so that step 2 of a rotation can be followed by update;
+- the newer release's installer applies its `release.py trust` to the Registry, through `catalog trust`, so that keys the new release no longer commits become revoked;
+- it runs the shared `index_fingerprint` and `configure_source` steps, so that a new index key reaches the platform.
 
-The checkout's `suite.sh update` already runs those last steps. Its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).
+Its pull-request qualification (PRD 0040 A-50) updates to a release that commits an added overlap key and checks that the Registry's trust then holds exactly that release's keys. The checkout's `suite.sh update` runs the same index-key steps, and its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).

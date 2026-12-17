@@ -189,6 +189,25 @@
   let suggestGroups = $derived(categorySource('group',bookId))
   let suggestLabels = $derived(categorySource('label',bookId))
 
+  // PRD 0042: actions other applications contribute to this contact view. The Shell draws them; Contacts only names
+  // its own point and supplies the current contact's values when one is chosen.
+  let actionsAnchor = $state<HTMLElement>()
+  const contactActions = 'org.fuzzypeanut.contacts.contact-actions'
+  $effect(() => {
+    const anchor = actionsAnchor
+    const id = mode === 'view' ? selected?.id : undefined
+    const actions = context.actions
+    if (!anchor || !id || !actions) return
+    return actions.mount(anchor, {point: contactActions, values: () => {
+      const current = selected
+      if (!current || current.id !== id) return {}
+      const values: Record<string, string> = {id: current.id}
+      if (current.email) values.email = current.email
+      if (current.name) values.displayName = current.name
+      return values
+    }})
+  })
+
   $effect(() => {
     const key = filterKey()
     if (!loaded || pending || key === appliedFilters) return
@@ -499,6 +518,7 @@
             <Button onclick={() => void form(false)} disabled={pending}>Edit contact</Button>
             <Button onclick={() => confirmDelete = true} disabled={pending}>Delete contact</Button>
           </Toolbar>{/if}
+          <div class="contact-actions" bind:this={actionsAnchor}></div>
           <ContactGallery photos={photos(selected)}/>
           {#if selected.groups?.length || selected.labels?.length}
             <dl class="fp-facts profile">

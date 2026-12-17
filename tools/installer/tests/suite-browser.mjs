@@ -1,5 +1,5 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -9,6 +9,10 @@
 //           account's authenticator and it re-enrolls as the same account, and an organization invitation enrolls a
 //           third account that joins the organization (PRD 0008). With that mailbox, the administrator's Mail also
 //           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
+//   actions PRD 0042: Contacts shows Create meeting (Calendar) and Compose email (Mail) on an open contact, and each
+//           opens its provider's composer pre-filled, saving and sending nothing until the member does
+//   actions_withdraw  run last: disabling Calendar and Mail in the Administrative Shell withdraws each action from an
+//           open Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -845,6 +849,195 @@ try {
     assert.equal(refused.status(), 401, 'the old password and authenticator still sign in')
     pass('after recover-administrator the old sessions at both Shells, the old password and the old authenticator are refused')
   }
+  // PRD 0042: Contacts shows the actions Calendar and Mail contribute to its contact view, and each opens its
+  // provider's composer. With withdrawal, Calendar and Mail are disabled in the Administrative Shell while a contact is
+  // open in a workspace tab: each action disappears while Contacts stays mounted, with no reload. That phase runs last,
+  // because the Shell cannot yet re-enable a plugin with input bindings (STATUS.md, PRD 0042 evidence).
+  async function contextualActions(withdrawal) {
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const contacts = 'org.fuzzypeanut.contacts'
+    const calendar = 'org.fuzzypeanut.calendar'
+    const mail = 'org.fuzzypeanut.mail'
+    const point = contacts + '.contact-actions'
+    const meeting = calendar + '/create-meeting'
+    const compose = mail + '/compose-email'
+    const suffix = randomUUID().slice(0, 8)
+    // The withdrawal runs after recover-administrator, so it reuses the seeded contact instead of writing a new one.
+    const person = withdrawal
+      ? {name: JSON.parse(await readFile('/state/seed.json', 'utf8')).name, email: 'persistence@example.invalid'}
+      : {name: 'Ada Contextual ' + suffix, email: `ada-${suffix}@example.test`}
+    if (!withdrawal) await api('POST', contacts, '/contacts', {...person, telephone: '+1 555 0142'}, [201])
+    const served = async () => {
+      const response = await context.request.get(origin + '/api/v1/registry/contributions',
+        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+      assert.equal(response.status(), 200, await response.text())
+      return response.json()
+    }
+    const servedIds = async () => ((await served()).actions ?? []).map(action => action.id).sort()
+    const workspace = `/apps/${encodeURIComponent(organization)}/`
+
+    // The Administrative Shell, which disables and reinstalls the providers, and reads Audit.
+    const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    try {
+      const shell = await shellContext.newPage()
+      shell.setDefaultTimeout(30000)
+      shell.on('pageerror', error => failures.push(error.message))
+      await open(shell, admin)
+      await signIn(shell, administrator.login, administrator.password, administrator.key)
+      const nav = shell.getByRole('navigation', {name: 'Workspace'})
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      if (await organizations.count()) await organizations.selectOption(organization)
+      await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+
+      // The measured tab: Contacts with the contact open. A marker on window proves the page never reloads.
+      const openContact = async page => {
+        await open(page, origin + workspace + contacts)
+        await page.getByRole('button', {name: person.name, exact: true}).click()
+        await page.getByRole('heading', {name: person.name, exact: true}).waitFor()
+      }
+      await openContact(tab)
+      await tab.evaluate(() => { window.fp0042 = 'mounted' })
+      const anchor = tab.locator('.contact-actions')
+      const menu = page => page.locator('.contact-actions').getByText('Actions', {exact: true})
+      const item = (page, label) => page.locator('.contact-actions button').filter({hasText: new RegExp(`^${label}$`)})
+      const labels = () => anchor.locator('button').allTextContents()
+      const stillMounted = async () => {
+        assert.equal(await tab.evaluate(() => window.fp0042), 'mounted', 'the Contacts tab reloaded')
+        await tab.getByRole('heading', {name: person.name, exact: true}).waitFor()
+        assert.ok(tab.url().includes(workspace + contacts), tab.url())
+      }
+
+      const initial = await served()
+      assert.deepEqual(initial.actions.map(action => action.id).sort(), [meeting, compose])
+      assert.deepEqual(initial.actions.find(action => action.id === meeting),
+        {id: meeting, host: contacts, point, pointVersion: '1.0.0', provider: calendar, label: 'Create meeting',
+          order: 100, handler: 'create-meeting', context: ['email', 'displayName']})
+      assert.deepEqual(Object.keys(initial.points), [point])
+      assert.deepEqual(initial.points[point].fields.email, {maxLength: 254, format: 'email'})
+      await menu(tab).click()
+      assert.deepEqual(await labels(), ['Create meeting', 'Compose email'])
+      await tab.screenshot({path: '/evidence/actions-contact-menu.png'})
+      pass('Contacts shows Create meeting and Compose email, contributed by Calendar and Mail, on the contact view; '
+        + 'the catalog carries the contact-actions point constraints')
+
+      if (!withdrawal) {
+        // CA-4: Create meeting opens the Calendar composer, pre-filled, in a second tab; nothing exists until Save.
+        const dispatchTab = await context.newPage()
+        dispatchTab.setDefaultTimeout(30000)
+        dispatchTab.on('pageerror', error => failures.push(error.message))
+        await openContact(dispatchTab)
+        const date = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+        const range = new URLSearchParams({start: date(-2) + 'T00:00:00Z', end: date(3) + 'T00:00:00Z',
+          startDate: date(-2), endDate: date(3)})
+        const meetings = async () => (await api('GET', calendar, '/events?' + range)).filter(event =>
+          event.details.title === 'Meeting with ' + person.name)
+        assert.deepEqual(await meetings(), [])
+        await menu(dispatchTab).click()
+        await item(dispatchTab, 'Create meeting').click()
+        await dispatchTab.waitForURL(url => url.pathname.replace(/\/$/, '') === workspace + calendar)
+        const editor = dispatchTab.getByRole('dialog', {name: 'New event'})
+        await editor.waitFor()
+        assert.equal(await editor.getByLabel('Title').inputValue(), 'Meeting with ' + person.name)
+        await editor.getByRole('button', {name: 'Remove ' + person.email, exact: true}).waitFor()
+        const exposed = await dispatchTab.evaluate(() => location.href + JSON.stringify(history.state))
+        assert.ok(!exposed.includes(person.email) && !exposed.includes(suffix), 'an action value reached the address or history')
+        assert.deepEqual(await meetings(), [], 'an event exists before the member saved')
+        await dispatchTab.screenshot({path: '/evidence/actions-create-meeting.png'})
+        await editor.getByRole('button', {name: 'Save', exact: true}).click()
+        await editor.waitFor({state: 'hidden'})
+        const [saved] = await meetings()
+        assert.ok(saved, 'the saved meeting is not in Calendar')
+        assert.deepEqual(saved.details.attendees.map(attendee => attendee.email), [person.email])
+        await auditEvents(shellContext, saved.id, ['org.fuzzypeanut.calendar.event.create'])
+        pass('Create meeting opened the Calendar composer with the contact as attendee and the name in the title; no event '
+          + 'existed until Save, Calendar audited the saved event, and no value reached the address bar or history')
+        // A reload drops the one-shot values: Calendar opens without the composer.
+        await dispatchTab.reload()
+        await dispatchTab.getByRole('button', {name: 'Today', exact: true}).first().waitFor()
+        assert.equal(await dispatchTab.getByRole('dialog', {name: 'New event'}).count(), 0)
+  
+        // CA-7: Compose email opens the Mail composer with To filled and sends nothing.
+        await openContact(dispatchTab)
+        await menu(dispatchTab).click()
+        await item(dispatchTab, 'Compose email').click()
+        await dispatchTab.waitForURL(url => url.pathname.replace(/\/$/, '') === workspace + mail)
+        const mailboxes = (await api('GET', mail, '/accounts')).items.filter(account => account.access !== 'read')
+        if (mailboxes.length) {
+          const composer = dispatchTab.getByRole('dialog', {name: 'New message'})
+          await composer.getByRole('button', {name: 'Remove ' + person.name, exact: true}).waitFor()
+          await dispatchTab.screenshot({path: '/evidence/actions-compose-email.png'})
+          const submissions = (await api('GET', mail, '/submissions')).items
+          assert.ok(!JSON.stringify(submissions).includes(person.email), 'Mail submitted a message to the contact')
+          pass('Compose email opened the Mail composer with the contact in To and sent nothing')
+        } else {
+          // Without a connected mailbox Mail cannot write: it asks to connect one.
+          await dispatchTab.getByRole('heading', {name: 'Connect a mailbox', exact: true}).waitFor()
+          console.log('NOT RUN Compose email with To filled: this installation has no mailbox (no mail server in this run); '
+            + 'the dispatch reached Mail, which asked to connect a mailbox')
+        }
+        const exposedMail = await dispatchTab.evaluate(() => location.href + JSON.stringify(history.state))
+        assert.ok(!exposedMail.includes(person.email), 'an action value reached the address or history')
+        await dispatchTab.close()
+      } else {
+        // A second workspace tab keeps showing the catalog from before each withdrawal, to force a click on a stale menu.
+        const staleTab = await context.newPage()
+        staleTab.setDefaultTimeout(30000)
+        staleTab.on('pageerror', error => failures.push(error.message))
+        let stale
+        await staleTab.route('**/api/v1/registry/contributions', async route => {
+          if (!stale) return route.continue()
+          await route.fulfill({status: 200, contentType: 'application/json', body: stale, headers: {'cache-control': 'no-store'}})
+        })
+        await openContact(staleTab)
+  
+        const withdraw = async (name, label, remaining) => {
+          stale = JSON.stringify(await served())
+          await shell.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+          const sent = shell.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/v1/admin/plugins')
+          const started = Date.now()
+          await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+          await sent
+          await item(tab, label).waitFor({state: 'detached', timeout: 15000})
+          const elapsed = Date.now() - started
+          await shell.getByText(`Disabled ${name}.`, {exact: true}).waitFor()
+          console.log(`MEASURE ${label} withdrawn from the open Contacts tab ${elapsed} ms after the disablement was confirmed`)
+          assert.ok(elapsed <= 5000, `${label} was withdrawn after ${elapsed} ms`)
+          await stillMounted()
+          assert.deepEqual(await servedIds(), remaining)
+          // The stale tab still shows the action; its click finds it gone, shows the message and stays in Contacts.
+          await menu(staleTab).click()
+          const staleItem = item(staleTab, label)
+          await staleItem.waitFor()
+          // Click straight after a stale refresh, so the next one (2 s later) cannot withdraw the item first.
+          await staleTab.waitForResponse(response => response.url().endsWith('/api/v1/registry/contributions'))
+          stale = undefined
+          await staleItem.click()
+          await staleTab.getByText('This action is no longer available.', {exact: true}).waitFor()
+          assert.ok(staleTab.url().includes(workspace + contacts), 'a stale action navigated: ' + staleTab.url())
+          await staleTab.getByRole('heading', {name: person.name, exact: true}).waitFor()
+          await openContact(staleTab)
+          pass(`disabling ${name} withdrew ${label} from the open Contacts tab within 5 s with no reload; Contacts stayed `
+            + 'mounted, and a click on a stale menu showed "This action is no longer available." without navigating')
+        }
+        await withdraw('Calendar', 'Create meeting', [compose])
+        await withdraw('Mail', 'Compose email', [])
+  
+        // CA-1: with neither provider, Contacts draws no menu and the catalog serves no action.
+        await menu(tab).waitFor({state: 'detached'})
+        assert.equal(await anchor.locator('*').count(), 0, 'the Shell drew something without an action')
+        assert.deepEqual(await served().then(body => [body.actions, body.points]), [[], {}])
+        await tab.getByRole('button', {name: 'Edit contact', exact: true}).click()
+        await tab.getByRole('button', {name: 'Cancel', exact: true}).click()
+        await stillMounted()
+        await tab.screenshot({path: '/evidence/actions-none.png'})
+        pass('without Calendar and Mail the contact view has no action menu and the catalog serves no action; Contacts '
+          + 'stayed mounted and usable')
+        await staleTab.close()
+      }
+    } finally {
+      await shellContext.close()
+    }
+  }
   async function plugin() {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const fixture = JSON.parse(await readFile('/state/fixture.json', 'utf8'))
@@ -1006,6 +1199,10 @@ try {
     }
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
+  } else if (phase === 'actions') {
+    await contextualActions(false)
+  } else if (phase === 'actions_withdraw') {
+    await contextualActions(true)
   } else if (phase === 'plugin') {
     await plugin()
   } else if (phase === 'members') {

@@ -2427,6 +2427,44 @@ paths:
                           description: Current authorized optional binding IDs and versions. Omission or absence means unavailable.
                           type: object
                           additionalProperties: {type: string}
+                  actions:
+                    description: >-
+                      Contextual actions 1.0.0 (contracts/contextual-actions-v1.md) this member may use. Host and
+                      provider are both in this catalog and launchable, and the member passes the provider route that
+                      carries the contribution's permission. Omission or an empty array means none.
+                    type: array
+                    maxItems: 64
+                    items:
+                      type: object
+                      required: [id, host, point, pointVersion, provider, label, order, handler, context]
+                      properties:
+                        id: {type: string, description: '<providerPluginId>/<contributionId>'}
+                        host: {type: string}
+                        point: {type: string}
+                        pointVersion: {type: string}
+                        provider: {type: string}
+                        label: {type: string, maxLength: 100}
+                        order: {type: integer, minimum: -10000, maximum: 10000}
+                        handler: {type: string}
+                        context:
+                          type: array
+                          maxItems: 16
+                          items: {type: string}
+                  points:
+                    description: Field constraints of each point with a served action, from its signed version 1 contract.
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required: [fields]
+                      properties:
+                        fields:
+                          type: object
+                          additionalProperties:
+                            type: object
+                            required: [maxLength]
+                            properties:
+                              maxLength: {type: integer, minimum: 1, maximum: 1024}
+                              format: {type: string, enum: [uuid, email]}
         '401': {description: Authentication required}
         '503': {description: Catalog authority unavailable}
   /api/v1/ui/{organization}/{plugin}/{digest}:

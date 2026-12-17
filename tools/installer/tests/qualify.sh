@@ -198,6 +198,8 @@ bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
 workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
+# PRD 0042: contextual actions, with the administrator's mailbox still connected for Compose email.
+browser actions
 docker rm -f "$mail_server" >/dev/null
 browser carddav
 browser webdav
@@ -276,6 +278,35 @@ grep -q 'The first administrator is contained' "$work/recover.out"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
 browser apps
+# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It needs the re-enrolled
+# administrator, so it runs before the recovery reruns (which contain the administrator again), and nothing later needs
+# the providers, which the Shell cannot yet re-enable. Only the two providers' workloads may go; the Shell
+# container and the Contacts workload and activation must stay as they were.
+registry_sql() {
+    docker exec "$(service_container postgres)" sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
+}
+execution_containers() {
+    docker ps -q --no-trunc --filter label=fuzzypeanut.io/execution --filter status=running |
+        xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
+}
+contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
+platform_state() {
+    echo "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
+}
+workloads_before=$(execution_containers)
+platform_before=$(platform_state)
+browser actions_withdraw
+[[ "$(platform_state)" == "$platform_before" ]] || { echo 'The Shell or the Contacts activation changed' >&2; exit 1; }
+# The controller removes the disabled workloads shortly after the disablement.
+for _ in $(seq 1 120); do
+    gone=$(comm -23 <(echo "$workloads_before") <(execution_containers))
+    [[ $(wc -l <<<"$gone") == 2 ]] && break
+    sleep 1
+done
+[[ $(wc -l <<<"$gone") == 2 && -z "$(comm -13 <(echo "$workloads_before") <(execution_containers))" ]] ||
+    { echo "Workloads changed beyond Calendar and Mail: $gone" >&2; exit 1; }
+pass 'disabling Calendar and Mail removed exactly their two workloads; every other workload, the Shell container and the Contacts activation were unchanged'
 browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null

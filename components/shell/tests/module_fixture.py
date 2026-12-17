@@ -26,6 +26,7 @@ def prepare(folder, admin, registry_url):
     plugin = "org.fuzzypeanut.calendar"
     test_optional = os.environ.get("FP_TEST_OPTIONAL_BINDINGS") == "1"
     test_navigation = os.environ.get("FP_TEST_APP_NAVIGATION") == "1"
+    test_actions = os.environ.get("FP_TEST_CONTEXTUAL_ACTIONS") == "1"
     org = "org-household"
     blobs = folder / "blobs"
     blobs.mkdir()
@@ -59,6 +60,39 @@ export async function mount(container, context) {
     if (bindings['org.fuzzypeanut.provider.events']) toolbar.append(optional);
     else optional.remove();
   });
+  if (context.action) {
+    const received = document.createElement('p');
+    received.className = 'fixture-received';
+    received.textContent = context.action.handler + ' ' + JSON.stringify(context.action.values);
+    container.append(received);
+  }
+  if (context.actions && sessionStorage.getItem('fixture.actions') === 'yes') {
+    // PRD 0042 test host: one honest menu with extra options the Shell must ignore, and anchors that try to name
+    // a destination, another point, a plugin or a node outside the host; the Shell must draw nothing in those.
+    const values = () => JSON.parse(sessionStorage.getItem('fixture.action-values') ?? '{}');
+    const honest = document.createElement('div');
+    honest.className = 'fixture-actions';
+    container.append(honest);
+    context.actions.mount(honest, {point: 'org.fuzzypeanut.calendar.event-actions', values,
+      plugin: 'org.fuzzypeanut.provider', path: '/escape', url: 'https://example.invalid/', organization: 'org-work',
+      action: 'org.fuzzypeanut.provider/open-fixture'});
+    const refused = [['plugin', 'org.fuzzypeanut.provider'], ['action', 'org.fuzzypeanut.provider/open-fixture'],
+      ['path', '/apps/org-household/org.fuzzypeanut.provider/'], ['url', 'https://example.invalid/'],
+      ['foreign-point', 'org.fuzzypeanut.provider.event-actions']];
+    for (const [name, point] of refused) {
+      const anchor = document.createElement('div');
+      anchor.className = 'fixture-refused';
+      anchor.dataset.case = name;
+      container.append(anchor);
+      context.actions.mount(anchor, {point, values});
+    }
+    const outside = document.createElement('div');
+    outside.className = 'fixture-refused';
+    outside.dataset.case = 'outside';
+    document.body.append(outside);
+    context.actions.mount(outside, {point: 'org.fuzzypeanut.calendar.event-actions', values});
+    context.signal?.addEventListener('abort', () => outside.remove());
+  }
   if (sessionStorage.getItem('fixture.fail-mount') === 'yes') {
     sessionStorage.removeItem('fixture.fail-mount');
     throw new Error('Synthetic mount failure');
@@ -306,17 +340,30 @@ export async function mount(container, context) {
 
     servers = []
     generation = 0
-    if test_optional or test_navigation:
+    if test_optional or test_navigation or test_actions:
         provider = json.loads(json.dumps(manifest).replace("org.fuzzypeanut.calendar", "org.fuzzypeanut.provider"))
         if test_navigation:
             provider["name"] = "Fixture parent"
             manifest["registrations"]["navigation"] = {"version":"1.0.0","parent":provider["id"]}
+        elif test_actions:
+            # PRD 0042: the provider contributes one action to the host's point. TEST FIXTURE ONLY.
+            provider["name"] = "Fixture provider"
+            provider["registrations"]["contributions"] = [{"id":"open-fixture","point":plugin+".event-actions",
+                "version":"1.0.0","handler":"open-fixture","label":"Open in fixture provider","order":10,
+                "permission":"org.fuzzypeanut.provider.read","context":["email","displayName"]}]
+            point = stage(json.dumps({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",
+                "additionalProperties":False,"properties":{"email":{"type":"string","format":"email","maxLength":254},
+                "displayName":{"type":"string","maxLength":200}}}).encode())
+            manifest["registrations"]["extensionPoints"] = [{"id":plugin+".event-actions","version":"1.0.0",
+                "contract":{"path":"/event-actions.schema.json","digest":point["digest"]}}]
         else:
             provider["category"] = "shared-capability-service"
             provider.pop("frontend")
-        provider_server, activate_provider = publish(provider, generation, test_navigation, 8451)
+        provider_server, activate_provider = publish(provider, generation, test_navigation or test_actions, 8451)
         servers.append(provider_server)
-        activate_provider()
+        if not test_actions:
+            # PRD 0042 activates its provider while the host is open (serve_browser.py, activate-provider).
+            activate_provider()
         generation += 1
     if test_optional:
         manifest["capabilities"]["consumed"] = [
@@ -336,4 +383,4 @@ export async function mount(container, context) {
     def disable():
         catalog("revoke-approval",org,plugin,generation)
 
-    return servers, activate, disable, disable_optional
+    return servers, activate, disable, disable_optional, activate_provider if test_actions else None

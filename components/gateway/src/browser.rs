@@ -281,6 +281,74 @@ async fn authorized_optional(app: Arc<App>, handle: &str, organization: &str,
     output
 }
 
+/// A contribution the Registry serves for the organization (contextual actions 1.0.0). `path` is the provider route
+/// that carries the contribution's permission.
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct ActionOffer {
+    id: String,
+    host: String,
+    host_candidate: String,
+    point: String,
+    point_version: String,
+    provider: String,
+    provider_candidate: String,
+    label: String,
+    order: i64,
+    handler: String,
+    context: Vec<String>,
+    path: String,
+}
+
+/// Actions bound like optional capabilities: the whole check stops at `bound`, and an action whose check fails, times
+/// out or is still running then is dropped. The catalog itself is never affected.
+const ACTION_BOUND: std::time::Duration = std::time::Duration::from_millis(650);
+const MAX_ACTIONS: usize = 64;
+
+/// The actions this member may see: host and provider are in the member's authorized catalog at the candidates the
+/// Registry resolved, and `check` allows the provider route that carries the contribution's permission.
+async fn bounded_actions<F, C>(visible: &Applications, offers: Vec<ActionOffer>, bound: std::time::Duration, check: C)
+    -> Vec<ActionOffer>
+where
+    C: Fn(ActionOffer) -> F,
+    F: std::future::Future<Output = (ActionOffer, bool)>,
+{
+    use futures_util::StreamExt;
+    if offers.len() > MAX_ACTIONS { return Vec::new(); }
+    let candidate = |plugin: &str, expected: &str| visible.get(plugin).is_some_and(|route| route.candidate == expected);
+    let eligible: Vec<_> = offers.into_iter().filter(|offer| offer.host != offer.provider
+        && candidate(&offer.host, &offer.host_candidate) && candidate(&offer.provider, &offer.provider_candidate)
+        && offer.context.len() <= 16 && super::canonical_path(&offer.path)).collect();
+    let mut kept = Vec::new();
+    let mut checks = futures_util::stream::iter(eligible.into_iter().map(check)).buffer_unordered(8);
+    let _ = timeout(bound, async {
+        while let Some((offer, allowed)) = checks.next().await {
+            if allowed { kept.push(offer); }
+        }
+    }).await;
+    kept.sort_by(|a, b| a.id.cmp(&b.id));
+    kept
+}
+
+async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, visible: &Applications,
+    offers: Vec<ActionOffer>) -> Vec<ActionOffer>
+{
+    bounded_actions(visible, offers, ACTION_BOUND, |offer| {
+        let access = super::Access {app:app.clone(),org:organization.into(),handle:handle.into(),
+            method:axum::http::Method::GET,path:offer.path.clone()};
+        async move {
+            let allowed = timeout(CHECK_TIMEOUT, async {
+                let binding = access.route().await?;
+                if binding["route"]["pluginId"] != offer.provider ||
+                    binding["destination"]["candidate"] != offer.provider_candidate { return Err(DENIED); }
+                access.authorize(&binding).await
+            }).await;
+            let allowed = matches!(allowed, Ok(Ok(_)));
+            (offer, allowed)
+        }
+    }).await
+}
+
 /// The outcome of one catalog route check. Only a completed allow is visible. A denial excludes the
 /// route; a timeout or any other failure makes its application unavailable, never visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,7 +396,7 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
 }
 
 async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
-    only_plugin: Option<&str>) -> Result<(Applications, OptionalCapabilities)>
+    only_plugin: Option<&str>) -> Result<Catalog>
 {
     if timeout(CHECK_TIMEOUT, lookup(&app, handle, Some(organization)))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
@@ -376,12 +444,45 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
         eprintln!("Gateway catalog for {organization} omits unavailable applications: {}",
             degraded.into_iter().collect::<Vec<_>>().join(", "));
     }
+    if only_plugin.is_some() {
+        return Ok(Catalog { visible, optional: OptionalCapabilities::new(), actions: Vec::new(),
+            points: serde_json::Map::new() });
+    }
     let claims = serde_json::from_value::<Vec<OptionalRoute>>(catalog["optional"].clone()).unwrap_or_default();
-    let optional = if only_plugin.is_none() && claims.len() <= 32 {
-        timeout(std::time::Duration::from_millis(650),
-            authorized_optional(app, handle, organization, &visible, claims)).await.unwrap_or_default()
-    } else { OptionalCapabilities::new() };
-    Ok((visible, optional))
+    // A malformed action list from the Registry leaves out the actions, never the catalog.
+    let offers = serde_json::from_value::<Vec<ActionOffer>>(catalog["actions"].clone()).unwrap_or_default();
+    let points = catalog["points"].as_object().cloned().unwrap_or_default();
+    let (optional, actions) = tokio::join!(
+        async {
+            if claims.len() > 32 { return OptionalCapabilities::new(); }
+            timeout(std::time::Duration::from_millis(650),
+                authorized_optional(app.clone(), handle, organization, &visible, claims)).await.unwrap_or_default()
+        },
+        authorized_actions(app.clone(), handle, organization, &visible, offers));
+    Ok(Catalog { visible, optional, actions, points })
+}
+
+struct Catalog {
+    visible: Applications,
+    optional: OptionalCapabilities,
+    actions: Vec<ActionOffer>,
+    points: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The browser projection of the member's actions: both host and provider launchable, and each point's field
+/// constraints for the served actions only.
+fn browser_actions(actions: Vec<ActionOffer>, launchable: &std::collections::BTreeSet<&str>,
+    points: &serde_json::Map<String, serde_json::Value>) -> (Vec<serde_json::Value>, serde_json::Value)
+{
+    let mut served = serde_json::Map::new();
+    let actions = actions.into_iter().filter(|action| launchable.contains(action.host.as_str())
+        && launchable.contains(action.provider.as_str()) && points.contains_key(&action.point)).map(|action| {
+        served.insert(action.point.clone(), points[&action.point].clone());
+        json!({"id":action.id,"host":action.host,"point":action.point,"pointVersion":action.point_version,
+            "provider":action.provider,"label":action.label,"order":action.order,"handler":action.handler,
+            "context":action.context})
+    }).collect();
+    (actions, serde_json::Value::Object(served))
 }
 
 pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
@@ -389,10 +490,14 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
-    let (applications, mut optional) = authorized_catalog(app, &handle, organization, None).await?;
+    let Catalog { visible: applications, mut optional, actions, points } =
+        authorized_catalog(app, &handle, organization, None).await?;
     let available = std::env::var_os("FP_FRONTEND_BLOBS").is_some();
     let launchable = |route: &CandidateRoute| available && route.entry_digest.as_deref()
         .and_then(|digest| digest.strip_prefix("sha256:")).is_some_and(super::hex_digest);
+    let launchable_ids: std::collections::BTreeSet<&str> = applications.values().filter(|route| launchable(route))
+        .map(|route| route.plugin_id.as_str()).collect();
+    let (actions, points) = browser_actions(actions, &launchable_ids, &points);
     let mut parents = navigation_parents(&applications.values().filter(|route| launchable(route))
         .map(|route| (route.plugin_id.as_str(), route.navigation.as_ref())).collect());
     let summary: Vec<_> = applications.into_values().map(|route| {
@@ -404,7 +509,8 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
-    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({"applications":summary}))).into_response())
+    Ok(([(header::CACHE_CONTROL, "no-store")],
+        axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
 }
 
 pub async fn module_asset(State(app): State<Arc<App>>,
@@ -416,7 +522,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
         || request.uri().query().is_some() { return Err(INVALID); }
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let expected = format!("sha256:{hash}");
-    let (visible, _) = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await?;
+    let visible = authorized_catalog(app.clone(), &handle, &org, Some(&plugin)).await?.visible;
     if visible.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -431,7 +537,7 @@ pub async fn module_asset(State(app): State<Arc<App>>,
     let observed: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
         .as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
     if observed != hash { return Err(UNAVAILABLE); }
-    let (current, _) = authorized_catalog(app, &handle, &org, Some(&plugin)).await?;
+    let current = authorized_catalog(app, &handle, &org, Some(&plugin)).await?.visible;
     if current.get(&plugin).and_then(|route| route.entry_digest.as_deref()) != Some(&expected) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -1737,6 +1843,65 @@ mod catalog_tests {
     }
 
     fn plugins(applications: &Applications) -> Vec<&str> { applications.keys().map(String::as_str).collect() }
+
+    fn offer(id: &str, provider: &str) -> ActionOffer {
+        ActionOffer { id: format!("{provider}/{id}"), host: "contacts".into(), host_candidate: "sha256:contacts".into(),
+            point: "contacts.contact-actions".into(), point_version: "1.0.0".into(), provider: provider.into(),
+            provider_candidate: format!("sha256:{provider}"), label: id.into(), order: 100, handler: id.into(),
+            context: vec!["email".into()], path: format!("/api/v1/plugins/{provider}") }
+    }
+
+    fn visible(ids: &[&str]) -> Applications {
+        ids.iter().map(|id| (id.to_string(), route(id, false))).collect()
+    }
+
+    #[tokio::test]
+    async fn actions_need_a_visible_host_and_provider_at_the_resolved_candidates_and_an_allowed_check() {
+        let catalog = visible(&["contacts", "calendar", "mail"]);
+        let mut stale = offer("stale", "mail");
+        stale.provider_candidate = "sha256:previous".into();
+        let mut odd = offer("odd", "mail");
+        odd.path = "/api/v1/plugins/mail/../calendar".into();
+        let offers = vec![offer("create-meeting", "calendar"), offer("compose-email", "mail"), offer("files", "files"),
+            stale, odd, offer("denied", "calendar")];
+        let kept = bounded_actions(&catalog, offers, ACTION_BOUND,
+            |offer| async move { let allowed = offer.handler != "denied"; (offer, allowed) }).await;
+        assert_eq!(kept.iter().map(|action| action.id.as_str()).collect::<Vec<_>>(),
+            ["calendar/create-meeting", "mail/compose-email"]);
+        // A host the member cannot open shows no actions at all.
+        let without_host = visible(&["calendar", "mail"]);
+        assert!(bounded_actions(&without_host, vec![offer("create-meeting", "calendar")], ACTION_BOUND,
+            |offer| async move { (offer, true) }).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_or_failed_action_check_drops_only_that_action() {
+        let catalog = visible(&["contacts", "calendar", "mail"]);
+        let started = std::time::Instant::now();
+        let kept = bounded_actions(&catalog, vec![offer("create-meeting", "calendar"), offer("compose-email", "mail")],
+            std::time::Duration::from_millis(200), |offer| async move {
+                if offer.provider == "calendar" { std::future::pending::<()>().await; }
+                (offer, true)
+            }).await;
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "a stalled check held the catalog");
+        assert_eq!(kept, vec![offer("compose-email", "mail")]);
+        // The applications are assembled before and apart from the actions: every application stays visible.
+        assert_eq!(plugins(&catalog), ["calendar", "contacts", "mail"]);
+    }
+
+    #[test]
+    fn the_browser_sees_only_launchable_pairs_and_their_points() {
+        let points = json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}},
+            "other.point":{"fields":{}}});
+        let points = points.as_object().unwrap();
+        let launchable = std::collections::BTreeSet::from(["contacts", "calendar"]);
+        let (actions, served) = browser_actions(vec![offer("create-meeting", "calendar"), offer("compose-email", "mail")],
+            &launchable, points);
+        assert_eq!(actions, vec![json!({"id":"calendar/create-meeting","host":"contacts",
+            "point":"contacts.contact-actions","pointVersion":"1.0.0","provider":"calendar","label":"create-meeting",
+            "order":100,"handler":"create-meeting","context":["email"]})]);
+        assert_eq!(served, json!({"contacts.contact-actions":{"fields":{"email":{"maxLength":254,"format":"email"}}}}));
+    }
 
     #[test]
     fn only_a_completed_allow_is_visible() {

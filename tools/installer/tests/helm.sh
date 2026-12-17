@@ -144,6 +144,8 @@ kubectl -n fp-workloads get secret "$credentials" -o jsonpath='{.data.applicatio
     jq -e '.databaseUrl | test("^postgresql://fp_a[0-9a-f]{16}_r:[0-9a-f]{64}@postgres[.]fuzzypeanut-system[.]svc[.]cluster[.]local:5432/fp_a[0-9a-f]{16}$")' >/dev/null
 pass 'the running Ledger Pod mounts its administrator secret from the controller'"'"'s projected fp-generated Secret, and its enrolled application.json carries the derived runtime databaseUrl at the cluster name of PostgreSQL'
 browser members
+# PRD 0042: Contacts shows the actions Calendar and Mail contribute, and each opens its provider's composer.
+browser actions
 browser carddav
 browser webdav
 bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
@@ -318,6 +320,34 @@ install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enro
 browser recover
 browser apps
 browser verify
+# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It needs the re-enrolled
+# administrator, so it runs before the recovery reruns (which contain the administrator again), and nothing later needs
+# the providers, which the Shell cannot yet re-enable. Only the two providers' Pods may go; the Shell Pod and the
+# Contacts Pod and activation must stay as they were.
+registry_sql() {
+    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
+}
+pods() {
+    kubectl -n "$1" get pods --field-selector=status.phase=Running -o json |
+        jq -r --arg prefix "$2" '.items[] | select(.metadata.name | startswith($prefix)) | "\(.metadata.uid) \(.status.startTime)"' | sort
+}
+contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
+workloads_before=$(pods fp-workloads '')
+platform_before="$(pods fuzzypeanut-system app-)|$(registry_sql "$contacts_activation")"
+[[ -n "$(pods fuzzypeanut-system app-)" ]]
+browser actions_withdraw
+[[ "$(pods fuzzypeanut-system app-)|$(registry_sql "$contacts_activation")" == "$platform_before" ]] ||
+    { echo 'The Shell Pod or the Contacts activation changed' >&2; exit 1; }
+# The controller removes the disabled workloads shortly after the disablement.
+for _ in $(seq 1 120); do
+    gone=$(comm -23 <(echo "$workloads_before") <(pods fp-workloads ''))
+    [[ $(wc -l <<<"$gone") == 2 ]] && break
+    sleep 1
+done
+[[ $(wc -l <<<"$gone") == 2 && -z "$(comm -13 <(echo "$workloads_before") <(pods fp-workloads ''))" ]] ||
+    { echo "Workload Pods changed beyond Calendar and Mail: $gone" >&2; exit 1; }
+pass 'disabling Calendar and Mail removed exactly their two workload Pods; every other Pod, the Shell Pod and the Contacts activation were unchanged'
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 foreign_intact

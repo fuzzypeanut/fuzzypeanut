@@ -55,7 +55,9 @@
 # FP_SOURCE=release (PRD 0040 increment 4, release.sh): the installer fetches and verifies its own signed release,
 # loads every image by digest and builds nothing; the seven applications come from the release's tree as the official
 # local directory source (FP_HOME/runtime/sources/official), trusted by the index key and publisher key the installer
-# carries. FP_SOURCE=local (PRD 0031 increment 7): this checkout's builds are signed with the local org.fuzzypeanut
+# carries; update hands over to the newer release's own installer, checked against its signed suite.json, and
+# rollback returns with the earlier release's installer, kept in FP_HOME/installers. FP_SOURCE=local (PRD 0031
+# increment 7): this checkout's builds are signed with the local org.fuzzypeanut
 # publisher key, listed in an index signed with the local index key (FP_HOME/runtime/sources/local). Either way the
 # platform fetches, verifies, provisions, enrolls and activates them exactly as a plugin an administrator installs in
 # the Shell. FP_TARGET=helm takes either path (a release from PRD 0040 increment 5); on Kubernetes the local or
@@ -139,7 +141,7 @@ apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.26 [mail]=1.0.0-dev.8 [documents]=1.0.0-dev.20
+declare -A release=([contacts]=1.0.0-dev.27 [mail]=1.0.0-dev.9 [documents]=1.0.0-dev.20
     [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13 [files]=1.0.0-dev.7)
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
 # them with FP_IDENTITY=oidc. auth_image is the image they run, auth_db their database and provider_key the Identity
@@ -782,9 +784,11 @@ backup() {
     dump_database | gzip >"$target.partial/postgres.sql.gz"
     archive_objects >"$target.partial/storage.tar.gz"
     archive_cluster "$target.partial"
-    # Some private files belong to the service accounts, so the archive is written as root in a container.
+    # Some private files belong to the service accounts, so the archive is written as root in a container. A release
+    # installation's verified plan, which names its application versions, belongs to the backup too.
     docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
-        'umask 077; tar czf /backup/installation.tar.gz -C /home settings tag state runtime
+        'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
+         tar czf /backup/installation.tar.gz -C /home "$@"
          chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
     (cd "$target.partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
     chmod 600 "$target.partial"/*
@@ -857,7 +861,9 @@ restore() {
     reset_data
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
-        'rm -rf /home/runtime /home/state /home/settings /home/tag; tar xzpf /installation.tar.gz --same-owner -C /home'
+        'rm -rf /home/runtime /home/state /home/settings /home/tag
+         ! tar tzf /installation.tar.gz verified-plan >/dev/null 2>&1 || rm -rf /home/verified-plan
+         tar xzpf /installation.tar.gz --same-owner -C /home'
 
     # shellcheck disable=SC1091
     source "$settings"
@@ -887,7 +893,10 @@ source_version() {
         jq -er --arg app "$1" '.activation[] | select(.application == $app) | .version' "$home/verified-plan/plan.json"
     elif [[ $1 == calendar ]]; then jq -er .version components/calendar/manifest.template.json; else echo "${release[$1]}"; fi
 }
-installed_version() { jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; }
+installed_version() {
+    # A release installation keeps no manifest copies; each install and upgrade records the version it activated.
+    if [[ "$fp_source" == release ]]; then cat "$state/active/$1"; else jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; fi
+}
 
 # Replaces APP's workload with this checkout's signed release, keeping its data: the new release is
 # fetched from the source and verified like any download, and the controller migrates its existing database when it
@@ -900,7 +909,7 @@ source_upgrade_app() {
     printf '    %s -> %s\n' "$app" "$version"
     fetch=$(cat /proc/sys/kernel/random/uuid)
     for attempt in $(seq 1 300); do
-        status=$(sources source-fetch local "$plugin" "$version" "$(architecture)" "$fetch")
+        status=$(sources source-fetch "$source_name" "$plugin" "$version" "$(architecture)" "$fetch")
         case $(jq -r .state <<<"$status") in
           staged) break ;;
           refused) fail "$app $version was refused by the source: $(jq -r .code <<<"$status")" ;;
@@ -916,13 +925,18 @@ source_upgrade_app() {
     generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
     retirement=$(cat /proc/sys/kernel/random/uuid)
     registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
-    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
-    if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
-        fail "$app: the retired workload was still allowed to run."
-    fi
-    [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
-        jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
+    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup. On Kubernetes a pass
+    # records it only once the deleted Deployment's Pods have terminated, so the pass repeats until it has.
+    for attempt in $(seq 1 90); do
+        if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+            fail "$app: the retired workload was still allowed to run."
+        fi
+        [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
+        registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
+            jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null && break
+        (( attempt < 90 )) || fail "$app: uninstall did not retain its data."
+        sleep 2
+    done
     generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" \
         "/bootstrap/$app-approval.json" | jq -er .generation)
     request=$(cat /proc/sys/kernel/random/uuid)
@@ -966,7 +980,7 @@ update() {
         fail 'Rolled back the interrupted update. Run update again.'
     fi
     old=$(cat "$home/tag")
-    new=$(git -C "$checkout" rev-parse --short=12 HEAD)
+    new=$(installer_revision)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
     # Decision Q8: an installation whose applications were staged directly, before the local source, is not
     # migrated. Back it up, remove it and install this release, then restore the applications' data.
@@ -980,11 +994,24 @@ update() {
             fail 'This installation runs the applications under the earlier org.example namespace and cannot be updated in place. Back it up, then reinstall (INSTALL.md, section 10). Nothing was changed.'
     done
     # A failed update returns to revision $old with its own installer and images, so both must be here first.
-    git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
-        fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."
+    if [[ "$fp_source" == release ]]; then
+        [[ -f "$home/installers/$old/fuzzypeanut-installer.tar.gz" ]] ||
+            fail "Rolling back a failed update needs the installer of $old, which this installation did not keep in $home/installers. Nothing was changed."
+    else
+        git -C "$checkout" cat-file -e "$old^{commit}" 2>/dev/null ||
+            fail "Rolling back a failed update needs the installed revision $old in this checkout. Fetch it, then run update again. Nothing was changed."
+    fi
     # shellcheck disable=SC2046
     require_images "$old" $(installed_apps)
-    ( export FP_SUITE_TAG=$new; build_images )
+    if [[ "$fp_source" == release ]]; then
+        # The new release is fetched, verified and loaded by digest, building nothing; its plan is prepared beside
+        # the installed one and replaces it only once the backup is complete.
+        rm -rf -- "$home/.update-plan"
+        install -d -m 700 "$home/.update-plan"
+        ( export FP_SUITE_TAG=$new; release_fetch "$home/.update-plan" )
+    else
+        ( export FP_SUITE_TAG=$new; build_images )
+    fi
     target="$home/backups/before-update-$new-$(date -u +%Y%m%dT%H%M%SZ)"
     # An update interrupted while backing up leaves only a partial backup, which nothing can restore.
     rm -rf -- "$home"/backups/before-update-*.partial
@@ -998,6 +1025,13 @@ update() {
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
+        # A release installation now runs the new release's verified plan (its versions and image digests); on Helm
+        # import_images loads the node from it, and the chart runs its references.
+        if [[ "$fp_source" == release ]]; then
+            rm -rf -- "$home/verified-plan"
+            mv "$home/.update-plan/verified-plan" "$home/verified-plan"
+            rm -rf -- "$home/.update-plan"
+        fi
         import_images
         operator identity identity migrate >/dev/null
         operator "${auth_services[0]}" "$auth_db" migrate >/dev/null
@@ -1015,7 +1049,19 @@ update() {
         secure_packages
         # A new index key (R-11, docs/release-keys.md) re-signs the index and is configured for the source here.
         index_fingerprint
-        publish
+        if [[ "$fp_source" == release ]]; then
+            # The new release's committed publisher keys (R-11): each is trusted, and a key it no longer commits is
+            # revoked in the Registry.
+            trust_before=$(trust_digest)
+            release_py trust
+            if [[ "$(trust_digest)" != "$trust_before" ]]; then
+                registry trust "$(registry trust-generation | jq -er .trustGeneration)" /bootstrap/publisher-trust.json >/dev/null
+            fi
+            release_py source "$(id -u)" "$(architecture)"
+            release_py approvals "$(id -u)"
+        else
+            publish
+        fi
         secure_sources
         configure_source
         for app in "${changed[@]}"; do source_upgrade_app "$app"; done
@@ -1054,13 +1100,24 @@ rollback_update() {
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
     fi
-    if [[ "$(git -C "$checkout" rev-parse --short=12 HEAD)" == "$old" ]]; then
+    if [[ "$(installer_revision)" == "$old" ]]; then
         if [[ ${action[0]} == restore ]]; then
             restore "${action[@]:1}"
         else
             start_platform
             reconcile_applications
         fi
+    elif [[ "$fp_source" == release ]]; then
+        # The earlier release's own installer, kept by this installation, brings it back, with no network. It is
+        # unpacked and checked before anything is stopped.
+        tooling=$(dirname "$checkout")/$old
+        release_previous "$old"
+        teardown
+        # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
+        [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
+        env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
+        [[ $status == 0 ]] || fail "Returning to release $old failed; run rollback again."
+        echo "Use the installer of $old from now on: bash $tooling/$installer/suite.sh"
     else
         # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
         # bring it back. This checkout first takes down what it is running now.
@@ -1072,6 +1129,8 @@ rollback_update() {
             fail "Rollback needs revision $old in this checkout. Fetch it, then run rollback again. Nothing was changed."
         }
         teardown
+        # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
+        [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
         git -C "$checkout" worktree remove --force "$tooling/checkout"
         rmdir "$tooling"
@@ -1152,8 +1211,7 @@ if [[ "$fp_source" == release ]]; then
     # shellcheck source=tools/installer/release.sh
     source "$installer/release.sh"
     case "${1:-}" in
-      update | rollback | build-images)
-        fail "$1 is not available yet for an installation made from a published release (PRD 0040, increment 4 limits). Nothing was changed." ;;
+      build-images) fail "A published release builds nothing; its installer loads the release's images by digest. Nothing was changed." ;;
     esac
 fi
 
@@ -1176,7 +1234,7 @@ case "${1:-}" in
     # Scratch files an interrupted run left behind.
     rm -rf "$home"/.artifact.* "$home"/.Dockerfile.* "$home"/.layout.*
     if [[ "$fp_source" == release ]]; then
-        done_stage release || { release_fetch; mark release "$release_version"; }
+        done_stage release || { release_fetch "$home"; mark release "$release_version"; }
     else
         build_images
     fi
@@ -1273,7 +1331,7 @@ case "${1:-}" in
     release_mirror "$@"
     ;;
   forward) forward ;;
-  update) update ;;
+  update) if [[ "$fp_source" == release ]]; then release_update; else update; fi ;;
   rollback) rollback_update ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;

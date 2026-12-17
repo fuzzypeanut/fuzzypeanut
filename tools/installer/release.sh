@@ -20,6 +20,11 @@
 # URL, with each image blob the tree lacks fetched from its registry (FP_IMAGE_REGISTRY, by default
 # ghcr.io/fuzzypeanut, or a private registry holding the same digests; a loopback registry is reached over plain
 # HTTP). Every blob is checked against its digest wherever it comes from.
+#
+# Update and rollback (release_update, release_previous): update verifies the newer release's suite.json with the
+# carried publisher key and hands over to that release's installer, checked against the digest suite.json names,
+# which fetches its own release the same way and updates in place with suite.sh's update. Each installer keeps its
+# bundle in FP_HOME/installers, so rollback restores the pre-update backup with the earlier release's own installer.
 official=$installer/official-release.json
 release_version=$(cat "$installer/RELEASE")
 official_registry=$(jq -er .registry "$official")
@@ -204,17 +209,21 @@ manifest_references() {
         "$store/blobs/sha256/${1#sha256:}"
 }
 
-# Fetches, verifies and loads this installer's release; the applications' blobs stay in FP_HOME/release.
+# Fetches, verifies and loads this installer's release; the applications' blobs stay in FP_HOME/release. The verified
+# plan is prepared in DIRECTORY/verified-plan (FP_HOME when installing; update prepares the new release's beside it).
+# This installer's bundle and suite.json are kept in FP_HOME/installers/VERSION, from which rollback restores it.
 release_fetch() {
-    local arch name reference plugin version entry summary fingerprint
+    local prepared=$1 arch name reference plugin version entry summary fingerprint
     arch=$(architecture)
     say "Fetching FuzzyPeanut $release_version (development release, not for production) from $tree"
     install -d -m 700 "$store" "$store/blobs" "$store/blobs/sha256"
     [[ -z "${FP_MIRROR:-}" ]] || release_helper
     release_verify "$arch"
-    bash "$installer/fp.sh" prepare "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" "$home" >/dev/null ||
+    bash "$installer/fp.sh" prepare "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" "$prepared" >/dev/null ||
         fail 'Refused: this installation already took another release. Nothing was changed.'
-    plan=$home/verified-plan/plan.json
+    plan=$prepared/verified-plan/plan.json
+    install -d -m 700 "$home/installers" "$home/installers/$release_version"
+    cp "$store/suite.json" "$checkout/fuzzypeanut-installer.tar.gz" "$home/installers/$release_version/"
     # The release's own Registry, pinned by the verified suite.json, verifies the index before anything else is fetched.
     tree_get index.json "$store/index.json" || fail "Could not fetch index.json from $tree. Nothing was installed."
     reference=$(jq -er '.images.registry' "$plan")
@@ -274,6 +283,26 @@ release_py() {
         "$python_image" python -B /release.py "$@"
 }
 
+# The digest of the Registry trust file release_py trust writes (root-owned, so read in a container).
+trust_digest() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR/operator:/operator:ro" "$python_image" \
+        sh -c 'sha256sum /operator/publisher-trust.json 2>/dev/null || true'
+}
+
+# Writes publisher-N.pem in DIRECTORY for every publisher key this installer commits, the signing key first: during a
+# rotation (R-11) a newer release may be signed by a key this installer trusts as an overlap key.
+release_pems() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$checkout/$official:/official.json:ro" -v "$1:/out" \
+        "$python_image" python -B -c '
+import base64, json
+document = json.load(open("/official.json"))
+for number, key in enumerate([document["publisher"], *document.get("overlapPublishers", [])]):
+    raw = base64.urlsafe_b64decode(key["publicKey"] + "=")
+    body = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + raw).decode()
+    with open(f"/out/publisher-{number}.pem", "w") as output:
+        output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")'
+}
+
 # suite.sh mirror DIRECTORY [ARCH...]: this installer's release, complete for each ARCH (default both), in DIRECTORY.
 release_mirror() {
     local target=${1:-} arch name reference
@@ -317,4 +346,115 @@ Mirrored FuzzyPeanut $release_version to $store.
 Verify install.sh and the bundle with the publisher key (INSTALL.md), then on the target host run:
   FP_MIRROR=$store bash $store/install.sh
 EOF
+}
+
+# Whether release version $1 precedes $2 in SemVer 2.0 precedence (build metadata ignored). plan.py has checked both.
+version_before() {
+    local a=${1%%+*} b=${2%%+*} i x y
+    local -a left right
+    IFS=. read -ra left <<<"${a%%-*}"
+    IFS=. read -ra right <<<"${b%%-*}"
+    for i in 0 1 2; do
+        (( 10#${left[i]} == 10#${right[i]} )) || { (( 10#${left[i]} < 10#${right[i]} )); return; }
+    done
+    [[ "$a" == *-* ]] || return 1
+    [[ "$b" == *-* ]] || return 0
+    IFS=. read -ra left <<<"${a#*-}"
+    IFS=. read -ra right <<<"${b#*-}"
+    for (( i = 0; i < ${#left[@]} && i < ${#right[@]}; i++ )); do
+        x=${left[i]} y=${right[i]}
+        [[ "$x" != "$y" ]] || continue
+        if [[ "$x" =~ ^[0-9]+$ && "$y" =~ ^[0-9]+$ ]]; then (( 10#$x < 10#$y )); return; fi
+        [[ ! "$x" =~ ^[0-9]+$ ]] || return 0
+        [[ ! "$y" =~ ^[0-9]+$ ]] || return 1
+        [[ "$x" < "$y" ]]
+        return
+    done
+    (( ${#left[@]} < ${#right[@]} ))
+}
+
+# Unpacks BUNDLE, the verified installer bundle of release VERSION, to DIRECTORY with the bundle beside it, as
+# install.sh does. Replaces only an earlier unpacked installer, never another directory.
+release_unpack() {
+    local bundle=$1 version=$2 target=$3 work
+    [[ ! -e "$target" || -f "$target/tools/installer/suite.sh" ]] || fail "$target exists and is not an installer directory. Nothing was changed."
+    work=$(mktemp -d "$(dirname "$target")/.installer.XXXXXX")
+    tar -xzf "$bundle" -C "$work" --no-same-owner --no-same-permissions || { rm -rf "$work"; fail "The installer of $version cannot be unpacked. Nothing was changed."; }
+    chmod -R u+rwX,go+rX,go-w "$work"
+    [[ "$(cat "$work/tools/installer/RELEASE" 2>/dev/null)" == "$version" ]] ||
+        { rm -rf "$work"; fail "The installer bundle of $version belongs to another release. Nothing was changed."; }
+    cp "$bundle" "$work/fuzzypeanut-installer.tar.gz"
+    rm -rf -- "$target"
+    mv "$work" "$target"
+}
+
+# suite.sh update on a release installation (R-8). Fetches suite.json and suite.sig of the release the tree offers
+# (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher key this installer
+# carries. An older release is refused, and the installed one is already up to date. If the offered release is this
+# installer's own, update installs it in place. Otherwise its installer bundle, which must have the digest the
+# verified suite.json names, is unpacked beside this installer in a directory named by its version, and that
+# installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
+release_update() {
+    local installed offered work name target key verified
+    # On Kubernetes, replacing an application during an update is denied at activation (PRD 0040 increment 7).
+    [[ "$FP_TARGET" == compose ]] ||
+        fail 'Updating a release installation on Kubernetes is not available yet (PRD 0040). Nothing was changed.'
+    [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    # An unfinished update is rolled back first, by whichever installer runs update.
+    [[ ! -f "$home/update-in-progress" ]] || { update; return; }
+    installed=$(cat "$home/tag")
+    work=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf -- '$work'" EXIT
+    # The committed keys are checked first; then each, the signing key first, may verify the newer release (R-11).
+    release_keys pem >/dev/null || fail 'This installer holds no publisher key. Nothing was changed.'
+    mkdir "$work/keys"
+    release_pems "$work/keys"
+    for name in suite.json suite.sig; do
+        tree_get "$name" "$work/$name" || fail "Could not fetch $name from $tree. Nothing was changed."
+    done
+    verified=
+    for key in "$work"/keys/publisher-*.pem; do
+        if bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" >/dev/null 2>&1; then
+            verified=$key
+            break
+        fi
+    done
+    [[ -n "$verified" ]] ||
+        fail "Refused: suite.json from $tree is not a release signed by the FuzzyPeanut publisher key. Nothing was changed."
+    offered=$(jq -r .version "$work/suite.json")
+    if [[ "$offered" == "$installed" ]]; then
+        echo "Already up to date ($installed)."
+        return
+    fi
+    version_before "$offered" "$installed" &&
+        fail "Refused: $tree offers release $offered, older than the installed $installed. To return to the release before the last update, use rollback. Nothing was changed."
+    if [[ "$offered" == "$release_version" ]]; then
+        update
+        return
+    fi
+    say "Fetching the installer of FuzzyPeanut $offered from $tree"
+    tree_get fuzzypeanut-installer.tar.gz "$work/bundle" ||
+        fail "Could not fetch the installer of $offered from $tree. Nothing was changed."
+    [[ "$(jq -r '.installer["fuzzypeanut-installer.tar.gz"]' "$work/suite.json")" == "sha256:$(sha256sum "$work/bundle" | cut -d' ' -f1)" ]] ||
+        fail "Refused: suite.json from $tree names another installer than the one it serves. Nothing was changed."
+    target=$(dirname "$checkout")/$offered
+    release_unpack "$work/bundle" "$offered" "$target"
+    rm -rf -- "$work"
+    trap - EXIT
+    say "Verified the installer of $offered; continuing the update with it ($target)"
+    exec env -u FP_SUITE_TAG bash "$target/$installer/suite.sh" update
+}
+
+# The installer of the earlier release VERSION, kept in FP_HOME/installers when it installed or updated, unpacked
+# beside this installer in a directory named by its version. Its bundle must have the digest its kept suite.json
+# names. Works offline.
+release_previous() {
+    local version=$1 kept=$home/installers/$1
+    [[ -f "$kept/fuzzypeanut-installer.tar.gz" && -f "$kept/suite.json" ]] ||
+        fail "The installer of $version is not kept in $kept, so rollback cannot return to it. Nothing was changed."
+    [[ "$(jq -r .version "$kept/suite.json")" == "$version" &&
+       "$(jq -r '.installer["fuzzypeanut-installer.tar.gz"]' "$kept/suite.json")" == "sha256:$(sha256sum "$kept/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" ]] ||
+        fail "The installer of $version kept in $kept does not match its suite.json. Nothing was changed."
+    release_unpack "$kept/fuzzypeanut-installer.tar.gz" "$version" "$(dirname "$checkout")/$version"
 }
