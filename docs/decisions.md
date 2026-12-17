@@ -89,7 +89,7 @@ External storage for Files ([PRD 0048](../prds/Done/0048-files-interoperability.
 
 ## Identity, contextual actions, component repositories and mail hosting (owner-directed, 2026-12-17)
 
-- **[PRD 0041](../prds/Todo/0041-external-identity-provider.md) approved.** Both owner questions take the recommendation, open to revision later:
+- **[PRD 0041](../prds/Done/0041-external-identity-provider.md) approved.** Both owner questions take the recommendation, open to revision later:
   1. *Device credentials without fp_auth:* an installation using an external IdP refuses CardDAV/CalDAV device credentials with a documented code. Moving device credentials into Identity is a separate, later PRD.
   2. *Step-up:* a fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`) is the equivalent of fp_auth's password plus TOTP for appointing administrators. MFA is left to the IdP's configuration, and the administrative Shell warns when the IdP does not report that MFA was used (`amr`/`acr`).
 - **[PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) approved** as written.

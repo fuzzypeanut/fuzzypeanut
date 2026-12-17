@@ -79,5 +79,15 @@ sources:
 #     shell: app             # browser origin of the callback: app or admin
 #     accountLinking: false
 #     providerAdministration: false
+#     provider: household    # optional provider ID registered in Identity (default: id); entries for both Shells
+#                            # of one identity provider share it
+#     proofIssuer: oidc-app  # optional Identity proof issuer (default: oidc-<id>); shared entries share it and its key
 #     egress: [{cidr: 192.0.2.17/32, port: 443}]
 oidcProviders: []
+
+# The identity provider (PRD 0041). fp_auth runs the bundled native sign-in service (fp-auth and admin-auth). oidc
+# runs neither: an external OpenID Connect provider signs in through oidcProviders, which must then hold one entry with
+# `shell: app` and one with `shell: admin` naming the same provider; Identity enrolls the first administrator and
+# every invited account through that provider. suite.sh sets this from FP_IDENTITY.
+identity:
+  provider: fp_auth

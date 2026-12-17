@@ -71,6 +71,8 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
 }
 
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    // PRD 0041: without a native provider every native-credential route is absent.
+    if app.local_auth.is_none() { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
     let authenticator_reset = parts.uri.path() == "/api/v1/admin/accounts/authenticator-reset";
     let administrator_role = parts.uri.path() == "/api/v1/admin/accounts/administrators";
@@ -90,7 +92,7 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     }
     if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
         || parts.uri.query().is_some() { return Err(DENIED); }
-    let local = app.local_auth.as_ref().ok_or(UNAVAILABLE)?;
+    let local = app.local_auth.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     let body = timeout(CHECK_TIMEOUT, to_bytes(body, REQUEST_LIMIT.min(4096)))
         .await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let mut outbound = local.client.post(local.url(parts.uri.path(), None))
@@ -570,6 +572,12 @@ pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
         "federatedAccountUnlinking":app.federated_account_unlinking,
         "federatedAccountMigration":app.federated_account_migration,
         "localEnrollment":app.local_enrollment && app.local_auth.is_some(),
+        // PRD 0041: invitations exist with either provider kind; without fp_auth they are accepted at the OIDC
+        // provider, administrator changes step up there, and connected-device passwords are unavailable.
+        "invitations":app.local_enrollment && (app.local_auth.is_some() || !app.federation.is_empty()),
+        "federatedInvitations":app.local_enrollment && app.local_auth.is_none() && !app.federation.is_empty(),
+        "administratorStepUp":if app.local_auth.is_some() {"local"} else {"provider"},
+        "deviceCredentials":app.local_auth.is_some(),
         "accountRoleAdministration":app.account_role_administration,
         "authenticationPolicyAdministration":app.authentication_policy_administration,
         "providerAdministration":app.provider_administration,
@@ -626,18 +634,100 @@ pub async fn begin_federation(State(app): State<Arc<App>>, request: Request) -> 
     let link_handle = if binding_path.is_some() { Some(session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?) } else { None };
     let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 256)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let (id, (peer, approved)) = chosen_provider(&app.federation, &body)?;
-    forward_federation_begin(&app,id,peer,approved,link_handle.zip(binding_path)).await
+    let begin = match link_handle.zip(binding_path) { Some((handle,path)) => Begin::Bound(handle,path), None => Begin::SignIn };
+    forward_federation_begin(&app,id,peer,approved,begin).await
+}
+
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InvitationChoice {
+    token: String,
+    provider_id: Option<String>,
+}
+
+/// PRD 0041: with no native provider, an invitation is accepted by signing in at the installation's OIDC provider.
+/// The callback binds the verified identity to the invited account and signs it in.
+pub async fn begin_federated_invitation(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if unique_header(request.headers(), "origin") != Some(app.public_origin.as_str())
+        || request.uri().query().is_some() {
+        return Err(DENIED);
+    }
+    if app.federation.is_empty() || app.local_auth.is_some() || !app.local_enrollment { return Err(StatusCode::NOT_FOUND); }
+    let body = timeout(CHECK_TIMEOUT, to_bytes(request.into_body(), 512)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+    let choice: InvitationChoice = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+    if choice.token.len() != 43 || !choice.token.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
+        return Err(INVALID);
+    }
+    let selection = match &choice.provider_id {
+        Some(id) => serde_json::to_vec(&json!({"providerId":id})).map_err(|_| UNAVAILABLE)?,
+        None => Vec::new(),
+    };
+    let (id, (peer, approved)) = chosen_provider(&app.federation, &selection)?;
+    forward_federation_begin(&app,id,peer,approved,Begin::Invitation(choice.token)).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct AdministratorStepUp {
+    account_id: String,
+    assigned: bool,
+}
+
+/// PRD 0041: with no native provider, appointing or removing an account administrator starts a fresh sign-in at the
+/// installation's OIDC provider (`prompt=login`, `max_age`). The adapter applies the change at the callback only when
+/// the ID token's `auth_time` is recent; Identity checks it again.
+pub async fn begin_administrator_step_up(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
+    if !app.account_role_administration || app.local_auth.is_some() { return Err(StatusCode::NOT_FOUND); }
+    let (parts, body) = request.into_parts();
+    let host = parts.uri.authority().map(|value| value.as_str()).or_else(|| unique_header(&parts.headers,"host"));
+    if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) || parts.uri.query().is_some()
+        || host.and_then(|value| super::origin_url(&format!("https://{value}")).ok())
+            .is_none_or(|url| url.origin().ascii_serialization()!=app.public_origin) { return Err(DENIED); }
+    let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let revision = unique_header(&parts.headers,"if-match").ok_or(StatusCode::PRECONDITION_REQUIRED)?
+        .strip_prefix('"').and_then(|value| value.strip_suffix('"'))
+        .and_then(|value| value.parse::<i64>().ok()).filter(|value| *value >= 1).ok_or(INVALID)?;
+    let request_id = unique_header(&parts.headers,"idempotency-key")
+        .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
+    let body = timeout(CHECK_TIMEOUT, to_bytes(body, 256)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+    let change: AdministratorStepUp = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+    let account = Uuid::parse_str(&change.account_id).map_err(|_| INVALID)?;
+    let command = serde_json::to_vec(&json!({"accountId":account.to_string(),"assigned":change.assigned,
+        "revision":revision,"requestId":request_id.to_string()})).map_err(|_| UNAVAILABLE)?;
+    let (id, (peer, approved)) = chosen_provider(&app.federation, &[])?;
+    forward_federation_begin(&app,id,peer,approved,Begin::StepUp(handle,command)).await
+}
+
+/// What the adapter is asked to start.
+enum Begin<'a> {
+    /// An ordinary sign-in.
+    SignIn,
+    /// A flow bound to the current platform session at an adapter path (linking, unlinking, migration, provider test).
+    Bound(String, &'a str),
+    /// PRD 0041: a sign-in that accepts the invitation with this token.
+    Invitation(String),
+    /// PRD 0041: an administrator step-up for the current session, carrying the exact change.
+    StepUp(String, Vec<u8>),
 }
 
 async fn forward_federation_begin(app: &App, provider: &str, peer: &super::Peer, approved: &reqwest::Url,
-    bound: Option<(String,&str)>) -> Result<Response> {
+    begin: Begin<'_>) -> Result<Response> {
     timeout(CHECK_TIMEOUT, async {
-        let upstream = if let Some((handle,path)) = bound {
-            if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
-            peer.client.post(peer.url(path,None))
-                .header("x-fp-link-session",link_session_digest(&handle))
-        } else {
-            peer.client.post(peer.url("/api/v1/auth/oidc/begin",None))
+        let upstream = match begin {
+            Begin::Bound(handle, path) => {
+                if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
+                peer.client.post(peer.url(path,None)).header("x-fp-link-session",link_session_digest(&handle))
+            }
+            Begin::StepUp(handle, command) => {
+                if lookup(app,&handle,None).await?.is_none() { return Err(StatusCode::UNAUTHORIZED); }
+                peer.client.post(peer.url("/internal/v1/oidc/step-up/begin",None))
+                    .header("x-fp-link-session",link_session_digest(&handle))
+                    .header(header::CONTENT_TYPE,"application/json").body(command)
+            }
+            Begin::Invitation(token) => peer.client.post(peer.url("/internal/v1/oidc/invitation/begin",None))
+                .header("x-fp-invitation",token),
+            Begin::SignIn => peer.client.post(peer.url("/api/v1/auth/oidc/begin",None)),
         };
         let mut upstream = upstream.header(header::ORIGIN, &app.public_origin).send().await.map_err(|_| UNAVAILABLE)?;
         if !upstream.status().is_success() { return Err(UNAVAILABLE); }
@@ -687,7 +777,9 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
     let binding_management = app.federated_account_linking || app.federated_account_unlinking
         || app.federated_account_migration;
     let current_handle = session(request.headers());
-    let link_digest = if binding_management || (app.administration_only && app.authentication_policy_administration) {
+    let step_up = app.account_role_administration && app.local_auth.is_none();
+    let link_digest = if binding_management || step_up
+        || (app.administration_only && app.authentication_policy_administration) {
         current_handle.as_deref().map(link_session_digest)
     } else { None };
     timeout(CHECK_TIMEOUT, async {
@@ -701,6 +793,9 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
             .header(header::CACHE_CONTROL, "no-store").header(header::REFERRER_POLICY, "no-referrer")
             .header(header::SET_COOKIE, CLEAR_PROVIDER);
         let result = unique_header(upstream.headers(),"x-fp-binding-result");
+        // PRD 0041 outcomes: an administrator step-up and a federated invitation acceptance.
+        let stepped = step_up.then(|| unique_header(upstream.headers(),"x-fp-step-up-result")).flatten();
+        let invitation = unique_header(upstream.headers(),"x-fp-invitation-result");
         if !upstream.status().is_success() {
             let destination = if binding_management && upstream.status()==StatusCode::CONFLICT {
                 match result {
@@ -708,7 +803,10 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
                     Some("migrated") => "/?auth=migrate-failed",
                     _ => "/?auth=link-failed",
                 }
-            } else { "/?auth=failed" };
+            } else if stepped == Some("conflict") { "/?auth=administrator-conflict" }
+            else if stepped == Some("refused") { "/?auth=step-up-required" }
+            else if invitation == Some("refused") { "/?auth=invitation-failed" }
+            else { "/?auth=failed" };
             return response.header(header::LOCATION, destination).header(header::SET_COOKIE,CLEAR_FLOW)
                 .body(Body::empty()).map_err(|_| UNAVAILABLE);
         }
@@ -718,6 +816,13 @@ pub async fn complete_federation(State(app): State<Arc<App>>, request: Request) 
             if !app.administration_only || !app.authentication_policy_administration
                 || lookup(&app,handle,None).await?.is_none() { return Err(DENIED); }
             return response.header(header::LOCATION,"/?auth=provider-tested").header(header::SET_COOKIE,CLEAR_FLOW)
+                .body(Body::empty()).map_err(|_| UNAVAILABLE);
+        }
+        if upstream.status()==StatusCode::NO_CONTENT && stepped == Some("saved") {
+            // The administrative Shell warns when the IdP did not report multi-factor authentication.
+            let destination = if unique_header(upstream.headers(),"x-fp-mfa") == Some("reported") {
+                "/?auth=administrator-saved" } else { "/?auth=administrator-saved-mfa-unreported" };
+            return response.header(header::LOCATION,destination).header(header::SET_COOKIE,CLEAR_FLOW)
                 .body(Body::empty()).map_err(|_| UNAVAILABLE);
         }
         if upstream.status()==StatusCode::NO_CONTENT && binding_management {
@@ -1482,7 +1587,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             let id = provider.ok_or(UNAVAILABLE)?;
             let (adapter, approved) = app.federation.get(id).ok_or(UNAVAILABLE)?;
             return forward_federation_begin(&app,id,adapter,approved,
-                Some((handle,"/internal/v1/oidc/test-sign-in/begin"))).await;
+                Begin::Bound(handle,"/internal/v1/oidc/test-sign-in/begin")).await;
         }
         if discovery && status == StatusCode::OK {
             let (adapter, _) = app.federation.get(provider.ok_or(UNAVAILABLE)?).ok_or(UNAVAILABLE)?;

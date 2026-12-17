@@ -32,6 +32,7 @@
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
   import Enrollment from './Enrollment.svelte'
+  import FederatedInvitation from './FederatedInvitation.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
   import OrganizationProfile from './OrganizationProfile.svelte'
   import GroupPermissions from './GroupPermissions.svelte'
@@ -53,6 +54,10 @@
   type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
+  // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
+  let invitationToken = $state('')
+  // PRD 0041: the identity provider did not report multi-factor authentication for an administrator change.
+  let mfaWarning = $state(false)
   let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
   let view = $state<View>('workspace')
   let theme = $state<Theme>('system')
@@ -362,11 +367,26 @@
     } catch { /* optional preferences */ }
     syncDestination()
     window.addEventListener('popstate', syncDestination)
+    const invited = /^#invitation=([A-Za-z0-9_-]{43})$/.exec(window.location.hash)
+    if (invited) {
+      invitationToken = invited[1]
+      enrolling = true
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
     const authResult = new URLSearchParams(window.location.search).get('auth')
     if (authResult === 'failed' || authResult === 'linked' || authResult === 'link-failed'
       || authResult === 'unlinked' || authResult === 'unlink-failed' || authResult === 'provider-tested'
-      || authResult === 'migrated' || authResult === 'migrate-failed') {
+      || authResult === 'migrated' || authResult === 'migrate-failed' || authResult === 'invitation-failed'
+      || authResult === 'administrator-saved' || authResult === 'administrator-saved-mfa-unreported'
+      || authResult === 'administrator-conflict' || authResult === 'step-up-required') {
       if (authResult === 'provider-tested') notice = 'Provider sign-in test passed. Provider activation is unchanged.'
+      else if (authResult === 'invitation-failed') error = 'The invitation could not be accepted. It may have been used or expired, or your identity already belongs to another account.'
+      else if (authResult.startsWith('administrator-saved')) {
+        notice = 'Account administrator change saved after a fresh sign-in.'
+        mfaWarning = authResult === 'administrator-saved-mfa-unreported'
+      }
+      else if (authResult === 'administrator-conflict') error = 'The administrator change conflicted with current account state. Look up the account again.'
+      else if (authResult === 'step-up-required') error = 'The administrator change needs a fresh sign-in at your identity provider. Nothing was changed.'
       else if (authResult === 'linked') notice = 'Identity provider linked.'
       else if (authResult === 'unlinked') notice = 'Identity provider unlinked.'
       else if (authResult === 'migrated') notice = 'Sign-in moved to the new identity provider. Sign in with it to continue.'
@@ -828,6 +848,10 @@
   <main id="content" tabindex="-1" class="fp-main" class:fp-application-main={!!selectedModule && view === 'workspace'}>
     {#if error}<Status kind="error">{error}</Status>{/if}
     {#if notice}<Status kind="success">{notice}</Status>{/if}
+    {#if mfaWarning}
+      <Status kind="info">Warning: your identity provider did not report multi-factor authentication for this sign-in.
+        Require multi-factor authentication for administrators in your identity provider's configuration.</Status>
+    {/if}
     {#if phase === 'loading'}
       <Status kind="loading">Checking your session…</Status>
     {:else if phase === 'unavailable'}
@@ -836,7 +860,10 @@
       <Button onclick={() => load()}>Retry</Button>
     {:else if !session && enrolling && methods?.localEnrollment}
       <div class="fp-auth-brand"><span class="fp-brand-mark" aria-hidden="true"></span></div>
-      <Enrollment onexit={() => enrolling = false} />
+      <Enrollment initialToken={invitationToken} onexit={() => { enrolling = false; invitationToken = '' }} />
+    {:else if !session && enrolling && methods?.federatedInvitations}
+      <div class="fp-auth-brand"><span class="fp-brand-mark" aria-hidden="true"></span></div>
+      <FederatedInvitation initialToken={invitationToken} onexit={() => { enrolling = false; invitationToken = '' }} />
     {:else if !session}
       <section class="fp-signin">
         <div class="fp-auth-brand"><span class="fp-brand-mark" aria-hidden="true"></span></div>
@@ -866,6 +893,7 @@
           <Button disabled={busy} onclick={() => useFederation(provider)}>Sign in with {provider}</Button>
         {/each}
       {/if}
+      {#if methods?.federatedInvitations}<Button onclick={() => { enrolling = true; error = '' }}>Use an enrollment invitation</Button>{/if}
       {#if methods && !methods.local && !signInProviders.length}
         <Status kind="empty">This installation has no configured sign-in method.</Status>
       {/if}
@@ -894,6 +922,8 @@
           </label>
         </section>
       {/if}
+      <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
+      {#if methods?.local}
       <section class="fp-panel" aria-label="Sign-in options">
       <h2>Sign-in options</h2>
       {#if supportsPasskeys()}
@@ -911,6 +941,7 @@
         {/if}
       {/if}
       </section>
+      {/if}
       {#if methods?.local}<RecoveryCodes />{/if}
       {#if signInProviders.length && (methods?.federatedAccountLinking || methods?.federatedAccountUnlinking
         || methods?.federatedAccountMigration)}
@@ -951,7 +982,7 @@
       {#key organization}<OrganizationProfile {organization} />{/key}
     {:else if view === 'members'}
       {#key organization}<OrganizationMembers {organization}
-        inviteAvailable={!!(methods?.accountAdministration && methods?.localEnrollment)} />{/key}
+        inviteAvailable={!!(methods?.accountAdministration && methods?.invitations)} />{/key}
     {:else if view === 'groups'}
       {#key organization}<Groups {organization} />{/key}
     {:else if view === 'permissions'}
@@ -972,7 +1003,8 @@
     {:else if view === 'publishers' && methods?.pluginAdministration}
       {#key organization}<Publishers {organization} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
-      <Accounts enrollmentAvailable={methods.localEnrollment} roleAdministrationAvailable={methods.accountRoleAdministration} />
+      <Accounts enrollmentAvailable={!!methods.invitations} resetAvailable={!!methods.localEnrollment}
+        roleAdministrationAvailable={methods.accountRoleAdministration} providerStepUp={methods.administratorStepUp === 'provider'} />
     {:else if view === 'audit'}
       <PageHeader title="Security audit" description="Review security activity for the selected organization." />
       {#if auditVerified && auditVerified === organization && !auditError}

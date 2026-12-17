@@ -22,7 +22,7 @@ interruption converges on the same state. Nothing here prints a secret.
   files-external-storage SCOPE UID
                                 replace Files' operator-approved S3-compatible external storage destinations and
                                 their credentials with the JSON on standard input
-  audit-writers                 Identity's, fp_auth's and the Registry's Audit writer keys and Audit's trust in them,
+  audit-writers                 Identity's, fp_auth's (when installed) and the Registry's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
                                 provision-provisioner.sh) and the controller's provisioner URL; makes the
@@ -408,7 +408,8 @@ def audit_writers():
         if not public.exists():
             secure(public, openssl("pkey", "-in", private, "-pubout"))
         for service in services:
-            if not (root / service / "audit.key").exists():
+            # FP_IDENTITY=oidc (PRD 0041) has no fp_auth directories.
+            if (root / service).is_dir() and not (root / service / "audit.key").exists():
                 secure(root / service / "audit.key", private.read_bytes())
         secure(root / "audit" / f"{name}.pub", public.read_bytes())
         entries[name] = {"keys": {"default": f"/run/fp/{name}.pub"}, "scopes": ["audit:write"]}

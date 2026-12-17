@@ -1,6 +1,6 @@
 # PRD — External identity provider without fp_auth
 
-Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implementation not started.** It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Done: implemented and verified in CI on [PR #112](https://github.com/fuzzypeanut/fuzzypeanut/pull/112).** Manual checks with a real provider are on the [owner checklist](../../docs/owner-checklist.md#external-identity-provider-prd-0041). It closes divergence D-1 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -20,7 +20,7 @@ Identity, the Gateway and the generic OIDC adapter already support an external I
 | `components/deploy/helm/suite/templates/platform.yaml` | Always renders `fp-auth` and `admin-auth`. Identity gets `FP_ENROLLMENT_PROVIDER_ID=fp_auth`. The installer configures no OIDC adapter (`oidcProviders: []`). |
 | `admin-auth` | The administrative Shell origin signs in only through this second fp_auth instance. |
 | Gateway (`components/gateway/src/main.rs`) | `accountRoleAdministration` is refused without `localAuth`, because appointing an administrator needs fresh local password and TOTP ([PRD 0004](../Done/0004-shell-design-sdks.md)). Authenticator reset and local enrollment use fp_auth. CardDAV and CalDAV device credentials are forwarded to `local_auth` (`carddav.rs`). |
-| [PRD 0052 R-6](0052-component-repositories.md) | Says fp-auth is needed before any administrator exists. |
+| [PRD 0052 R-6](../Todo/0052-component-repositories.md) | Says fp-auth is needed before any administrator exists. |
 
 ## Goal
 
@@ -79,24 +79,31 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 
 | ID | Criterion | Measure |
 |---|---|---|
-| IDP-1 | `FP_IDENTITY=oidc suite.sh install` against Dex completes unattended. `docker ps -a` shows no `fp-auth` or `admin-auth` container. No `fuzzypeanut-fp-auth` image is present. `\l` lists no `fp_auth` database, and no `fp_auth*` role exists. | Installer CI, Compose |
-| IDP-2 | `helm install` with `identity.provider: oidc` against Dex runs no `fp-auth` or `admin-auth` Deployment or Secret on Restricted K3s. A values file that lacks an `admin` adapter entry fails `helm template` with the documented message. | Installer CI, Helm |
+| IDP-1 | `FP_IDENTITY=oidc suite.sh install` against Keycloak completes unattended. `docker ps -a` shows no `fp-auth` or `admin-auth` container. No `fuzzypeanut-fp-auth` image is present. `\l` lists no `fp_auth` database, and no `fp_auth*` role exists. | Installer CI, Compose |
+| IDP-2 | `helm install` with `identity.provider: oidc` against Keycloak runs no `fp-auth` or `admin-auth` Deployment or Secret on Restricted K3s. A values file that lacks an `admin` adapter entry fails `helm template` with the documented message. | Installer CI, Helm |
 | IDP-3 | Preflight refuses a wrong issuer, an HTTP issuer, an unapproved address and a provider without PKCE `S256`. Each refusal happens before any container, Pod or database exists. | Installer unit tests and one CI case |
-| IDP-4 | The bootstrap invitation, opened in a browser with no cookies, signs in at Dex and lands the anchor administrator in the administrative Shell. The canonical actor ID is the one `suite.sh` created. Reusing the link, or using it after one hour, is refused, and nothing changes. A second Dex user can't consume it. | Installer Chromium; Identity tests |
-| IDP-5 | The administrator invites a member. The member accepts by signing in at Dex and joins the organization once, with no scopes. | Installer Chromium `members` phase in `oidc` mode |
+| IDP-4 | The bootstrap invitation, opened in a browser with no cookies, signs in at Keycloak and lands the anchor administrator in the administrative Shell. The canonical actor ID is the one `suite.sh` created. Reusing the link, or using it after one hour, is refused, and nothing changes. A second Dex user can't consume it. | Installer Chromium; Identity tests |
+| IDP-5 | The administrator invites a member. The member accepts by signing in at Keycloak and joins the organization once, with no scopes. | Installer Chromium `members` phase in `oidc` mode |
 | IDP-6 | Appointing an administrator with a fresh IdP sign-in succeeds. With `auth_time` older than 300 s or missing, it is refused with `STEP_UP_REQUIRED` and nothing changes. | Gateway and Identity tests; Chromium against an IdP that honours `max_age` |
 | IDP-7 | The administrator and the invited member open all seven applications with live APIs. | Installer Chromium `apps` phase in `oidc` mode |
 | IDP-8 | Every `/api/v1/auth/local/*` route answers 404. The Shell shows no password, authenticator, passkey or recovery-code control. Creating a CardDAV/CalDAV device credential answers 409 `DEVICE_CREDENTIALS_UNAVAILABLE`, and the panel shows the explanation. | Gateway tests; Chromium |
-| IDP-9 | `suite.sh recover-administrator` in `oidc` mode makes earlier sessions answer 401 at both Shell origins. Its invitation binds the Dex identity that accepts it, to the same actor ID. A rerun is safe. | Installer recovery phase in `oidc` mode |
-| IDP-10 | With Dex stopped, sign-in shows an error and falls back to no other provider. Signed-in sessions behave as ADR 008 requires, and the applications keep serving. Sign-in works again after Dex restarts. | Installer CI case |
+| IDP-9 | `suite.sh recover-administrator` in `oidc` mode makes earlier sessions answer 401 at both Shell origins. Its invitation binds the IdP identity that accepts it, to the same actor ID. A rerun is safe. | Installer recovery phase in `oidc` mode |
+| IDP-10 | With Keycloak stopped, sign-in shows an error and falls back to no other provider. Signed-in sessions behave as ADR 008 requires, and the applications keep serving. Sign-in works again after Keycloak restarts. | Installer CI case |
 | IDP-11 | `suite.sh update`, backup and restore pass in `oidc` mode. | Installer CI `upgrade` phase in `oidc` mode |
 | IDP-12 | IDP-1, IDP-2, IDP-4, IDP-5 and IDP-7 pass on AMD64 and ARM64. The existing fp_auth jobs keep passing unchanged. | `installer.yml` |
 
 ## Test plan
 
-- **IdP in CI.** Dex at the digest already pinned in `components/oidc-wrapper/tests/run.sh` and `components/shell/tests/run-browser.sh`, with static test users. It runs as its own container outside the suite, on Compose, and outside the release namespace on K3s, so it is reached as an external IdP over approved egress. Dex is a test dependency and doesn't ship.
-- **Jobs.** An `oidc` variant of the `clean-install`, `helm` and `upgrade` jobs in `installer.yml` on AMD64 and ARM64. The installer Chromium phases run with an IdP sign-in step instead of local enrollment.
-- **Step-up.** IDP-6 needs an IdP that honours `max_age` and returns `auth_time`. Increment 1 checks whether the pinned Dex does. If not, that one case runs against a digest-pinned Keycloak container, also test-only. Keycloak is the owner's named example. Either way, the platform code stays generic OIDC.
+- **IdP in CI.** Increment 1 found that the pinned Dex (v2.44) returns no `auth_time` and ignores `max_age`, so it cannot pass a step-up. The installer jobs therefore use Keycloak 26.4.7, pinned by digest (`quay.io/keycloak/keycloak@sha256:9409c59b…`), with the test-only realm `tools/installer/tests/keycloak-realm.json` (users `anchor`, `member`, `intruder`; fixture client secret). It runs as its own container on the runner's host network, outside the suite and outside the K3s release namespace, and the suite reaches it at the runner's address over approved egress. The oidc-wrapper service tests use Dex for invitation acceptance and for the missing-`auth_time` refusal, and Keycloak for the bootstrap and fresh step-up. Neither ships.
+- **Jobs.** `installer.yml` `oidc` (Compose) and `helm-oidc` (Restricted K3s), each on AMD64 and ARM64, driven by `tools/installer/tests/oidc.sh` and the Chromium phases in `tools/installer/tests/oidc-browser.mjs`. The Compose job also covers the preflight refusal (IDP-3), the IdP outage (IDP-10), stop and start, backup and restore, `suite.sh update` (IDP-11) and recovery (IDP-9). No released revision has an `oidc` mode yet, so IDP-11 updates from the installed checkout to a new commit on top of it.
+- **Step-up.** IDP-6 runs against Keycloak, which honours `max_age` and returns `auth_time`. The platform code stays generic OIDC.
+
+## Implementation notes
+
+- **One provider, two adapters.** Identity admits one asserting workload per provider, so both Shell-origin adapters (`oidc-app`, `oidc-admin`) share provider ID `oidc`, proof issuer `fp.oidc.provider`, one proof key and the `fp_oidc_wrapper` database.
+- **IDP-8 exceptions.** `/api/v1/auth/local/logout` still signs out, because it ends the platform session, not an fp_auth one. `/api/v1/auth/local/devices` answers 409 `DEVICE_CREDENTIALS_UNAVAILABLE` (the documented refusal) instead of 404. Every other `/api/v1/auth/local/*` route answers 404.
+- **MFA warning.** After a step-up, the administrative Shell warns when the ID token reported no multi-factor authentication (no `mfa` and fewer than two `amr` methods, and not the required `acr`). The CI Keycloak realm reports none, so the `stepup` phase checks that the warning appears.
+- **Release-mode installs.** `FP_IDENTITY=oidc` requires building from the checkout (`FP_SOURCE` other than `release`). The preflight refuses `FP_SOURCE=release` with `oidc` before it changes anything, because no OIDC adapter image is published in the release map yet. Publishing it belongs to the container distribution work (PRD 0040).
 
 ## Increments
 
@@ -107,22 +114,26 @@ IdP group mapping (D-8) is a separate new PRD in the gap analysis ("New: IdP gro
 
 | Requirement | Acceptance | Implementation | Verification |
 |---|---|---|---|
-| IDP-R1 | IDP-2, IDP-3 | `tools/installer/suite.sh`, `plan.py`, `compose.yaml`; Helm `values.yaml`, `platform.yaml`, `oidc.yaml` | Installer unit tests; `installer.yml` `oidc` jobs |
-| IDP-R2 | IDP-1, IDP-2, IDP-11 | Same files, conditional on `FP_IDENTITY` / `identity.provider` | `installer.yml` `oidc` jobs |
-| IDP-R3 | IDP-4, IDP-5, IDP-9 | Identity invitation acceptance (new migration); Gateway federation callback; `suite.sh recover-administrator` | Identity and oidc-wrapper tests; installer Chromium |
-| IDP-R4 | IDP-6 | Gateway `accountRoleAdministration` condition and step-up request; Identity `auth_time`/`acr` check | Gateway and Identity tests; Chromium against the step-up IdP |
-| IDP-R5 | IDP-8 | Gateway local routes; `carddav.rs`; Shell, Contacts and Calendar device panels | Gateway tests; Chromium |
-| IDP-R6 | IDP-12 | No change to the default path | Existing `installer.yml` jobs |
-| IDP-R7 | — | INSTALL.md, identity-providers.md, PRD 0052 R-6 | Review |
+| IDP-R1 | IDP-2, IDP-3 | `tools/installer/suite.sh`, `identity.py` (preflight), `oidc.compose.yaml`, `kubernetes.sh`, `components/deploy/owner-dev-secrets.py`; Helm `values.yaml`, `platform.yaml`, `oidc.yaml` | `tools/installer/test-identity.py` and Helm `oidc` render checks (`preflight` job); `oidc` job IDP-3 case; `helm-oidc` |
+| IDP-R2 | IDP-1, IDP-2, IDP-11 | Same files, conditional on `FP_IDENTITY` / `identity.provider` | `oidc` and `helm-oidc` jobs (`oidc.sh` absence checks) |
+| IDP-R3 | IDP-4, IDP-5, IDP-9 | Identity migration `0024_federated_invitations.sql`, `federation.rs`; oidc-wrapper invitation route; Gateway `begin_federated_invitation`; Shell `FederatedInvitation.svelte`; `suite.sh recover-administrator` | `platform-oidc-wrapper` (`tests/federated.py`); `oidc-browser.mjs` `enroll`, `members`, `recover` |
+| IDP-R4 | IDP-6 | Gateway `begin_administrator_step_up`; oidc-wrapper step-up route; Identity `step_up_administrator` (`auth_time`, `acr`) | `platform-oidc-wrapper` (`tests/federated.py`); `oidc-browser.mjs` `stepup` |
+| IDP-R5 | IDP-8 | Gateway local routes; `carddav.rs`; Shell sign-in options; Contacts and Calendar device panels | `oidc-browser.mjs` `local` |
+| IDP-R6 | IDP-12 | Default `FP_IDENTITY=fp_auth` path unchanged | Existing `installer.yml` jobs |
+| IDP-R7 | — | INSTALL.md, identity-providers.md, oidc-wrapper README, PRD 0052 R-6 | Review |
 
 ## Dependencies
 
 - [PRD 0019](../Done/0019-oidc-profile-and-binding-administration.md) adapter, profile catalog and Helm template. [PRD 0008](../Done/0008-native-enrollment-completion.md) invitations. [PRD 0006](../Done/0006-initial-administrator-recovery.md) recovery.
-- [PRD 0031](../Done/0031-installation-from-sources.md) increment 7 PR B and [PRD 0040](0040-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
+- [PRD 0031](../Done/0031-installation-from-sources.md) increment 7 PR B and [PRD 0040](../Todo/0040-official-container-distribution.md) change the installer at the same time. This PRD lands after them, or rebases onto them. It doesn't block the vertical slice (gap analysis section 4).
 
 ## Owner answers (2026-12-17)
 
-Both questions below take the recommendation, open to revision later: device credentials are refused in `oidc` mode with a documented code, and a fresh IdP sign-in is the step-up for appointing administrators, with MFA left to the IdP and a warning in the administrative Shell when the IdP does not report MFA (`amr`/`acr`).
+Both questions take this PRD's recommendation, open to revision later ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).
 
-1. **Device credentials without fp_auth.** CardDAV/CalDAV device passwords live in fp_auth. This PRD refuses them in `oidc` mode with a documented code, so phones can't sync contacts or calendars on such an installation. The alternative is to move device credentials into Identity, which is a separate PRD. Is refusal acceptable for now?
-2. **Step-up.** Is a fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`) an acceptable equivalent of fp_auth's password-plus-TOTP for appointing administrators, with MFA left to the IdP's configuration?
+1. **Device credentials without fp_auth.** Refused in `oidc` mode with `DEVICE_CREDENTIALS_UNAVAILABLE` (HTTP 409), so phones can't sync contacts or calendars on such an installation. Moving device credentials into Identity would be a separate PRD. The refusal lives in `components/gateway/src/carddav.rs` and the two Connected devices panels.
+2. **Step-up.** A fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`, optional `acr`) is the equivalent of fp_auth's password-plus-TOTP for appointing administrators. MFA is left to the IdP's configuration. The administrative Shell warns when the IdP doesn't report MFA through `amr` or `acr`. The policy lives in Identity `step_up_administrator` and the oidc-wrapper step-up route.
+
+## Verification
+
+PR #112 at `70ac2fd`, all checks green: `Complete-suite installer` run 50136855925 (`oidc` and `helm-oidc` on AMD64 and ARM64 for IDP-1 to IDP-11, `preflight` for IDP-3 and the Helm render checks, the unchanged fp_auth `clean-install`, `helm` and `upgrade` jobs for IDP-12; `upgrade` AMD64 passed after one rerun of an fp_auth enrollment timeout in the earlier-revision base install), `Native qualification` run 50136855966 (`platform-oidc-wrapper` service tests against Dex and Keycloak, Identity and Gateway unit tests, `sdk`, `shell-browser`), `Small-host installer qualification` run 50136856041 and `Release` run 50136855828. CI then reran on the merge with `main` that moved this PRD here.

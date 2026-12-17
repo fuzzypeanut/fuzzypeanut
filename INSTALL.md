@@ -25,6 +25,7 @@ bash tools/installer/suite.sh install
 1. [Qualified environments](#1-qualified-environments)
 2. [Prerequisites](#2-prerequisites)
 3. [Install](#3-install)
+    - [Using an external identity provider](#using-an-external-identity-provider)
 4. [Trust the development certificate](#4-trust-the-development-certificate)
 5. [Enroll the first administrator](#5-enroll-the-first-administrator)
 6. [The two Shells and remote access](#6-the-two-shells-and-remote-access)
@@ -146,6 +147,48 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
 
 Keep `FP_HOME` private and out of shared folders and Git. The installer creates it with owner-only permissions. Only the enrollment invitation is ever printed.
+
+### Using an external identity provider
+
+By default, people sign in with fp_auth, the bundled sign-in service (password, authenticator, passkeys, recovery codes). Instead, an installation can sign in through an external OpenID Connect identity provider such as Keycloak or Authentik, with no fp_auth at all: no fp-auth or admin-auth container, image or database (PRD 0041). Choose this at the first `install`; it cannot be switched in place later.
+
+1. At the provider, create a client for FuzzyPeanut using the authorization code flow with PKCE `S256`. Register exactly these two redirect URIs, with your host names and ports:
+
+   ```
+   https://fp-app.localhost:8443/api/v1/auth/oidc/callback
+   https://fp-admin.localhost:8444/api/v1/auth/oidc/callback
+   ```
+
+2. Install with the provider's settings:
+
+   ```bash
+   FP_IDENTITY=oidc FP_OIDC_ISSUER=https://login.example.net/realms/household FP_OIDC_CLIENT_ID=fuzzypeanut \
+   FP_OIDC_CLIENT_SECRET_FILE=/path/to/client-secret FP_OIDC_EGRESS=192.0.2.17 \
+       bash tools/installer/suite.sh install
+   ```
+
+   | Variable | Meaning |
+   | --- | --- |
+   | `FP_IDENTITY` | `oidc` for an external provider; `fp_auth` (the default) for the bundled sign-in service |
+   | `FP_OIDC_ISSUER` | The provider's exact issuer URL. It must be `https://` with a host name, and the provider's discovery document must name the same issuer, character for character. |
+   | `FP_OIDC_CLIENT_ID` | The client from step 1 |
+   | `FP_OIDC_CLIENT_SECRET_FILE` | Optional: the absolute path of a file holding the client's secret, for a confidential client. The installer copies it into `FP_HOME`. |
+   | `FP_OIDC_EGRESS` | The one IP address of the issuer's host the installation may reach. Every connection to the provider goes to this address, and its certificate must be valid for the issuer's host name. |
+   | `FP_OIDC_CA_FILE` | Optional: the certificate authority of the provider's certificate, when it is not publicly trusted. Preflight verifies strictly (RFC 5280): the CA needs a `keyUsage` extension and the server certificate an `authorityKeyIdentifier` |
+
+   Before it creates anything, `install` fetches the provider's discovery document from `FP_OIDC_EGRESS` and stops, with a message beginning `OIDC_`, if the issuer differs, the provider is not on HTTPS, an endpoint is outside the issuer's origin, or the provider does not offer the code flow with PKCE `S256`.
+
+3. `install` prints the two redirect URIs again and a one-time link, `https://fp-admin.localhost:8444/#invitation=…`. Within one hour, the first administrator opens it and signs in at the provider. The identity that signs in becomes the administrator's. `renew-enrollment` issues a new link if it expires.
+
+With an external provider:
+
+- **Members.** An administrator invites people under **Membership** or **Manage accounts**. The invited person chooses **Use an enrollment invitation**, enters the code and signs in at the provider. Accounts are never matched by email address or user name.
+- **Appointing an administrator** needs a fresh sign-in at the provider (`prompt=login`, `max_age=300`): Identity accepts it only if the provider reports, in the ID token's `auth_time`, a sign-in in the last five minutes. Requiring multi-factor authentication is the provider's job. If the provider does not report it (in `amr` or `acr`), the Administrative Shell shows a warning after the change; configure multi-factor authentication for administrators at the provider. To require a specific `acr` value, set `FP_OIDC_STEP_UP_ACR` when installing (Compose).
+- **Not available:** passwords, authenticators, passkeys and recovery codes; resetting another account's authenticator; and CardDAV and CalDAV device passwords, which are refused with `DEVICE_CREDENTIALS_UNAVAILABLE`. Phones can't synchronize Contacts or Calendar on such an installation. Contacts and Calendar explain this where the **Connected devices** control would be.
+- **When the provider is down,** nobody can sign in, and there is no fallback to another method. People already signed in keep working until their sessions end.
+- **Recovering the first administrator** (`recover-administrator`, [section 11](#recovering-the-first-administrator)) revokes the account's sessions and devices and disables its provider sign-in, then prints a one-time recovery link. Whoever opens it and signs in at the provider becomes the administrator. Recovering the provider account itself (a lost password or second factor) is done at the provider.
+- **Kubernetes:** the same variables work with `FP_TARGET=helm`. The chart value `identity.provider: oidc` then requires `oidcProviders` entries for both Shells ([section 14](#14-kubernetes-and-helm)).
+- Installing from a published release with `FP_IDENTITY=oidc` is not available yet, because releases don't carry the OIDC adapter image. Install from a clone.
 
 ## 4. Trust the development certificate
 

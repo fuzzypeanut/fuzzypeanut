@@ -368,7 +368,10 @@ impl App {
         }).transpose()?;
         if config.registry_uninstall_target.as_deref().is_some_and(|target|
             registry_catalog_key.is_none() || !matches!(target,"compose" | "kubernetes")) { return Err(INVALID); }
-        if config.account_role_administration && (account_administration_key.is_none() || local_auth.is_none()) {
+        // Appointing an administrator needs fresh authentication: fp_auth password and TOTP, or, with no fp_auth, a
+        // fresh sign-in at the single configured OIDC adapter (PRD 0041 step-up).
+        if config.account_role_administration && (account_administration_key.is_none()
+            || (local_auth.is_none() && federation.len() != 1)) {
             return Err(INVALID);
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
@@ -767,6 +770,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/accounts", axum::routing::post(browser::admin_account))
         .route("/api/v1/admin/accounts/invitations", axum::routing::post(browser::admin_account))
         .route("/api/v1/admin/accounts/administrators", axum::routing::post(browser::local_auth))
+        .route("/api/v1/admin/accounts/administrators/step-up", axum::routing::post(browser::begin_administrator_step_up))
         .route("/api/v1/admin/accounts/authenticator-reset", axum::routing::post(browser::local_auth))
         .route("/api/v1/admin/accounts/status", axum::routing::put(browser::admin_account))
         .route("/api/v1/admin/audit/access", axum::routing::get(browser::audit_access))
@@ -790,6 +794,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/oidc/link", axum::routing::post(browser::begin_federation))
         .route("/api/v1/auth/oidc/unlink", axum::routing::post(browser::begin_federation))
         .route("/api/v1/auth/oidc/migrate", axum::routing::post(browser::begin_federation))
+        .route("/api/v1/auth/oidc/invitation", axum::routing::post(browser::begin_federated_invitation))
         .route("/api/v1/auth/oidc/callback", axum::routing::get(browser::complete_federation))
         .route("/api/v1/auth/local/login", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/logout", axum::routing::post(browser::logout))

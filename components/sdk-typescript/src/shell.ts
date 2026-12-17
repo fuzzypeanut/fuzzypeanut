@@ -41,6 +41,10 @@ export type AuthenticationMethodsResponse = {
   pluginAdministration?: boolean
   pluginAdmission?: boolean
   pluginUninstall?: boolean
+  invitations?: boolean
+  federatedInvitations?: boolean
+  administratorStepUp?: 'local' | 'provider'
+  deviceCredentials?: boolean
 }
 
 export type BeginFederationRequest = {
@@ -72,6 +76,15 @@ export type BeginFederatedAccountMigrationRequest = {
 }
 
 export type BeginFederatedAccountMigrationResponse = {
+  authorizationUrl: string
+}
+
+export type BeginFederatedInvitationRequest = {
+  token: string
+  providerId?: string
+}
+
+export type BeginFederatedInvitationResponse = {
   authorizationUrl: string
 }
 
@@ -258,6 +271,15 @@ export type ManageAccountAdministratorRequest = {
 export type ManageAccountAdministratorResponse = {
   administratorRevision: number
   protected: boolean
+}
+
+export type BeginAdministratorStepUpRequest = {
+  accountId: string
+  assigned: boolean
+}
+
+export type BeginAdministratorStepUpResponse = {
+  authorizationUrl: string
 }
 
 export type ResetAccountAuthenticatorRequest = {
@@ -963,6 +985,7 @@ export const OPERATIONS = [
   'beginFederatedAccountLink',
   'beginFederatedAccountUnlink',
   'beginFederatedAccountMigration',
+  'beginFederatedInvitation',
   'completeFederation',
   'localLogin',
   'localRecover',
@@ -986,6 +1009,7 @@ export const OPERATIONS = [
   'updateAdministrativeOrganizationProfile',
   'createManagedAccount',
   'manageAccountAdministrator',
+  'beginAdministratorStepUp',
   'resetAccountAuthenticator',
   'issueLocalEnrollmentInvitation',
   'lookupManagedAccount',
@@ -1058,6 +1082,10 @@ export function beginFederatedAccountUnlink(params: {body: BeginFederatedAccount
 
 export function beginFederatedAccountMigration(params: {body: BeginFederatedAccountMigrationRequest}, options: OperationOptions = {}): Promise<BeginFederatedAccountMigrationResponse> {
   return operation<BeginFederatedAccountMigrationResponse>('/api/v1/auth/oidc/migrate', {method: 'POST', body: JSON.stringify(params.body)}, options)
+}
+
+export function beginFederatedInvitation(params: {body: BeginFederatedInvitationRequest}, options: OperationOptions = {}): Promise<BeginFederatedInvitationResponse> {
+  return operation<BeginFederatedInvitationResponse>('/api/v1/auth/oidc/invitation', {method: 'POST', body: JSON.stringify(params.body)}, options)
 }
 
 /** URL of GET /api/v1/auth/oidc/callback, which the browser loads itself. */
@@ -1151,6 +1179,10 @@ export function createManagedAccount(params: {idempotencyKey: string; body: Crea
 
 export function manageAccountAdministrator(params: {ifMatch: string; idempotencyKey: string; body: ManageAccountAdministratorRequest}, options: OperationOptions = {}): Promise<ManageAccountAdministratorResponse> {
   return operation<ManageAccountAdministratorResponse>('/api/v1/admin/accounts/administrators', {method: 'POST', headers: {'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function beginAdministratorStepUp(params: {ifMatch: string; idempotencyKey: string; body: BeginAdministratorStepUpRequest}, options: OperationOptions = {}): Promise<BeginAdministratorStepUpResponse> {
+  return operation<BeginAdministratorStepUpResponse>('/api/v1/admin/accounts/administrators/step-up', {method: 'POST', headers: {'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function resetAccountAuthenticator(params: {idempotencyKey: string; body: ResetAccountAuthenticatorRequest}, options: OperationOptions = {}): Promise<ResetAccountAuthenticatorResponse> {

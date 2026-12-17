@@ -11,6 +11,9 @@ on:
       - 'components/registry/src/**'
       - 'components/deployment-controller/src/**'
       - 'components/deploy/owner-dev.compose.yaml'
+      # PRD 0041: the FP_IDENTITY=oidc jobs install these.
+      - 'components/oidc-wrapper/**'
+      - 'components/identity/**'
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
@@ -37,11 +40,35 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          # PRD 0041 IDP-3: the external identity provider preflight.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /installer/test-identity.py
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \
             --mount "type=bind,source=$PWD/components/deploy/helm/suite,target=/chart,readonly" \
             alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 \
             lint --strict /chart --namespace fuzzypeanut-system --set tag=preflight --set installation=preflight
+          # PRD 0041 IDP-2: identity.provider oidc renders no fp_auth workload and needs adapters for both Shells.
+          helm_run() {
+            docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \
+              --mount "type=bind,source=$PWD/components/deploy/helm/suite,target=/chart,readonly" \
+              alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 "$@"
+          }
+          adapters='[{"id":"app","provider":"oidc","proofIssuer":"fp.oidc.provider","profile":"default","shell":"app","egress":[{"cidr":"192.0.2.17/32","port":8446}]},{"id":"admin","provider":"oidc","proofIssuer":"fp.oidc.provider","profile":"default","shell":"admin","egress":[{"cidr":"192.0.2.17/32","port":8446}]}]'
+          oidc=(--namespace fuzzypeanut-system --set tag=preflight --set installation=preflight --set identity.provider=oidc)
+          helm_run lint --strict /chart "${oidc[@]}" --set-json "oidcProviders=$adapters"
+          helm_run template fuzzypeanut /chart "${oidc[@]}" --set-json "oidcProviders=$adapters" >"$RUNNER_TEMP/oidc.yaml"
+          if grep -qE '^  name: (fp-auth|admin-auth)$' "$RUNNER_TEMP/oidc.yaml"; then exit 1; fi
+          grep -q 'value: "oidc"' "$RUNNER_TEMP/oidc.yaml"
+          grep -qE '^  name: oidc-(app|admin)$' "$RUNNER_TEMP/oidc.yaml"
+          status=0
+          helm_run template fuzzypeanut /chart "${oidc[@]}" --set-json "oidcProviders=[$(jq -c '.[0]' <<<"$adapters")]" \
+            >/dev/null 2>"$RUNNER_TEMP/missing.err" || status=$?
+          [[ $status != 0 ]] && grep -q 'identity.provider oidc needs an oidcProviders entry with shell: admin' "$RUNNER_TEMP/missing.err"
   images:
     # Builds this revision's suite images once per architecture with suite.sh's own build path (the same Dockerfile
     # transform, Rust jobs and tags as install), and hands them to the install jobs, whose builds then find every image
@@ -87,6 +114,8 @@ jobs:
         run: |
           started=$(date +%s)
           bash tools/installer/suite.sh build-images
+          # PRD 0041: the OIDC adapter image the FP_IDENTITY=oidc jobs install.
+          FP_IDENTITY=oidc bash tools/installer/suite.sh build-images
           echo "MEASURE suite images built in $(( $(date +%s) - started )) s"
       - name: Save the images and record the digests signing will use
         run: |
@@ -308,5 +337,131 @@ jobs:
         if: always()
         with:
           name: helm-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+  oidc:
+    # PRD 0041: FP_IDENTITY=oidc on Compose against a test-only Keycloak (tools/installer/tests/oidc.sh): no fp_auth
+    # workload, image or database; the first administrator and a member enroll through the provider; step-up,
+    # device-credential refusal, provider outage, backup, restore, update and recovery.
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h "$RUNNER_TEMP"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+      - name: Load the shared suite images
+        run: |
+          set -o pipefail
+          zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
+          rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+      # The in-place update rebuilds every image under a new tag from the layers the images job cached.
+      - name: Expose the Actions cache service to BuildKit
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        with:
+          script: |
+            for (const [name, value] of Object.entries(process.env)) {
+              if (!name.startsWith('ACTIONS_')) continue;
+              if (name === 'ACTIONS_RUNTIME_TOKEN') core.setSecret(value);
+              core.exportVariable(name, value);
+            }
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Install with an external identity provider, enroll, operate, update, back up, restore and recover
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_CARGO_JOBS: '4'
+          FP_BUILD_CACHE: type=gha
+        run: bash tools/installer/tests/oidc.sh
+      - name: Collect diagnostics
+        if: failure()
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+        run: |
+          for c in $(docker ps -aq --filter label=com.docker.compose.project=fuzzypeanut) $(docker ps -aq --filter label=fuzzypeanut.io/execution); do
+            echo "== $(docker inspect --format '{{.Name}} {{.State.Status}}' "$c")"; docker logs --tail 40 "$c" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: oidc-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+  helm-oidc:
+    # PRD 0041 IDP-2: identity.provider oidc with Helm on a disposable Restricted K3s node, against the test-only
+    # Keycloak outside the cluster.
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          kubectl version --client
+          helm version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+      - name: Load the shared suite images
+        run: |
+          set -o pipefail
+          zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
+          rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Install with Helm and an external identity provider, enroll and operate
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_CARGO_JOBS: '4'
+          FP_TARGET: helm
+        run: bash tools/installer/tests/oidc.sh
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          export KUBECONFIG=$(ls -d /tmp/tmp.*/kubeconfig 2>/dev/null | head -1)
+          kubectl get pods,networkpolicies -A -o wide || true
+          for pod in $(kubectl -n fuzzypeanut-system get pods -o name 2>/dev/null); do
+            echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 40 --all-containers 2>&1 || true
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: helm-oidc-evidence-${{ matrix.runner }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14

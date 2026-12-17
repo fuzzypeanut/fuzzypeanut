@@ -47,6 +47,10 @@ paths:
                   pluginAdministration: {type: boolean}
                   pluginAdmission: {type: boolean}
                   pluginUninstall: {type: boolean}
+                  invitations: {type: boolean, description: Account and organization invitations can be issued here (PRD 0041).}
+                  federatedInvitations: {type: boolean, description: "Invitations are accepted by signing in at the installation's OIDC provider, which has no fp_auth (PRD 0041)."}
+                  administratorStepUp: {type: string, enum: [local, provider], description: "How an administrator change is confirmed: local password and TOTP, or a fresh provider sign-in (PRD 0041)."}
+                  deviceCredentials: {type: boolean, description: "Connected-device passwords can be issued; false without fp_auth, where issuing answers 409 DEVICE_CREDENTIALS_UNAVAILABLE (PRD 0041)."}
   /api/v1/auth/oidc/begin:
     post:
       operationId: beginFederation
@@ -135,6 +139,39 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Unapproved initiator}
         '404': {description: Migration or provider unavailable on this origin}
+        '503': {description: Federation unavailable}
+  /api/v1/auth/oidc/invitation:
+    post:
+      operationId: beginFederatedInvitation
+      description: >-
+        PRD 0041. On an installation whose identity provider is an external OIDC IdP (no fp_auth), starts a sign-in at
+        that provider that accepts the one-time invitation. The callback binds the verified identity to the invited
+        account and signs it in; a used, expired or foreign invitation redirects to /?auth=invitation-failed.
+        Requires an exact same-origin initiator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                providerId: {type: string, maxLength: 128, description: A configured adapter's provider ID; optional when only one is configured.}
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '400': {description: Invalid invitation or provider selection}
+        '403': {description: Unapproved initiator}
+        '404': {description: Federated invitations unavailable on this origin}
         '503': {description: Federation unavailable}
   /api/v1/auth/oidc/callback:
     get:
@@ -800,6 +837,52 @@ paths:
         '428': {description: Expected administrator revision required}
         '429': {description: Rate limited}
         '503': {description: Credential or account authority unavailable}
+  /api/v1/admin/accounts/administrators/step-up:
+    post:
+      operationId: beginAdministratorStepUp
+      description: >-
+        PRD 0041. On an installation without fp_auth, appointing or removing an account administrator requires a fresh
+        sign-in at the installation's OIDC provider (prompt=login, max_age=300). Returns that provider's authorization
+        URL. The callback applies the change only when the ID token's auth_time is at most 300 seconds old, then
+        redirects to /?auth=administrator-saved (or administrator-saved-mfa-unreported when the provider reported no
+        multi-factor authentication), /?auth=step-up-required or /?auth=administrator-conflict.
+      security: [{platformSession: []}]
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          schema: {type: string, pattern: '^"[0-9]+"$'}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId, assigned]
+              properties:
+                accountId: {type: string, format: uuid}
+                assigned: {type: boolean}
+      responses:
+        '200':
+          description: Authorization URL and secure flow cookie
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: Origin rejected}
+        '404': {description: Provider step-up unavailable on this origin}
+        '428': {description: Expected administrator revision required}
+        '503': {description: Federation unavailable}
   /api/v1/admin/accounts/authenticator-reset:
     post:
       operationId: resetAccountAuthenticator

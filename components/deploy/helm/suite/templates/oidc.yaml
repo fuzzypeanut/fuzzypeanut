@@ -13,7 +13,8 @@
     "image" (include "fp.image" (dict "root" $ "name" "oidc-wrapper"))
     "env" (dict "FP_DATABASE_URL_FILE" "/run/fp/database-url" "FP_BROWSER_ORIGIN" $origin
       "FP_IDENTITY_ORIGIN" "https://identity:8443" "FP_IDENTITY_CA_FILE" "/run/fp/ca.crt"
-      "FP_PROOF_PRIVATE_KEY_FILE" "/run/fp/proof.key" "FP_PROOF_ISSUER" $name "FP_PROVIDER_ID" .id
+      "FP_PROOF_PRIVATE_KEY_FILE" "/run/fp/proof.key" "FP_PROOF_ISSUER" (.proofIssuer | default $name)
+      "FP_PROVIDER_ID" (.provider | default .id)
       "FP_OIDC_PROFILE_CATALOG_FILE" "/run/fp/oidc-profiles.json" "FP_OIDC_PROFILE" (required "Set each oidcProviders profile" .profile)
       "FP_OIDC_ACCOUNT_LINKING" (ternary "1" "0" (.accountLinking | default false))
       "FP_OIDC_PROVIDER_ADMINISTRATION" (ternary "1" "0" (.providerAdministration | default false)))) }}

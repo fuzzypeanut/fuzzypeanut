@@ -400,6 +400,13 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
     if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) {
         return Err(DENIED);
     }
+    // PRD 0041: connected-device passwords are fp_auth credentials; an installation without it refuses them.
+    if app.local_auth.is_none() {
+        return Ok((StatusCode::CONFLICT, [(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(json!({
+            "code":"DEVICE_CREDENTIALS_UNAVAILABLE",
+            "message":"This installation's identity provider does not support connected-device passwords",
+            "requestId":uuid::Uuid::new_v4().to_string()}))).into_response());
+    }
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let bytes = to_bytes(body, 4096).await.map_err(|_| INVALID)?;
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;

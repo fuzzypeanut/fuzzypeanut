@@ -5,6 +5,7 @@ mod devices;
 mod operator;
 mod trust;
 mod accounts;
+mod federation;
 mod sharing;
 mod workload_keys;
 
@@ -538,6 +539,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/accounts/enrollment", post(accounts::enroll))
                 .route("/internal/v1/identity/accounts/administrators", post(accounts::manage_administrator))
                 .route("/internal/v1/identity/accounts/authenticator-reset", post(accounts::reset_authenticator))
+                .route("/internal/v1/identity/accounts/administrators/step-up", post(federation::step_up_administrator))
+                .route("/internal/v1/identity/invitations/accept-federated", post(federation::accept_invitation))
                 .route("/internal/v1/identity/provider-administration",
                     post(accounts::provider_administration).layer(DefaultBodyLimit::max(4096)))
                 .route("/internal/v1/identity/provider-test",post(record_provider_test))

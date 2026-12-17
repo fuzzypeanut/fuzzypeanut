@@ -35,6 +35,15 @@
 #                    install records it with the cluster's identity, and later commands use only that cluster
 #   FP_CTR           helm only: the node's containerd client, to load images    default "k3s ctr"
 #   FP_POD_CIDR      helm only: the cluster's Pod address block                default 10.42.0.0/16 (K3s)
+#   FP_IDENTITY      fp_auth (default): the bundled native sign-in service. oidc: an external OpenID Connect identity
+#                    provider such as Keycloak instead, with no fp_auth workload, image or database (PRD 0041; INSTALL.md,
+#                    "Using an external identity provider"). Fixed at installation. With oidc, also:
+#   FP_OIDC_ISSUER   the provider's exact HTTPS issuer URL (its discovery document must name the same issuer)
+#   FP_OIDC_CLIENT_ID  the client registered at the provider for both Shells' redirect URIs, which install prints
+#   FP_OIDC_CLIENT_SECRET_FILE  that client's secret, for a confidential client                default: public client
+#   FP_OIDC_EGRESS   the one approved IP address of the issuer's host; every provider connection is pinned to it
+#   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
+#   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
 #                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET and FP_FILES_EXTERNAL_SUBNET give the egress
 #                    networks their subnets
@@ -79,6 +88,8 @@ state="$home/state"
 project=${FP_PROJECT:-fuzzypeanut}
 [[ "$project" =~ ^[a-z0-9][a-z0-9_-]{0,40}$ ]] || { echo 'FP_PROJECT must be a lowercase Compose project name.' >&2; exit 2; }
 # The installation's settings are fixed by its first run; later commands read them back.
+# PRD 0041: the identity provider is chosen once, at installation, and never switched in place.
+requested_identity=${FP_IDENTITY:-}
 settings="$home/settings"
 if [[ -f "$settings" ]]; then
     # shellcheck disable=SC1090
@@ -96,6 +107,12 @@ else
     FP_POD_CIDR=${FP_POD_CIDR:-10.42.0.0/16}
 fi
 FP_TARGET=${FP_TARGET:-compose}
+# Installations made before PRD 0041 use fp_auth.
+FP_IDENTITY=${FP_IDENTITY:-fp_auth}
+[[ "$FP_IDENTITY" =~ ^(fp_auth|oidc)$ ]] || { echo 'FP_IDENTITY must be fp_auth or oidc.' >&2; exit 2; }
+[[ -z "$requested_identity" || "$requested_identity" == "$FP_IDENTITY" ]] || { echo "This installation uses \
+FP_IDENTITY=$FP_IDENTITY; the identity provider cannot be switched in place (INSTALL.md, \"Using an external identity \
+provider\"). Nothing was changed." >&2; exit 2; }
 [[ "$FP_TARGET" =~ ^(compose|helm)$ ]] || { echo 'FP_TARGET must be compose or helm.' >&2; exit 2; }
 [[ "$FP_ORGANIZATION" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo 'FP_ORGANIZATION must be a lowercase identifier.' >&2; exit 2; }
 for value in "$FP_APP_HOST" "$FP_ADMIN_HOST"; do
@@ -105,7 +122,8 @@ for value in "$FP_APP_PORT" "$FP_ADMIN_PORT"; do
     [[ "$value" =~ ^[0-9]{2,5}$ ]] || { echo "Invalid port: $value" >&2; exit 2; }
 done
 FP_FILES_EXTERNAL_STORAGE=${FP_FILES_EXTERNAL_STORAGE:-0}
-export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET
+export FP_ORGANIZATION FP_APP_HOST FP_ADMIN_HOST FP_APP_PORT FP_ADMIN_PORT FP_BIND FP_MAIL_PUBLIC_HOSTS FP_FILES_EXTERNAL_STORAGE FP_TARGET FP_IDENTITY
+export FP_OIDC_ISSUER=${FP_OIDC_ISSUER:-} FP_OIDC_CLIENT_ID=${FP_OIDC_CLIENT_ID:-} FP_OIDC_EGRESS=${FP_OIDC_EGRESS:-} FP_OIDC_STEP_UP_ACR=${FP_OIDC_STEP_UP_ACR:-}
 export FP_OWNER_DEV_POSTGRES_CONFIG_DIR="$FP_SECRETS_DIR/postgres-config"
 # What this installer installs: its release's version, or this checkout's revision.
 installer_revision() {
@@ -123,17 +141,29 @@ apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.26 [mail]=1.0.0-dev.9 [documents]=1.0.0-dev.20
+declare -A release=([contacts]=1.0.0-dev.27 [mail]=1.0.0-dev.9 [documents]=1.0.0-dev.20
     [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13 [files]=1.0.0-dev.7)
-platform=(postgres identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
+# The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
+# them with FP_IDENTITY=oidc. auth_image is the image they run, auth_db their database and provider_key the Identity
+# proof key they sign with.
+if [[ "$FP_IDENTITY" == oidc ]]; then
+    auth_services=(oidc-app oidc-admin) auth_image=oidc-wrapper auth_db=oidc_wrapper provider_key=fp.oidc.provider
+else
+    auth_services=(fp-auth admin-auth) auth_image=fp-auth auth_db=fp_auth provider_key=fp.local.provider
+fi
+platform=(postgres identity "${auth_services[@]}" authorization audit registry fetcher app admin controller activator storage)
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 done_stage() { [[ -f "$state/$1" ]]; }
 mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/$1"; }
+# FP_IDENTITY=oidc runs the OIDC adapters (oidc.compose.yaml); fp-auth and admin-auth are then never created.
+auth_overlay=
+if [[ "$FP_IDENTITY" == oidc ]]; then auth_overlay=$installer/oidc.compose.yaml; fi
 dc() {
     docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
         -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
+        ${auth_overlay:+-f "$auth_overlay"} \
         ${FP_COMPOSE_OVERRIDE:+-f "$FP_COMPOSE_OVERRIDE"} "$@"
 }
 operator() {
@@ -215,6 +245,25 @@ preflight() {
         fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
 }
 
+# PRD 0041: with FP_IDENTITY=oidc, check the operator's identity provider inputs and its discovery document (identity.py)
+# before install changes anything. The client secret and CA are copied into the installation by initialize.
+identity_preflight() {
+    [[ "$FP_IDENTITY" == oidc ]] || return 0
+    local name mounts=() ca=()
+    for name in FP_OIDC_ISSUER FP_OIDC_CLIENT_ID FP_OIDC_EGRESS; do
+        [[ -n "${!name:-}" ]] || fail "FP_IDENTITY=oidc needs $name (INSTALL.md, \"Using an external identity provider\"). Nothing was changed."
+    done
+    [[ "$fp_source" == local ]] || fail 'FP_IDENTITY=oidc is not available yet for an installation made from a published release, which does not carry the OIDC adapter image; install from a clone (FP_SOURCE=local). Nothing was changed.'
+    for name in FP_OIDC_CLIENT_SECRET_FILE FP_OIDC_CA_FILE; do
+        [[ -z "${!name:-}" || ( "${!name}" == /* && -f "${!name}" && -r "${!name}" ) ]] ||
+            fail "$name must name a readable file by its absolute path. Nothing was changed."
+    done
+    if [[ -n "${FP_OIDC_CA_FILE:-}" ]]; then mounts+=(-v "$FP_OIDC_CA_FILE:/ca.pem:ro"); ca=(/ca.pem); fi
+    docker run --rm --read-only "${mounts[@]}" -v "$checkout/$installer/identity.py:/identity.py:ro" "$python_image" \
+        python -B /identity.py "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "${ca[@]}" >&2 ||
+        fail 'The identity provider failed preflight. Nothing was changed.'
+}
+
 # Builds from a disposable copy of each Dockerfile that limits Rust compiler jobs and shares the Cargo caches
 # (rust-build.awk); the checkout is unchanged.
 build() {
@@ -238,7 +287,7 @@ build() {
 build_images() {
     say "Building images $FP_SUITE_TAG (Rust jobs: ${FP_CARGO_JOBS:-2}; the first build takes a while)"
     local component app
-    for component in identity fp-auth authorization audit gateway deployment-controller; do
+    for component in identity "$auth_image" authorization audit gateway deployment-controller; do
         build "fuzzypeanut-$component:$FP_SUITE_TAG" "components/$component/Dockerfile" "components/$component"
     done
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
@@ -269,8 +318,13 @@ initialize() {
     if [[ ! -f "$FP_SECRETS_DIR/development-ca.crt" ]]; then
         rm -rf "$home/.runtime"
         install -d -m 700 "$home/.runtime"
+        # FP_IDENTITY=oidc: the adapters' profile catalog, with the client secret and CA the operator supplied.
+        local inputs=()
+        [[ -z "${FP_OIDC_CLIENT_SECRET_FILE:-}" ]] || inputs+=(-v "$FP_OIDC_CLIENT_SECRET_FILE:/oidc-input/client-secret:ro")
+        [[ -z "${FP_OIDC_CA_FILE:-}" ]] || inputs+=(-v "$FP_OIDC_CA_FILE:/oidc-input/ca.pem:ro")
         docker run --rm --network none -e FP_BOOTSTRAP_GATEWAY_CLIENT=1 -e FP_APP_HOST -e FP_ADMIN_HOST -e FP_TARGET \
-            -e FP_APP_PORT -e FP_ADMIN_PORT -v "$home/.runtime:/owner" \
+            -e FP_APP_PORT -e FP_ADMIN_PORT -e FP_IDENTITY -e FP_OIDC_ISSUER -e FP_OIDC_CLIENT_ID -e FP_OIDC_EGRESS \
+            "${inputs[@]}" -v "$home/.runtime:/owner" \
             -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" \
             python /generate.py "$(id -u)" "$(id -g)"
         mv "$home/.runtime" "$FP_SECRETS_DIR"
@@ -327,10 +381,10 @@ databases() {
     database_up
     say 'Creating databases and running migrations'
     # The applications' databases are provisioned by the controller when each is installed from the source.
-    provision identity fp_auth authorization audit registry
+    provision identity "$auth_db" authorization audit registry
     provision_provisioner
     operator identity identity migrate >/dev/null
-    operator fp-auth fp_auth migrate >/dev/null
+    operator "${auth_services[0]}" "$auth_db" migrate >/dev/null
     operator authorization authorization migrate >/dev/null
     operator audit audit migrate >/dev/null
     registry migrate >/dev/null
@@ -343,7 +397,7 @@ bootstrap() {
     local key actor
     if ! done_stage platform-keys; then
         # owner-controller admits the keys of the workloads the controller enrolls (PRD 0031 increment 3).
-        for key in owner-app owner-admin owner-accounts fp.local.provider fp.authorization owner-controller; do
+        for key in owner-app owner-admin owner-accounts "$provider_key" fp.authorization owner-controller; do
             operator identity identity workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
         for key in owner-app owner-admin owner-delegate; do
@@ -352,8 +406,12 @@ bootstrap() {
         for key in owner-admin owner-controller; do
             operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
-        operator identity identity operator installer add-provider fp_auth urn:fp:auth:local fp.local.provider >/dev/null
-        operator identity identity operator installer enable-provider fp_auth >/dev/null
+        if [[ "$FP_IDENTITY" == oidc ]]; then
+            operator identity identity operator installer add-provider oidc "$FP_OIDC_ISSUER" "$provider_key" >/dev/null
+        else
+            operator identity identity operator installer add-provider fp_auth urn:fp:auth:local fp.local.provider >/dev/null
+        fi
+        operator identity identity operator installer enable-provider "$FP_IDENTITY" >/dev/null
         mark platform-keys
     fi
     if ! done_stage administrator; then
@@ -364,7 +422,7 @@ bootstrap() {
     actor=$(cat "$state/administrator")
     if ! done_stage enrollment; then
         operator_file "$FP_SECRETS_DIR/credentials/enrollment-invitation" identity identity \
-            operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/invitation >/dev/null
+            operator installer bootstrap-enrollment "$actor" "$FP_IDENTITY" /enrollment/invitation >/dev/null
         mark enrollment
     fi
     if ! done_stage policy; then
@@ -659,6 +717,29 @@ stop_applications() {
 }
 
 enrollment_notice() {
+    if [[ "$FP_IDENTITY" == oidc ]]; then
+        cat <<EOF
+
+FuzzyPeanut is installed with all seven applications, signing in through $FP_OIDC_ISSUER.
+
+  Administrative Shell  https://$FP_ADMIN_HOST:$FP_ADMIN_PORT
+  Workspace             https://$FP_APP_HOST:$FP_APP_PORT
+  Certificate authority $FP_SECRETS_DIR/development-ca.crt
+
+Register exactly these two redirect URIs for client $FP_OIDC_CLIENT_ID at the identity provider:
+
+  https://$FP_APP_HOST:$FP_APP_PORT/api/v1/auth/oidc/callback
+  https://$FP_ADMIN_HOST:$FP_ADMIN_PORT/api/v1/auth/oidc/callback
+
+Trust the certificate authority in your browser. Within one hour, the first administrator opens this one-time link
+and signs in at the identity provider; the identity that signs in becomes the administrator's:
+
+  https://$FP_ADMIN_HOST:$FP_ADMIN_PORT/#invitation=$(cat "$FP_SECRETS_DIR/credentials/enrollment-invitation")
+
+If the invitation expires before anyone accepts it, run: bash tools/installer/suite.sh renew-enrollment
+EOF
+        return
+    fi
     cat <<EOF
 
 FuzzyPeanut is installed with all seven applications.
@@ -751,7 +832,7 @@ require_images() {
     shift
     # A release installation's application images live in its package store, from which the controller loads them.
     [[ "$fp_source" == local ]] || set --
-    for image in identity fp-auth authorization audit registry shell deployment-controller "$@"; do
+    for image in identity "$auth_image" authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
     done
     [[ ${#missing[@]} == 0 ]] || fail "These images of revision $tag are not on this host: ${missing[*]}. Nothing was changed."
@@ -953,7 +1034,7 @@ update() {
         fi
         import_images
         operator identity identity migrate >/dev/null
-        operator fp-auth fp_auth migrate >/dev/null
+        operator "${auth_services[0]}" "$auth_db" migrate >/dev/null
         operator authorization authorization migrate >/dev/null
         operator audit audit migrate >/dev/null
         registry migrate >/dev/null
@@ -1137,11 +1218,13 @@ fi
 case "${1:-}" in
   install)
     preflight
+    [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
-            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" >"$settings"
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
+            "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
     if [[ -f "$state/directory" ]]; then
@@ -1259,7 +1342,7 @@ case "${1:-}" in
     docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
         'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
     if ! operator_file "$pending" identity identity \
-        operator installer bootstrap-enrollment "$actor" fp_auth /enrollment/invitation >/dev/null; then
+        operator installer bootstrap-enrollment "$actor" "$FP_IDENTITY" /enrollment/invitation >/dev/null; then
         rm -f "$pending"
         fail 'Identity refused renewal. It refuses while an invitation is still active or after the administrator enrolled.'
     fi
@@ -1276,9 +1359,25 @@ case "${1:-}" in
     docker run --rm --network none -v "$pending:/invitation" "$python_image" python -c \
         'import os, secrets, sys; from pathlib import Path; p=Path("/invitation"); p.write_text(secrets.token_urlsafe(32)); os.chown(p,int(sys.argv[1]),999); p.chmod(0o640)' "$(id -u)"
     if ! retired=$(operator_file "$pending" identity identity \
-        operator installer recover-account "$actor" fp_auth /enrollment/invitation); then
+        operator installer recover-account "$actor" "$FP_IDENTITY" /enrollment/invitation); then
         rm -f "$pending"
         fail 'Identity refused recovery; nothing was changed.'
+    fi
+    if [[ "$FP_IDENTITY" == oidc ]]; then
+        # PRD 0041: the account's provider binding is disabled; there are no native credentials to retire. The
+        # invitation binds whichever provider identity accepts it; recovering the provider account is the provider's.
+        mv -f "$pending" "$FP_SECRETS_DIR/credentials/enrollment-invitation"
+        cat <<EOF
+
+The first administrator is contained: every session and device credential is revoked and the account's identity
+provider sign-in no longer works. Give the owner this one-time recovery link privately. It expires in one hour.
+Opening it signs in at the identity provider, and the identity that signs in becomes the administrator's:
+
+  https://$FP_ADMIN_HOST:$FP_ADMIN_PORT/#invitation=$(cat "$FP_SECRETS_DIR/credentials/enrollment-invitation")
+
+If it expires, run recover-administrator again.
+EOF
+        exit 0
     fi
     # Record the retired subjects first, so a rerun after an interruption always completes the fp_auth step.
     for subject in $retired; do

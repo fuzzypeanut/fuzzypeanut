@@ -6,8 +6,8 @@
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
-  let {onexit}: {onexit: () => void} = $props()
-  let token = $state('')
+  let {onexit, initialToken = ''}: {onexit: () => void; initialToken?: string} = $props()
+  let token = $state(initialToken)
   let setup = $state<Awaited<ReturnType<typeof localSession.prepareEnrollment>>>()
   let login = $state('')
   let password = $state('')

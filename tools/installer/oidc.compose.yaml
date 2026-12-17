@@ -1,0 +1,44 @@
+# PRD 0041: the identity provider is an external OIDC provider (FP_IDENTITY=oidc) instead of fp_auth. suite.sh adds
+# this file to the installation's Compose files and runs these two instances of the generic adapter, one per Shell
+# origin, in place of fp-auth and admin-auth. Both use the provider ID `oidc`, the proof key fp.oidc.provider and the
+# oidc_wrapper database; each reads its profile catalog (the operator's issuer, client and approved address) from
+# FP_HOME/runtime/oidc-<shell>. Only they join oidc-egress, the one network with a route to the identity provider;
+# each pins every provider connection to the single approved address. No host ports are published.
+x-oidc: &oidc
+  image: "fuzzypeanut-oidc-wrapper:${FP_SUITE_TAG}"
+  user: "999:999"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 64
+  mem_limit: 64m
+  restart: unless-stopped
+  networks: [postgres, oidc-egress]
+x-oidc-env: &oidc-env
+  FP_DATABASE_URL_FILE: /run/fp/database-url
+  FP_IDENTITY_ORIGIN: https://identity:8443
+  FP_IDENTITY_CA_FILE: /run/fp/ca.crt
+  FP_PROOF_PRIVATE_KEY_FILE: /run/fp/proof.key
+  FP_PROOF_ISSUER: fp.oidc.provider
+  FP_PROVIDER_ID: oidc
+  FP_OIDC_PROFILE_CATALOG_FILE: /run/fp/oidc-profiles.json
+  FP_OIDC_PROFILE: default
+  # Optional acr value the provider must report for an administrator step-up (suite.sh FP_OIDC_STEP_UP_ACR).
+  FP_OIDC_STEP_UP_ACR: "${FP_OIDC_STEP_UP_ACR:-}"
+services:
+  identity:
+    environment: {FP_ENROLLMENT_PROVIDER_ID: oidc}
+  oidc-app:
+    <<: *oidc
+    environment:
+      <<: *oidc-env
+      FP_BROWSER_ORIGIN: "https://${FP_APP_HOST}:${FP_APP_PORT}"
+    volumes: ["${FP_SECRETS_DIR}/oidc-app:/run/fp:ro"]
+  oidc-admin:
+    <<: *oidc
+    environment:
+      <<: *oidc-env
+      FP_BROWSER_ORIGIN: "https://${FP_ADMIN_HOST}:${FP_ADMIN_PORT}"
+    volumes: ["${FP_SECRETS_DIR}/oidc-admin:/run/fp:ro"]
+networks:
+  oidc-egress: {}

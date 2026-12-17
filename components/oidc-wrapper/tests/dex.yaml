@@ -30,3 +30,12 @@ staticPasswords:
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: migrate
     userID: "6c9b3f1e-6f1d-4a43-9a0b-2b8f7b3e9c21"
+  # PRD 0041: test-only accounts that accept federated invitations (same fixture password).
+  - email: "invitee@example.com"
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: invitee
+    userID: "3f0d8a52-5d0b-4a61-8f9e-7b2a8c1d4e01"
+  - email: "invitee2@example.com"
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: invitee2
+    userID: "9a7c2e14-3b6d-4f80-a1c5-d2e3f4a5b602"

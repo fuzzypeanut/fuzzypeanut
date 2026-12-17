@@ -41,7 +41,7 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](../prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
-- [ ] Approve the drafts [PRD 0041](../prds/Todo/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
+- [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
 - [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](../prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](../prds/Todo/0050-spreadsheets-office-fidelity.md).
@@ -104,3 +104,10 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (AMD64 and ARM64) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
+
+## External identity provider (PRD 0041)
+
+CI qualifies an installation without fp_auth against a test-only Keycloak. These need a real provider:
+
+- [ ] Install with `FP_IDENTITY=oidc` against your own provider (for example Keycloak or Authentik) with multi-factor authentication required for administrators, following [INSTALL.md](../INSTALL.md#using-an-external-identity-provider). Check that appointing an administrator asks for a fresh sign-in including the second factor, and whether the Shell still warns that multi-factor authentication was not reported (it depends on the provider's `amr`/`acr`).
+- [ ] Confirm that phones cannot add CardDAV or CalDAV accounts on such an installation (owner decision 2026-12-17) is acceptable for your household, or ask for device credentials in Identity.

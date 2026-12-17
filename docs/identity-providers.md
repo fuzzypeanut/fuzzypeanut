@@ -18,6 +18,17 @@ Moving sign-in to another provider is separately admitted with Gateway `accountM
 
 Unlinking is separately admitted with Gateway `accountUnlinking` and the adapter's `identity:unlink-federated-account` scope. The wrapper uses `FP_OIDC_ACCOUNT_LINKING=1` for both account operations. The user starts from an active session on a different provider and verifies the identity being retired using the OIDC flow. Identity disables that exact binding and revokes its sessions while preserving the alternate sign-in. The retired identity key stays reserved to prevent reassignment. The protected operator and migration commands share the retirement function.
 
+## Installing without fp_auth (PRD 0041)
+
+fp_auth is the default, not a requirement. An installation may select an external OpenID Connect provider instead (`FP_IDENTITY=oidc` with Compose, `identity.provider: oidc` with Helm; see [INSTALL.md](../INSTALL.md#using-an-external-identity-provider)). It then runs no fp_auth workload and has no fp_auth database. Two generic OIDC adapters, one per Shell origin, share one provider registration (`oidc`), one proof key and one database.
+
+- **Invitations.** Bootstrap, organization and recovery invitations are accepted by signing in at the provider. Identity binds the verified issuer and subject to the invited account and consumes the invitation in one transaction (`identity:accept-federated-invitation`). It never links by email, username or display name.
+- **Appointing an administrator** requires a fresh provider sign-in: `prompt=login` and `max_age=300`, with the ID token's `auth_time` at most 300 seconds old, and the configured `acr` when the adapter sets `FP_OIDC_STEP_UP_ACR` (`identity:step-up-account-administrators`). Otherwise the change is refused with `STEP_UP_REQUIRED`. Multi-factor authentication is the provider's job. When the ID token reports neither `mfa` or two methods in `amr` nor the required `acr`, the administrative Shell warns that multi-factor authentication was not reported. Owner decision 2026-12-17, open to revision.
+- **Device credentials.** CardDAV and CalDAV device passwords are fp_auth credentials. Without fp_auth, creating one answers 409 `DEVICE_CREDENTIALS_UNAVAILABLE`, and the Contacts and Calendar panels explain it. Owner decision 2026-12-17, open to revision.
+- **Native credentials** (password, TOTP, passkeys, recovery codes) are not offered: `/api/v1/auth/local/*` answers 404 except sign-out and `devices` (409 above), and the Shell hides their controls.
+
+Tested against Keycloak 26.4 (digest-pinned, test-only, in `tools/installer/tests/oidc.sh`).
+
 ## Provider families and delivery
 
 | Provider | Planned integration |
