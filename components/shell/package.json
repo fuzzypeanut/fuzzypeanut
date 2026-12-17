@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json"
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test tests/contextual-actions.mjs tests/workspace-route.mjs"
   },
   "dependencies": {
     "qrcode": "1.5.4",

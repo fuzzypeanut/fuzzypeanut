@@ -68,10 +68,15 @@ export const localSession = {
 }
 
 export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
+/** A contextual action this member may use (contracts/contextual-actions-v1.md). */
+export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
+/** Field constraints of a served point, from its signed version 1 contract. */
+export interface PointFields { fields: Record<string, {maxLength: number; format?: 'uuid' | 'email'}> }
+export interface ApplicationCatalog { applications: ApplicationSummary[]; actions?: ContextualAction[]; points?: Record<string, PointFields> }
 
 export const discovery = {
   organizations: (signal?: AbortSignal) => shell.listOrganizations({signal}),
-  applications: (organization: string, signal?: AbortSignal): Promise<{applications: ApplicationSummary[]}> =>
+  applications: (organization: string, signal?: AbortSignal): Promise<ApplicationCatalog> =>
     shell.listApplications({organization}, {signal})
 }
 
@@ -109,6 +114,14 @@ export interface MountContext {
   subscribeOptionalCapabilities?: (listener: (bindings: Readonly<Record<string, string>>) => void) => () => void
   /** Navigates within this application. A successful navigation can remount the module. */
   navigate?: (relativePath: string) => boolean
+  /**
+   * Contextual actions 1.0.0: the Shell renders the actions other applications contribute to one of this application's
+   * own extension points into `element`, and keeps them current. `values` is called at the moment of a click. Returns
+   * the function that removes the menu. Absent when the Shell offers no contextual actions.
+   */
+  actions?: {mount(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}): () => void}
+  /** A one-shot contextual action this application contributed and the member chose. The values are untrusted input. */
+  action?: Readonly<{handler: string; values: Readonly<Record<string, string>>}>
   signal: AbortSignal
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }

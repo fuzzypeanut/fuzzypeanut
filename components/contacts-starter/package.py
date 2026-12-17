@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 root, image, frontend, original_trust, *releases = sys.argv[1:]
-version = releases[0] if releases else "1.0.0-dev.25"
+version = releases[0] if releases else "1.0.0-dev.26"
 root = Path(root)
 operator = root / "operator"
 private = Path(os.environ.get("FP_PUBLISHER_KEY", root / "ca" / "calendar-publisher.key"))
@@ -49,6 +49,8 @@ if not (packages / digest.removeprefix("sha256:")).is_file():
 health = dict(path="/health", timeoutSeconds=2, periodSeconds=10)
 api = Path(__file__).with_name("contacts.openapi.json").read_bytes()
 suggestions = Path(__file__).with_name("contact-suggestions.openapi.json").read_bytes()
+# Contextual actions 1.0.0 (PRD 0042): the point other applications contribute contact actions to.
+contact_actions = Path(__file__).with_name("contact-actions.schema.json").read_bytes()
 manifest = {
     "schemaVersion": "1.0.0",
     "id": plugin,
@@ -77,7 +79,10 @@ manifest = {
     "registrations": {"routes": [{"id": "personal", "prefix": "/api/v1/plugins/" + plugin, "service": "api",
                                    "methods": ["GET", "POST", "PUT", "DELETE"], "permission": action,
                                    "contract": {"path": "/contacts.openapi.json", "digest": stage(api)}}],
-                      "resourceTypes": []},
+                      "resourceTypes": [],
+                      "extensionPoints": [{"id": plugin + ".contact-actions", "version": "1.0.0",
+                                           "contract": {"path": "/contact-actions.schema.json",
+                                                        "digest": stage(contact_actions)}}]},
     "events": {"published": [], "subscribed": []},
     "upgrade": {"from": ">=1.0.0-dev.1 <2.0.0", "strategy": "compatible"},
     "integrity": {"keyId": key_id}

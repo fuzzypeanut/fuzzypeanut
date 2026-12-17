@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Contacts contact actions 1.0.0",
+  "description": "The values Contacts supplies to a contextual action on its contact view (contracts/contextual-actions-v1.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "format": "uuid", "maxLength": 36, "description": "The contact's ID in Contacts."},
+    "email": {"type": "string", "format": "email", "maxLength": 254, "description": "The contact's primary email address."},
+    "displayName": {"type": "string", "maxLength": 200, "description": "The contact's name."}
+  }
+}

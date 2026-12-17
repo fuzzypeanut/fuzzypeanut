@@ -6,6 +6,8 @@ declare const contactsStyles: string
 export type Context = {
   organization: string
   signal: AbortSignal
+  /** Contextual actions 1.0.0: the Shell draws the actions contributed to one of this application's points. */
+  actions?: {mount(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}): () => void}
   request<T>(path: string, options?: RequestInit): Promise<T>
 }
 

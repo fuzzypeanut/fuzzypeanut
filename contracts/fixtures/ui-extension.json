@@ -51,19 +51,7 @@
     "mountApi": ">=1.0.0 <2.0.0"
   },
   "registrations": {
-    "contributions": [
-      {
-        "id": "schedule",
-        "point": "org.fuzzypeanut.contacts.resource-actions",
-        "version": "1.0.0",
-        "handler": "schedule",
-        "label": "Schedule meeting",
-        "order": 100,
-        "permission": "org.fuzzypeanut.calendar.read",
-        "capability": "org.fuzzypeanut.contacts.lookup",
-        "resourceType": "org.fuzzypeanut.contacts.contact"
-      }
-    ]
+    "contributions": []
   },
   "events": {
     "published": [],

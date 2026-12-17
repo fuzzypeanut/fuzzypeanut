@@ -121,7 +121,7 @@ apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.25 [mail]=1.0.0-dev.8 [documents]=1.0.0-dev.20
+declare -A release=([contacts]=1.0.0-dev.26 [mail]=1.0.0-dev.9 [documents]=1.0.0-dev.20
     [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13 [files]=1.0.0-dev.7)
 platform=(postgres identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
 
