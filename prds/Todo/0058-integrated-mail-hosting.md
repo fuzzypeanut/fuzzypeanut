@@ -1,6 +1,6 @@
 # PRD — Self-hosted, domain-based mail infrastructure
 
-Status: **Proposed, first-party deployment objective.** Recorded from the owner direction of 2026-12-08. Not started. The publication assignment does not implement it.
+Status: **Deferred (owner-directed, 2026-12-17).** Paused until after Mail has moved into its own repository ([PRD 0052](0052-component-repositories.md)); it will then be specified in depth with the owner. Recorded from the owner direction of 2026-12-08. Not started.
 
 ## Goal
 

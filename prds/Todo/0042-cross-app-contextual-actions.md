@@ -1,6 +1,6 @@
 # PRD — Cross-app contextual actions
 
-Status: **Draft, awaiting owner approval. Implementation not started.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implementation not started.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 

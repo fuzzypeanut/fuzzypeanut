@@ -78,7 +78,7 @@ These are planning baselines. Each milestone must be refined into independently 
    - [0052 Component repositories](Todo/0052-component-repositories.md) needs 0040's release scheme and 0031's install path.
    - [0053 Developer, installation and distribution scopes](Todo/0053-ecosystem-follow-ons.md): INST-01 replaces the installer's hardcoded application list with a selection resolved from manifests, after 0043 has inverted the editors' edges.
    - [0054 Capability provider administration](Todo/0054-capability-provider-administration.md), then the provider and migration follow-ups that reuse it: [0055 Contacts migration](Todo/0055-contacts-provider-migration.md), [0056 Calendar migration](Todo/0056-calendar-provider-migration.md), [0057 Calendar resource booking](Todo/0057-calendar-resource-booking.md).
-   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md), new infrastructure after the client apps are complete.
+   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md): deferred (2026-12-17) until after Mail moves to its own repository (0052), then specified in depth with the owner.
    - [0059 Provider roadmap](Todo/0059-provider-roadmap.md) and [0060 AI roadmap](Todo/0060-ai-roadmap.md), Track D after the core product.
    - [0061 Foundation release qualification](Todo/0061-foundation-release-qualification.md) last: it collects every production gate.
 

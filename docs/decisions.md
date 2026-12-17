@@ -86,3 +86,16 @@ Local filesystem storage for Files ([PRD 0047](../prds/Done/0047-files-storage-a
 ## Files external storage (owner-directed, 2026-12-15)
 
 External storage for Files ([PRD 0048](../prds/Done/0048-files-interoperability.md) increment 2) is option A: operator-approved external storage, limited to S3-compatible destinations in this increment (for example Backblaze B2, Wasabi or MinIO). The operator approves each named destination with the existing secret-reference and egress-profile delivery, on Compose and Helm. Members and administrators supply no URLs or credentials at runtime. The organization administrator exposes an approved destination to chosen members or groups as a folder in Files. Member-added credentials (option B), consumer cloud drives (option C) and WebDAV-backed mounts are deferred.
+
+## Identity, contextual actions, component repositories and mail hosting (owner-directed, 2026-12-17)
+
+- **[PRD 0041](../prds/Todo/0041-external-identity-provider.md) approved.** Both owner questions take the recommendation, open to revision later:
+  1. *Device credentials without fp_auth:* an installation using an external IdP refuses CardDAV/CalDAV device credentials with a documented code. Moving device credentials into Identity is a separate, later PRD.
+  2. *Step-up:* a fresh IdP sign-in (`prompt=login`, `max_age=300`, verified `auth_time`) is the equivalent of fp_auth's password plus TOTP for appointing administrators. MFA is left to the IdP's configuration, and the administrative Shell warns when the IdP does not report that MFA was used (`amr`/`acr`).
+- **[PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) approved** as written.
+- **[PRD 0052](../prds/Todo/0052-component-repositories.md) decisions:**
+  - *D-2 Template:* one plugin template, with a provider option rather than a second template.
+  - *D-3 Package hosting:* SDKs and the design system will be published to crates.io and npm, and PyPI for the Python SDK, but only when the project is ready for its official beta release. Until then, only container builds are published, and moved components keep the interim exact-commit Git pins (decision (b) of 2026-12-13).
+  - *D-4 Repositories:* the owner authorizes creating the component repositories in the `fuzzypeanut` organization and splitting their history into them.
+  - *D-5 Cross-repository qualification:* each component's CI qualifies against a pinned suite manifest, with a scheduled run against the latest platform release. Compatibility bugs become regression tests as they occur, in every repository involved: when the foo and bar plugins are incompatible under, say, Hungarian, each repository gains a test for its counterpart in Hungarian.
+- **[PRD 0058](../prds/Todo/0058-integrated-mail-hosting.md) deferred.** Integrated mail hosting is paused until after Mail has moved into its own repository (PRD 0052). It will then be specified in depth with the owner, who has extensive mail-server experience.
