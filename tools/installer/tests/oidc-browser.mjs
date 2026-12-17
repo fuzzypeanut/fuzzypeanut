@@ -311,7 +311,7 @@ try {
     const context = await newContext(sessionFile)
     if (phase === 'seed') {
       const name = 'OIDC Persistence ' + randomUUID().slice(0, 8)
-      const contact = await call(context, 'POST', 'org.fuzzypeanut.contacts', '/contacts', {name, email: 'oidc@example.invalid'}, [201])
+      const contact = await call(context, 'POST', 'org.fuzzypeanut.contacts', '/contacts', {name, email: 'oidc@example.invalid', telephone: '+1 555 0100'}, [201])
       await writeFile('/state/oidc-seed.json', JSON.stringify({name, contact: contact.id}), {mode: 0o600})
       pass('created a synthetic contact')
     } else {
