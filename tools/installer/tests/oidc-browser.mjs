@@ -203,6 +203,14 @@ try {
     const page = await newPage(context)
     for (const plugin of ['org.fuzzypeanut.contacts', 'org.fuzzypeanut.calendar']) {
       await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+      // The panels live in Contacts' "Manage Contacts" disclosure and in Calendar's settings menu.
+      if (plugin.endsWith('contacts')) {
+        const management = page.getByText('Manage Contacts', {exact: true})
+        await management.waitFor()
+        if (!await management.evaluate(summary => summary.parentElement.open)) await management.click()
+      } else {
+        await page.getByLabel('Calendar settings', {exact: true}).click()
+      }
       await page.getByText("this installation's identity provider does not issue device passwords", {exact: false}).waitFor()
       assert.equal(await page.getByRole('button', {name: 'Connected devices'}).count(), 0)
     }
