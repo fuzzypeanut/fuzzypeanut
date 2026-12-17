@@ -92,7 +92,8 @@ impl Trust {
                         | "identity:workload-admission"
                         | "identity:record-provider-test" | "identity:activate-provider"
                         | "identity:link-federated-account" | "identity:unlink-federated-account"
-                        | "identity:migrate-federated-account"))
+                        | "identity:migrate-federated-account" | "identity:accept-federated-invitation"
+                        | "identity:step-up-account-administrators"))
                     // Only a platform principal may admit workload keys, never a workload itself.
                     && !(workload_issuer(&issuer) && entry.scopes.contains(ADMISSION_SCOPE))
                     && (entry.scopes.iter().all(|s| s != ADMISSION_SCOPE) || entry.scopes.len() == 1),

@@ -19,6 +19,13 @@ device_scopes = {
 # The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
 # It also carries out an account administrator's authenticator reset of another account (PRD 0008).
 provider_scopes = {"fp.local.provider": ["identity:revoke", "identity:reset-account-authenticator"]}
+# PRD 0041: FP_IDENTITY=oidc replaces fp_auth with an external OIDC identity provider. Two instances of the generic
+# adapter (oidc-app, oidc-admin), one per Shell origin, share the provider ID, proof key and database; there is no
+# fp_auth directory, key, database or provider. The adapter establishes sessions, accepts invitations and confirms an
+# administrator change with a fresh provider sign-in.
+oidc = os.environ.get("FP_IDENTITY", "fp_auth") == "oidc"
+OIDC_PROVIDER, OIDC_WORKLOAD = "oidc", "fp.oidc.provider"
+oidc_scopes = ["identity:establish", "identity:accept-federated-invitation", "identity:step-up-account-administrators"]
 # The deployment controller's X25519 input key (PRD 0031): the administrative Gateway seals administrator-entered plugin
 # secrets to its public key, and only the controller holds the private key. The Gateway takes the raw public key.
 SPKI_X25519 = bytes.fromhex("302a300506032b656e032100")
@@ -67,6 +74,8 @@ if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     path = root / "identity/trust.json"
     config = json.loads(path.read_text())
     for principal, scopes in (*device_scopes.items(), *provider_scopes.items()):
+        if principal not in config:
+            continue  # FP_IDENTITY=oidc has no fp.local.provider
         config[principal]["scopes"] = list(dict.fromkeys(config[principal]["scopes"] + scopes))
     metadata = path.stat()
     temporary = path.with_name("trust.carddav.tmp")
@@ -78,7 +87,8 @@ if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     sys.exit()
 
 uid, gid = map(int, sys.argv[1:])
-directories = ("postgres", "identity", "fp-auth", "admin-auth", "authorization", "audit",
+auth_dirs = ("oidc-app", "oidc-admin") if oidc else ("fp-auth", "admin-auth")
+directories = ("postgres", "identity", *auth_dirs, "authorization", "audit",
                "registry", "app", "admin", "controller", "activator", "packages", "workload-credentials")
 for name in (*directories, "operator", "credentials", "ca"):
     (root / name).mkdir()
@@ -133,7 +143,9 @@ put("operator/ca.crt",ca)
 admin_password=secrets.token_hex(32)
 put("postgres/admin-password",admin_password)
 put("operator/admin-password",admin_password)
-for service, runtime in (("identity","identity"),("fp_auth","fp-auth"),("authorization","authorization"),
+# The sign-in service's database: fp_auth's, or the OIDC adapter's. Both of its instances share it.
+auth_db = "oidc_wrapper" if oidc else "fp_auth"
+for service, runtime in (("identity","identity"),(auth_db,auth_dirs[0]),("authorization","authorization"),
                          ("audit","audit"),("registry","registry")):
     for role in ("migration","runtime"):
         password=secrets.token_hex(32)
@@ -144,17 +156,15 @@ for service, runtime in (("identity","identity"),("fp_auth","fp-auth"),("authori
         filename=f"{service}-url" if role=="migration" else "database-url"
         url=f"postgresql://{name}_{role}:{password}@postgres/{name}?sslrootcert={mount}/ca.crt"
         put(f"{destination}/{filename}",url)
-        if service=="fp_auth" and role=="runtime":
-            put("admin-auth/database-url",url)
+        if service==auth_db and role=="runtime":
+            put(f"{auth_dirs[1]}/database-url",url)
+        if role=="runtime":
             (root/f"{destination}/{service}-{role}-password").unlink()
-        elif role=="runtime":
-            (root/f"{destination}/{service}-{role}-password").unlink()
-            put(f"operator/{service}-runtime-password",password)
-        if role=="runtime" and service=="fp_auth":
             put(f"operator/{service}-runtime-password",password)
 
+provider_key = OIDC_WORKLOAD if oidc else "fp.local.provider"
 for name in ("owner-app","owner-admin","owner-accounts","owner-registry","owner-controller",
-             "owner-activator","owner-delegate","owner-identity","owner-auth","owner-registry-audit","fp.local.provider"):
+             "owner-activator","owner-delegate","owner-identity","owner-auth","owner-registry-audit",provider_key):
     openssl("genpkey","-algorithm","ED25519","-out",f"operator/{name}.pem")
     openssl("pkey","-in",f"operator/{name}.pem","-pubout","-out",f"operator/{name}.pub")
     if name in ("owner-app","owner-admin","owner-accounts","owner-registry"):
@@ -168,15 +178,34 @@ for directory, key in (("controller","controller"),("activator","controller"),("
 copy("operator/owner-delegate.pem","identity/delegate.key")
 # Identity signs its account security events for Audit with its own writer key.
 copy("operator/owner-identity.pem","identity/audit.key")
-for service in ("fp-auth","admin-auth"):
-    copy("operator/owner-auth.pem",f"{service}/audit.key")
+if not oidc:
+    for service in auth_dirs:
+        copy("operator/owner-auth.pem",f"{service}/audit.key")
 # The Registry signs source and publisher-trust administration events with its own writer key (PRD 0031).
 copy("operator/owner-registry-audit.pem","registry/audit.key")
-totp_key=secrets.token_urlsafe(32)
-for service in ("fp-auth","admin-auth"):
-    copy("operator/fp.local.provider.pem",f"{service}/proof.key")
-    put(f"{service}/totp-key",totp_key)
-put("operator/totp-key",totp_key)
+if oidc:
+    # The operator's IdP inputs (suite.sh preflight checked them): the adapters' profile catalog names the issuer,
+    # the one approved address every IdP connection is pinned to, the client and, when given, its secret and CA.
+    issuer, client, address = (os.environ[name] for name in ("FP_OIDC_ISSUER", "FP_OIDC_CLIENT_ID", "FP_OIDC_EGRESS"))
+    endpoint = {"issuer": issuer, "address": address}
+    profile = {"endpointRef": "idp", "clientId": client}
+    supplied = Path("/oidc-input")
+    for service in auth_dirs:
+        copy(f"operator/{provider_key}.pem",f"{service}/proof.key")
+        if (supplied/"ca.pem").is_file():
+            (root/service/"oidc-ca.pem").write_bytes((supplied/"ca.pem").read_bytes())
+            endpoint["caFile"] = "/run/fp/oidc-ca.pem"
+        if (supplied/"client-secret").is_file():
+            (root/service/"oidc-client-secret").write_bytes((supplied/"client-secret").read_bytes())
+            profile["credentialRef"] = "client"
+        put(f"{service}/oidc-profiles.json", {"endpoints": {"idp": endpoint}, "profiles": {"default": profile},
+            "credentials": {"client": "/run/fp/oidc-client-secret"} if "credentialRef" in profile else {}})
+else:
+    totp_key=secrets.token_urlsafe(32)
+    for service in auth_dirs:
+        copy("operator/fp.local.provider.pem",f"{service}/proof.key")
+        put(f"{service}/totp-key",totp_key)
+    put("operator/totp-key",totp_key)
 (root/"controller/docker.sock").touch()
 generate_input_key(root)
 generate_database_key(root)
@@ -188,14 +217,18 @@ def trust(service, entries):
         public=f"/run/fp/{principal}.pub"
         copy(f"operator/{principal}.pub",f"{service}/{principal}.pub")
         rules[principal]={"keys":{"default":public},"scopes":scopes}
-        if principal=="fp.local.provider":
+        if principal==provider_key:  # its proofs carry no key ID
             rules[principal]["public_key_file"]=public
     put(f"{service}/trust.json",rules)
 
 session_scopes=["identity:inspect","identity:appearance","identity:revoke","identity:delegate"]
+if oidc:
+    provider_trust={OIDC_WORKLOAD:oidc_scopes}
+else:
+    provider_trust={"fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]}
 trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-admin":session_scopes,
     "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy"],
-    "fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"],
+    **provider_trust,
     # The controller admits the readiness key of each workload it enrolls, and nothing else (PRD 0031 Q1).
     "owner-controller":["identity:workload-admission"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
@@ -221,9 +254,15 @@ for role, port in ports.items():
     key=signer(f"owner-{role}")
     config={"publicOrigin":f"https://{hosts[role]}:{port}","identity":peer("identity"),
             "registry":peer("registry"),"authorization":peer("authorization"),
-            "localAuth":peer("admin-auth" if role=="admin" else "fp-auth"),
             "registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
             "sessionRevocationKey":key,"workloads":{}}
+    if oidc:
+        # The Shell's own adapter instance; the browser leaves for the issuer's origin to sign in.
+        idp_origin = "https://" + os.environ["FP_OIDC_ISSUER"].split("/")[2]
+        config["federation"] = {"providers": [{**peer(f"oidc-{role}"), "id": OIDC_PROVIDER,
+                                               "authorizationOrigin": idp_origin}]}
+    else:
+        config["localAuth"] = peer("admin-auth" if role=="admin" else "fp-auth")
     if role=="admin":
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
             audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),

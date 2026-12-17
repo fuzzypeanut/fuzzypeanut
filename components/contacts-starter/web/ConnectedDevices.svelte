@@ -11,6 +11,8 @@
 
   let {context,books}: {context:Context;books:Book[]}=$props()
   let enabled=$state(false)
+  // PRD 0041: an installation whose identity provider is not fp_auth issues no device passwords.
+  let unsupported=$state(false)
   let open=$state(false)
   let busy=$state(false)
   let error=$state('')
@@ -72,8 +74,11 @@
     return id==='personal'?'Personal address book':books.find(book=>book.id===id)?.name??'Previously selected address book'
   }
   onMount(() => {
-    void request<{carddav?:boolean;local?:boolean}>('/api/v1/auth/methods')
-      .then(methods=>enabled=methods.carddav===true&&methods.local===true).catch(()=>{})
+    void request<{carddav?:boolean;local?:boolean;deviceCredentials?:boolean}>('/api/v1/auth/methods')
+      .then(methods=>{
+        enabled=methods.carddav===true&&methods.local===true
+        unsupported=methods.carddav===true&&methods.deviceCredentials===false
+      }).catch(()=>{})
   })
 </script>
 
@@ -123,6 +128,8 @@
       </form>
     {/if}
   </Dialog>
+{:else if unsupported}
+  <Status kind="info">Connected devices are unavailable: this installation's identity provider does not issue device passwords.</Status>
 {/if}
 
 <style>

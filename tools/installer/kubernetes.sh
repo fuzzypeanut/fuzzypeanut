@@ -25,8 +25,8 @@ fp_target=kubernetes
 namespace=fuzzypeanut-system
 workloads=fp-workloads
 chart=components/deploy/helm/suite
-runtime_dirs=(postgres postgres-config identity fp-auth admin-auth authorization audit registry app admin controller activator storage)
-deployments=(identity fp-auth admin-auth authorization audit registry fetcher app admin controller activator storage)
+runtime_dirs=(postgres postgres-config identity "${auth_services[@]}" authorization audit registry app admin controller activator storage)
+deployments=(identity "${auth_services[@]}" authorization audit registry fetcher app admin controller activator storage)
 
 cluster_file="$home/cluster"
 owned="fuzzypeanut.io/installation"
@@ -108,7 +108,7 @@ import_images() {
     if [[ "$fp_source" == release ]]; then release_node_images; return; fi
     local image missing=() component app
     local images=()
-    for component in identity fp-auth authorization audit registry shell deployment-controller "${apps[@]}"; do
+    for component in identity "$auth_image" authorization audit registry shell deployment-controller "${apps[@]}"; do
         images+=("fuzzypeanut-$component:$FP_SUITE_TAG")
     done
     for image in "${images[@]}"; do
@@ -196,6 +196,18 @@ chart_values() {
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
         --set "filesExternalStorage.enabled=$([[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && echo true || echo false)"
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
+    # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
+    # with egress only to the approved address of the issuer's host.
+    chart_args+=(--set-string "identity.provider=$FP_IDENTITY")
+    if [[ "$FP_IDENTITY" == oidc ]]; then
+        local authority=${FP_OIDC_ISSUER#https://} port=443 prefix=32
+        authority=${authority%%/*}
+        [[ "$authority" != *:* ]] || port=${authority##*:}
+        [[ "$FP_OIDC_EGRESS" != *:* ]] || prefix=128
+        chart_args+=(--set-json "oidcProviders=$(jq -cn --arg cidr "$FP_OIDC_EGRESS/$prefix" --argjson port "$port" \
+            '[("app", "admin") | {id: ., provider: "oidc", proofIssuer: "fp.oidc.provider", profile: "default", shell: .,
+              egress: [{cidr: $cidr, port: $port}]}]')")
+    fi
     # A published release runs exactly the references its verified suite.json pins (R-9).
     if [[ "$fp_source" == release ]]; then
         local plan=$home/verified-plan/plan.json name
@@ -223,7 +235,8 @@ service_pod() {
     if [[ ! -s "$rendered" ]]; then
         chart_values
         helm template fuzzypeanut "$chart" -n "$namespace" "${chart_args[@]}" --set platform=true \
-            --show-only templates/platform.yaml | kubectl create --dry-run=client -o json -f - >"$rendered.partial"
+            --show-only templates/platform.yaml ${auth_overlay:+--show-only templates/oidc.yaml} |
+            kubectl create --dry-run=client -o json -f - >"$rendered.partial"
         mv "$rendered.partial" "$rendered"
     fi
     # kubectl prints one List or a stream of objects, depending on its version.

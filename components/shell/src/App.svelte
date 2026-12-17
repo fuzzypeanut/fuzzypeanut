@@ -846,6 +846,8 @@
           </label>
         </section>
       {/if}
+      <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
+      {#if methods?.local}
       <section class="fp-panel" aria-label="Sign-in options">
       <h2>Sign-in options</h2>
       {#if supportsPasskeys()}
@@ -863,6 +865,7 @@
         {/if}
       {/if}
       </section>
+      {/if}
       {#if methods?.local}<RecoveryCodes />{/if}
       {#if signInProviders.length && (methods?.federatedAccountLinking || methods?.federatedAccountUnlinking
         || methods?.federatedAccountMigration)}
