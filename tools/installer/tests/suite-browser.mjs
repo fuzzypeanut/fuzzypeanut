@@ -1045,7 +1045,7 @@ try {
         }
         await review.getByLabel('Allow the signed frontend to run in the application Shell').check()
         await review.getByLabel(`Allow members to open ${name}`).check()
-        await review.getByLabel('Group', {exact: true}).selectOption('members')
+        await review.getByRole('combobox', {name: /^Group(?! allowed)/}).selectOption('members')
         await review.getByRole('button', {name: 'Confirm installation', exact: true}).click()
         await review.waitFor({state: 'hidden'})
         try {
