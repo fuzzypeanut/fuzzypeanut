@@ -291,7 +291,7 @@ Status: implemented in PR #105. Pull-request verification is the `release-instal
 
 ## Increment 5: Helm installs releases
 
-Status: implemented in this increment's PR; pull-request verification is the K3s legs of `release-install` (A-32 to A-35). The K3s legs of `release-smoke` on `main` (A-11) have never run: like the Compose legs, they need owner actions 1 to 7.
+Status: implemented in PR #107; `Release` run 50001212389 passed the K3s legs on AMD64 and ARM64; pull-request verification is the K3s legs of `release-install` (A-32 to A-35). The K3s legs of `release-smoke` on `main` (A-11) have never run: like the Compose legs, they need owner actions 1 to 7.
 
 **What changed.** `FP_TARGET=helm` is no longer refused from a release bundle. Everything up to and including verification is the Compose release path unchanged (`release_fetch`): `suite.json`, the bundle digest, the index and every blob. Then:
 
