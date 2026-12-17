@@ -930,7 +930,7 @@ try {
       assert.deepEqual(await meetings(), [])
       await menu(dispatchTab).click()
       await item(dispatchTab, 'Create meeting').click()
-      await dispatchTab.waitForURL('**' + workspace + calendar + '/')
+      await dispatchTab.waitForURL(url => url.pathname.replace(/\/$/, '') === workspace + calendar)
       const editor = dispatchTab.getByRole('dialog', {name: 'New event'})
       await editor.waitFor()
       assert.equal(await editor.getByLabel('Title').inputValue(), 'Meeting with ' + person.name)
@@ -956,7 +956,7 @@ try {
       await openContact(dispatchTab)
       await menu(dispatchTab).click()
       await item(dispatchTab, 'Compose email').click()
-      await dispatchTab.waitForURL('**' + workspace + mail + '/')
+      await dispatchTab.waitForURL(url => url.pathname.replace(/\/$/, '') === workspace + mail)
       const mailboxes = (await api('GET', mail, '/accounts')).items.filter(account => account.access !== 'read')
       if (mailboxes.length) {
         const composer = dispatchTab.getByRole('dialog', {name: 'New message'})

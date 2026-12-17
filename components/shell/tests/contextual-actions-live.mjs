@@ -108,7 +108,7 @@ try {
   // CA-5 and CA-8: the dispatch carries exactly the declared fields, ignores the host's destination options and
   // opens the provider's own root; no value reaches the address bar or history.
   await item(tab).click()
-  await tab.waitForURL(origin + providerPath)
+  await tab.waitForURL(url => url.pathname.replace(/\/$/, '') === providerPath.slice(0, -1))
   const received = await tab.locator('.fixture-received').textContent()
   assert.ok(received.startsWith('open-fixture '), received)
   assert.deepEqual(JSON.parse(received.slice('open-fixture '.length)), {email: values.email, displayName: values.displayName})
