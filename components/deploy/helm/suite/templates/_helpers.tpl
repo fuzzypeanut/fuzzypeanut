@@ -70,6 +70,9 @@ spec:
       automountServiceAccountToken: false
       {{- end }}
       {{- include "fp.podSecurity" . | nindent 6 }}
+      {{- /* In-cluster names such as name.namespace.svc.cluster.local resolve before the node's search domains: with
+           the default ndots 5 an offline upstream fails those search candidates and musl gives up (R-10). */}}
+      dnsConfig: {options: [{name: ndots, value: "4"}]}
       containers:
         - name: {{ .name }}
           image: {{ .image | quote }}

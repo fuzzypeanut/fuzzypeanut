@@ -360,6 +360,8 @@ jobs:
                 echo "== $namespace $pod"; kubectl -n "$namespace" logs "$pod" --tail 40 --all-containers 2>&1 || true
               done
             done
+            kubectl -n kube-system logs deploy/coredns --tail 40 || true
+            docker exec fp-ci-k3s cat /etc/resolv.conf || true
             docker exec fp-ci-k3s ctr -n k8s.io images ls -q || true
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
