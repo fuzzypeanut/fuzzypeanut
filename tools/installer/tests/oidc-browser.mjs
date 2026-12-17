@@ -218,8 +218,9 @@ try {
     await open(page, origin)
     await page.getByRole('button', {name: 'Account', exact: true}).first().click()
     await page.getByRole('heading', {name: 'Session'}).waitFor()
+    // Exact matches: the page description itself mentions "sign-in options".
     for (const text of ['Sign-in options', 'Enroll a passkey', 'Recovery codes', 'Change password', 'Replace authenticator']) {
-      assert.equal(await page.getByText(text, {exact: false}).count(), 0, `the Account view shows ${text}`)
+      assert.equal(await page.getByText(text, {exact: true}).count(), 0, `the Account view shows ${text}`)
     }
     const fresh = await newPage(await newContext())
     for (const shell of [origin, admin]) {
