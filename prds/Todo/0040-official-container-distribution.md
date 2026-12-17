@@ -294,7 +294,7 @@ Status: implemented in PR #105. Pull-request verification is the `release-instal
 
 ## Increment 6: rotation and revocation
 
-Status: implemented on branch `prd/0040-6-key-rotation`; CI verification pending. No real key, secret or environment was created or changed.
+Status: implemented on branch `prd/0040-6-key-rotation`; verified in CI on PR #110 at `a559143`: Release run 49996355649 (`dry-run` A-40 to A-43; `release-install` A-45 on AMD64 and ARM64) and Complete-suite installer run 49996355743 (`upgrade` A-44 on AMD64 and ARM64). A-46 is a review item. Updating a published-release installation remains with the release update work (see Limits). No real key, secret or environment was created or changed.
 
 The procedure for each key is [docs/release-keys.md](../../docs/release-keys.md). It reuses the existing mechanisms: the Registry's publisher trust, which only grows or revokes and withdraws approvals of packages a revoked key signed (ADR 008); the index `revoked` flag and `VERSION_REVOKED`; the source fingerprint and `INDEX_KEY_MISMATCH`; and source removal and re-adding.
 
