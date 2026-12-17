@@ -190,6 +190,13 @@ jobs:
             openssl pkeyutl -verify -rawin -pubin -inkey ../publisher.pem -sigfile suite.sig -in suite.json'
           grep -q 'development release, not for production' "$site/install.sh"
           jq -e '.channel == "development" and (.installer | length == 2)' "$site/suite.json"
+      # PRD 0040 increment 6 (R-11, A-40 to A-43): docs/release-keys.md followed with further test-only keys, staging
+      # an overlap release, a release signed with the new key, one with a new index key and one revoking the old key.
+      - name: Rotate and revoke the release keys (test-only keys)
+        run: |
+          bash tools/distribution/tests/key-rotation.sh "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/release" \
+            "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/test-keys" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/rotation"
+          cat "$RUNNER_TEMP/rotation/key-rotation.txt" >>"$GITHUB_STEP_SUMMARY"
       - name: Run the released install.sh from a local HTTPS copy, and refuse a tampered bundle
         run: |
           serve=$RUNNER_TEMP/serve
@@ -232,9 +239,17 @@ jobs:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
           FP_PLAIN_HTTP: '1'
         run: |
-          rm -rf "$RUNNER_TEMP/release/layouts"
+          rm -rf "$RUNNER_TEMP/release/layouts" "$RUNNER_TEMP"/rotation/*/layouts
+          # The later release commits a second, overlap publisher key (R-11), which the update must make the Registry
+          # trust (A-50); its signing key is unchanged, so the earlier installer verifies it.
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/test-keys:/keys" "$PYTHON_IMAGE" sh -ec '
+            umask 077; mkdir -p /keys/overlap; openssl genpkey -algorithm ED25519 -out /keys/overlap/publisher.key'
+          cp "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/official-later.json"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
+            "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py add-publisher /work/official-later.json \
+            /work/test-keys/overlap/publisher.key org.fuzzypeanut.test-overlap
           later=$((GITHUB_RUN_NUMBER + 2))
-          bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/later"
+          bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official-later.json" "$RUNNER_TEMP/later"
           rm -rf "$RUNNER_TEMP/later/layouts"
           bash tools/distribution/release.sh publish "$RUNNER_TEMP/later" localhost:5001/fuzzypeanut
           [[ "$(jq -r .version "$RUNNER_TEMP/later/site/suite.json")" == "0.1.0-dev.$later" ]]
@@ -249,14 +264,17 @@ jobs:
             "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/update-other-installer/suite.sig"
           df -h "$RUNNER_TEMP"
       # Test fixtures for release-install (A-28): the release tree, a suite.json changed by one byte, one correctly
-      # signed with the test publisher key but naming another installer, and the index signed by another key.
+      # signed with the test publisher key but naming another installer, the index signed by another key, and an index
+      # that revokes the pinned versions.
       - name: Prepare the refusal fixtures for release-install
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
         run: |
           fixtures=$RUNNER_TEMP/release-fixtures/www
           mkdir -p "$fixtures"
-          for variant in release tampered-suite other-installer other-index; do cp -r "$RUNNER_TEMP/release/site" "$fixtures/$variant"; done
+          for variant in release tampered-suite other-installer other-index revoked-version; do cp -r "$RUNNER_TEMP/release/site" "$fixtures/$variant"; done
+          # R-11 (A-45): the index of the release that revoked the test publisher key, which revokes this release's versions.
+          cp "$RUNNER_TEMP/rotation/revoked-index.json" "$fixtures/revoked-version/index.json"
           sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/tampered-suite/suite.json"
           if cmp -s "$fixtures/tampered-suite/suite.json" "$fixtures/release/suite.json"; then exit 1; fi
           jq --arg zero "sha256:$(printf '%064d' 0)" '.installer["fuzzypeanut-installer.tar.gz"] = $zero' \
@@ -280,7 +298,7 @@ jobs:
       # Searches for the keys themselves, so a library's PEM header constant in a frontend is no false positive.
       - name: No key material in the release output (A-7)
         run: |
-          if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/test-keys/*/*.key) "$RUNNER_TEMP/release" \
+          if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/test-keys/*/*.key "$RUNNER_TEMP"/rotation/new/*.key) "$RUNNER_TEMP/release" \
               "$RUNNER_TEMP/resigned" "$RUNNER_TEMP/later" "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/serve" "$RUNNER_TEMP/installer" \
               "$RUNNER_TEMP/release-fixtures"; then
             echo 'Key material found' >&2
@@ -303,6 +321,8 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/test-keys"
+          # The rotation test's keys and releases; its installer trust files were written by a root container.
+          sudo rm -rf "$RUNNER_TEMP/rotation"
           docker rm -f fp-staging fp-destination fp-pages >/dev/null 2>&1 || true
 
   # Pull requests (PRD 0040 increment 4, A-27 to A-31): the dry-run release installed on AMD64 and ARM64 by its own
@@ -403,12 +423,10 @@ jobs:
       - name: Write the release keys
         env:
           PUBLISHER_KEY: ${{ secrets.FP_RELEASE_PUBLISHER_KEY }}
+          # R-11: during a publisher key rotation the new key waits here; the committed signing key picks the secret.
+          PUBLISHER_KEY_NEXT: ${{ secrets.FP_RELEASE_PUBLISHER_KEY_NEXT }}
           INDEX_KEY: ${{ secrets.FP_RELEASE_INDEX_KEY }}
-        run: |
-          install -d -m 700 "$RUNNER_TEMP/keys" "$RUNNER_TEMP/keys/publisher" "$RUNNER_TEMP/keys/index"
-          (umask 077
-           printf '%s\n' "$PUBLISHER_KEY" >"$RUNNER_TEMP/keys/publisher/publisher.key"
-           printf '%s\n' "$INDEX_KEY" >"$RUNNER_TEMP/keys/index/index.key")
+        run: bash tools/distribution/write-keys.sh tools/installer/official-release.json "$RUNNER_TEMP/keys"
       # A private, file-based Docker client configuration holds the GHCR credential; it is removed with the keys.
       - name: Sign in to GHCR
         env:
@@ -419,6 +437,8 @@ jobs:
       - name: Stage and verify the release
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+          # R-11: the published release's revoked versions, and those a key no longer committed signed, carry forward.
+          FP_PREVIOUS_SOURCE: ghcr.io/fuzzypeanut/source:dev
         run: bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
       - name: Publish to GHCR
         run: bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" ghcr.io/fuzzypeanut
@@ -454,12 +474,10 @@ jobs:
       - name: Write the release keys
         env:
           PUBLISHER_KEY: ${{ secrets.FP_RELEASE_PUBLISHER_KEY }}
+          # R-11: during a publisher key rotation the new key waits here; the committed signing key picks the secret.
+          PUBLISHER_KEY_NEXT: ${{ secrets.FP_RELEASE_PUBLISHER_KEY_NEXT }}
           INDEX_KEY: ${{ secrets.FP_RELEASE_INDEX_KEY }}
-        run: |
-          install -d -m 700 "$RUNNER_TEMP/keys" "$RUNNER_TEMP/keys/publisher" "$RUNNER_TEMP/keys/index"
-          (umask 077
-           printf '%s\n' "$PUBLISHER_KEY" >"$RUNNER_TEMP/keys/publisher/publisher.key"
-           printf '%s\n' "$INDEX_KEY" >"$RUNNER_TEMP/keys/index/index.key")
+        run: bash tools/distribution/write-keys.sh tools/installer/official-release.json "$RUNNER_TEMP/keys"
       # A private, file-based Docker client configuration holds the GHCR credential; it is removed with the keys.
       - name: Sign in to GHCR
         env:

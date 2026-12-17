@@ -4,7 +4,8 @@ Runs as root in a disposable, network-less container with the installation's pri
 the fetched release at /release (read-only: the verified index.json and blobs/sha256) and the bundle's
 official-release.json at /official.json.
 
-  trust              the Registry trust file for the release publisher key, for exactly the org.fuzzypeanut namespace
+  trust              the Registry trust file for the release publisher keys, for exactly the org.fuzzypeanut
+                     namespace; keys trusted before and no longer committed stay in it, revoked (R-11)
   source UID ARCH    the official local directory source, /owner/sources/official (file:///sources/official/): the
                      verified index and, for each plugin version it lists, its manifest, every blob the manifest
                      names by {path, digest} (frontend assets, migrations), its image index
@@ -35,11 +36,26 @@ def secure(path, data, owner_id=-1, mode=0o640):
 
 
 def trust():
-    publisher, namespace = official["publisher"], official["namespace"]
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", publisher["publicKey"]) or namespace != "org.fuzzypeanut":
+    """Every committed publisher key (the signing key and any overlap key, R-11) active for exactly the namespace.
+    A key the installation trusted before but the release no longer commits is kept, revoked: the Registry never
+    forgets a key ID, and a revoked key is never trusted again."""
+    namespace = official["namespace"]
+    keys = [official["publisher"], *official.get("overlapPublishers", [])]
+    if namespace != "org.fuzzypeanut" or not all(re.fullmatch(r"[A-Za-z0-9_-]{43}", key["publicKey"]) for key in keys):
         raise SystemExit("official-release.json holds no release publisher key")
-    entry = {"publisher": namespace, "namespace": namespace, "status": "active", "public_key": publisher["publicKey"]}
-    secure(owner / "operator" / "publisher-trust.json", json.dumps({publisher["keyId"]: entry}).encode())
+    path = owner / "operator" / "publisher-trust.json"
+    installed = json.loads(path.read_text()) if path.exists() else {}
+    trusted = {}
+    for key_id, entry in installed.items():
+        trusted[key_id] = {**entry, "status": "revoked"}
+    for key in keys:
+        earlier = installed.get(key["keyId"])
+        if earlier and earlier["public_key"] != key["publicKey"]:
+            raise SystemExit(f"{key['keyId']} names another key than the one this installation trusts")
+        status = "revoked" if earlier and earlier["status"] == "revoked" else "active"
+        trusted[key["keyId"]] = {"publisher": namespace, "namespace": namespace, "status": status,
+                                 "public_key": key["publicKey"]}
+    secure(path, json.dumps(trusted).encode())
 
 
 def blob(digest):
@@ -66,7 +82,8 @@ def source(uid, arch):
     index = (release / "index.json").read_bytes()
     wanted = []
     for plugin in json.loads(index)["plugins"]:
-        for version in plugin["versions"]:
+        # A revoked version cannot be fetched (VERSION_REVOKED); the release does not carry its blobs.
+        for version in (version for version in plugin["versions"] if not version["revoked"]):
             wanted.append(version["manifest"]["digest"])
             wanted += references(json.loads(blob(version["manifest"]["digest"]).read_bytes()))
             wanted += [asset["digest"] for asset in version["frontend"]]

@@ -634,6 +634,12 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             Ok(json!({}))
         }
         ["trust", expected, path] => change_trust(&db, generation(expected)?, crate::read_json(path)?).await,
+        // The generation `trust` expects, for an installer that changes trust after installation (PRD 0040 R-11).
+        ["trust-generation"] => {
+            let generation: i64 = sqlx::query_scalar("SELECT generation FROM registry_authority WHERE singleton")
+                .fetch_one(&db).await.map_err(unavailable)?;
+            Ok(json!({"trustGeneration": generation}))
+        }
         ["stage", manifest, blobs, arch] => {
             let manifest = crate::validate(&crate::validator()?, manifest)?;
             stage(&db, manifest, blobs, arch).await

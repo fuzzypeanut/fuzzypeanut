@@ -183,13 +183,16 @@ release_fetch() {
     verify_index() {
         docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" \
-            verify-index /index.json "$fingerprint" "$@"
+            verify-index /index.json "$fingerprint" "$@" 2>"$store/index.refusal"
     }
+    # The refusal names the Registry's code: INDEX_KEY_MISMATCH for an index signed by another key than this
+    # installer's (after an index key change, the newer release's installer carries the new fingerprint; R-11), and
+    # VERSION_REVOKED for a pinned version the publisher revoked.
     summary=$(verify_index) ||
-        fail "Refused: the source index from $tree is not signed by the official index key, or has expired. Nothing was installed."
+        fail "Refused: the source index from $tree is not signed by the official index key, or has expired ($(cat "$store/index.refusal")). Nothing was installed."
     while read -r plugin version; do
         verify_index --select "org.fuzzypeanut.$plugin" "$version" >/dev/null ||
-            fail "Refused: the source index does not offer $plugin $version, which suite.json pins. Nothing was installed."
+            fail "Refused: the source index does not offer $plugin $version, which suite.json pins ($(cat "$store/index.refusal")). Nothing was installed."
     done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
     printf '    source index serial %s, verified\n' "$(jq -r .serial <<<"$summary")"
 
@@ -221,7 +224,7 @@ release_fetch() {
             [[ "$release_manifest" == "$version" ]] || fail "The source index names another $arch image than its own index."
         done < <(jq -r --arg arch "$arch" '.images[] | "\(.repository) \(.index.digest) \(.platforms[$arch])"' <<<"$entry")
         printf '    %s\n' "$(jq -r '.version' <<<"$entry")"
-    done < <(jq -c '.plugins[].versions[]' "$store/index.json")
+    done < <(jq -c '.plugins[].versions[] | select(.revoked | not)' "$store/index.json")
 }
 
 # The official local directory source and the Registry trust in the release publisher key (release.py).
@@ -229,6 +232,26 @@ release_py() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$store:/release:ro" \
         -v "$checkout/$official:/official.json:ro" -v "$checkout/$installer/release.py:/release.py:ro" \
         "$python_image" python -B /release.py "$@"
+}
+
+# The digest of the Registry trust file release_py trust writes (root-owned, so read in a container).
+trust_digest() {
+    docker run --rm --network none -v "$FP_SECRETS_DIR/operator:/operator:ro" "$python_image" \
+        sh -c 'sha256sum /operator/publisher-trust.json 2>/dev/null || true'
+}
+
+# Writes publisher-N.pem in DIRECTORY for every publisher key this installer commits, the signing key first: during a
+# rotation (R-11) a newer release may be signed by a key this installer trusts as an overlap key.
+release_pems() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$checkout/$official:/official.json:ro" -v "$1:/out" \
+        "$python_image" python -B -c '
+import base64, json
+document = json.load(open("/official.json"))
+for number, key in enumerate([document["publisher"], *document.get("overlapPublishers", [])]):
+    raw = base64.urlsafe_b64decode(key["publicKey"] + "=")
+    body = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + raw).decode()
+    with open(f"/out/publisher-{number}.pem", "w") as output:
+        output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")'
 }
 
 # suite.sh mirror DIRECTORY [ARCH...]: this installer's release, complete for each ARCH (default both), in DIRECTORY.
@@ -253,10 +276,10 @@ release_mirror() {
         [[ "$(jq -r --arg name "$name" '.installer[$name]' "$store/suite.json")" == "sha256:$(sha256sum "$store/$name" | cut -d' ' -f1)" ]] ||
             fail "$name from $tree is not the one suite.json pins."
     done
-    for reference in $(jq -r '.plugins[].versions[] | .manifest.digest, .frontend[].digest, .images[].index.digest' "$store/index.json"); do
+    for reference in $(jq -r '.plugins[].versions[] | select(.revoked | not) | .manifest.digest, .frontend[].digest, .images[].index.digest' "$store/index.json"); do
         release_blob "$reference"
     done
-    for name in $(jq -r '.plugins[].versions[].manifest.digest' "$store/index.json"); do
+    for name in $(jq -r '.plugins[].versions[] | select(.revoked | not) | .manifest.digest' "$store/index.json"); do
         for reference in $(manifest_references "$name"); do release_blob "$reference"; done
     done
     for arch in "${arches[@]}"; do
@@ -323,7 +346,7 @@ release_unpack() {
 # verified suite.json names, is unpacked beside this installer in a directory named by its version, and that
 # installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
 release_update() {
-    local installed offered work name target
+    local installed offered work name target key verified
     [[ "$FP_TARGET" == compose ]] ||
         fail 'Updating a release installation on Kubernetes is not available yet (PRD 0040). Nothing was changed.'
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
@@ -333,11 +356,21 @@ release_update() {
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf -- '$work'" EXIT
-    release_keys pem >"$work/publisher.pem" || fail 'This installer holds no publisher key. Nothing was changed.'
+    # The committed keys are checked first; then each, the signing key first, may verify the newer release (R-11).
+    release_keys pem >/dev/null || fail 'This installer holds no publisher key. Nothing was changed.'
+    mkdir "$work/keys"
+    release_pems "$work/keys"
     for name in suite.json suite.sig; do
         tree_get "$name" "$work/$name" || fail "Could not fetch $name from $tree. Nothing was changed."
     done
-    bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$work/publisher.pem" "$(architecture)" >/dev/null ||
+    verified=
+    for key in "$work"/keys/publisher-*.pem; do
+        if bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" >/dev/null 2>&1; then
+            verified=$key
+            break
+        fi
+    done
+    [[ -n "$verified" ]] ||
         fail "Refused: suite.json from $tree is not a release signed by the FuzzyPeanut publisher key. Nothing was changed."
     offered=$(jq -r .version "$work/suite.json")
     if [[ "$offered" == "$installed" ]]; then
