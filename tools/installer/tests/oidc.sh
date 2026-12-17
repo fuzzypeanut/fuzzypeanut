@@ -39,9 +39,10 @@ issuer=https://idp.test:8446/realms/fuzzypeanut-test
 mkdir -m 0755 "$work/idp"
 docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/idp:/out" -w /out "$python_image" sh -ec '
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-idp-ca \
+        -addext keyUsage=critical,keyCertSign,cRLSign \
         -keyout ca.key -out ca.crt 2>/dev/null
     openssl req -newkey rsa:2048 -nodes -subj /CN=idp.test -keyout tls.key -out tls.csr 2>/dev/null
-    printf "subjectAltName=DNS:idp.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" >tls.ext
+    printf "subjectAltName=DNS:idp.test\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n" >tls.ext
     openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
     rm ca.key tls.csr tls.ext; chmod 0644 ca.crt tls.crt tls.key'
 printf 'test-fixture-client-secret-not-for-production' >"$work/client-secret"
