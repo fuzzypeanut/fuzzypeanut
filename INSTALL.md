@@ -107,7 +107,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**Not yet available for a release installation:** `FP_TARGET=helm` ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 5), and with it update and rollback on Helm. The installer refuses them and changes nothing.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. `update` and `rollback` work as above; the update loads the newer release's images into the node the same way.
 
 ### From source
 
@@ -349,10 +349,10 @@ bash tools/installer/suite.sh remove --delete-data   # also delete the volumes a
 - The applications run in `fp-workloads` through the deployment controller's Kubernetes adapter. Both namespaces enforce the Restricted Pod Security Standard, and the controller's [admission policy](components/deployment-controller/kubernetes/connected-admission.yaml) applies to the workload namespace.
 - The controller can create and remove workloads, but it can read no Secret. It enrolls each workload into a credential Secret of its own and gives it egress to DNS, PostgreSQL, Authorization and Audit only. Files may also reach the bundled object storage. The secrets it generates, such as Mail's sealing key, live only in its `fp-generated-*` Secrets, so `backup` saves them, with the package store, and `restore` writes them back.
 - The fetcher reads local sources from the `sources` volume claim, a copy of `FP_HOME/runtime/sources`. To offer another local directory source, put it in `FP_HOME/runtime/sources/NAME` as on Compose, then run `suite.sh sync-sources`; the Administrative Shell then adds it as `file:///sources/NAME/`.
-- The kubelet runs each application by the digest reference its signed release approves. The installer loads this checkout's images into the node and names each under that reference. A plugin from another source needs its image in the node or in a registry mirror the node uses.
+- The kubelet runs each application by the digest reference its signed release approves. From a clone, the installer loads this checkout's images into the node and names each under that reference. From a published release ([section 3](#from-a-published-development-release)), it loads the verified platform, infrastructure, helper and application images under the exact references `suite.json` and the source index name, and the chart runs the platform by those references; a node image already holding other content under one of those names is replaced. A plugin from another source needs its image in the node or in a registry mirror the node uses.
 
 Requirements:
-- Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. Docker still builds the images.
+- Everything from [Prerequisites](#2-prerequisites) except the Compose plugin. From a clone, Docker still builds the images; a published release needs neither `git` nor buildx.
 - `kubectl` and `helm` on the PATH, with cluster-administrator access through the current context of `KUBECONFIG` (absolute paths), or the context named by `FP_KUBE_CONTEXT`. The installer creates two namespaces and a ValidatingAdmissionPolicy, so the cluster needs Kubernetes 1.30 or later.
 - The node's containerd client, which receives the locally built images. The default is `k3s ctr`. Set `FP_CTR`, for example `FP_CTR="sudo k3s ctr"`.
 - `FP_POD_CIDR`, the cluster's Pod address block, if it differs from the K3s default `10.42.0.0/16`. Files' object-storage egress is limited to port 7070 within it.
@@ -370,7 +370,7 @@ The installation is bound to the cluster it was installed on. `install` records 
 
 Everything the installation creates carries the label `fuzzypeanut.io/installation` with its identifier: the release's kept volume claims and the `fp-workloads` namespace, the installer's Secrets, egress policies and operator Pods, and the controller's workloads, Services and policies. `update`, `restore`, `rollback` and `remove` delete only objects with this label, and only after confirming that the `fuzzypeanut` release belongs to this installation. `remove --delete-data` deletes a namespace only if this installation created it and nothing else is left in it, and the admission policy only if this installation created it and no connected-workload namespace remains. It reports any namespace it kept. A namespace that already existed is used but never labelled or deleted.
 
-`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git, so the release is recreated from the definitions it was backed up with.
+`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git (for a release installation, the earlier release's installer kept in `FP_HOME/installers`), so the release is recreated from the definitions it was backed up with.
 
 Not yet on Helm: `mail-servers`, because a Kubernetes egress profile admits address blocks only, so private mail servers need an operator NetworkPolicy. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) are supported.
 

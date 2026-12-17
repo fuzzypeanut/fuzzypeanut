@@ -1,6 +1,6 @@
 # Complete-suite installer
 
-`suite.sh` installs and operates the complete native suite on Docker Compose, from a published release (the installer a release's `install.sh` unpacks) or from this source checkout. [INSTALL.md](../../INSTALL.md) is the user guide.
+`suite.sh` installs and operates the complete native suite on Docker Compose or, with `FP_TARGET=helm`, on a single-node Kubernetes cluster, from a published release (the installer a release's `install.sh` unpacks) or from this source checkout. [INSTALL.md](../../INSTALL.md) is the user guide.
 
 | File | Role |
 | --- | --- |
@@ -11,10 +11,12 @@
 | `web.Dockerfile` | Builds the Spreadsheets and Presentations front ends, which embed native modules |
 | `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
-| `release.sh`, `release.py` | The release path (PRD 0040 increment 4): fetch, verify and load the installer's own release by digest, the official local directory source and publisher trust, and `suite.sh mirror` |
+| `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
+| `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
-| `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
+| `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
+| `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for both harnesses |
 
 The release path verifies `suite.json` with `plan.sh` and records it with `fp.sh prepare`, described below.
 

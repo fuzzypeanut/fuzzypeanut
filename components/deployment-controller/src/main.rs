@@ -107,6 +107,10 @@ impl Workload {
                         "automountServiceAccountToken":false,
                         "securityContext":{"runAsNonRoot":true,"runAsUser":999,"runAsGroup":999,
                                            "seccompProfile":{"type":"RuntimeDefault"}},
+                        // Fully qualified service names (name.namespace.svc.cluster.local, four dots) are tried
+                        // before the node's search domains. With the default ndots 5 they are tried after, an
+                        // offline upstream fails those candidates, and musl stops at that failure (R-10).
+                        "dnsConfig":{"options":[{"name":"ndots","value":"4"}]},
                         "containers":[{"name":"workload","image":self.image,
                             "resources":{"limits":limits,"requests":limits},
                             "securityContext":{"allowPrivilegeEscalation":false,

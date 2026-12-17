@@ -51,8 +51,8 @@
 # increment 7): this checkout's builds are signed with the local org.fuzzypeanut
 # publisher key, listed in an index signed with the local index key (FP_HOME/runtime/sources/local). Either way the
 # platform fetches, verifies, provisions, enrolls and activates them exactly as a plugin an administrator installs in
-# the Shell. FP_TARGET=helm takes the local path; on Kubernetes the local source is copied into the cluster's
-# local-source volume (sync-sources).
+# the Shell. FP_TARGET=helm takes either path (a release from PRD 0040 increment 5); on Kubernetes the local or
+# official source is copied into the cluster's local-source volume (sync-sources).
 set -euo pipefail
 umask 077
 [[ -z "${FP_MIRROR:-}" || ! -d "$FP_MIRROR" ]] || FP_MIRROR=$(cd "$FP_MIRROR" && pwd -P)
@@ -939,6 +939,13 @@ update() {
     set +e
     ( set -e
         export FP_SUITE_TAG=$new
+        # A release installation now runs the new release's verified plan (its versions and image digests); on Helm
+        # import_images loads the node from it, and the chart runs its references.
+        if [[ "$fp_source" == release ]]; then
+            rm -rf -- "$home/verified-plan"
+            mv "$home/.update-plan/verified-plan" "$home/verified-plan"
+            rm -rf -- "$home/.update-plan"
+        fi
         import_images
         operator identity identity migrate >/dev/null
         operator fp-auth fp_auth migrate >/dev/null
@@ -946,12 +953,6 @@ update() {
         operator audit audit migrate >/dev/null
         registry migrate >/dev/null
         printf '%s\n' "$new" >"$home/tag"
-        # A release installation now runs the new release's verified plan (its versions and image digests).
-        if [[ "$fp_source" == release ]]; then
-            rm -rf -- "$home/verified-plan"
-            mv "$home/.update-plan/verified-plan" "$home/verified-plan"
-            rm -rf -- "$home/.update-plan"
-        fi
         start_platform
         reconcile_applications
         say 'Upgrading applications whose signed release changed'
@@ -1114,9 +1115,8 @@ remove_installation() {
 forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP_TARGET=helm.'; }
 
 # FP_TARGET=helm replaces the Compose steps above with their Kubernetes equivalents; every stage below is shared.
-if [[ "$FP_TARGET" == helm ]]; then
-    [[ "$fp_source" == local ]] ||
-        fail 'Installing a published release with FP_TARGET=helm is not available yet (PRD 0040 increment 5); install from a clone.'
+# mirror copies a release and touches no runtime, so it needs no cluster.
+if [[ "$FP_TARGET" == helm && "${1:-}" != mirror ]]; then
     # shellcheck source=tools/installer/kubernetes.sh
     source "$installer/kubernetes.sh"
     bind_cluster "${1:-}"
