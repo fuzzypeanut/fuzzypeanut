@@ -844,13 +844,18 @@ source_upgrade_app() {
     generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
     retirement=$(cat /proc/sys/kernel/random/uuid)
     registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
-    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup.
-    if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
-        fail "$app: the retired workload was still allowed to run."
-    fi
-    [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
-        jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null || fail "$app: uninstall did not retain its data."
+    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup. On Kubernetes a pass
+    # records it only once the deleted Deployment's Pods have terminated, so the pass repeats until it has.
+    for attempt in $(seq 1 90); do
+        if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+            fail "$app: the retired workload was still allowed to run."
+        fi
+        [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
+        registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
+            jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null && break
+        (( attempt < 90 )) || fail "$app: uninstall did not retain its data."
+        sleep 2
+    done
     generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" \
         "/bootstrap/$app-approval.json" | jq -er .generation)
     request=$(cat /proc/sys/kernel/random/uuid)
