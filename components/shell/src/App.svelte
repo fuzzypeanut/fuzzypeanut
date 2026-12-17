@@ -513,10 +513,7 @@
       if (controller.signal.aborted || !(element instanceof HTMLElement) || !host.contains(element) ||
           typeof supply !== 'function' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(point)) return () => {}
       const menu = $state({actions: [] as ContextualAction[], message: '', busy: false})
-      const update = (current: ActionCatalog) => {
-        menu.actions = actionsFor(current, plugin!, point)
-        if (menu.actions.length) menu.message = ''
-      }
+      const update = (current: ActionCatalog) => { menu.actions = actionsFor(current, plugin!, point) }
       async function select(id: string) {
         if (menu.busy || controller.signal.aborted) return
         menu.busy = true

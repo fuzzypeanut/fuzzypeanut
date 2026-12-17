@@ -191,7 +191,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime"))))
         stack.callback(secondary_wrapper.terminate)
     ordinary = None
-    if os.environ.get("FP_TEST_ADMIN_SHELL") == "1" and not (folder/"browser-bootstrap").exists():
+    test_actions = os.environ.get("FP_TEST_CONTEXTUAL_ACTIONS") == "1"
+    if (os.environ.get("FP_TEST_ADMIN_SHELL") == "1" or test_actions) and not (folder/"browser-bootstrap").exists():
         ordinary = {"login":"ordinary-"+uuid4().hex,"password":secrets.token_urlsafe(32),
                     "recovery":secrets.token_urlsafe(32)}
         ordinary["actor"] = admin("identity","first","operator","fixture","create-user","Ordinary fixture account").strip()
@@ -261,7 +262,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     test_configuration = os.environ.get("FP_TEST_PLUGIN_CONFIGURATION") == "1"
     if test_configuration:
         actions.append("org.fuzzypeanut.calendar.configure")
-    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION")):
+    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION", "FP_TEST_CONTEXTUAL_ACTIONS")):
         actions.append("org.fuzzypeanut.provider.read")
     if test_removal:
         actions.append("platform.groups.remove")
@@ -311,7 +312,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.configure",
                     "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
                                 "id":"settings","capabilityVersion":"1.0.0"}})
-            if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION")):
+            if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_OPTIONAL_BINDINGS", "FP_TEST_APP_NAVIGATION", "FP_TEST_CONTEXTUAL_ACTIONS")):
                 scopes.append("org.fuzzypeanut.provider.read")
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.provider.read",
                     "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.provider","type":"platform.route",
@@ -327,6 +328,12 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         members = {actor:{"scopes":{"allow":scopes}}} if eligible else {}
         if ordinary and not test_add and organization == "org-household":
             members[ordinary["actor"]] = {"scopes":{}}
+            if test_actions:
+                # PRD 0042 CA-3: the ordinary member may open the host but not the action's provider.
+                members[ordinary["actor"]] = {"scopes":{"allow":[permission]}}
+                entitlements.append({"actorId":ordinary["actor"],"effect":"allow","action":permission,
+                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
+                                "id":"calendar","capabilityVersion":"1.0.0"}})
         groups = {}
         if test_plugin_disable and organization == "org-household":
             scopes.append(disable_plugin)
@@ -514,7 +521,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
 
     registry = stack.enter_context(subprocess.Popen(["/app/fp-registry", "serve-handoff"], env=dict(os.environ,
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
-        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission else "",
+        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission or test_actions else "",
         FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "",
         FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
         FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
@@ -580,6 +587,24 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         marker.write_text(str(timestamp))
         marker.replace("/fixture-ready/revocation-ms")
         print("PASS exactly three durable group receipts match the actor-attributed journal")
+    def revoke_provider():
+        # PRD 0042 CA-6: the administrator loses the provider entitlement; the time is the policy journal entry.
+        from psycopg import connect
+        with connect(Path(database("authorization","second","migration")).read_text()) as db:
+            revision, snapshot = db.execute(
+                "SELECT revision,snapshot FROM organization_policy WHERE organization_id='org-household'"
+            ).fetchone()
+        snapshot["entitlements"] = [rule for rule in snapshot["entitlements"]
+                                    if rule["action"] != "org.fuzzypeanut.provider.read"]
+        policy.write_text(json.dumps(snapshot))
+        admin("authorization", "second", "install-policy", "fixture", "org-household", str(revision), str(policy))
+        with connect(Path(database("authorization","second","migration")).read_text()) as db:
+            timestamp = db.execute(
+                """SELECT floor(extract(epoch FROM occurred_at)*1000)::bigint FROM policy_operator_journal
+                   WHERE organization_id='org-household' AND revision=%s""",(revision + 1,)).fetchone()[0]
+        marker = Path("/fixture-ready/provider-revocation.tmp")
+        marker.write_text(str(timestamp))
+        marker.replace("/fixture-ready/provider-revocation-ms")
     state = Path("/fixture-ready")
     def check_access(expected):
         signer = load_pem_private_key((folder/"delegate.pem").read_bytes(),password=None)
@@ -675,7 +700,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                             print("PASS the OIDC test created no platform session, binding or activation",flush=True)
                     admin("identity","first","operator","fixture",operation,"fixture-oidc")
                     (state/f"{command}-complete").touch()
-        for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),
+        for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),("revoke-provider",revoke_provider),
                                  ("pause-authorization",pause_authorization),("resume-authorization",restore_authorization)):
             pending = state/command
             if pending.exists():

@@ -198,6 +198,41 @@ bash "$suite" mail-servers "$work/mail-servers.json"
 pass 'mail-servers approved a private mail server for Mail and restarted it'
 workloads_running 'after the Ledger install and mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
+# PRD 0042: contextual actions, with the administrator's mailbox still connected for Compose email.
+registry_sql() {
+    docker exec "$(service_container postgres)" sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
+}
+execution_containers() {
+    docker ps -q --no-trunc --filter label=fuzzypeanut.io/execution --filter status=running |
+        xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
+}
+actions_checks() {
+    local before after replaced
+    before="$(execution_containers)|$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
+    browser actions
+    after="$(execution_containers)|$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
+    actions_timing
+    [[ "${before#*|}" == "${after#*|}" ]] || { echo 'The Shell or the Contacts activation changed' >&2; exit 1; }
+    replaced=$(comm -23 <(cut -d'|' -f1 <<<"$before") <(cut -d'|' -f1 <<<"$after") | wc -l)
+    (( replaced <= 2 )) || { echo "$replaced workloads were replaced; only Calendar and Mail may be" >&2; exit 1; }
+    pass 'the Shell container and the Contacts activation were unchanged and no workload but the two providers was replaced while contextual actions came and went'
+}
+contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
+# The open tab saw each action at most 5 s after the Registry recorded its provider's runtime activation.
+actions_timing() {
+    local plugin seen activated delay
+    for plugin in org.fuzzypeanut.calendar org.fuzzypeanut.mail; do
+        seen=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/actions-timing.json")
+        activated=$(registry_sql "SELECT round(extract(epoch FROM activated_at) * 1000) FROM registry_runtime_activation WHERE organization='household' AND plugin='$plugin'")
+        delay=$((seen - activated))
+        measure "the open Contacts tab showed the $plugin action $delay ms after the Registry activated the re-enabled provider"
+        (( delay >= 0 && delay <= 5000 )) || { echo "The $plugin action appeared $delay ms after activation" >&2; exit 1; }
+    done
+    pass 'each re-enabled provider action appeared in the open Contacts tab within 5 s of its activation'
+}
+actions_checks
+workloads_running 'after contextual actions'
 docker rm -f "$mail_server" >/dev/null
 browser carddav
 browser webdav
