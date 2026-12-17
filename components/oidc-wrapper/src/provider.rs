@@ -1,9 +1,9 @@
 use anyhow::{Result, ensure};
 use openidconnect::{
-    AccessTokenHash, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet,
+    AccessTokenHash, AuthenticationContextClass, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointMaybeSet,
     EndpointNotSet, EndpointSet, HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, TokenResponse,
-    core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
+    core::{CoreAuthPrompt, CoreAuthenticationFlow, CoreClient, CoreProviderMetadata},
 };
 use reqwest::{Client, Url};
 use serde::Deserialize;
@@ -21,6 +21,8 @@ pub struct Provider {
     redirect_uri: String,
     allowed_origin: String,
     transport: Client,
+    /// Authentication context class an administrator step-up requests and requires (FP_OIDC_STEP_UP_ACR).
+    step_up_acr: Option<String>,
 }
 
 pub struct Flow {
@@ -138,7 +140,8 @@ impl Provider {
         ensure!(!client_id.is_empty() && client_id.len() <= 512, "invalid client ID");
         let redirect_uri = browser.join("/api/v1/auth/oidc/callback")?.to_string();
         Ok(Self { issuer:endpoint.issuer.clone(), endpoint_reference:None, credential_reference:None, profile_name:None,
-            client_id:client_id.to_owned(),client_secret,redirect_uri,allowed_origin,transport:transport.build()? })
+            client_id:client_id.to_owned(),client_secret,redirect_uri,allowed_origin,transport:transport.build()?,
+            step_up_acr:env::var("FP_OIDC_STEP_UP_ACR").ok().filter(|value| !value.is_empty()) })
     }
 
     /// Stable identifier of this deployment profile: the same configuration yields the same ID across restarts,
@@ -196,15 +199,23 @@ impl Provider {
         Ok(())
     }
 
-    pub async fn begin(&self) -> Result<Flow> {
+    pub async fn begin(&self, step_up: bool) -> Result<Flow> {
         let client = self.discover().await?;
         let (challenge,verifier) = PkceCodeChallenge::new_random_sha256();
-        let (destination,state,nonce) = client.authorize_url(CoreAuthenticationFlow::AuthorizationCode,
-            CsrfToken::new_random,Nonce::new_random).set_pkce_challenge(challenge).url();
+        let mut request = client.authorize_url(CoreAuthenticationFlow::AuthorizationCode,
+            CsrfToken::new_random,Nonce::new_random).set_pkce_challenge(challenge);
+        if step_up {
+            // PRD 0041 administrator step-up: a fresh sign-in whose auth_time the callback verifies.
+            request = request.add_prompt(CoreAuthPrompt::Login).set_max_age(Duration::from_secs(STEP_UP_MAX_AGE as u64));
+            if let Some(acr) = &self.step_up_acr {
+                request = request.add_auth_context_value(AuthenticationContextClass::new(acr.clone()));
+            }
+        }
+        let (destination,state,nonce) = request.url();
         Ok(Flow { destination,state:state.secret().clone(),nonce:nonce.secret().clone(),verifier:verifier.secret().clone() })
     }
 
-    pub async fn complete(&self, code: String, nonce: String, verifier: String) -> Result<String> {
+    pub async fn complete(&self, code: String, nonce: String, verifier: String) -> Result<Verified> {
         let client = self.discover().await?;
         let send = self.http_client();
         let tokens = client.exchange_code(AuthorizationCode::new(code))?
@@ -218,8 +229,39 @@ impl Provider {
         }
         let subject = claims.subject().as_str();
         ensure!(!subject.is_empty() && subject.len() <= 255 && !subject.chars().any(char::is_control),"invalid subject");
-        Ok(subject.to_owned())
+        let amr: Vec<String> = claims.auth_method_refs().map(|methods| methods.iter().map(|method| method.to_string()).collect())
+            .unwrap_or_default();
+        let acr = claims.auth_context_ref().map(|value| value.to_string());
+        Ok(Verified { subject:subject.to_owned(), auth_time:claims.auth_time().map(|time| time.timestamp()),
+            mfa:mfa_reported(&amr,acr.as_deref(),self.step_up_acr.as_deref()), acr })
     }
+
+    /// Whether a verified sign-in satisfies the administrator step-up: authenticated at most STEP_UP_MAX_AGE seconds
+    /// ago and, when the profile names one, at the required authentication context class.
+    pub fn step_up_satisfied(&self, verified: &Verified, now: i64) -> bool {
+        verified.auth_time.is_some_and(|time| time <= now + 30 && now - time <= STEP_UP_MAX_AGE)
+            && self.step_up_acr.as_deref().is_none_or(|required| verified.acr.as_deref() == Some(required))
+    }
+}
+
+/// Maximum age, in seconds, of the IdP authentication an administrator step-up accepts (PRD 0041).
+pub const STEP_UP_MAX_AGE: i64 = 300;
+
+/// What the adapter learned from a validated ID token.
+pub struct Verified {
+    pub subject: String,
+    pub auth_time: Option<i64>,
+    pub acr: Option<String>,
+    /// The IdP reported multi-factor authentication: `amr` names `mfa` or two or more methods (RFC 8176), or the
+    /// token carries the step-up `acr` the profile requires. Only shown to the administrator; MFA is the IdP's policy.
+    pub mfa: bool,
+}
+
+fn mfa_reported(amr: &[String], acr: Option<&str>, required_acr: Option<&str>) -> bool {
+    let mut methods: Vec<&str> = amr.iter().map(String::as_str).collect();
+    methods.sort_unstable();
+    methods.dedup();
+    methods.contains(&"mfa") || methods.len() >= 2 || required_acr.is_some_and(|required| acr == Some(required))
 }
 
 fn approved(origin: &str, url: &Url) -> bool {
@@ -303,5 +345,17 @@ mod tests {
             let endpoint = ApprovedEndpoint { issuer: issuer.into(), address: "192.0.2.1".parse().unwrap(), ca_file: None };
             assert!(Provider::from_approved(&browser, &endpoint, "fp", None).is_err(), "{issuer}");
         }
+    }
+
+    #[test]
+    fn mfa_is_reported_by_amr_or_the_required_acr() {
+        let amr = |values: &[&str]| values.iter().map(|value| value.to_string()).collect::<Vec<_>>();
+        assert!(mfa_reported(&amr(&["mfa"]), None, None));
+        assert!(mfa_reported(&amr(&["pwd", "otp"]), None, None));
+        assert!(!mfa_reported(&amr(&["pwd"]), None, None));
+        assert!(!mfa_reported(&amr(&["pwd", "pwd"]), None, None));
+        assert!(!mfa_reported(&[], Some("1"), None), "an acr without a configured requirement says nothing");
+        assert!(mfa_reported(&[], Some("gold"), Some("gold")));
+        assert!(!mfa_reported(&[], Some("silver"), Some("gold")));
     }
 }

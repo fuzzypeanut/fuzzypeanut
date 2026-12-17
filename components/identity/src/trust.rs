@@ -31,6 +31,10 @@ pub struct Claims {
     pub upstream_issuer: Option<String>,
     pub account_command_digest: Option<String>,
     pub link_session_digest: Option<String>,
+    /// Hex SHA-256 of the invitation token a federated invitation acceptance consumes (PRD 0041).
+    pub invitation_digest: Option<String>,
+    /// The upstream ID token's authentication time, carried by an OIDC step-up (PRD 0041).
+    pub auth_time: Option<i64>,
     /// SHA-256 of the exact workload-key admission request body.
     pub workload_key_digest: Option<String>,
 }

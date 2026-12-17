@@ -6,8 +6,10 @@
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
-  let {enrollmentAvailable = false,roleAdministrationAvailable = false}:
-    {enrollmentAvailable?: boolean;roleAdministrationAvailable?: boolean} = $props()
+  let {enrollmentAvailable = false,resetAvailable = false,roleAdministrationAvailable = false,
+    providerStepUp = false}:
+    {enrollmentAvailable?: boolean;resetAvailable?: boolean;roleAdministrationAvailable?: boolean;
+      providerStepUp?: boolean} = $props()
   let input = $state('')
   let account = $state<ManagedAccount>()
   let error = $state('')
@@ -154,6 +156,20 @@
     const assigned = !account.protected
     busy = true
     error = ''
+    if (providerStepUp) {
+      // PRD 0041: confirmed by a fresh sign-in at the identity provider, which applies the change on return.
+      try {
+        const {authorizationUrl} = await administration.beginAdministratorStepUp({accountId:account.accountId,assigned},
+          account.administratorRevision,roleRequestId,scope.signal)
+        window.location.assign(authorizationUrl)
+      } catch {
+        if (!scope.signal.aborted) {
+          error = 'Your identity provider could not be reached. Nothing was changed.'
+          busy = false
+        }
+      }
+      return
+    }
     try {
       const result = await administration.changeAccountAdministrator({
         accountId:account.accountId,assigned,login:roleLogin,password:rolePassword,code:roleCode
@@ -273,7 +289,7 @@
     {#if enrollmentAvailable && account.enrollmentEligible && !invitation}
       <Button disabled={busy} onclick={invite}>Issue enrollment invitation</Button>
     {/if}
-    {#if enrollmentAvailable && account.resetEligible && !invitation}
+    {#if resetAvailable && account.resetEligible && !invitation}
       <Button disabled={busy} onclick={prepareReset}>Reset authenticator</Button>
     {/if}
     {#if invitation}
@@ -281,7 +297,7 @@
         <Status kind="success">Authenticator reset. The account's sessions, password, authenticator, recovery codes,
           passkeys and devices no longer work.</Status>
       {/if}
-      <p>Share this code privately with the account holder. They enroll new credentials with it from
+      <p>Share this code privately with the account holder. {providerStepUp ? 'They accept it by signing in with the identity provider from' : 'They enroll new credentials with it from'}
         <strong>Use an enrollment invitation</strong> on the sign-in screen. It works once and expires at
         <time datetime={invitation.expiresAt}>{new Date(invitation.expiresAt).toLocaleTimeString()}</time>.
       </p>
@@ -302,6 +318,12 @@
 <Dialog bind:open={roleOpen} title={account?.protected ? 'Remove account administrator' : 'Appoint account administrator'}>
   {#if account}
     <p>{account.protected ? 'Withdraw installation account administration from' : 'Grant installation account administration to'} {account.accountId}?</p>
+    {#if providerStepUp}
+      <form class="fp-form" onsubmit={changeRole}>
+        <p>Confirm with a fresh sign-in at your identity provider. The change is saved when you return.</p>
+        <Button type="submit" primary disabled={busy}>Confirm with your identity provider</Button>
+      </form>
+    {:else}
     <form class="fp-form" onsubmit={changeRole}>
       <label>Administrator sign-in name <input bind:value={roleLogin} maxlength="128" autocomplete="username" required></label>
       <label>Administrator password <input bind:value={rolePassword} type="password" maxlength="512" autocomplete="current-password" required></label>
@@ -309,6 +331,7 @@
         autocomplete="one-time-code" pattern={'[0-9]{6}'} required></label>
       <Button type="submit" primary disabled={busy}>Confirm administrator change</Button>
     </form>
+    {/if}
     {#if error}<Status kind="error">{error}</Status>{/if}
   {/if}
 </Dialog>

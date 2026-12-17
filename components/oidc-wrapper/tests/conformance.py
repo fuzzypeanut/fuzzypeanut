@@ -19,15 +19,20 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 import psycopg
 
+import federated
+
 ISSUER = "https://fp-client:5556/dex"
 ORIGIN = "https://localhost:8443"
 IDENTITY = "https://localhost:8444"
 CA = "/fixture/ca.crt"
+# PRD 0041: a second adapter for the test-only Keycloak, which returns auth_time for the administrator step-up.
+KEYCLOAK_ISSUER = "https://fp-keycloak:8443/realms/fuzzypeanut-test"
+KEYCLOAK_ORIGIN = "https://localhost:8446"
 
 
 class CaptureCallback(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if newurl.startswith(ORIGIN + "/api/v1/auth/oidc/callback?"):
+        if newurl.startswith((ORIGIN + "/api/v1/auth/oidc/callback?", KEYCLOAK_ORIGIN + "/api/v1/auth/oidc/callback?")):
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -38,6 +43,7 @@ def main():
                            HTTPCookieProcessor(cookies), CaptureCallback())
     suffix = uuid4().hex
     provider, workload = "oidc-" + suffix, "oidc-wrapper-" + suffix
+    kc_provider, kc_workload = "keycloak-" + suffix, "keycloak-wrapper-" + suffix
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         folder = Path(tmp)
         key = Ed25519PrivateKey.generate()
@@ -45,13 +51,22 @@ def main():
         pem.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
         pub = folder / "proof.pub"
         pub.write_bytes(key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        kc_key = Ed25519PrivateKey.generate()
+        kc_pem = folder / "keycloak-proof.key"
+        kc_pem.write_bytes(kc_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        kc_pub = folder / "keycloak-proof.pub"
+        kc_pub.write_bytes(kc_key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
         trust = folder / "trust.json"
         previous_key = Ed25519PrivateKey.generate()
         previous_pub = folder / "previous.pub"
         previous_pub.write_bytes(previous_key.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
         trust.write_text(json.dumps({
             workload: {"public_key_file": str(pub),
-                       "scopes": ["identity:establish", "identity:migrate-federated-account"]},
+                       "scopes": ["identity:establish", "identity:migrate-federated-account",
+                                  "identity:accept-federated-invitation", "identity:step-up-account-administrators"]},
+            kc_workload: {"public_key_file": str(kc_pub),
+                          "scopes": ["identity:establish", "identity:accept-federated-invitation",
+                                     "identity:step-up-account-administrators"]},
             "previous-provider": {"public_key_file": str(previous_pub),
                                   "scopes": ["identity:establish", "identity:inspect"]},
         }))
@@ -248,6 +263,44 @@ def main():
         assert status(Request(migrate, method="POST", headers=proof))[0] == 403
         assert bindings(claimant) == [(old_provider, "old-subject-3", True)] and session_valid(claimant_handle, "old-subject-3")
         print("PASS claimed migration destination and replayed migration proof change nothing")
+
+        # PRD 0041: a second adapter for the test-only Keycloak (step-up needs auth_time, which Dex does not issue).
+        execute(identity, admin, "workload-key", "admit", "fixture", kc_workload, str(kc_pub))
+        execute(identity, admin, "operator", "fixture", "add-provider", kc_provider, KEYCLOAK_ISSUER, kc_workload)
+        execute(identity, admin, "operator", "fixture", "enable-provider", kc_provider)
+        keycloak_env = dict(config("oidc_wrapper", "runtime"), FP_PROVIDER_ID=kc_provider, FP_PROOF_ISSUER=kc_workload,
+                            FP_PROOF_PRIVATE_KEY_FILE=str(kc_pem), FP_BROWSER_ORIGIN=KEYCLOAK_ORIGIN,
+                            FP_OIDC_LISTEN="127.0.0.1:8446", FP_OIDC_ISSUER=KEYCLOAK_ISSUER,
+                            FP_OIDC_APPROVED_IP=os.environ["FP_KEYCLOAK_APPROVED_IP"], FP_OIDC_ACCOUNT_LINKING="0")
+        execute(wrapper, keycloak_env, "validate-config")
+        keycloak_adapter = stack.enter_context(subprocess.Popen([wrapper], env=keycloak_env))
+        stack.callback(keycloak_adapter.terminate)
+        for _ in range(80):
+            assert keycloak_adapter.poll() is None
+            try:
+                if status(KEYCLOAK_ORIGIN + "/health/ready")[0] == 200:
+                    break
+            except URLError:
+                time.sleep(.05)
+        else:
+            raise AssertionError("Keycloak adapter readiness timeout")
+
+        def sign(issuer, scope, claims):
+            signing = {workload: key, kc_workload: kc_key}[issuer]
+            now = int(time.time())
+            body = {"iss": issuer, "aud": "fp.identity", "scope": scope, "iat": now, "nbf": now, "exp": now + 5,
+                    "jti": str(uuid4()), **claims}
+            encode = lambda value: base64.urlsafe_b64encode(value).rstrip(b"=")
+            message = encode(b'{"alg":"EdDSA","typ":"JWT"}') + b"." + encode(json.dumps(body).encode())
+            return {"Authorization": "Bearer " + (message + b"." + encode(signing.sign(message))).decode(),
+                    "Content-Type": "application/json"}
+
+        federated.run({"browser": browser, "status": status, "execute": execute, "identity": identity, "admin": admin,
+                       "identity_db": identity_db, "folder": folder, "origin": ORIGIN, "provider": provider,
+                       "keycloak_origin": KEYCLOAK_ORIGIN, "keycloak_provider": kc_provider,
+                       "keycloak_workload": kc_workload, "keycloak_issuer": KEYCLOAK_ISSUER,
+                       "identity_origin": IDENTITY, "sign": sign})
+
         proc_dir = Path("/proc", str(wrapper_pid))
         def cpu_ticks():
             fields = (proc_dir / "stat").read_text().rsplit(")", 1)[1].split()

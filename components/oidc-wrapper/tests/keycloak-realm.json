@@ -1,0 +1,46 @@
+{
+  "realm": "fuzzypeanut-test",
+  "enabled": true,
+  "displayName": "TEST FIXTURE ONLY: FuzzyPeanut conformance realm",
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "requiredActions": [
+    {"alias": "VERIFY_PROFILE", "name": "Verify Profile", "providerId": "VERIFY_PROFILE", "enabled": false, "defaultAction": false}
+  ],
+  "clients": [
+    {
+      "clientId": "fp-conformance",
+      "name": "FuzzyPeanut conformance (test fixture)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://localhost:8446/api/v1/auth/oidc/callback"],
+      "webOrigins": [],
+      "attributes": {"pkce.code.challenge.method": "S256"}
+    }
+  ],
+  "users": [
+    {
+      "username": "anchor",
+      "email": "anchor@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Anchor",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "password", "temporary": false}]
+    },
+    {
+      "username": "member",
+      "email": "member@example.com",
+      "emailVerified": true,
+      "firstName": "Test",
+      "lastName": "Member",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "password", "temporary": false}]
+    }
+  ]
+}

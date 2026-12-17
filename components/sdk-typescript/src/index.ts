@@ -31,6 +31,14 @@ export interface AuthenticationMethods {
   pluginAdministration?: boolean
   pluginAdmission?: boolean
   pluginUninstall?: boolean
+  /** Invitations can be issued here (PRD 0041). */
+  invitations?: boolean
+  /** Invitations are accepted by signing in at the installation's OIDC provider; there is no fp_auth (PRD 0041). */
+  federatedInvitations?: boolean
+  /** How an administrator change is confirmed: local password and TOTP, or a fresh provider sign-in (PRD 0041). */
+  administratorStepUp?: 'local' | 'provider'
+  /** Connected-device passwords can be issued (false without fp_auth). */
+  deviceCredentials?: boolean
 }
 
 const etag = (revision: number) => `"${revision}"`
@@ -42,6 +50,8 @@ export const localSession = {
   beginFederatedAccountUnlink: (providerId: string) => shell.beginFederatedAccountUnlink({body: {providerId}}),
   /** Moves this account's sign-in to an unclaimed identity at another provider, proven at the provider. */
   beginBindingMigration: (providerId: string) => shell.beginFederatedAccountMigration({body: {providerId}}),
+  /** PRD 0041: accepts an invitation by signing in at the installation's OIDC provider. */
+  acceptInvitation: (token: string) => shell.beginFederatedInvitation({body: {token}}),
   current: (signal?: AbortSignal): Promise<Session> => shell.currentSession({signal}),
   login: (credentials: LocalCredentials): Promise<Session> => shell.localLogin({body: credentials}),
   recover: (credentials: LocalCredentials): Promise<Session> => shell.localRecover({body: credentials}),
@@ -462,6 +472,10 @@ export const administration = {
   changeAccountAdministrator: (target: LocalCredentials & {accountId:string; assigned:boolean}, revision: number,
     requestId: string, signal?: AbortSignal) =>
     shell.manageAccountAdministrator({ifMatch: etag(revision), idempotencyKey: requestId, body: target}, {signal}),
+  /** PRD 0041: without fp_auth, an administrator change is confirmed by a fresh sign-in at the OIDC provider. */
+  beginAdministratorStepUp: (target: {accountId:string; assigned:boolean}, revision: number, requestId: string,
+    signal?: AbortSignal) =>
+    shell.beginAdministratorStepUp({ifMatch: etag(revision), idempotencyKey: requestId, body: target}, {signal}),
   applicationAccess: (organization: string, signal?: AbortSignal): Promise<ApplicationAccessCatalog> =>
     shell.readApplicationAccess({organization}, {signal}),
   changeApplicationAccess: (organization: string, change: ApplicationAccessChange, revision: number,
