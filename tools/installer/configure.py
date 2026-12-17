@@ -19,13 +19,16 @@ interruption converges on the same state. Nothing here prints a secret.
                                 Kubernetes each egress profile's destination document (the Compose controller delivers
                                 those itself); the controller generates Mail's key
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
+  files-external-storage SCOPE UID
+                                replace Files' operator-approved S3-compatible external storage destinations and
+                                their credentials with the JSON on standard input
   audit-writers                 Identity's, fp_auth's and the Registry's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
                                 provision-provisioner.sh) and the controller's provisioner URL; makes the
                                 application input root and the workload credential root writable by the controller
                                 (PRD 0031)
-  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK]
+  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK EXTERNAL_NETWORK]
                                 the operator's egress profiles (Compose: each network's ID and its destination
                                 document, which the controller delivers to a plugin bound to it); on Kubernetes
                                 profile names only, which the chart's fp-egress-profile-* policies enforce
@@ -243,6 +246,12 @@ def inputs(app, scope, uid):
         credential = dict(accessKeyId=(root / "storage" / "access").read_text().strip(),
                           secretAccessKey=(root / "storage" / "secret").read_text().strip())
         secure(target / "secret.files-storage-credential", json.dumps(credential), 0o440, uid)
+        # External storage the operator approved with files-external-storage survives a rerun; none by default.
+        external = target / "secret.files-external-storage-credential"
+        if not external.exists():
+            secure(external, "{}", 0o440, uid)
+        if KUBERNETES and not (target / "egress.files-external-storage.json").exists():
+            secure(target / "egress.files-external-storage.json", json.dumps({"destinations": []}), 0o440, uid)
     if not KUBERNETES:
         return
     # Private mail servers an operator approved with mail-servers survive a rerun.
@@ -328,6 +337,66 @@ def mail_servers(scope, uid):
     print(f"Approved {len(providers)} private mail server(s).")
 
 
+def files_external_storage(scope, uid):
+    """Validate the operator's S3-compatible destinations and write them as Files' external storage: the destination
+    document of the files-external-storage egress profile and, apart from it, the credential secret."""
+    import re
+    host = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+    segment = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$")
+    try:
+        entries = json.load(sys.stdin)["destinations"]
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit('Expected JSON of the form {"destinations": [...]}; see INSTALL.md.')
+    if not isinstance(entries, list) or len(entries) > 16:
+        raise SystemExit("destinations must be a list of at most 16 destinations.")
+    destinations, credentials = [], {}
+    for entry in entries:
+        allowed = {"id", "name", "endpoint", "bucket", "region", "prefix", "ca", "accessKeyId", "secretAccessKey"}
+        if not isinstance(entry, dict) or not set(entry) <= allowed:
+            raise SystemExit("Each destination takes only " + ", ".join(sorted(allowed)) + ".")
+        ident, name = entry.get("id"), entry.get("name")
+        if not (isinstance(ident, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", ident)) or ident in credentials:
+            raise SystemExit("Each destination needs a unique id of up to 40 lower-case letters, digits and hyphens.")
+        if not (isinstance(name, str) and 0 < len(name.strip()) <= 80 and name.isprintable()):
+            raise SystemExit(f"{ident}: name must be 1 to 80 characters.")
+        endpoint = entry.get("endpoint")
+        if not (isinstance(endpoint, dict) and set(endpoint) == {"host", "port"} and isinstance(endpoint["host"], str)
+                and host.match(endpoint["host"]) and isinstance(endpoint["port"], int) and 0 < endpoint["port"] < 65536):
+            raise SystemExit(f"{ident}: endpoint needs a host name (not a URL) and a port; Files always uses HTTPS.")
+        bucket, prefix = entry.get("bucket"), entry.get("prefix", "")
+        if not (isinstance(bucket, str) and segment.match(bucket)):
+            raise SystemExit(f"{ident}: bucket must be a bucket name.")
+        if not (isinstance(prefix, str) and all(segment.match(part) for part in prefix.split("/") if part)):
+            raise SystemExit(f"{ident}: prefix must be a path of letters, digits, dots, hyphens and underscores.")
+        region = entry.get("region", "us-east-1")
+        if not (isinstance(region, str) and re.fullmatch(r"[A-Za-z0-9-]{1,64}", region)):
+            raise SystemExit(f"{ident}: invalid region.")
+        key, secret = entry.get("accessKeyId"), entry.get("secretAccessKey")
+        if not (isinstance(key, str) and key and isinstance(secret, str) and secret):
+            raise SystemExit(f"{ident}: accessKeyId and secretAccessKey are required.")
+        destination = dict(id=ident, name=name.strip(), endpoint=endpoint, bucket=bucket, region=region, prefix=prefix)
+        if "ca" in entry:
+            ca = entry["ca"]
+            if not (isinstance(ca, str) and "-----BEGIN CERTIFICATE-----" in ca and subprocess.run(
+                    ["openssl", "x509", "-noout"], input=ca.encode(), capture_output=True).returncode == 0):
+                raise SystemExit(f"{ident}: ca must be the PEM text of the endpoint's certificate authority.")
+            destination["ca"] = ca
+        destinations.append(destination)
+        credentials[ident] = dict(accessKeyId=key, secretAccessKey=secret)
+    target = root / "application-inputs" / scope
+    if not (target / "secret.files-storage-credential").exists():
+        raise SystemExit("Files has no approved inputs yet; finish install first.")
+    document = json.dumps(dict(destinations=destinations))
+    secure(target / "secret.files-external-storage-credential", json.dumps(credentials), 0o440, int(uid))
+    # On Compose the controller copied the profile document here when it provisioned Files; replace that copy too.
+    secure(target / "egress.files-external-storage.json", document, 0o440, int(uid))
+    # The operator's profile document, which the controller delivers whenever it provisions Files again.
+    profile = root / "controller" / "egress" / "files-external-storage.json"
+    if profile.exists():
+        secure(profile, document)
+    print(f"Approved {len(destinations)} external storage destination(s).")
+
+
 def audit_writers():
     entries = json.loads((root / "audit" / "trust.json").read_text())
     for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth")),
@@ -355,7 +424,10 @@ def destinations():
     directory.chmod(0o750)
     mail = directory / "mail-destinations.json"
     providers = json.loads(mail.read_text())["providers"] if mail.exists() else []
+    external = directory / "files-external-storage.json"
     documents = {
+        # Files' external storage: none until the operator approves destinations with files-external-storage.
+        "files-external-storage": json.loads(external.read_text()) if external.exists() else {"destinations": []},
         "mail-destinations": dict(allowPublicHosts=os.environ.get("FP_MAIL_PUBLIC_HOSTS") == "1", providers=providers),
         "files-object-storage": dict(endpoint=dict(host=platform_host("storage"), port=7070),
                                      ca=(root / "development-ca.crt").read_text(), bucket="fuzzypeanut-files",
@@ -367,10 +439,10 @@ def destinations():
         secure(directory / f"{profile}.json", json.dumps(document))
 
 
-def approvals(organization, mail_network="", storage_network="", calendar_network=""):
+def approvals(organization, mail_network="", storage_network="", calendar_network="", external_network=""):
     # On Kubernetes a profile names no network: the operator's fp-egress-profile-* policies grant its destinations.
-    networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions"),
-                        (mail_network, storage_network, calendar_network)))
+    networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions", "files-external-storage"),
+                        (mail_network, storage_network, calendar_network, external_network)))
     # Applications installed from a source carry their egress bindings in their approval, so no approvals list.
     if KUBERNETES:
         secure(root / "controller" / "application-inputs.json", {"egressProfiles": {profile: {} for profile in networks}})
@@ -383,7 +455,8 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 directory=directory, inputs=inputs, approvals=approvals,
-                **{"mail-servers": mail_servers, "audit-writers": audit_writers, "workload-key": workload_key})
+                **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
+                   "audit-writers": audit_writers, "workload-key": workload_key})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])

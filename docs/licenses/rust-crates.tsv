@@ -472,6 +472,7 @@ webauthn-attestation-ca	0.6.2	MPL-2.0	shipped	fp-auth
 webauthn-rs	0.6.2	MPL-2.0	shipped	fp-auth
 webauthn-rs-core	0.6.2	MPL-2.0	shipped	fp-auth
 webauthn-rs-proto	0.6.2	MPL-2.0	shipped	fp-auth
+webpki-root-certs	1.0.12	CDLA-Permissive-2.0	shipped	files
 webpki-roots	0.26.11	CDLA-Permissive-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets
 webpki-roots	1.0.12	CDLA-Permissive-2.0	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,gateway,identity,mail,oidc-wrapper,presentations,registry,sdk-rust,spreadsheets
 whoami	1.6.1	Apache-2.0 OR BSL-1.0 OR MIT	shipped	audit,authorization,calendar,contacts-starter,deployment-controller,documents,files,fp-auth,identity,mail,oidc-wrapper,presentations,registry,spreadsheets

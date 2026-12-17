@@ -203,6 +203,36 @@ browser carddav
 browser webdav
 bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
 browser webdav_revoke
+# PRD 0048 E-16: TEST FIXTURE ONLY, a disposable S3-compatible server (versitygw) on Files' external storage network,
+# with a certificate authority made for this run, approved with files-external-storage. Real providers are an owner
+# check (docs/owner-checklist.md).
+external_server=fp-qual-external-storage
+mkdir -m 0755 "$work/external" "$work/external-data" "$work/external-data/fuzzypeanut-external"
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/external:/out" -w /out "$python_image" sh -ec '
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=qualification-storage-ca \
+        -keyout ca.key -out ca.crt 2>/dev/null
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=household-s3 -keyout tls.key -out tls.csr 2>/dev/null
+    printf "subjectAltName=DNS:household-s3\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n" >tls.ext
+    openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
+    openssl rand -hex 20 >access; openssl rand -hex 32 >secret'
+docker run -d --name "$external_server" --network "${FP_PROJECT:-fuzzypeanut}_files-external" --network-alias household-s3 \
+    --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m \
+    -v "$work/external:/tls:ro" -v "$work/external-data:/data" --entrypoint sh \
+    versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5 -ec \
+    'export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"
+     exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data' >/dev/null
+jq -n --rawfile ca "$work/external/ca.crt" --rawfile access "$work/external/access" --rawfile secret "$work/external/secret" \
+    '{destinations: [{id: "household", name: "Household bucket (test)", endpoint: {host: "household-s3", port: 7070},
+      bucket: "fuzzypeanut-external", prefix: "suite", ca: $ca, accessKeyId: ($access | rtrimstr("\n")),
+      secretAccessKey: ($secret | rtrimstr("\n"))}]}' >"$work/external-storage.json"
+bash "$suite" files-external-storage "$work/external-storage.json" 2>&1 | tee "$work/external-storage.out"
+grep -q 'Files restarted with the approved external storage.' "$work/external-storage.out"
+pass 'files-external-storage approved an S3-compatible destination for Files and restarted it'
+browser external
+[[ -n "$(find "$work/external-data/fuzzypeanut-external/suite" -type f 2>/dev/null)" ]] ||
+    { echo 'Nothing reached the external bucket.' >&2; exit 1; }
+pass 'the external folder content is in the approved bucket under its prefix'
+docker rm -f "$external_server" >/dev/null
 browser seed
 browser verify
 

@@ -10,8 +10,9 @@ Runs as root in a disposable container with the installation secrets at /owner.
   reissue OLD NEW HOST CANDIDATE IMAGE
                                     reissue another application's credentials for a new fence, keeping its
                                     application configuration (database, audit and draft keys) unchanged
-  inputs SCOPE UID                  Files' storage credential and the private provider destination
-  approvals NETWORK                 controller approval of Files' secret and egress profile for owner-contacts
+  inputs SCOPE UID                  Files' storage credential and the private provider destination; no external storage
+  approvals NETWORK EXTERNAL_NETWORK
+                                    controller approval of Files' secrets and egress profiles for owner-contacts
 """
 import json
 import os
@@ -151,14 +152,19 @@ elif command == "inputs":
                        bucket="fuzzypeanut-files", prefix="files", memberQuotaBytes=10 * 1024 ** 3)
     secure(directory / "secret.files-storage-credential", json.dumps(credential), 0o440, int(uid))
     secure(directory / "egress.files-object-storage.json", json.dumps(destination), 0o440, int(uid))
+    secure(directory / "secret.files-external-storage-credential", "{}", 0o440, int(uid))
+    secure(directory / "egress.files-external-storage.json", json.dumps({"destinations": []}), 0o440, int(uid))
 elif command == "approvals":
-    (network,) = args
+    network, external = args
     path = root / "controller" / "application-inputs.json"
     config = json.loads(path.read_text()) if path.exists() else {"egressProfiles": {}, "approvals": []}
     config["egressProfiles"]["files-object-storage"] = {"composeNetwork": network}
-    if not any(entry["organization"] == organization and entry["plugin"] == plugin for entry in config["approvals"]):
-        config["approvals"].append(dict(organization=organization, plugin=plugin,
-            secretRefs=["files-storage-credential"], egressProfiles=["files-object-storage"]))
+    config["egressProfiles"]["files-external-storage"] = {"composeNetwork": external}
+    # Replaces an approval written before Files declared external storage.
+    config["approvals"] = [entry for entry in config["approvals"] if not (entry["organization"] == organization and entry["plugin"] == plugin)]
+    config["approvals"].append(dict(organization=organization, plugin=plugin,
+        secretRefs=["files-storage-credential", "files-external-storage-credential"],
+        egressProfiles=["files-object-storage", "files-external-storage"]))
     secure(path, config)
 else:
     raise SystemExit(__doc__)

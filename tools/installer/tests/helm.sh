@@ -107,8 +107,12 @@ pass 'the seven applications were installed from the local source: the controlle
 # Files' operator Secret (storage credential and egress document), Mail's generated sealing key.
 files=$(pod_with "fp-application-$(scope_hash org.fuzzypeanut.files)")
 jq -e '[.spec.volumes[] | select(.name == "application-inputs") | .secret.items[].key] | sort ==
-    ["egress.files-object-storage.json", "secret.files-storage-credential"]' <<<"$files" >/dev/null
-jq -e '.metadata.labels["egress.fuzzypeanut.io/files-object-storage"] == "approved"' <<<"$files" >/dev/null
+    ["egress.files-external-storage.json", "egress.files-object-storage.json", "secret.files-external-storage-credential",
+     "secret.files-storage-credential"]' <<<"$files" >/dev/null
+jq -e '.metadata.labels["egress.fuzzypeanut.io/files-object-storage"] == "approved"
+    and .metadata.labels["egress.fuzzypeanut.io/files-external-storage"] == "approved"' <<<"$files" >/dev/null
+# PRD 0048 E-16: without FP_FILES_EXTERNAL_STORAGE=1 no policy lets Files reach external storage.
+if kubectl -n fp-workloads get networkpolicy fp-egress-profile-files-external-storage >/dev/null 2>&1; then exit 1; fi
 mail=$(pod_with "fp-generated-$(scope_hash org.fuzzypeanut.mail)")
 jq -e --arg operator "fp-application-$(scope_hash org.fuzzypeanut.mail)" '[.spec.volumes[] | select(.name == "application-inputs")
     | .projected.sources[].secret | {name, keys: [.items[].key]}] | (map(.name) | index($operator)) != null and

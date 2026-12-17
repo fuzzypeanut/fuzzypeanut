@@ -37,7 +37,11 @@ files_storage() {
     docker run --rm --network none -v "${storage_project}_data:/data" --entrypoint sh "$files_postgres_image" -ec \
         'mkdir -p /data/fuzzypeanut-files && chown 999:999 /data /data/fuzzypeanut-files && chmod 0700 /data'
     storage_compose up -d >/dev/null
-    configure_files approvals "$(docker network inspect "${storage_project}_storage" --format '{{.Id}}')"
+    # Files' external storage profile (PRD 0048 increment 2): an internal network with no member, so none approved.
+    docker network inspect "${storage_project}_external" >/dev/null 2>&1 ||
+        docker network create --internal "${storage_project}_external" >/dev/null
+    configure_files approvals "$(docker network inspect "${storage_project}_storage" --format '{{.Id}}')" \
+        "$(docker network inspect "${storage_project}_external" --format '{{.Id}}')"
 }
 
 # Activate one fence, retrying while the workload starts.
