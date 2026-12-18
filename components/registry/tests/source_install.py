@@ -281,7 +281,7 @@ try:
     assert offered["org.example.notes"] == {
         "source": SOURCE, "pluginId": "org.example.notes", "name": "Notes", "publisher": "org.example",
         "trusted": True, "version": "1.0.0", "architectures": ["amd64"], "installedVersion": None,
-        "installedRevoked": False, "operation": "install"}, offered["org.example.notes"]
+        "installedRevoked": False, "disabled": False, "operation": "install"}, offered["org.example.notes"]
     assert sql("SELECT count(*) FROM registry_journal WHERE operator=%s AND action='source-refresh' AND subject LIKE %s",
                (ACTOR, SOURCE + " %")) == [(1,)]
     print("PASS the Available view lists the latest installable versions of the verified index, refreshed at most hourly")
@@ -476,6 +476,14 @@ try:
     for each in [confirmed["requestId"] for confirmed in pair] + [upgrade["requestId"]]:
         assert executable(each) and current(each), each
     print("PASS withdrawing one plugin's approval fences its intent and carries the others")
+    # Issue #115: a disabled plugin keeps its data and can only be re-enabled, so the Available view lists it as
+    # disabled and offers no second installation, which the Registry would refuse.
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+    item = offer("org.example.notes")
+    assert (item["disabled"], item["installedVersion"], item["operation"]) == (True, None, None), item
+    assert offer("org.example.alpha")["disabled"] is False
+    print("PASS a disabled plugin is listed as disabled and offers no installation")
 
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")

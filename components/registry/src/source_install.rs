@@ -121,9 +121,11 @@ fn architectures(entry: &Value) -> Vec<&'static str> {
 }
 
 /// What one verified index offers this organization: each plugin's latest installable version, whether its
-/// publisher is trusted, the installed version and whether the index revoked it, and the operation available.
+/// publisher is trusted, the installed version and whether the index revoked it, whether the organization disabled
+/// it (it can then only be re-enabled with its data, from the installed plugins; issue #115), and the operation
+/// available.
 fn offers(source_name: &str, index: &Value, trust: &Value, installed: &BTreeMap<String, String>,
-    busy: &BTreeSet<String>) -> Vec<Value>
+    busy: &BTreeSet<String>, disabled: &BTreeSet<String>) -> Vec<Value>
 {
     let mut offered = Vec::new();
     for plugin in items(&index["plugins"]) {
@@ -137,7 +139,7 @@ fn offers(source_name: &str, index: &Value, trust: &Value, installed: &BTreeMap<
         let installed_revoked = current.is_some_and(|version| items(&plugin["versions"])
             .any(|entry| entry["version"] == version.as_str() && entry["revoked"] == true));
         let operation = match (&latest, current) {
-            _ if busy.contains(plugin_id) => None,
+            _ if busy.contains(plugin_id) || disabled.contains(plugin_id) => None,
             (Some((latest, _)), Some(version)) => semver_of(version)
                 .is_some_and(|version| latest.cmp_precedence(&version).is_gt()).then_some("upgrade"),
             (Some(_), None) => Some("install"),
@@ -148,7 +150,8 @@ fn offers(source_name: &str, index: &Value, trust: &Value, installed: &BTreeMap<
             "trusted": trusted(trust, publisher, plugin_id),
             "version": latest.as_ref().map(|(_, entry)| entry["version"].clone()),
             "architectures": latest.as_ref().map(|(_, entry)| architectures(entry)).unwrap_or_default(),
-            "installedVersion": current, "installedRevoked": installed_revoked, "operation": operation,
+            "installedVersion": current, "installedRevoked": installed_revoked,
+            "disabled": disabled.contains(plugin_id), "operation": operation,
         }));
     }
     offered
@@ -268,12 +271,15 @@ async fn list(db: &PgPool, org: &str, signer: &Signer, expiry: i64, state: Value
     let Ok(rows) = catalog_rows(db, org, signer, expiry).await else { return unavailable() };
     let Ok(settings) = Settings::from_env(false) else { return unavailable() };
     let installed = installed(&state);
-    let busy: BTreeSet<String> = items(&state["busy"]).filter_map(Value::as_str).map(str::to_owned).collect();
+    let names = |field: &str| -> BTreeSet<String> {
+        items(&state[field]).filter_map(Value::as_str).map(str::to_owned).collect()
+    };
+    let (busy, disabled) = (names("busy"), names("disabled"));
     let (mut sources, mut plugins) = (Vec::new(), Vec::new());
     for row in &rows {
         let verified = verified_index(row, &settings.root);
         if let Ok(index) = &verified {
-            plugins.extend(offers(&row.0, index, &state["trust"], &installed, &busy));
+            plugins.extend(offers(&row.0, index, &state["trust"], &installed, &busy, &disabled));
         }
         sources.push(json!({"name": row.0, "serial": row.4, "expired": row.6, "fetchedAt": row.7,
             "refresh": row.8.as_ref().map(|state| json!({"state": state, "code": row.9})),
@@ -820,7 +826,7 @@ mod tests {
 
     #[test]
     fn available_plugins_come_from_verified_enabled_indexes() {
-        let offered = offers("household", &index(), &trust(), &BTreeMap::new(), &BTreeSet::new());
+        let offered = offers("household", &index(), &trust(), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new());
         assert_eq!(offered.len(), 2, "a plugin with only revoked versions is not offered");
         let notes = &offered[0];
         assert_eq!(notes["version"], "1.0.1", "the latest version that is not revoked");
@@ -829,22 +835,33 @@ mod tests {
         assert_eq!(notes["operation"], "install");
         assert_eq!(offered[1]["trusted"], false, "a revoked key covers nothing");
         let busy = offers("household", &index(), &trust(), &BTreeMap::new(),
-            &["org.example.notes".to_owned()].into());
+            &["org.example.notes".to_owned()].into(), &BTreeSet::new());
         assert_eq!(busy[0]["operation"], Value::Null, "a plugin with a pending request offers nothing");
+        assert_eq!(notes["disabled"], false);
+    }
+
+    #[test]
+    fn a_disabled_plugin_is_flagged_and_offers_no_installation() {
+        // Issue #115: its retained installation can only be re-enabled; the Registry refuses a second installation.
+        let offered = offers("household", &index(), &trust(), &BTreeMap::new(), &BTreeSet::new(),
+            &["org.example.notes".to_owned()].into());
+        let notes = offered.iter().find(|item| item["pluginId"] == "org.example.notes").unwrap();
+        assert_eq!((notes["disabled"].clone(), notes["operation"].clone()), (json!(true), Value::Null));
+        assert_eq!(notes["version"], "1.0.1", "the source's latest version is still listed");
     }
 
     #[test]
     fn an_installed_revoked_version_is_flagged() {
         let installed = [("org.example.notes".to_owned(), "1.1.0".to_owned()),
             ("org.example.gone".to_owned(), "1.0.0".to_owned())].into();
-        let offered = offers("household", &index(), &trust(), &installed, &BTreeSet::new());
+        let offered = offers("household", &index(), &trust(), &installed, &BTreeSet::new(), &BTreeSet::new());
         let notes = offered.iter().find(|item| item["pluginId"] == "org.example.notes").unwrap();
         assert_eq!(notes["installedRevoked"], true);
         assert_eq!(notes["operation"], Value::Null, "1.0.1 is older than the installed 1.1.0");
         let gone = offered.iter().find(|item| item["pluginId"] == "org.example.gone").unwrap();
         assert_eq!((gone["installedRevoked"].clone(), gone["version"].clone()), (json!(true), Value::Null));
         let older = [("org.example.notes".to_owned(), "1.0.0".to_owned())].into();
-        let upgrade = offers("household", &index(), &trust(), &older, &BTreeSet::new());
+        let upgrade = offers("household", &index(), &trust(), &older, &BTreeSet::new(), &BTreeSet::new());
         assert_eq!((upgrade[0]["operation"].clone(), upgrade[0]["installedRevoked"].clone()),
             (json!("upgrade"), json!(false)));
     }

@@ -1,6 +1,6 @@
 # PRD — Cross-app contextual actions
 
-Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented; partially verified (see [Implementation and evidence](#implementation-and-evidence)). Not done: CA-2 and CA-11 are not met on real installations.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented; partially verified (see [Implementation and evidence](#implementation-and-evidence)). Not done: CA-11 is partial, because CA-3 runs only in the fixture and CA-7's To check runs only on Compose.** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -139,12 +139,12 @@ Implemented in [PR #113](https://github.com/fuzzypeanut/fuzzypeanut/pull/113). N
 Two browser harnesses prove the behaviour:
 
 - **Shell fixture (`shell-browser` job, mode `FP_TEST_CONTEXTUAL_ACTIONS=1`).** It runs the real Identity, Authorization, Registry and Gateway with a clearly identified test host and test provider (`components/shell/tests/contextual-actions-live.mjs`). It measures appearance against the Registry activation row and withdrawal against the entitlement revocation commit.
-- **Installers (`installer` phases `actions` and `actions_withdraw`).** These use real Contacts, Calendar and Mail on Compose and on Helm on Restricted K3s.
+- **Installers (`installer` phases `actions` and `actions_withdraw`).** These use real Contacts, Calendar and Mail on Compose and on Helm on Restricted K3s. After disabling Calendar and Mail, `actions_withdraw` checks that Available plugins marks Calendar as disabled. It then re-enables each one from Manage plugins while Contacts stays open, and times the action's return against the Registry activation. It also checks that the calendar and Mail accounts created before the disable survived, and that exactly the two provider workloads were replaced.
 
 | Criterion | Result | Evidence |
 | --- | --- | --- |
 | CA-1 | Met | Fixture: no menu and an empty `actions` array before the provider is activated. Installers: after Calendar and Mail are disabled, the contact view shows no menu, `actions` and `points` are empty, and the contact can still be edited. |
-| CA-2 | **Fixture only** | Fixture run 50098081334: the action appeared 2044 ms after activation, with no reload or remount. The installers cannot measure this on real Calendar: a disabled Calendar cannot be re-enabled from the Shell (see the deviations below). |
+| CA-2 | Met | Fixture run 50098081334: 2044 ms after activation. Installer run 50279769192 (PR #119) re-enabled real Calendar and Mail from the Shell with Contacts open, with no reload or remount. Create meeting appeared after 1302 ms (Compose AMD64), 1687 ms (Compose ARM64), 634 ms (Helm AMD64) and 2188 ms (Helm ARM64). Compose email appeared after 1319, 622, 2285 and 752 ms. The Contacts workload (container ID or Pod UID and start time) and its activation were unchanged. A run where a host network change makes the Shell reload prints `NOT MEASURED` (see the deviations below). |
 | CA-3 | Met (fixture) | An ungranted member watched the host the whole time, with a DOM observer and the API. It never received the action, and the Gateway refused its provider route and module. |
 | CA-4 | Met | Installers, AMD64 and ARM64, Compose and Helm: the composer is pre-filled, no event exists before Save, and Calendar audits the saved event. |
 | CA-5 | Met | Shell unit tests (`tests/contextual-actions.mjs`) and the fixture. Only the declared fields arrive. Oversized and malformed values are refused. No value appears in the address bar, in history or after a reload. A scan of the Gateway, Registry, Authorization and Identity logs finds none. |
@@ -153,11 +153,12 @@ Two browser harnesses prove the behaviour:
 | CA-8 | Met | Shell unit tests and the fixture: anchors naming a plugin, an action ID, a path, a URL or an undeclared point, or sitting outside the host, stay empty. |
 | CA-9 | Met | Registry unit tests and the `contracts/conformance/validate.py` context vectors. |
 | CA-10 | Met | Gateway test `a_stalled_or_failed_action_check_drops_only_that_action`. |
-| CA-11 | **Partial** | CA-1 and CA-4 to CA-7 run on Compose and Helm, AMD64 and ARM64. CA-2 and CA-3 run only in the fixture. |
+| CA-11 | **Partial** | CA-1, CA-2 and CA-4 to CA-7 run on Compose and Helm, AMD64 and ARM64. CA-3 runs only in the fixture, and CA-7's To check runs only on Compose. |
 
 Deviations and blockers:
 
-- **Re-enable defect (blocks CA-2 on real installations).** Re-enabling a disabled native application from Installed plugins sends no `inputs`. The controller then refuses with `WORKLOAD_POLICY`, because the installer never wrote `FP_APPLICATION_INPUT_POLICY` approvals. Reinstalling from Available plugins is refused, because the `registry_intent` row survives the disable (`0030_source_install.sql`). This is a platform defect outside this PRD. Until it is fixed, the installers cannot time a real provider appearing in an open host. They disable the providers near the end of the run instead, and nothing after that needs them.
+- **Re-enable defect (fixed in PR #119, issue #115).** Re-enabling a disabled native application sent no `inputs`, so the controller refused with `WORKLOAD_POLICY`. A re-enable, upgrade or rollback now reuses the inputs of the last activated intent (`0035_release_change_inputs.sql`). Available plugins marks a disabled plugin and points to Manage plugins instead of offering an install that the surviving `registry_intent` row would refuse. Reinstalling a plugin after a full uninstall is still refused. That is a separate defect outside this PRD.
+- **Shell reload on a browser network change (CA-2 not measured on some runs).** The installer browser shares the host's network namespace. When the controller starts a re-enabled workload, Docker adds a link on the host. Chromium can then abort an in-flight catalog refresh with `net::ERR_NETWORK_CHANGED`, and the Shell fails closed by reloading the page, because it cannot unload a module it can no longer confirm. Installer run 50300074231 (ARM64 Compose) recorded exactly this. Runs 50268184292 and 50289780464 (ARM64 Compose) failed earlier with the same symptom, no action drawn at all, but they ran before these diagnostics were added. Such a run now prints `NOT MEASURED` for that action, reopens the contact and checks that the action is back. Any other reload still fails the phase. A browser on another machine does not see the host's links. A browser on the server itself, or a laptop changing networks, would get the same reload. Whether the Shell should retry a transport error once before failing closed is an open product question, because it lengthens the window in which an unconfirmed module stays mounted.
 - **Mail draft.** Compose email opens Mail's composer exactly as New message does. That composer creates a server-side draft, so "nothing is created until the user confirms" holds for sending but not for the draft.
 
 ## Dependencies
