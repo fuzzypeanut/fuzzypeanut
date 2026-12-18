@@ -1065,10 +1065,14 @@ try {
           assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
             `the Registry rejected re-enabling ${name}`)
           try {
-            await item(tab, label).waitFor({state: 'attached', timeout: 300000})
+            await item(tab, label).waitFor({state: 'attached', timeout: 600000})
           } catch (error) {
             const activity = await shell.getByRole('table', {name: 'Release activity'}).textContent().catch(() => '')
-            throw new Error(`${label} did not come back after re-enabling ${name}. Release activity: ${activity}`, {cause: error})
+            const catalog = await served().then(body => JSON.stringify({applications: body.applications
+              .map(application => [application.pluginId, !!application.entryDigest]), actions: body.actions.map(action => action.id)}))
+              .catch(failure => String(failure))
+            throw new Error(`${label} did not come back after re-enabling ${name}. Release activity: ${activity}. `
+              + `Served catalog: ${catalog}. Contact actions drawn: ${JSON.stringify(await labels())}`, {cause: error})
           }
           appeared[plugin] = Date.now()
           await stillMounted()

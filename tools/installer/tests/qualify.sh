@@ -319,7 +319,11 @@ reenable_timing() {
 workloads_before=$(execution_containers)
 platform_before=$(platform_state)
 [[ "$platform_before" != *'||'* && "$platform_before" != *'|' ]] || { echo "Incomplete platform state: $platform_before" >&2; exit 1; }
-browser actions_withdraw
+browser actions_withdraw || {
+    registry_sql "SELECT plugin, request_id, activated_at FROM registry_runtime_activation WHERE organization='household' ORDER BY plugin" >&2
+    registry_sql "SELECT recorded_at, operator, action, subject FROM registry_journal ORDER BY id DESC LIMIT 40" >&2
+    exit 1
+}
 [[ "$(platform_state)" == "$platform_before" ]] || { echo 'The Shell, the Contacts workload or its activation changed' >&2; exit 1; }
 reenable_timing
 # The controller removes the disabled workloads and starts the re-enabled ones.
