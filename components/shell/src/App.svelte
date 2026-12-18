@@ -49,6 +49,7 @@
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
+  import {refreshCatalog} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
   type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
@@ -441,26 +442,19 @@
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshApplications() {
-      try {
-        const result = await discovery.applications(selected, refreshSignal(controller.signal))
-        const {applications} = result
-        if (controller.signal.aborted) return
-        if ([...loaded].some(([plugin, digest]) => !applications.some(app =>
-          app.pluginId === plugin && app.entryDigest === digest))) {
-          catalog = []
-          window.location.reload()
-          return
-        }
-        catalog = applications
-        actionCatalog = catalogActions(result)
+      const refresh = await refreshCatalog(signal => discovery.applications(selected, signal),
+        refreshSignal(controller.signal), loaded)
+      if (controller.signal.aborted) return
+      if (refresh.status === 'ready') {
+        catalog = refresh.catalog.applications
+        actionCatalog = catalogActions(refresh.catalog)
         catalogOrganization = selected
         catalogStatus = 'ready'
-      } catch (failure) {
-        if (controller.signal.aborted) return
+      } else {
         catalog = []
         actionCatalog = noActions
-        if (loaded.size) { window.location.reload(); return }
-        if (failure instanceof ApiError && failure.status === 401) session = undefined
+        if (refresh.status === 'reload') { window.location.reload(); return }
+        if (refresh.failure instanceof ApiError && refresh.failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
       if (!controller.signal.aborted) timer = setTimeout(refreshApplications, refreshInterval)

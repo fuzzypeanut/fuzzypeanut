@@ -901,13 +901,11 @@ try {
       await tab.evaluate(() => { window.fp0042 = 'mounted' })
       // Diagnostics for an action that does not come back: page loads and catalog refreshes that failed in this tab.
       const tabEvents = []
-      const networkChanges = []
       const at = () => new Date().toISOString()
       tab.on('load', () => tabEvents.push(`${at()} load ${tab.url()}`))
       tab.on('requestfailed', request => {
         if (!request.url().includes('/api/v1/registry/contributions')) return
         const reason = request.failure()?.errorText
-        if (reason === 'net::ERR_NETWORK_CHANGED') networkChanges.push(Date.now())
         tabEvents.push(`${at()} catalog ${reason}`)
       })
       tab.on('response', response => {
@@ -1079,30 +1077,14 @@ try {
           await dialog.waitFor({state: 'hidden'})
           assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
             `the Registry rejected re-enabling ${name}`)
-          const confirmed = Date.now()
-          // The browser shares the host's network namespace. Starting the workload adds a link there, so Chromium can
-          // abort an in-flight catalog refresh with ERR_NETWORK_CHANGED, and the Shell then fails closed with a reload.
-          // A browser on another machine never sees that link. Such a run cannot measure CA-2 and says so; any other
-          // reload fails the phase.
+          // Any reload of the Contacts tab fails the phase. The Shell retries a catalog refresh once after a transport
+          // error (such as ERR_NETWORK_CHANGED when the workload's host link appears), so a host network change alone
+          // must not reload it.
           const shown = item(tab, label).waitFor({state: 'attached', timeout: 600000}).then(() => 'shown')
           const reloaded = tab.waitForEvent('load', {timeout: 600000}).then(() => 'reloaded', () => new Promise(() => {}))
           const outcome = await Promise.race([shown, reloaded]).catch(error => error)
-          if (outcome === 'reloaded') {
-            const aborted = networkChanges.some(time => time >= confirmed)
-            if (!aborted) throw new Error(`The Shell reloaded the Contacts tab while ${name} was re-enabled. Tab events: `
-              + JSON.stringify(tabEvents.slice(-40)))
-            console.log(`NOT MEASURED ${label} appearance without a reload after re-enabling ${name}: Chromium on the host `
-              + 'network aborted a catalog refresh with ERR_NETWORK_CHANGED when the workload started, and the Shell '
-              + 'reloaded. The action is checked after reopening the contact.')
-            await openContact(tab)
-            await tab.evaluate(() => { window.fp0042 = 'mounted' })
-            await item(tab, label).waitFor({state: 'attached', timeout: 60000})
-            appeared[plugin] = null
-            await stillMounted()
-            assert.deepEqual(await servedIds(), remaining)
-            pass(`re-enabling ${name} in Manage plugins brought ${label} back to the Contacts tab`)
-            return
-          }
+          if (outcome === 'reloaded') throw new Error(`The Shell reloaded the Contacts tab while ${name} was re-enabled. `
+            + `Tab events: ${JSON.stringify(tabEvents.slice(-40))}`)
           try {
             if (outcome !== 'shown') throw outcome
           } catch (error) {
