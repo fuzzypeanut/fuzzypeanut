@@ -139,3 +139,132 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 **Owner actions.**
 - Merge the two PRs above.
 - Optionally run `tools/protect-main.sh` on plugin-template-rust, whose `main` is unprotected.
+
+### 2026-12-18: Files repository (step 4, first application)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/files](https://github.com/fuzzypeanut/files), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/files` split of this repository at `0f1edd6`, run in a container on a fresh clone. It has 40 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 214 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and GitHub's `noreply@github.com` (merge committer). The only paths are Files source, migrations, contracts, packaging, tests and documentation.
+  - [files#1](https://github.com/fuzzypeanut/files/pull/1) adds the template layout (application option), keeping Files' source layout:
+    - the Rust SDK pinned to platform commit `0f1edd6` by Git instead of `../sdk-rust`;
+    - the design system fetched by `Web.Dockerfile` from the platform at that same commit, so nothing is vendored and `Share.svelte` is unchanged. Files has no TypeScript SDK dependency;
+    - CI: the backend and frontend scratch images on both architectures, each with an image-contents check, and the license inventory (crates and npm);
+    - DCO and public-history checks pinned to the publication root;
+    - the D-5 harness. `tests/compat.sh` fails unless the SDK pin, the design-system pin and `compat/suite.json` name the same commit. It builds Files and the platform's Authorization at that commit and runs two suites. `service` runs the Rust unit tests, the signed manifest against the platform schema and Office contract, and the service suite. `browser` runs Chromium under the Shell CSP. Both run pinned on every change and weekly against the latest platform.
+
+**CI evidence.** files#1 at `3ebd6ac`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50264046592, 50264046565 and 50264046644).
+- In Compatibility run 50264046767, four jobs passed:
+  - `service (pinned, ubuntu-24.04)` and `service (pinned, ubuntu-24.04-arm)`, 92 PASS lines each;
+  - `browser (pinned, ubuntu-24.04)` and `browser (pinned, ubuntu-24.04-arm)`, 41 PASS lines each.
+- These are the first ARM64 runs of the Files service and browser suites; this repository runs them on AMD64 only.
+- The weekly latest-platform run starts once files#1 is merged.
+
+**Interim, until releases exist.**
+- The fp-auth limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- `tests/signed/` and `tests/owner-dev.mjs` run only from `components/files` here. Mail's `files-interop.sh` also uses `components/files` here.
+- Until R-7, a Files change must land in both repositories in the same form.
+
+**Remaining.**
+- R-5: Files signed releases, after the PRD 0040 owner setup.
+- R-6: Files in the official source index, and `suite.sh` installing it from there.
+- R-7: remove `components/files` and its `frontend`, `service`, `files-browser` and `unit` jobs and owner-dev paths once R-6 passes.
+
+**Pattern for the remaining applications (Contacts, Mail, Calendar).** Where Files differs from the fp-auth pilot:
+1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, so changes port unchanged until R-7. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
+2. Both Dockerfiles build from the repository root. Pin the Rust SDK by Git `rev`. `Web.Dockerfile` fetches `components/design-system/src` at the same commit (`ARG FP_PLATFORM_COMMIT`) into the platform layout, so relative design-system imports still resolve. `tests/compat.sh` checks that the three pins match and overrides them for the latest run.
+3. The image-contents check covers two images: the backend binary with its license notices, and `dist/main.js` alone. The license inventory reads the root `package-lock.json` as well as the crates.
+4. The test scripts take the platform checkout (`FP_PLATFORM_DIR`) and prebuilt images from `tests/compat.sh` instead of `components/...` paths and local image tags. The compose file, fixtures, contracts, Authorization and the Shell browser image come from that checkout.
+5. Split Compatibility into a `service` and a `browser` matrix suite per architecture, each about 5 to 12 minutes. Upload the browser screenshots as an artifact.
+6. Hash-locked Python test dependencies need ARM64 wheel hashes. The platform's `contracts/conformance/requirements.lock` has only AMD64 hashes for `rpds-py`, so keep a local lock with both.
+7. Suites that need the signed platform (`tests/signed`, owner-dev) or another application stay in the platform repository until R-6. Record them as interim limits.
+
+### 2026-12-18: Contacts repository (step 4)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/contacts-starter` split of this repository at `6bb209c`, run in a container on a fresh clone. It has 31 commits and a single root, the publication snapshot. The crate and package names are unchanged.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 126 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and `noreply@github.com` (merge committer). The only paths are Contacts source, migrations, contracts, maintenance, tests and documentation.
+  - [contacts#1](https://github.com/fuzzypeanut/contacts/pull/1) follows the Files pattern:
+    - the Rust SDK pinned to `6bb209c` by Git, and the design system fetched by `Web.Dockerfile` at that commit. Contacts has no TypeScript SDK dependency. The frontend build now runs `svelte-check`, as the `frontend` job here does;
+    - CI: both scratch images on both architectures with image-contents checks, the license inventory (crates and npm; `ical` 0.11.0 declares only a license file and is recorded as reviewed Apache-2.0, as in `docs/licenses/inventory.py`), DCO and public-history checks;
+    - the D-5 harness. `tests/compat.sh` checks the three pins, builds Contacts, the platform's Authorization and the previous Contacts release (that repository's `main`), and runs the `service` suite: unit tests, the signed manifest against the platform schema, and `tests/run.sh` with the retained-data upgrade, as `service (contacts-starter)` does here. It runs pinned on every change and weekly against the latest platform.
+  - `tests/scaffold.sh` is removed there: it archived the platform tree, and `docker build .` replaces it.
+
+**Difference from the pattern.** Contacts has no browser suite that runs without the signed Shell. `tests/browser.mjs` and `tests/browser-sharing.mjs` drive an installed, signed Contacts through the Shell (owner-dev or signed Compose) and are not run by CI here either. So Compatibility has a `service` suite per architecture and no `browser` suite. A Files-style mount-host fixture would be new test work, not a move.
+
+**CI evidence.** contacts#1 at `803bf75`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50269667079, 50269666907 and 50269666892).
+- In Compatibility run 50269666856, `service (pinned, ubuntu-24.04)` and `service (pinned, ubuntu-24.04-arm)` passed with 40 PASS lines each, including the retained-data upgrade from `main`. These are the first ARM64 runs of the Contacts service suite; this repository runs it on AMD64 only.
+- The weekly latest-platform run starts once contacts#1 is merged.
+
+**Interim, until releases exist.**
+- The fp-auth and Files limits apply: Authorization, the deployment fixtures and the Identity sharing stub come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- The browser workflows above, the PRD 0042 contextual actions with Calendar and Mail, and the complete-suite installer browser tests still run only from this repository.
+- Until R-7, a Contacts change must land in both repositories in the same form.
+
+**Remaining.**
+- R-5: Contacts signed releases, after the PRD 0040 owner setup.
+- R-6: Contacts in the official source index, and `suite.sh` installing it from there. Calendar's required dependency on Contacts then resolves from that source.
+- R-7: remove `components/contacts-starter` and its `frontend`, `service` and `unit` jobs once R-6 passes.
+
+### 2026-12-18: Calendar repository (step 4)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/calendar](https://github.com/fuzzypeanut/calendar), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/calendar` split of this repository at `6bb209c`, run in a container on a fresh clone. It has 23 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 105 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and `noreply@github.com` (merge committer). The only paths are Calendar source, migrations, contracts, packaging and tests.
+  - [calendar#1](https://github.com/fuzzypeanut/calendar/pull/1) adds the template layout, following the Files pattern:
+    - the Rust SDK pinned to `6bb209c` by Git, and the design system fetched by `Web.Dockerfile` at the same commit. Calendar has no TypeScript SDK dependency;
+    - CI: the backend and module scratch images on both architectures with image-contents checks, and the license inventory. `ical` 0.11.0 declares only a license file (Apache-2.0); it is a reviewed exception there, as in this repository's inventory;
+    - DCO and public-history checks;
+    - the D-5 harness, pinned per change and weekly against the latest platform. `service` runs the Rust unit tests, the storage check, the signed manifest against the platform schema, and the full service suite against the platform's Authorization and Audit, with the same flags as this repository's CI. `browser` is `Web.Dockerfile`'s `browser` target: svelte-check, the build, and Chromium with the test-only Shell request fixture.
+- **Differences from Files.**
+  - The service suite also needs Audit, built from the pinned platform.
+  - The browser suite keeps Calendar's own fixture, so it needs no Shell browser image and produces no screenshots.
+  - **Contacts.** Calendar requires Contacts, but no suite runs it, so nothing is built from `components/contacts-starter`. The manifest check reads the Contacts lookup contract from the pinned checkout, and the service and browser suites use fixtures for Contacts and Mail.
+
+**CI evidence.** calendar#1 at `2e4a54b`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50269403357, 50269403367 and 50269403646).
+- In Compatibility run 50269403683, four jobs passed:
+  - `service (pinned, ubuntu-24.04)` and `service (pinned, ubuntu-24.04-arm)`, 34 PASS lines each, including the 25 service-suite phases;
+  - `browser (pinned, ubuntu-24.04)` and `browser (pinned, ubuntu-24.04-arm)`, with zero svelte-check diagnostics.
+- These are the first ARM64 runs of the Calendar service and browser suites; this repository runs them on AMD64 only, and the browser target not in CI at all.
+- The weekly latest-platform run starts once calendar#1 is merged.
+
+**Interim, until releases exist.**
+- The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
+- Until R-7, a Calendar change must land in both repositories in the same form.
+
+**Remaining.**
+- R-5: Calendar signed releases, after the PRD 0040 owner setup.
+- R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
+- R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
+
+### 2026-12-18: Mail repository (step 4)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/mail](https://github.com/fuzzypeanut/mail), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/mail` split of this repository at `6bb209c`, run in a container on a fresh clone. It has 44 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 163 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and GitHub's `noreply@github.com` (merge committer). The only paths are Mail source, migrations, contracts, packaging, tests and documentation.
+  - [mail#1](https://github.com/fuzzypeanut/mail/pull/1) applies the Files pattern unchanged. The Rust SDK is pinned to `6bb209c` by Git. `Web.Dockerfile` fetches the design system at that same commit, so `Sharing.svelte` is unchanged. Mail has no TypeScript SDK dependency. The PR also adds both scratch images on both architectures with image-contents checks, the license inventory, DCO and public-history checks, and the D-5 harness.
+  - One difference from Files: the harness runs three suites, not two. `service` runs the unit tests, the signed manifest and the service suite with the group-membership phases (`FP_TEST_GROUPS=1`, as this repository's `service (mail)` job does). `browser` runs Chromium under the Shell CSP. `performance` runs the Dovecot workload (this repository's `mail (mail-performance)` job). All three run pinned on every change and weekly against the latest platform.
+
+**CI evidence.** mail#1 at `05532f3`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50269666281, 50269666254 and 50269666354).
+- In Compatibility run 50269666328, six jobs passed:
+  - `service (pinned)` on `ubuntu-24.04` and `ubuntu-24.04-arm`, 63 PASS lines each, including the group phases;
+  - `browser (pinned)` on both, 39 PASS lines each;
+  - `performance (pinned)` on both, 14 PASS lines each. On ARM64, scrolling 10,000 Dovecot messages had a frame p95 of 16.7 ms, and Mail's peak memory was 8.8 MiB.
+- These are the first ARM64 runs of all three Mail suites; this repository runs them on AMD64 only.
+- The weekly latest-platform run starts once mail#1 is merged.
+
+**Interim, until releases exist.**
+- The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
+- Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
+- Until R-7, a Mail change must land in both repositories in the same form.
+- The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
+
+**Remaining.**
+- R-5: Mail signed releases, after the PRD 0040 owner setup.
+- R-6: Mail in the official source index, and `suite.sh` installing it from there.
+- R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.

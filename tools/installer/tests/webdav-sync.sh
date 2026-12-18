@@ -4,9 +4,21 @@
 # with the connected-device credential the browser "webdav" phase saved, then changes it locally and synchronizes
 # again, and checks both directions byte for byte. The browser "webdav_revoke" phase checks the result in the Files API.
 # Usage: webdav-sync.sh <state directory holding webdav.json>
+#        webdav-sync.sh --check-obscure   (installer preflight: a password beginning with '-' round-trips; issue #116)
 set -euo pipefail
-state=${1:?state directory}
 rclone_image=rclone/rclone@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51
+obscure() {
+    # The password goes on stdin, not argv, so a leading '-' is not parsed as a flag and it stays out of the process list.
+    docker run --rm -i "$rclone_image" obscure -
+}
+if [[ ${1:-} == --check-obscure ]]; then
+    password='-x-Yz9_Abc+/= q'
+    revealed=$(docker run --rm "$rclone_image" reveal -- "$(printf '%s\n' "$password" | obscure)")
+    [[ $revealed == "$password" ]] || { printf 'FAIL rclone obscure did not round-trip a password beginning with -\n' >&2; exit 1; }
+    printf 'PASS rclone obscure round-trips a password beginning with -\n'
+    exit 0
+fi
+state=${1:?state directory}
 tree=$(mktemp -d)
 chmod 0755 "$tree"
 trap 'rm -rf "$tree"' EXIT
@@ -20,7 +32,7 @@ rclone() {
 }
 user=$(jq -r .username "$state/webdav.json")
 folder=$(jq -r .folder "$state/webdav.json")
-secret=$(docker run --rm "$rclone_image" obscure "$(jq -r .password "$state/webdav.json")")
+secret=$(jq -r .password "$state/webdav.json" | obscure)
 remote=":webdav:$folder"
 
 mkdir -p "$tree/up/Café notes/Inner folder" "$tree/down"
