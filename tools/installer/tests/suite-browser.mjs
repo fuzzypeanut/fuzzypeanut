@@ -899,25 +899,29 @@ try {
       }
       await openContact(tab)
       await tab.evaluate(() => { window.fp0042 = 'mounted' })
-      // Diagnostics for an action that does not come back: page loads and catalog refreshes that failed in this tab.
+      // Diagnostics for a reload or an action that does not come back: page loads and the catalog and membership
+      // refreshes that failed in this tab.
       const tabEvents = []
       const at = () => new Date().toISOString()
       tab.on('load', () => tabEvents.push(`${at()} load ${tab.url()}`))
       tab.on('requestfailed', request => {
-        if (!request.url().includes('/api/v1/registry/contributions')) return
+        const path = new URL(request.url()).pathname
+        if (path !== '/api/v1/registry/contributions' && path !== '/api/v1/session/organizations') return
         const reason = request.failure()?.errorText
-        tabEvents.push(`${at()} catalog ${reason}`)
+        tabEvents.push(`${at()} ${path} ${reason}`)
       })
       tab.on('response', response => {
-        if (response.url().includes('/api/v1/registry/contributions') && response.status() !== 200)
-          tabEvents.push(`${at()} catalog HTTP ${response.status()}`)
+        const path = new URL(response.url()).pathname
+        if ((path === '/api/v1/registry/contributions' || path === '/api/v1/session/organizations') && response.status() !== 200)
+          tabEvents.push(`${at()} ${path} HTTP ${response.status()}`)
       })
       const anchor = tab.locator('.contact-actions')
       const menu = page => page.locator('.contact-actions').getByText('Actions', {exact: true})
       const item = (page, label) => page.locator('.contact-actions button').filter({hasText: new RegExp(`^${label}$`)})
       const labels = () => anchor.locator('button').allTextContents()
       const stillMounted = async () => {
-        assert.equal(await tab.evaluate(() => window.fp0042), 'mounted', 'the Contacts tab reloaded')
+        assert.equal(await tab.evaluate(() => window.fp0042), 'mounted',
+          `the Contacts tab reloaded. Tab events: ${JSON.stringify(tabEvents.slice(-40))}`)
         await tab.getByRole('heading', {name: person.name, exact: true}).waitFor()
         assert.ok(tab.url().includes(workspace + contacts), tab.url())
       }

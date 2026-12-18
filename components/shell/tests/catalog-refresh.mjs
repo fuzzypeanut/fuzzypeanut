@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {refreshCatalog} from '../src/catalog-refresh.ts'
+import {refreshCatalog, retryTransportOnce} from '../src/catalog-refresh.ts'
 import {ApiError} from '../../sdk-typescript/src/transport.ts'
 
 // Test fixtures: a mounted module and the catalog that still serves it.
@@ -84,4 +84,16 @@ test('the retry ends within the original refresh budget', async () => {
   const elapsed = Date.now() - started
   assert.equal(attempts, 2)
   assert.ok(elapsed < budget + 150, `the refresh took ${elapsed} ms for a ${budget} ms budget`)
+})
+
+test('the membership refresh retries one transport error and never an HTTP refusal', async () => {
+  const memberships = {organizations: ['household']}
+  const {load, signals} = loader(networkChanged(), memberships)
+  assert.equal(await retryTransportOnce(load, AbortSignal.timeout(1800)), memberships)
+  assert.equal(signals.length, 2)
+  const {load: twice} = loader(networkChanged(), networkChanged(), memberships)
+  await assert.rejects(retryTransportOnce(twice, AbortSignal.timeout(1800)), TypeError)
+  const {load: refused, signals: once} = loader(new ApiError(403), memberships)
+  await assert.rejects(retryTransportOnce(refused, AbortSignal.timeout(1800)), ApiError)
+  assert.equal(once.length, 1)
 })

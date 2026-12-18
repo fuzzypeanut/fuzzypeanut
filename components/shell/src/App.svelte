@@ -49,7 +49,7 @@
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
-  import {refreshCatalog} from './catalog-refresh'
+  import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
   type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
@@ -405,7 +405,8 @@
     let timer: ReturnType<typeof setTimeout>
     async function refreshMembership() {
       try {
-        const {organizations: allowed, organizationLabels: labels} = await discovery.organizations(refreshSignal(controller.signal))
+        const {organizations: allowed, organizationLabels: labels} =
+          await retryTransportOnce(signal => discovery.organizations(signal), refreshSignal(controller.signal))
         if (controller.signal.aborted) return
         organizations = allowed
         organizationLabels = labels ?? {}
