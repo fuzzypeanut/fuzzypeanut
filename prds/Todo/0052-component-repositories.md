@@ -239,6 +239,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - R-5: Calendar signed releases, after the PRD 0040 owner setup.
 - R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
 - R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
+
 ### 2026-12-18: Mail repository (step 4)
 
 - **R-3/R-4/R-8** ([fuzzypeanut/mail](https://github.com/fuzzypeanut/mail), public).
