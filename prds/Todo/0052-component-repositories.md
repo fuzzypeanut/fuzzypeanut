@@ -139,3 +139,42 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 **Owner actions.**
 - Merge the two PRs above.
 - Optionally run `tools/protect-main.sh` on plugin-template-rust, whose `main` is unprotected.
+
+### 2026-12-18: Files repository (step 4, first application)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/files](https://github.com/fuzzypeanut/files), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/files` split of this repository at `0f1edd6`, run in a container on a fresh clone. It has 40 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 214 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and GitHub's `noreply@github.com` (merge committer). The only paths are Files source, migrations, contracts, packaging, tests and documentation.
+  - [files#1](https://github.com/fuzzypeanut/files/pull/1) adds the template layout (application option), keeping Files' source layout:
+    - the Rust SDK pinned to platform commit `0f1edd6` by Git instead of `../sdk-rust`;
+    - the design system fetched by `Web.Dockerfile` from the platform at that same commit, so nothing is vendored and `Share.svelte` is unchanged. Files has no TypeScript SDK dependency;
+    - CI: the backend and frontend scratch images on both architectures, each with an image-contents check, and the license inventory (crates and npm);
+    - DCO and public-history checks pinned to the publication root;
+    - the D-5 harness. `tests/compat.sh` fails unless the SDK pin, the design-system pin and `compat/suite.json` name the same commit. It builds Files and the platform's Authorization at that commit and runs two suites. `service` runs the Rust unit tests, the signed manifest against the platform schema and Office contract, and the service suite. `browser` runs Chromium under the Shell CSP. Both run pinned on every change and weekly against the latest platform.
+
+**CI evidence.** files#1 at `3ebd6ac`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50264046592, 50264046565 and 50264046644).
+- In Compatibility run 50264046767, four jobs passed:
+  - `service (pinned, ubuntu-24.04)` and `service (pinned, ubuntu-24.04-arm)`, 92 PASS lines each;
+  - `browser (pinned, ubuntu-24.04)` and `browser (pinned, ubuntu-24.04-arm)`, 41 PASS lines each.
+- These are the first ARM64 runs of the Files service and browser suites; this repository runs them on AMD64 only.
+- The weekly latest-platform run starts once files#1 is merged.
+
+**Interim, until releases exist.**
+- The fp-auth limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- `tests/signed/` and `tests/owner-dev.mjs` run only from `components/files` here. Mail's `files-interop.sh` also uses `components/files` here.
+- Until R-7, a Files change must land in both repositories in the same form.
+
+**Remaining.**
+- R-5: Files signed releases, after the PRD 0040 owner setup.
+- R-6: Files in the official source index, and `suite.sh` installing it from there.
+- R-7: remove `components/files` and its `frontend`, `service`, `files-browser` and `unit` jobs and owner-dev paths once R-6 passes.
+
+**Pattern for the remaining applications (Contacts, Mail, Calendar).** Where Files differs from the fp-auth pilot:
+1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, so changes port unchanged until R-7. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
+2. Both Dockerfiles build from the repository root. Pin the Rust SDK by Git `rev`. `Web.Dockerfile` fetches `components/design-system/src` at the same commit (`ARG FP_PLATFORM_COMMIT`) into the platform layout, so relative design-system imports still resolve. `tests/compat.sh` checks that the three pins match and overrides them for the latest run.
+3. The image-contents check covers two images: the backend binary with its license notices, and `dist/main.js` alone. The license inventory reads the root `package-lock.json` as well as the crates.
+4. The test scripts take the platform checkout (`FP_PLATFORM_DIR`) and prebuilt images from `tests/compat.sh` instead of `components/...` paths and local image tags. The compose file, fixtures, contracts, Authorization and the Shell browser image come from that checkout.
+5. Split Compatibility into a `service` and a `browser` matrix suite per architecture, each about 5 to 12 minutes. Upload the browser screenshots as an artifact.
+6. Hash-locked Python test dependencies need ARM64 wheel hashes. The platform's `contracts/conformance/requirements.lock` has only AMD64 hashes for `rpds-py`, so keep a local lock with both.
+7. Suites that need the signed platform (`tests/signed`, owner-dev) or another application stay in the platform repository until R-6. Record them as interim limits.
