@@ -1279,14 +1279,22 @@ try {
         await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
         await shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
           .getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
-        // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending.
+        // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
+        // view that did not load is opened again.
         const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
         const deadline = Date.now() + 600_000
         while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
-          assert.ok(Date.now() < deadline, 'Ledger was not uninstalled: ' + await row.textContent())
+          if (Date.now() >= deadline) {
+            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
+            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+          }
           await new Promise(resolve => setTimeout(resolve, 3000))
           const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
           if (await check.count()) await check.click()
+          else if (!await row.count()) {
+            await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+            await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+          }
         }
         assert.equal(await shell.getByText('Uninstall was rejected. Review the current plugin status.').count(), 0)
       }
