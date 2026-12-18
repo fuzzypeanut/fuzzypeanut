@@ -460,6 +460,44 @@ take() { client "$runtime" -c "SELECT coalesce(registry_take_pending_inputs('org
 [[ "$(take kubernetes)" == denied ]] || fail 'another target took the re-enabled fence'
 pass 'a disabled plugin is listed as disabled, and its re-enable reuses the approved egress bindings and secret sources (issue #115)'
 
+# Issue #124 (migration 0036): an uninstalled plugin is offered for installation again, after a retained uninstall and
+# after a completed purge. A disabled plugin, a pending uninstall and a confirmed purge still hold it, and so does the
+# reinstalled intent. Each line: the state, whether the plugin is held, and whether the native install offers it.
+reinstall_candidate="sha256:$(printf 'c%.0s' {1..64})"
+held() { printf "SELECT '%s',registry_plugin_held('org-reinstall','org.example.reinstall'),
+    (SELECT count(*) FROM registry_native_release_candidates('org-reinstall','install'));\n" "$1"; }
+held_states=$(client "$owner_url" <<SQL | grep '|'
+INSERT INTO registry_candidate VALUES ('$reinstall_candidate','amd64','org.example.reinstall','1.0.0','{}','{}');
+INSERT INTO registry_organization VALUES ('org-reinstall',2);
+INSERT INTO registry_admission VALUES ('org-reinstall','$reinstall_candidate','amd64','55555555-5555-4555-8555-555555555555');
+$(held new)
+INSERT INTO registry_intent VALUES ('org-reinstall','first','org.example.reinstall','$reinstall_candidate','amd64',2,0,'{}');
+INSERT INTO registry_execution_fence(organization,request_id,nonce) VALUES ('org-reinstall','first',gen_random_uuid());
+$(held disabled)
+SELECT registry_uninstall_retained('org-reinstall','org.example.reinstall','retained','compose',2,'admin',NULL,NULL);
+$(held cleanupPending)
+INSERT INTO registry_execution_observation(organization,request_id,target,state) VALUES ('org-reinstall','first','compose','cleaned');
+SELECT registry_uninstall_retained('org-reinstall','org.example.reinstall','retained','compose',2,'admin',NULL,NULL);
+$(held uninstalled)
+INSERT INTO registry_purge(organization,request_id,plugin,uninstall,plan,confirmation_hash,confirmed_at)
+    VALUES ('org-reinstall','purge','org.example.reinstall','retained','{}','fixture',clock_timestamp());
+$(held purgeConfirmed)
+UPDATE registry_purge SET completed_at=clock_timestamp(),receipt='fixture' WHERE organization='org-reinstall';
+$(held purged)
+INSERT INTO registry_intent VALUES ('org-reinstall','second','org.example.reinstall','$reinstall_candidate','amd64',3,0,'{}');
+$(held reinstalled)
+SQL
+)
+expected_states='new|f|1
+disabled|t|0
+cleanupPending|t|0
+uninstalled|f|1
+purgeConfirmed|t|0
+purged|f|1
+reinstalled|t|0'
+[[ "$held_states" == "$expected_states" ]] || fail "reinstall states: $held_states"
+pass 'an uninstalled plugin is offered for installation again after a retained uninstall and after a completed purge; a disabled plugin, a pending uninstall, a confirmed purge and the reinstalled intent hold it (issue #124)'
+
 # A shared plugin database is dropped only after the last organization that installed the plugin purged its
 # retained data (PRD 0031 IN-5): eligibility, the claim that blocks provisioning while the drop runs, and the record.
 drop() {

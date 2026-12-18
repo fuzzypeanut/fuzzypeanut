@@ -483,7 +483,75 @@ try:
     item = offer("org.example.notes")
     assert (item["disabled"], item["installedVersion"], item["operation"]) == (True, None, None), item
     assert offer("org.example.alpha")["disabled"] is False
+    status, summary2 = review(notes2)
+    assert status == 200, summary2
+    assert call(confirm("install", notes2, summary2)) == (409, {"code": "OPERATION_CONFLICT"}), \
+        "a disabled plugin is not installed a second time"
     print("PASS a disabled plugin is listed as disabled and offers no installation")
+
+    # Issue #124: an uninstalled plugin is installed again from the Available view, after a retained uninstall (the
+    # reinstall reattaches the data its provisioned database kept) and after a completed purge (a fresh installation).
+    # The earlier intents stay as history. A confirmed purge still holds the plugin until its receipt is verified.
+    def uninstall(plugin, request):
+        # TEST ADAPTER (not the deployment controller): records that the controller removed the workload of every
+        # fence of the plugin on Compose, as it reports after a disablement, so that the retained uninstall completes.
+        sql("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
+            "SELECT f.organization,f.request_id,'compose','cleaned' FROM registry_execution_fence f "
+            "JOIN registry_intent i USING (organization,request_id) WHERE i.organization=%s AND i.plugin=%s "
+            "ON CONFLICT (organization,request_id,target) DO UPDATE SET state='cleaned'", (ORG, plugin))
+        generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+        assert s.catalog("uninstall-retain", ORG, plugin, request, "compose", generation) == \
+            {"state": "uninstalled", "data": "retained"}
+
+    def reinstall(refused=False):
+        item = offer("org.example.notes")
+        assert (item["disabled"], item["installedVersion"], item["operation"]) == (False, None, "install"), item
+        status, reviewed = review(notes2)
+        assert status == 200, reviewed
+        confirmed = confirm("install", notes2, reviewed)
+        reply = call(confirmed)
+        if refused:
+            return reply
+        assert reply == (200, {"requestId": confirmed["requestId"], "accepted": True}), reply
+        state = until(lambda: (request_state(confirmed["requestId"]) or {}).get("state") in ("pending", "refused")
+                      and request_state(confirmed["requestId"]), "the reinstallation")
+        assert state["state"] == "pending" and state["operation"] == "install", state
+        activate(confirmed["requestId"])
+        until(lambda: request_state(confirmed["requestId"])["state"] == "active", "the reinstallation's activation")
+        item = offer("org.example.notes")
+        assert (item["installedVersion"], item["operation"]) == ("1.1.0", None), item
+        return confirmed["requestId"]
+
+    def history():
+        return sql("SELECT count(*) FROM registry_intent WHERE organization=%s AND plugin='org.example.notes'",
+                   (ORG,))[0][0]
+    uninstall("org.example.notes", "notes-retained")
+    before = history()
+    retained = reinstall()
+    assert history() == before + 1, "the earlier intents stay as history"
+    assert sql("SELECT candidate FROM registry_approval WHERE organization=%s AND plugin='org.example.notes'", (ORG,)) \
+        == [(notes2.candidate,)]
+    print("PASS after a retained uninstall, the Available view offers the plugin again and its reinstallation is "
+          "approved, given an intent and activated; the earlier intents stay")
+
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+    uninstall("org.example.notes", "notes-purged")
+    owner = Ed25519PrivateKey.generate()
+    public = s.encoded(owner.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    assert s.catalog("purge", "bind-owner", ORG, "registration", "org.example.notes", "notes-scope", public) == \
+        {"state": "bound"}
+    prepared = s.catalog("purge", "prepare", ORG, "notes-purge", "org.example.notes", "notes-purged", "notes-scope")
+    (WORK / "purge.json").write_text(json.dumps(prepared))
+    assert s.catalog("purge", "confirm", ORG, "notes-purge", WORK / "purge.json")["state"] == "confirmed"
+    assert reinstall(refused=True) == (409, {"code": "OPERATION_CONFLICT"}), "a confirmed purge holds the plugin"
+    signature = owner.sign(f"fp.retained-purge.v1/deleted/{prepared['planHash']}".encode())
+    (WORK / "receipt.json").write_text(json.dumps({"planHash": prepared["planHash"], "signature": s.encoded(signature)}))
+    assert s.catalog("purge", "complete", ORG, "notes-purge", WORK / "receipt.json")["state"] == "purged"
+    fresh = reinstall()
+    assert fresh != retained and executable(fresh) and current(fresh)
+    print("PASS after a purge, the plugin is refused until the data owner's receipt is verified, then installed "
+          "afresh from the Available view")
 
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")

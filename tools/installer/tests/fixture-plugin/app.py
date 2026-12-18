@@ -1,11 +1,12 @@
 """Fixture plugin for PRD 0031 acceptance 1 (IN-8). Test use only; never published to a real source.
 
-`migrate` (run by the deployment controller with FP_DATABASE_URL_FILE) creates one table and records that it ran.
+`migrate` (run by the deployment controller with FP_DATABASE_URL_FILE) creates one table and records that it ran,
+with a random installation ID that only a fresh database gets (issue #124 tells a reattached database from a fresh one).
 Without arguments it serves HTTPS with the credential bundle the controller enrolled at /run/fp/workload:
 GET .../status reports the PostgreSQL role it is connected as from `databaseUrl` in application.json, whether the
-migration ran, and the SHA-256 of the administrator secret delivered as /run/fp/application/secrets/admin-token. The
-readiness challenge is signed with the enrolled readiness key. Only the Python standard library and the image's
-OpenSSL are used: a minimal PostgreSQL client (TLS, SCRAM-SHA-256, simple query) is below.
+migration ran and its installation ID, and the SHA-256 of the administrator secret delivered as
+/run/fp/application/secrets/admin-token. The readiness challenge is signed with the enrolled readiness key. Only the
+Python standard library and the image's OpenSSL are used: a minimal PostgreSQL client (TLS, SCRAM-SHA-256, simple query) is below.
 """
 import base64
 import hashlib
@@ -121,7 +122,8 @@ def query(url, ca, statements):
 def migrate():
     url = Path(os.environ["FP_DATABASE_URL_FILE"]).read_text().strip()
     ca = parse_qs(urlsplit(url).query)["sslrootcert"][0]
-    query(url, ca, ["CREATE TABLE IF NOT EXISTS ledger_migration (note text PRIMARY KEY)",
+    query(url, ca, ["CREATE TABLE IF NOT EXISTS ledger_migration (note text PRIMARY KEY, "
+                    "installation text NOT NULL DEFAULT gen_random_uuid()::text)",
                     "INSERT INTO ledger_migration VALUES ('migrated') ON CONFLICT DO NOTHING"])
 
 
@@ -149,9 +151,9 @@ class Workload(BaseHTTPRequestHandler):
             self.reply(403, {"code": "FORBIDDEN"})
             return
         try:
-            role, note = query(settings["databaseUrl"], str(BUNDLE / "gateway-ca.crt"),
-                               ["SELECT current_user, (SELECT note FROM ledger_migration)"])[0]
-            database = {"role": role, "migration": note}
+            role, note, installation = query(settings["databaseUrl"], str(BUNDLE / "gateway-ca.crt"),
+                ["SELECT current_user, (SELECT note FROM ledger_migration), (SELECT installation FROM ledger_migration)"])[0]
+            database = {"role": role, "migration": note, "installation": installation}
         except (OSError, RuntimeError, KeyError) as error:
             database = {"error": str(error)}
         secret = hashlib.sha256(SECRET.read_bytes()).hexdigest() if SECRET.exists() else None
