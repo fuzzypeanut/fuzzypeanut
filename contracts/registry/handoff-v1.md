@@ -120,6 +120,15 @@ a release change has no sealed administrator inputs: the take endpoint returns
 an empty `inputs` list for it, and the values delivered at installation stay
 in place.
 
+A Shell or source installation of a plugin is refused with
+`OPERATION_CONFLICT` only while the organization holds the plugin: it is
+approved, it has an intent that no completed uninstall at or after the
+intent's organization generation retired (installed, disabled or uninstall
+pending), or a confirmed purge of its retained data has not completed. After
+a retained uninstall the plugin installs again and its provisioned database is
+reattached; after a completed purge it installs afresh. Earlier intents stay
+as history (issue #124).
+
 `POST /internal/v1/registry/execution/provisioned/{target}` records one
 provisioning step. The request has the exact fence fields plus `step`
 (`roles`, `database`, `grants`, `migration:<service>`, `generated-secrets`,
