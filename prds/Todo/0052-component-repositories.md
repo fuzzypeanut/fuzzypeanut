@@ -178,3 +178,32 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 5. Split Compatibility into a `service` and a `browser` matrix suite per architecture, each about 5 to 12 minutes. Upload the browser screenshots as an artifact.
 6. Hash-locked Python test dependencies need ARM64 wheel hashes. The platform's `contracts/conformance/requirements.lock` has only AMD64 hashes for `rpds-py`, so keep a local lock with both.
 7. Suites that need the signed platform (`tests/signed`, owner-dev) or another application stay in the platform repository until R-6. Record them as interim limits.
+
+### 2026-12-18: Mail repository (step 4)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/mail](https://github.com/fuzzypeanut/mail), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/mail` split of this repository at `6bb209c`, run in a container on a fresh clone. It has 44 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 163 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and GitHub's `noreply@github.com` (merge committer). The only paths are Mail source, migrations, contracts, packaging, tests and documentation.
+  - [mail#1](https://github.com/fuzzypeanut/mail/pull/1) applies the Files pattern unchanged. The Rust SDK is pinned to `6bb209c` by Git. `Web.Dockerfile` fetches the design system at that same commit, so `Sharing.svelte` is unchanged. Mail has no TypeScript SDK dependency. The PR also adds both scratch images on both architectures with image-contents checks, the license inventory, DCO and public-history checks, and the D-5 harness.
+  - One difference from Files: the harness runs three suites, not two. `service` runs the unit tests, the signed manifest and the service suite with the group-membership phases (`FP_TEST_GROUPS=1`, as this repository's `service (mail)` job does). `browser` runs Chromium under the Shell CSP. `performance` runs the Dovecot workload (this repository's `mail (mail-performance)` job). All three run pinned on every change and weekly against the latest platform.
+
+**CI evidence.** mail#1 at `05532f3`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50269666281, 50269666254 and 50269666354).
+- In Compatibility run 50269666328, six jobs passed:
+  - `service (pinned)` on `ubuntu-24.04` and `ubuntu-24.04-arm`, 63 PASS lines each, including the group phases;
+  - `browser (pinned)` on both, 39 PASS lines each;
+  - `performance (pinned)` on both, 14 PASS lines each. On ARM64, scrolling 10,000 Dovecot messages had a frame p95 of 16.7 ms, and Mail's peak memory was 8.8 MiB.
+- These are the first ARM64 runs of all three Mail suites; this repository runs them on AMD64 only.
+- The weekly latest-platform run starts once mail#1 is merged.
+
+**Interim, until releases exist.**
+- The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
+- Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
+- Until R-7, a Mail change must land in both repositories in the same form.
+- The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
+
+**Remaining.**
+- R-5: Mail signed releases, after the PRD 0040 owner setup.
+- R-6: Mail in the official source index, and `suite.sh` installing it from there.
+- R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.
