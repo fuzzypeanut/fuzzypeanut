@@ -123,8 +123,13 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 
 **Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). Until R-7, `components/fp-auth` here and `fuzzypeanut/fp-auth` both exist. A change to fp_auth must land in both, in the same form, so that the later cleanup loses nothing.
 
+**TypeScript and Python templates (R-1 complete).** The `kind` option and the D-5 harness are ported:
+- [plugin-template-typescript#2](https://github.com/fuzzypeanut/plugin-template-typescript/pull/2), merged at `4d47cc1`. Nothing is published before the beta (D-3), so the template has no SDK package dependency. Instead, `tests/compat.sh` builds the platform's TypeScript SDK at the pinned commit and type-checks the template's `AuthorizationCheck` and `MountContext` (applications only) against it, in both directions.
+- [plugin-template-python#2](https://github.com/fuzzypeanut/plugin-template-python/pull/2), merged at `8698a7c`. `tests/compat.sh` re-locks the Python SDK at the pinned commit and runs ruff and pytest. Pinned mode fails if the backend pins the SDK at a different commit from `compat/suite.json`.
+- For each template, `generated application` and `generated provider` passed on `ubuntu-24.04` and `ubuntu-24.04-arm`, along with `sign-off` and `public-history`, with no reruns. On AMD64 the license inventory and the pinned compatibility check also passed. Both templates pin platform `c14193dd`.
+- A generated project's weekly `compat (latest)` workflow has run only locally, against platform `main` at `b04251d`. It will first run on GitHub in a real plugin repository.
+
 **Remaining.**
-- Port the provider option and the harness to plugin-template-typescript and plugin-template-python.
 - R-2 publication at the beta (D-3).
 - R-5: `fp-auth` signed releases once the PRD 0040 owner setup is done.
 - R-6: the installer bootstraps `fp-auth` from its release.
