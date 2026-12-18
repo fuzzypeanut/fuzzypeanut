@@ -899,6 +899,17 @@ try {
       }
       await openContact(tab)
       await tab.evaluate(() => { window.fp0042 = 'mounted' })
+      // Diagnostics for an action that does not come back: page loads and catalog refreshes that failed in this tab.
+      const tabEvents = []
+      const at = () => new Date().toISOString()
+      tab.on('load', () => tabEvents.push(`${at()} load ${tab.url()}`))
+      tab.on('requestfailed', request => {
+        if (request.url().includes('/api/v1/registry/contributions')) tabEvents.push(`${at()} catalog ${request.failure()?.errorText}`)
+      })
+      tab.on('response', response => {
+        if (response.url().includes('/api/v1/registry/contributions') && response.status() !== 200)
+          tabEvents.push(`${at()} catalog HTTP ${response.status()}`)
+      })
       const anchor = tab.locator('.contact-actions')
       const menu = page => page.locator('.contact-actions').getByText('Actions', {exact: true})
       const item = (page, label) => page.locator('.contact-actions button').filter({hasText: new RegExp(`^${label}$`)})
@@ -1071,8 +1082,11 @@ try {
             const catalog = await served().then(body => JSON.stringify({applications: body.applications
               .map(application => [application.pluginId, !!application.entryDigest]), actions: body.actions.map(action => action.id)}))
               .catch(failure => String(failure))
+            const marker = await tab.evaluate(() => window.fp0042).catch(failure => String(failure))
+            await tab.screenshot({path: '/evidence/actions-reenable-failure.png'}).catch(() => {})
             throw new Error(`${label} did not come back after re-enabling ${name}. Release activity: ${activity}. `
-              + `Served catalog: ${catalog}. Contact actions drawn: ${JSON.stringify(await labels())}`, {cause: error})
+              + `Served catalog: ${catalog}. Contact actions drawn: ${JSON.stringify(await labels())}. `
+              + `Tab: ${tab.url()}, marker ${marker}. Tab events: ${JSON.stringify(tabEvents.slice(-40))}`, {cause: error})
           }
           appeared[plugin] = Date.now()
           await stillMounted()
