@@ -381,6 +381,19 @@ done
     { printf 'Workload Pods changed beyond Calendar and Mail: gone %s, added %s\n' "$gone" "$added" >&2; exit 1; }
 pass 'disabling and re-enabling Calendar and Mail replaced exactly their two workload Pods; every other Pod, the Shell Pod and the Contacts Pod and activation were unchanged'
 workloads_running 'after re-enabling Calendar and Mail'
+# Issue #129: the installer follows Calendar and Mail to the workloads their re-enablement started. status reports
+# them running, and start reconciles them with no warning about the fences recorded at install time.
+bash "$suite" status | tee "$work/status-reenabled.out"
+for app in calendar mail; do
+    grep -Eq "^$app +1/1 ready$" "$work/status-reenabled.out" ||
+        { echo "suite.sh status does not report the re-enabled $app running" >&2; exit 1; }
+done
+bash "$suite" start 2>&1 | tee "$work/start-reenabled.out"
+if grep -q Warning "$work/start-reenabled.out"; then echo 'start warned after the re-enablement' >&2; exit 1; fi
+workloads_running 'after start following the re-enablement'
+pass 'after re-enabling Calendar and Mail, suite.sh status reports both running and suite.sh start reconciles every application with no warning'
+# start restarted the platform's Deployments, so the Shells are forwarded again.
+forward
 # Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
 # The Registry's operator CLI runs as suite.sh's operator does: a one-off Pod of the Registry's own spec with the
 # operator Secret, which completes before its output is read.

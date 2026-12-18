@@ -595,7 +595,7 @@ operator_inputs() {
 # verifies the package, records the confirmation, and the controller provisions its database and inputs, enrolls
 # and starts the workload, which the activator activates once ready.
 source_install() {
-    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence handoff principal approved host attempt
+    local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
@@ -617,13 +617,41 @@ source_install() {
         fail "$app did not become active ($outcome). Rerun install to retry; see suite.sh status."
     }
     fence=$(jq -er .fence <<<"$status")
-    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
-    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
-    approved=$(jq -er .workloads.api <<<"$handoff")
-    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
-    mv "$state/workload-$app.partial" "$state/workload-$app"
+    record_workload "$app" "$request" "$fence"
     mark "active/$app" "$(source_version "$app")"
+}
+
+# Records APP's workload, the one the controller runs for REQUEST and FENCE: its fence, host, request, workload
+# identity and approved image. Each step returns on failure, also where a caller tolerates one.
+record_workload() {
+    local app=$1 request=$2 fence=$3 handoff principal approved host
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence") || return
+    principal=$(jq -er .workloadIdentities.api <<<"$handoff") || return
+    approved=$(jq -er .workloads.api <<<"$handoff") || return
+    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
+    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial" || return
+    mv "$state/workload-$app.partial" "$state/workload-$app" || return
+    mark "request/$app" "$request"
+}
+
+# Follows each default application to the installation the platform runs now (issue #129). A re-enable, upgrade or
+# rollback in the Administrative Shell gives it a new request and fence, and the controller a new workload, so the
+# recorded one is replaced by the Registry's current native installation of its plugin. While the platform is
+# stopped the Registry cannot answer, and the recorded workloads stay as they are.
+follow_workloads() {
+    local installs app request fence
+    installs=$(registry native-installs "$FP_ORGANIZATION" "$fp_target" 2>/dev/null) || return 0
+    for app in "${apps[@]}"; do
+        [[ -f "$state/workload-$app" ]] || continue
+        # The Registry lists only installations whose fence may still run, oldest generation first.
+        read -r request fence < <(jq -r --arg plugin "org.fuzzypeanut.$app" \
+            '[.installations[] | select(.pluginId == $plugin)] | last // empty | "\(.requestId) \(.fence)"' <<<"$installs") ||
+            continue
+        [[ "$fence" != "$(sed -n 1p "$state/workload-$app")" || "$request" != "$(sed -n 3p "$state/workload-$app")" ]] ||
+            continue
+        record_workload "$app" "$request" "$fence" ||
+            printf 'Warning: the current workload of %s could not be read. See suite.sh status.\n' "$app" >&2
+    done
 }
 
 # The sharing directory names each application's enrolled workload; Authorization admits each key once.
@@ -669,6 +697,7 @@ reconcile_applications() {
     local app fence request approved plugin entry
     local -A seen=()
     local -a started=()
+    follow_workloads
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
         { read -r fence; read -r _; read -r request; read -r _; read -r approved; } <"$state/workload-$app"
@@ -955,14 +984,7 @@ source_upgrade_app() {
         workload_logs "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")"
         fail "$app $version did not become ready: ${outcome#FAILED }"
     fi
-    local handoff principal approved
-    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence")
-    principal=$(jq -er .workloadIdentities.api <<<"$handoff")
-    approved=$(jq -er .workloads.api <<<"$handoff")
-    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    printf '%s\n%s\n%s\n%s\n%s\n' "$fence" "$host" "$request" "$principal" "$approved" >"$state/workload-$app.partial"
-    mv "$state/workload-$app.partial" "$state/workload-$app"
-    mark "request/$app" "$request"
+    record_workload "$app" "$request" "$fence"
     mark "active/$app" "$version"
 }
 
@@ -1260,7 +1282,10 @@ case "${1:-}" in
     platform_stop
     echo 'Stopped. All data is retained.'
     ;;
-  status) show_status ;;
+  status)
+    [[ ! -f "$state/directory" ]] || follow_workloads
+    show_status
+    ;;
   health)
     check_shells
     certificates check 14 >/dev/null ||
@@ -1279,6 +1304,7 @@ case "${1:-}" in
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
     # list, then restart Mail so it loads them. Mail must be able to reach them from its egress network.
     [[ -f "$state/workload-mail" ]] || fail 'Mail is not installed. Run install first.'
+    follow_workloads
     [[ "$fp_target" == compose ]] || fail 'mail-servers is not yet available with FP_TARGET=helm (INSTALL.md, section 14).'
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
     scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.mail | tr -d '\r')
@@ -1296,6 +1322,7 @@ case "${1:-}" in
     # Approve S3-compatible external storage for Files (INSTALL.md, "External storage for Files"), replacing any earlier
     # list and its credentials, then restart Files so it loads them.
     [[ -f "$state/workload-files" ]] || fail 'Files is not installed. Run install first.'
+    follow_workloads
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh files-external-storage FILE'
     [[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] ||
         echo 'Warning: this installation was made without FP_FILES_EXTERNAL_STORAGE=1, so Files cannot reach external storage.' >&2
