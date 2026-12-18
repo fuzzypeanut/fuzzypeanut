@@ -348,7 +348,10 @@ reenable_timing() {
     local plugin label appeared activated
     for entry in 'org.fuzzypeanut.calendar Create meeting' 'org.fuzzypeanut.mail Compose email'; do
         read -r plugin label <<<"$entry"
-        appeared=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/reenable.json")
+        appeared=$(jq -r --arg plugin "$plugin" 'if has($plugin) then .[$plugin] else "missing" end' "$work/reenable.json")
+        # The browser phase printed NOT MEASURED when a host network change made the Shell reload.
+        [[ $appeared == null ]] && continue
+        [[ $appeared =~ ^[0-9]+$ ]] || { echo "No appearance time for $plugin" >&2; exit 1; }
         activated=$(registry_sql "SELECT (extract(epoch FROM activated_at) * 1000)::bigint FROM registry_runtime_activation
             WHERE organization='household' AND plugin='$plugin'")
         measure "$label appeared in the open Contacts tab $((appeared - activated)) ms after the re-enabled $plugin was activated"
