@@ -451,8 +451,8 @@ disabled() { client "$runtime" -c "SELECT registry_source_install_state('org-ree
     jq -r .code)" == STALE_GENERATION ]] || fail 'a re-enable plan without the reused inputs was saved'
 [[ "$(shell_call registry_save_browser_install "$(enable_command)" "'{\"generation\":4,\"trustGeneration\":0,\"inputs\":$inputs}'" |
     jq -r .accepted)" == true ]] || fail 'the re-enable was not saved'
-[[ "$(client "$owner_url" -c "SELECT inputs FROM registry_approval WHERE organization='org-reenable'" | jq -c .)" ==
-    "$(jq -c . <<<"$inputs")" ]] || fail 'the re-enabled approval lost its inputs'
+approved=$(client "$owner_url" -c "SELECT inputs FROM registry_approval WHERE organization='org-reenable'" | jq -c .)
+[[ "$approved" == "$(jq -c . <<<"$inputs")" ]] || fail 'the re-enabled approval lost its inputs'
 [[ "$(disabled)" == '[]' ]] || fail 'a re-enabled plugin is still listed as disabled'
 reenabled_fence=$(client "$owner_url" -c "SELECT nonce FROM registry_execution_fence WHERE request_id='$reenabled'")
 take() { client "$runtime" -c "SELECT coalesce(registry_take_pending_inputs('org-reenable','$reenabled','$reenabled_fence','$1','ctl','k','pem',$deadline)::text,'denied')"; }
