@@ -338,6 +338,21 @@ done
 pass 'disabling and re-enabling Calendar and Mail replaced exactly their two workloads; every other workload, the Shell container and the Contacts workload and activation were unchanged'
 workloads_running 'after re-enabling Calendar and Mail'
 browser verify
+# Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
+# The Registry's operator CLI runs as suite.sh's operator does, in the Registry's network namespace.
+registry_catalog() {
+    local registry input=()
+    [[ "$1" != --input ]] || { input=(-v "$2:/input/file:ro"); shift 2; }
+    registry=$(service_container registry)
+    docker run --rm --network "container:$registry" --user 999:999 "${input[@]}" \
+        -v "$FP_HOME/runtime/operator:/bootstrap:ro" -e FP_DATABASE_URL_FILE=/bootstrap/registry-url \
+        "$(docker inspect --format '{{.Config.Image}}' "$registry")" catalog "$@"
+}
+postgres_sql() {
+    docker exec "$(service_container postgres)" sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d "$0" -v ON_ERROR_STOP=1 -Atc "$1"' "$1" "$2"
+}
+source tools/installer/tests/reinstall.sh
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 pass 'recover-administrator contained the administrator, re-enrollment restored the same account with its data, and reruns are safe'

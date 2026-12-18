@@ -1,5 +1,6 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
 // Phases: enroll | signin | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+//   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
@@ -29,6 +30,11 @@
 //           (tools/installer/tests/fixture-source.sh) and trusts its publisher in the Administrative Shell, installs
 //           its plugin, which needs a database and an administrator secret, with one confirmation, and its page opens
 //           in the workspace Shell showing the provisioned database role, the migration and the secret it received
+//   reinstall_retained  issue #124: Ledger is disabled and uninstalled with its data retained in Manage plugins,
+//           installed again from Available plugins and serves with the same database and data, then uninstalled again
+//   reinstall_purge  the administrator confirms the purge of Ledger's retained data (the data owner then deletes it
+//           and the caller delivers the signed receipt)
+//   reinstall_fresh  after the purge, Ledger is installed again from Available plugins and serves a fresh database
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -1221,6 +1227,124 @@ try {
     }
   }
 
+  // Issue #124: Ledger, uninstalled with its data retained and then with its data purged, installs again from
+  // Available plugins. Each step is a phase: the data owner's part of the purge runs between them, outside the Shells.
+  async function reinstall(step) {
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const ledger = 'net.example.ledger'
+    const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    try {
+      const shell = await shellContext.newPage()
+      shell.setDefaultTimeout(30000)
+      shell.on('pageerror', error => failures.push(error.message))
+      await open(shell, admin)
+      await signIn(shell, administrator.login, administrator.password, administrator.key)
+      const nav = shell.getByRole('navigation', {name: 'Workspace'})
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      if (await organizations.count()) await organizations.selectOption(organization)
+
+      // Ledger's page in the workspace Shell and its status: the database it reached and the secret it holds.
+      const serves = async (digest, label) => {
+        const ready = tab.waitForResponse(response => response.url().endsWith(`/api/v1/plugins/${ledger}/status`), {timeout: 60000})
+        await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${ledger}`)
+        assert.equal((await ready).status(), 200)
+        await tab.getByText(/^Ledger database role fp_a[0-9a-f]{16}_r, migration migrated; administrator secret SHA-256 [0-9a-f]{64}$/).waitFor()
+        await tab.screenshot({path: `/evidence/reinstall-${label}.png`})
+        const report = await api('GET', ledger, '/status')
+        assert.equal(report.database.migration, 'migrated')
+        assert.match(report.database.installation, /^[0-9a-f-]{36}$/)
+        if (digest) assert.equal(report.adminTokenSha256, digest, 'Ledger holds the secret entered at its reinstallation')
+        return report.database
+      }
+      // Disable, then uninstall with the data retained, in Manage plugins.
+      const uninstall = async () => {
+        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+        await shell.getByRole('button', {name: 'Disable Ledger', exact: true}).click()
+        await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+        await shell.getByText('Disabled Ledger.', {exact: true}).waitFor()
+        await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
+        await shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
+          .getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+        // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
+        // view that did not load is opened again.
+        const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
+        const deadline = Date.now() + 600_000
+        while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
+          if (Date.now() >= deadline) {
+            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
+            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+          }
+          await new Promise(resolve => setTimeout(resolve, 3000))
+          const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
+          if (await check.count()) await check.click()
+          else if (!await row.count()) {
+            await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+            await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+          }
+        }
+        assert.equal(await shell.getByText('Uninstall was rejected. Review the current plugin status.').count(), 0)
+      }
+      // Install Ledger from Available plugins, as the administrator did the first time; returns its secret's digest.
+      const install = async label => {
+        await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+        const offered = shell.getByRole('table', {name: 'Available plugins'}).getByRole('row')
+          .filter({has: shell.getByRole('rowheader', {name: /^Ledger/})})
+        const button = offered.getByRole('button', {name: 'Install Ledger 1.0.0'})
+        await button.waitFor({timeout: 180_000})
+        await button.click()
+        const dialog = shell.getByRole('dialog', {name: 'Review plugin installation'})
+        await dialog.getByText('net.example.ledger.use', {exact: true}).waitFor({timeout: 120_000})
+        const secret = randomBytes(24).toString('base64url')
+        await dialog.getByLabel('admin-token').fill(secret)
+        await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+        await dialog.getByRole('button', {name: 'Confirm installation'}).click()
+        try {
+          await dialog.waitFor({state: 'hidden'})
+          // The newest request comes first; the earlier installations' requests show as withdrawn.
+          await shell.getByRole('table', {name: 'Installation progress'}).getByRole('row').filter({hasText: ledger}).first()
+            .getByText('Installed').waitFor({timeout: 600_000})
+        } finally {
+          await shell.screenshot({path: `/evidence/reinstall-${label}-install.png`})
+        }
+        return createHash('sha256').update(secret).digest('hex')
+      }
+
+      if (step === 'retained') {
+        const before = await serves(null, 'before')
+        await uninstall()
+        pass('Ledger was disabled and uninstalled with its data retained in the Administrative Shell')
+        const after = await serves(await install('retained'), 'retained')
+        assert.deepEqual(after, before, 'the reinstalled Ledger reached a different database')
+        pass('after the retained uninstall, Available plugins installed Ledger again; it serves in the workspace with the '
+          + 'database and data it had (the same installation ID), and holds the secret entered at the reinstallation')
+        await uninstall()
+        await writeFile('/state/reinstall.json', JSON.stringify(before), {mode: 0o600})
+        pass('Ledger was uninstalled again with its data retained, ready for the purge')
+      } else if (step === 'purge') {
+        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+        const retained = shell.getByRole('region', {name: 'Retained plugin data'})
+        await retained.getByRole('button', {name: 'Refresh retained data status'}).click()
+        await shell.getByRole('table', {name: 'Retained plugin data eligible for purge'}).getByRole('row').filter({hasText: ledger})
+          .getByRole('button', {name: 'Review purge'}).click()
+        const dialog = shell.getByRole('dialog', {name: 'Purge retained plugin data'})
+        await dialog.getByRole('checkbox').check()
+        await dialog.getByRole('button', {name: 'Confirm permanent deletion'}).click()
+        await shell.getByRole('table', {name: 'Retained data purge requests'}).getByRole('row').filter({hasText: ledger})
+          .getByText('Confirmed, awaiting signed data owner receipt', {exact: true}).waitFor()
+        pass('the administrator confirmed the purge of Ledger\'s retained data in the Administrative Shell')
+      } else if (step === 'fresh') {
+        const before = JSON.parse(await readFile('/state/reinstall.json', 'utf8'))
+        const after = await serves(await install('fresh'), 'fresh')
+        assert.notEqual(after.installation, before.installation, 'the reinstalled Ledger found the purged data')
+        assert.equal(after.role, before.role)
+        pass('after the purge completed, Available plugins installed Ledger again as a fresh installation: it serves in '
+          + 'the workspace on a newly provisioned database with a new installation ID')
+      }
+    } finally {
+      await shellContext.close()
+    }
+  }
+
   if (phase === 'enroll' || phase === 'recover') {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
@@ -1298,6 +1422,8 @@ try {
     await contextualActions(false)
   } else if (phase === 'actions_withdraw') {
     await contextualActions(true)
+  } else if (phase.startsWith('reinstall_')) {
+    await reinstall(phase.slice('reinstall_'.length))
   } else if (phase === 'plugin') {
     await plugin()
   } else if (phase === 'members') {
