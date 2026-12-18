@@ -178,3 +178,36 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 5. Split Compatibility into a `service` and a `browser` matrix suite per architecture, each about 5 to 12 minutes. Upload the browser screenshots as an artifact.
 6. Hash-locked Python test dependencies need ARM64 wheel hashes. The platform's `contracts/conformance/requirements.lock` has only AMD64 hashes for `rpds-py`, so keep a local lock with both.
 7. Suites that need the signed platform (`tests/signed`, owner-dev) or another application stay in the platform repository until R-6. Record them as interim limits.
+
+### 2026-12-18: Calendar repository (step 4)
+
+- **R-3/R-4/R-8** ([fuzzypeanut/calendar](https://github.com/fuzzypeanut/calendar), public).
+  - `main` is the `git filter-repo --subdirectory-filter components/calendar` split of this repository at `6bb209c`, run in a container on a fresh clone. It has 23 commits and a single root, the publication snapshot.
+  - Before the push, gitleaks 8.24.3 scanned every commit and all 105 blobs of the split history and found no leaks. The only commit addresses are `1096923+trollboy@users.noreply.github.com` and `noreply@github.com` (merge committer). The only paths are Calendar source, migrations, contracts, packaging and tests.
+  - [calendar#1](https://github.com/fuzzypeanut/calendar/pull/1) adds the template layout, following the Files pattern:
+    - the Rust SDK pinned to `6bb209c` by Git, and the design system fetched by `Web.Dockerfile` at the same commit. Calendar has no TypeScript SDK dependency;
+    - CI: the backend and module scratch images on both architectures with image-contents checks, and the license inventory. `ical` 0.11.0 declares only a license file (Apache-2.0); it is a reviewed exception there, as in this repository's inventory;
+    - DCO and public-history checks;
+    - the D-5 harness, pinned per change and weekly against the latest platform. `service` runs the Rust unit tests, the storage check, the signed manifest against the platform schema, and the full service suite against the platform's Authorization and Audit, with the same flags as this repository's CI. `browser` is `Web.Dockerfile`'s `browser` target: svelte-check, the build, and Chromium with the test-only Shell request fixture.
+- **Differences from Files.**
+  - The service suite also needs Audit, built from the pinned platform.
+  - The browser suite keeps Calendar's own fixture, so it needs no Shell browser image and produces no screenshots.
+  - **Contacts.** Calendar requires Contacts, but no suite runs it, so nothing is built from `components/contacts-starter`. The manifest check reads the Contacts lookup contract from the pinned checkout, and the service and browser suites use fixtures for Contacts and Mail.
+
+**CI evidence.** calendar#1 at `2e4a54b`, with no reruns:
+- `build` on both architectures, `licenses`, `sign-off` and `public-history` passed (runs 50269403357, 50269403367 and 50269403646).
+- In Compatibility run 50269403683, four jobs passed:
+  - `service (pinned, ubuntu-24.04)` and `service (pinned, ubuntu-24.04-arm)`, 34 PASS lines each, including the 25 service-suite phases;
+  - `browser (pinned, ubuntu-24.04)` and `browser (pinned, ubuntu-24.04-arm)`, with zero svelte-check diagnostics.
+- These are the first ARM64 runs of the Calendar service and browser suites; this repository runs them on AMD64 only, and the browser target not in CI at all.
+- The weekly latest-platform run starts once calendar#1 is merged.
+
+**Interim, until releases exist.**
+- The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
+- Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
+- Until R-7, a Calendar change must land in both repositories in the same form.
+
+**Remaining.**
+- R-5: Calendar signed releases, after the PRD 0040 owner setup.
+- R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
+- R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
