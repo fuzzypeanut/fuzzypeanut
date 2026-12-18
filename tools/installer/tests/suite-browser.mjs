@@ -11,8 +11,10 @@
 //           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
 //   actions PRD 0042: Contacts shows Create meeting (Calendar) and Compose email (Mail) on an open contact, and each
 //           opens its provider's composer pre-filled, saving and sending nothing until the member does
-//   actions_withdraw  run last: disabling Calendar and Mail in the Administrative Shell withdraws each action from an
-//           open Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere
+//   actions_withdraw  disabling Calendar and Mail in the Administrative Shell withdraws each action from an open
+//           Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere. Available plugins then
+//           offers no second installation, and re-enabling both in Manage plugins brings each action back to the
+//           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -851,8 +853,8 @@ try {
   }
   // PRD 0042: Contacts shows the actions Calendar and Mail contribute to its contact view, and each opens its
   // provider's composer. With withdrawal, Calendar and Mail are disabled in the Administrative Shell while a contact is
-  // open in a workspace tab: each action disappears while Contacts stays mounted, with no reload. That phase runs last,
-  // because the Shell cannot yet re-enable a plugin with input bindings (STATUS.md, PRD 0042 evidence).
+  // open in a workspace tab: each action disappears while Contacts stays mounted, with no reload. Both are then
+  // re-enabled while that tab stays open, and each action comes back to it (CA-2, issue #115).
   async function contextualActions(withdrawal) {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const contacts = 'org.fuzzypeanut.contacts'
@@ -989,7 +991,13 @@ try {
           await route.fulfill({status: 200, contentType: 'application/json', body: stale, headers: {'cache-control': 'no-store'}})
         })
         await openContact(staleTab)
-  
+        // Issue #115: data written before the disablement, to find again after the re-enablement.
+        const kept = randomUUID()
+        await api('POST', calendar, '/calendars', {id: kept, name: 'Kept while disabled', color: '#23716c'}, [200, 201],
+          {'Idempotency-Key': kept})
+        const mailAccounts = async () => (await api('GET', mail, '/accounts')).items.map(account => account.id).sort()
+        const accountsBefore = await mailAccounts()
+
         const withdraw = async (name, label, remaining) => {
           stale = JSON.stringify(await served())
           await shell.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
@@ -1032,6 +1040,61 @@ try {
         await tab.screenshot({path: '/evidence/actions-none.png'})
         pass('without Calendar and Mail the contact view has no action menu and the catalog serves no action; Contacts '
           + 'stayed mounted and usable')
+
+        // Issue #115: Available plugins offers no second installation of a disabled application, and names the way back.
+        await nav.getByRole('button', {name: 'Available plugins', exact: true}).click()
+        const offered = shell.getByRole('table', {name: 'Available plugins'}).getByRole('row').filter({hasText: calendar})
+        await offered.getByText('Disabled. Re-enable it under Manage plugins; it keeps its data.', {exact: true})
+          .waitFor({timeout: 60000})
+        assert.equal(await offered.getByRole('button').count(), 0, 'Available plugins offers to install the disabled Calendar')
+        pass('Available plugins lists the disabled Calendar as disabled, with no Install button and the way to re-enable it')
+
+        // CA-2 and issue #115: Calendar, then Mail, is re-enabled in Manage plugins while the contact stays open. Each
+        // action comes back to the open tab with no reload. The caller times it against the Registry activation and
+        // checks that the Contacts workload stayed as it was.
+        await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+        const appeared = {}
+        const reenable = async (name, plugin, label, remaining) => {
+          await shell.getByRole('button', {name: new RegExp(`^Re-enable ${name} `)}).click()
+          const dialog = shell.getByRole('dialog', {name: 'Review plugin release change'})
+          await dialog.getByText('The plugin keeps its data, and the network access and secrets approved for its earlier release.',
+            {exact: true}).waitFor()
+          await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+          await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+          await dialog.waitFor({state: 'hidden'})
+          assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
+            `the Registry rejected re-enabling ${name}`)
+          try {
+            await item(tab, label).waitFor({state: 'attached', timeout: 300000})
+          } catch (error) {
+            const activity = await shell.getByRole('table', {name: 'Release activity'}).textContent().catch(() => '')
+            throw new Error(`${label} did not come back after re-enabling ${name}. Release activity: ${activity}`, {cause: error})
+          }
+          appeared[plugin] = Date.now()
+          await stillMounted()
+          assert.deepEqual(await servedIds(), remaining)
+          pass(`re-enabling ${name} in Manage plugins brought ${label} back to the open Contacts tab with no reload`)
+        }
+        await reenable('Calendar', calendar, 'Create meeting', [meeting])
+        await reenable('Mail', mail, 'Compose email', [meeting, compose].sort())
+        await menu(tab).click()
+        assert.deepEqual(await labels(), ['Create meeting', 'Compose email'])
+        await tab.screenshot({path: '/evidence/actions-reenabled.png'})
+        await writeFile('/state/reenable.json', JSON.stringify(appeared), {mode: 0o600})
+
+        // The re-enabled applications serve again, in the API and the workspace, with the data they had.
+        assert.ok((await api('GET', calendar, '/calendars')).some(item => item.id === kept),
+          'the calendar written before the disablement is gone')
+        assert.deepEqual(await mailAccounts(), accountsBefore, 'Mail accounts changed across the disablement')
+        for (const plugin of [calendar, mail]) {
+          const ready = staleTab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`)
+            && response.ok(), {timeout: 60000})
+          await open(staleTab, origin + workspace + plugin)
+          await ready
+          await staleTab.locator('#content').waitFor()
+        }
+        pass('re-enabled Calendar and Mail serve again in the API and the workspace; the calendar and the Mail accounts '
+          + 'from before the disablement are intact')
         await staleTab.close()
       }
     } finally {

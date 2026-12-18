@@ -663,6 +663,7 @@ export type ReadAvailablePluginsResponse = {
     architectures: ('amd64' | 'arm64')[]
     installedVersion?: string | null
     installedRevoked: boolean
+    disabled?: boolean
     operation?: 'install' | 'upgrade' | null
   })[]
   requests: ({

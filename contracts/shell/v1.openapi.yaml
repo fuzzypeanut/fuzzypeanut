@@ -1663,6 +1663,9 @@ paths:
                         architectures: {type: array, items: {enum: [amd64, arm64]}}
                         installedVersion: {type: [string, 'null']}
                         installedRevoked: {type: boolean}
+                        disabled:
+                          type: boolean
+                          description: The organization disabled this plugin. It keeps its data and can only be re-enabled from the installed plugins, so no installation is offered.
                         operation: {enum: [install, upgrade, null]}
                   requests:
                     type: array

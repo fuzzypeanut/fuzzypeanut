@@ -206,9 +206,11 @@
           <th scope="row">{plugin.name ?? plugin.pluginId}<br><small><code>{plugin.pluginId}</code> · {plugin.source}</small></th>
           <td>{plugin.publisher}{#if !plugin.trusted}<br><small>Publisher not trusted</small>{/if}</td>
           <td>{plugin.version ?? 'None available'}</td>
-          <td>{plugin.installedVersion ?? '—'}{#if plugin.installedRevoked}<br><strong class="revoked">Revoked by its source</strong>{/if}</td>
+          <td>{plugin.disabled ? 'Disabled' : plugin.installedVersion ?? '—'}{#if plugin.installedRevoked}<br><strong class="revoked">Revoked by its source</strong>{/if}</td>
           <td>
-            {#if plugin.operation && plugin.trusted && plugin.architectures.length}
+            {#if plugin.disabled}
+              <small>Disabled. Re-enable it under Manage plugins; it keeps its data.</small>
+            {:else if plugin.operation && plugin.trusted && plugin.architectures.length}
               <Button aria-label={`${plugin.operation === 'upgrade' ? 'Upgrade' : 'Install'} ${plugin.name ?? plugin.pluginId} ${plugin.version}`}
                 disabled={busy} onclick={() => select(plugin)}>{plugin.operation === 'upgrade' ? 'Upgrade' : 'Install'}</Button>
             {/if}

@@ -413,6 +413,53 @@ record 'done' 'done' NULL >/dev/null
     fail 'reconcile queue did not release the provisioned fence'
 pass 'Registry records provisioning steps for the controller key only, journals changes once, and releases a fence for reconcile only once provisioning is done'
 
+# Issue #115 (migration 0035): re-enabling a disabled plugin in the Shell sends no inputs. The Registry approves it
+# with the inputs of its last activated installation, so the controller provisions the same bindings; the Available
+# view lists it as disabled instead of offering an installation; and the controller can take (no) administrator
+# inputs for the re-enabled fence.
+reenabled=77777777-7777-4777-8777-777777777777
+candidate="sha256:$(printf 'b%.0s' {1..64})"
+inputs='{"egress": {"out": "household-out"}, "secrets": {"key": "generated"}}'
+client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_candidate VALUES ('$candidate','amd64','org.example.reenable','1.0.0','{}','{}');
+INSERT INTO registry_organization VALUES ('org-reenable',2);
+INSERT INTO registry_intent VALUES ('org-reenable','66666666-6666-4666-8666-666666666666','org.example.reenable',
+    '$candidate','amd64',2,0,'{"inputs":$inputs,"provisioning":{}}');
+INSERT INTO registry_activation_history VALUES
+    ('org-reenable','org.example.reenable','$candidate','amd64','66666666-6666-4666-8666-666666666666');
+INSERT INTO registry_approval VALUES ('org-reenable','org.example.reenable','$candidate','amd64',0,'[]',false,'$inputs');
+INSERT INTO registry_controller_key (issuer,organization,key_id,public_key,allow_catalog_admin)
+    VALUES ('shell','org-reenable','k','pem-c',true);
+INSERT INTO registry_controller_key (issuer,organization,key_id,public_key) VALUES ('ctl','org-reenable','k','pem');
+SELECT * FROM registry_withdraw_plugin('org-reenable','org.example.reenable',2,'admin',NULL);
+SQL
+deadline="clock_timestamp()+interval '5 seconds'"
+enable_command() {
+    printf '{"requestId":"%s","candidate":"%s","architecture":"amd64","generation":3,"grants":[],"frontend":false,"operation":"enable","target":"compose"%s}' \
+        "$reenabled" "$candidate" "${1:-}"
+}
+shell_call() {
+    client "$runtime" -c "SELECT $1('org-reenable','55555555-5555-4555-8555-555555555555','shell','k','pem-c',$deadline,'$2',$3)"
+}
+disabled() { client "$runtime" -c "SELECT registry_source_install_state('org-reenable','shell','k','pem-c',$deadline)->'disabled'"; }
+[[ "$(disabled)" == '["org.example.reenable"]' ]] || fail 'the Available view does not list the disabled plugin'
+[[ "$(shell_call registry_browser_install_state "$(enable_command)" false | jq -c .inputs)" == "$(jq -c . <<<"$inputs")" ]] ||
+    fail 're-enabling without inputs did not reuse the approved ones'
+[[ "$(shell_call registry_browser_install_state "$(enable_command ',"inputs":{"egress":{"out":"other"}}')" false |
+    jq -c .inputs)" == '{"egress":{"out":"other"}}' ]] || fail 'a command with its own inputs did not keep them'
+[[ "$(shell_call registry_save_browser_install "$(enable_command)" "'{\"generation\":4,\"trustGeneration\":0}'" |
+    jq -r .code)" == STALE_GENERATION ]] || fail 'a re-enable plan without the reused inputs was saved'
+[[ "$(shell_call registry_save_browser_install "$(enable_command)" "'{\"generation\":4,\"trustGeneration\":0,\"inputs\":$inputs}'" |
+    jq -r .accepted)" == true ]] || fail 'the re-enable was not saved'
+[[ "$(client "$owner_url" -c "SELECT inputs FROM registry_approval WHERE organization='org-reenable'" | jq -c .)" ==
+    "$(jq -c . <<<"$inputs")" ]] || fail 'the re-enabled approval lost its inputs'
+[[ "$(disabled)" == '[]' ]] || fail 'a re-enabled plugin is still listed as disabled'
+reenabled_fence=$(client "$owner_url" -c "SELECT nonce FROM registry_execution_fence WHERE request_id='$reenabled'")
+take() { client "$runtime" -c "SELECT coalesce(registry_take_pending_inputs('org-reenable','$reenabled','$reenabled_fence','$1','ctl','k','pem',$deadline)::text,'denied')"; }
+[[ "$(take compose | jq -c .)" == '{"inputs":[],"target":"compose"}' ]] || fail 'the re-enabled fence has no inputs to take'
+[[ "$(take kubernetes)" == denied ]] || fail 'another target took the re-enabled fence'
+pass 'a disabled plugin is listed as disabled, and its re-enable reuses the approved egress bindings and secret sources (issue #115)'
+
 # A shared plugin database is dropped only after the last organization that installed the plugin purged its
 # retained data (PRD 0031 IN-5): eligibility, the claim that blocks provisioning while the drop runs, and the record.
 drop() {

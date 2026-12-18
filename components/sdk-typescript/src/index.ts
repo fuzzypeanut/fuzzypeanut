@@ -324,6 +324,8 @@ export interface AvailablePlugin {
   installedVersion?: string | null
   /** The source's index revoked the installed version. */
   installedRevoked: boolean
+  /** The organization disabled this plugin: it keeps its data and can only be re-enabled, so no operation is offered. */
+  disabled?: boolean
   operation?: 'install' | 'upgrade' | null
 }
 /** A confirmed source installation and how far it got. */

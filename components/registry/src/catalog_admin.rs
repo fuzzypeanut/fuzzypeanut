@@ -85,7 +85,7 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
     if initial["accepted"]==true || initial["code"].is_string() { return result(initial); }
     let grants: std::collections::BTreeSet<_> = input.grants.iter().cloned().collect();
     if grants.len()!=input.grants.len() { return invalid(); }
-    let approval = crate::catalog::Approval {grants,frontend:input.frontend,inputs:input.inputs.clone()};
+    let approval = crate::catalog::Approval {grants,frontend:input.frontend,inputs:approved_inputs(&initial)};
     if let Err(code) = crate::catalog::check_grants(&initial["manifest"],&approval) {
         return result(json!({"code":code}));
     }
@@ -223,6 +223,12 @@ pub(crate) fn uuid(value: &str) -> bool {
         if matches!(index,8|13|18|23) {byte==b'-'} else {byte.is_ascii_hexdigit()})
 }
 
+/// The inputs a command's state says it is approved with (migration 0035): the command's own, or for a re-enable,
+/// upgrade or rollback without them, those of the plugin's last activated installation. Issue #115.
+fn approved_inputs(state: &Value) -> Option<Value> {
+    Some(state["inputs"].clone()).filter(|inputs| !inputs.is_null())
+}
+
 pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes: Bytes) -> Response {
     let invalid = || reply(StatusCode::BAD_REQUEST,json!({"code":"INVALID_REQUEST"}));
     let denied = || reply(StatusCode::FORBIDDEN,json!({"code":"ACCESS_DENIED"}));
@@ -281,5 +287,19 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
         Ok(Some((generation,plugins))) => reply(StatusCode::OK,json!({"generation":generation,"plugins":plugins})),
         Ok(None) => denied(),
         Err(_) => unavailable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::approved_inputs;
+    use serde_json::json;
+
+    #[test]
+    fn a_release_change_is_approved_with_the_inputs_its_state_carries() {
+        let inputs = json!({"egress": {"calendar-subscriptions": "calendar-subscriptions"}, "secrets": {}});
+        assert_eq!(approved_inputs(&json!({"plugin": "org.fuzzypeanut.calendar", "inputs": inputs.clone()})), Some(inputs));
+        assert_eq!(approved_inputs(&json!({"plugin": "org.example.notes", "inputs": null})), None);
+        assert_eq!(approved_inputs(&json!({"plugin": "org.example.notes"})), None, "a Registry before migration 0035");
     }
 }

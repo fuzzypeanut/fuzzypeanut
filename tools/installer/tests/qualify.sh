@@ -278,10 +278,11 @@ grep -q 'The first administrator is contained' "$work/recover.out"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
 browser apps
-# PRD 0042: disabling Calendar and Mail withdraws their actions from an open Contacts tab. It needs the re-enrolled
-# administrator, so it runs before the recovery reruns (which contain the administrator again), and nothing later needs
-# the providers, which the Shell cannot yet re-enable. Only the two providers' workloads may go; the Shell
-# container and the Contacts workload and activation must stay as they were.
+# PRD 0042 and issue #115: disabling Calendar and Mail withdraws their actions from an open Contacts tab, and
+# re-enabling them in Manage plugins brings the actions back to it (CA-2) and the applications back with their data.
+# It needs the re-enrolled administrator, so it runs before the recovery reruns (which contain the administrator
+# again). Only the two providers' workloads may be replaced; the Shell container and the Contacts workload and
+# activation must stay as they were.
 registry_sql() {
     docker exec "$(service_container postgres)" sh -c \
         'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
@@ -291,22 +292,47 @@ execution_containers() {
         xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
 }
 contacts_activation="SELECT request_id, activated_at FROM registry_runtime_activation WHERE organization='household' AND plugin='org.fuzzypeanut.contacts'"
+# The Contacts workload container, named as suite.sh's workload_host names it from its current request and fence.
+contacts_workload() {
+    local request fence
+    IFS='|' read -r request fence < <(registry_sql "SELECT f.request_id, f.nonce FROM registry_runtime_activation r
+        JOIN registry_execution_fence f USING (organization, request_id)
+        WHERE r.organization='household' AND r.plugin='org.fuzzypeanut.contacts'")
+    docker inspect --format '{{.Id}} {{.State.StartedAt}}' \
+        "fp-$(printf '%s' "$(printf '%s' "household/$request/$fence" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"
+}
 platform_state() {
-    echo "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")"
+    echo "$(docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$(service_container app)")|$(registry_sql "$contacts_activation")|$(contacts_workload)"
+}
+# CA-2: each action reached the open tab within 5 s of its provider's activation, as the Registry recorded it.
+reenable_timing() {
+    local plugin label appeared activated
+    for entry in 'org.fuzzypeanut.calendar Create meeting' 'org.fuzzypeanut.mail Compose email'; do
+        read -r plugin label <<<"$entry"
+        appeared=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/reenable.json")
+        activated=$(registry_sql "SELECT (extract(epoch FROM activated_at) * 1000)::bigint FROM registry_runtime_activation
+            WHERE organization='household' AND plugin='$plugin'")
+        measure "$label appeared in the open Contacts tab $((appeared - activated)) ms after the re-enabled $plugin was activated"
+        (( appeared - activated <= 5000 )) || { echo "$label appeared $((appeared - activated)) ms after activation" >&2; exit 1; }
+    done
 }
 workloads_before=$(execution_containers)
 platform_before=$(platform_state)
+[[ "$platform_before" != *'||'* && "$platform_before" != *'|' ]] || { echo "Incomplete platform state: $platform_before" >&2; exit 1; }
 browser actions_withdraw
-[[ "$(platform_state)" == "$platform_before" ]] || { echo 'The Shell or the Contacts activation changed' >&2; exit 1; }
-# The controller removes the disabled workloads shortly after the disablement.
+[[ "$(platform_state)" == "$platform_before" ]] || { echo 'The Shell, the Contacts workload or its activation changed' >&2; exit 1; }
+reenable_timing
+# The controller removes the disabled workloads and starts the re-enabled ones.
 for _ in $(seq 1 120); do
     gone=$(comm -23 <(echo "$workloads_before") <(execution_containers))
-    [[ $(wc -l <<<"$gone") == 2 ]] && break
+    added=$(comm -13 <(echo "$workloads_before") <(execution_containers))
+    [[ $(wc -l <<<"$gone") == 2 && $(wc -l <<<"$added") == 2 ]] && break
     sleep 1
 done
-[[ $(wc -l <<<"$gone") == 2 && -z "$(comm -13 <(echo "$workloads_before") <(execution_containers))" ]] ||
-    { echo "Workloads changed beyond Calendar and Mail: $gone" >&2; exit 1; }
-pass 'disabling Calendar and Mail removed exactly their two workloads; every other workload, the Shell container and the Contacts activation were unchanged'
+[[ $(wc -l <<<"$gone") == 2 && $(wc -l <<<"$added") == 2 ]] ||
+    { printf 'Workloads changed beyond Calendar and Mail: gone %s, added %s\n' "$gone" "$added" >&2; exit 1; }
+pass 'disabling and re-enabling Calendar and Mail replaced exactly their two workloads; every other workload, the Shell container and the Contacts workload and activation were unchanged'
+workloads_running 'after re-enabling Calendar and Mail'
 browser verify
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null

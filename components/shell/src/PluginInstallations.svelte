@@ -111,6 +111,9 @@
     <div class="fp-form">
     <p>{labels[pending.operation]} {pending.pkg.name} {pending.pkg.version}?</p>
     <p>Publisher <strong>{pending.pkg.publisher}</strong>{pending.pkg.activeVersion ? ` · Current release ${pending.pkg.activeVersion}` : ''}</p>
+    {#if pending.operation !== 'install'}
+      <p>The plugin keeps its data, and the network access and secrets approved for its earlier release.</p>
+    {/if}
     <details>
       <summary>Technical information</summary>
       <p>Plugin <code>{pending.pkg.pluginId}</code></p>

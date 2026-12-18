@@ -112,7 +112,13 @@ its source, `generated`, `administrator` or `operator`. Approval fails with
 missing. A pending intent prepared from such an approval includes `inputs`
 and `provisioning`, which maps each manifest service to `database`,
 `migration` and `generatedSecrets`. Intents without `inputs` keep the
-operator-file approvals of earlier versions and are not provisioned.
+operator-file approvals of earlier versions and are not provisioned. A Shell
+re-enable, upgrade or rollback whose command carries no `inputs` is approved
+with the `inputs` of the plugin's last activated intent, so a release change
+keeps the bindings the administrator approved (issue #115). The fence of such
+a release change has no sealed administrator inputs: the take endpoint returns
+an empty `inputs` list for it, and the values delivered at installation stay
+in place.
 
 `POST /internal/v1/registry/execution/provisioned/{target}` records one
 provisioning step. The request has the exact fence fields plus `step`
