@@ -384,6 +384,9 @@ start_platform() {
     # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
     # trust in them.
     configure audit-writers
+    # As in suite.sh: Authorization's trust in the controller, which binds each workload it enrolls to its plugin for
+    # the sharing directory (issue #125).
+    configure authorization-controller
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"
@@ -397,6 +400,10 @@ start_platform() {
             operator audit audit workload-key admit installer "$key" "/bootstrap/$key.pub" >/dev/null
         done
         mark audit-writers-registry
+    fi
+    if ! done_stage authorization-controller; then
+        operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
+        mark authorization-controller
     fi
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null
@@ -480,23 +487,6 @@ stop_applications() {
 platform_logs() {
     local service
     for service in "$@"; do ns logs "deployment/$service" --tail 30 >&2 || true; done
-}
-# The controller enrolls a workload whenever it creates its Deployment, with new keys. The sharing directory admits
-# each default application's readiness key, so a changed key is recorded and admitted again.
-workload_keys() {
-    local app principal public
-    for app in "${apps[@]}"; do
-        [[ -f "$state/workload-$app" ]] || continue
-        principal=$(sed -n 4p "$state/workload-$app")
-        public=$(kubectl -n "$workloads" get secret "fp-workload-${principal:12:48}" -o jsonpath='{.data.readiness\.pk8}' |
-            base64 -d | docker run --rm -i --network none "$python_image" openssl pkey -inform DER -pubout) ||
-            fail "The credential Secret of $app has no readiness key. See suite.sh status."
-        if [[ "$(printf '%s\n' "$public" | docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
-            -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py workload-key "$principal")" == changed ]]
-        then
-            rm -f "$state/directory" "$state/directory-admitted/$principal"
-        fi
-    done
 }
 # What exists only in the cluster: the controller's generated secrets (fp-generated-*), such as Mail's sealing key and
 # plugins' administrator secrets, and the package store the fetcher fills. A backup carries both, and a restore

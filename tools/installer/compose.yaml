@@ -60,6 +60,9 @@ services:
       FP_AUDIT_ORIGIN: https://audit:8443
       FP_AUDIT_CA_FILE: /run/fp/ca.crt
       FP_WORKLOAD_AUDIT_ORIGIN: https://audit:8443
+      # Authorization binds each enrolled workload's readiness key to its plugin for the sharing directory (issue #125).
+      FP_AUTHORIZATION_ORIGIN: https://authorization:8443
+      FP_AUTHORIZATION_CA_FILE: /run/fp/ca.crt
   activator:
     image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"
     restart: unless-stopped

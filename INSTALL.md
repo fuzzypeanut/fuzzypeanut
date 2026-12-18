@@ -405,7 +405,7 @@ FP_TARGET=helm bash tools/installer/suite.sh install
 bash tools/installer/suite.sh forward    # keep running; serves both Shells on 127.0.0.1
 ```
 
-`stop` and `start` remove and recreate the application workloads, and the controller enrolls each with new keys; `start` then admits the new keys to the sharing directory.
+`stop` and `start` remove and recreate the application workloads, and the controller enrolls each with new keys. The controller binds each new key to its application in Authorization, so the sharing directory admits it at once; the same holds when an application is upgraded, rolled back or re-enabled in the Administrative Shell.
 
 With the default loopback `FP_BIND`, the Shells' Services stay private to the cluster. `suite.sh forward` serves them at the usual addresses until you stop it. With any other `FP_BIND`, they are LoadBalancer Services on `FP_APP_PORT` and `FP_ADMIN_PORT`; on K3s this needs its service load balancer. Every other command works as on Compose (start, stop, status, health, update, rollback, backup, restore, remove, renew-enrollment and recover-administrator). The target is fixed by the first install.
 

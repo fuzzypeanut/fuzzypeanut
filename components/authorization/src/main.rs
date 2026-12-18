@@ -4,6 +4,7 @@ mod group_membership;
 mod policy;
 mod sharing;
 mod trust;
+mod workload_keys;
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
@@ -187,6 +188,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/organization-members", get(admin::members).delete(admin::remove_member))
                 .route("/internal/v1/authorization/invited-members", post(admin::admit_invited_member))
                 .route("/internal/v1/authorization/organizations", get(organizations))
+                .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
                 .with_state(Arc::new(App { db, trust, ceiling, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;

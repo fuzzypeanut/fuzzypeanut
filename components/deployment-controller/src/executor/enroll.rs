@@ -5,7 +5,9 @@
 //!   declares `audit: true`;
 //! - issues the TLS certificate from the workload intermediate CA, which only the controller holds;
 //! - admits the readiness key in Identity and the writer key in Audit through their signed workload-key APIs,
-//!   which accept only `fp.workload.<64 hex>` issuers and the readiness or `audit:write` scope;
+//!   which accept only `fp.workload.<64 hex>` issuers and the readiness or `audit:write` scope, and, when configured,
+//!   the readiness key in Authorization under `authorization:sharing-directory`, bound to the workload's plugin, so
+//!   the plugin's sharing-directory admission holds for every workload identity an activation gives it;
 //! - writes the bundle atomically: a directory renamed into place on Compose, a Secret it creates on Kubernetes.
 //!
 //! A bundle the installer already wrote is never changed. Private keys are generated here, written only into the
@@ -70,6 +72,7 @@ pub(crate) struct Enrollment {
     audit_origin: Option<String>,
     identity: Admission,
     audit: Option<Admission>,
+    authorization: Option<Admission>,
     cluster_domain: String,
 }
 
@@ -185,8 +188,18 @@ impl Admission {
         }
     }
 
-    async fn admit(&self, organization: &str, identity: &str, public_key: &str) -> Result<()> {
-        self.send(organization, &json!({"action":"admit","issuer":identity,"scope":self.key_scope,"publicKey":public_key})).await
+    /// The body of one key admission. Authorization also binds the key to the plugin whose signed release the workload
+    /// runs.
+    fn admission(&self, identity: &str, public_key: &str, plugin: Option<&str>) -> Value {
+        let mut body = json!({"action":"admit","issuer":identity,"scope":self.key_scope,"publicKey":public_key});
+        if let Some(plugin) = plugin {
+            body["pluginId"] = json!(plugin);
+        }
+        body
+    }
+
+    async fn admit(&self, organization: &str, identity: &str, public_key: &str, plugin: Option<&str>) -> Result<()> {
+        self.send(organization, &self.admission(identity, public_key, plugin)).await
     }
 
     async fn withdraw(&self, organization: &str, identity: &str) -> Result<()> {
@@ -239,6 +252,18 @@ impl Enrollment {
             )?),
             Err(_) => None,
         };
+        // Authorization binds each workload's readiness key to its plugin for the sharing directory (issue #125), so
+        // the directory admission follows the plugin to every workload identity an activation gives it.
+        let authorization = match env::var("FP_AUTHORIZATION_ORIGIN") {
+            Ok(_) => Some(Admission::new(
+                "FP_AUTHORIZATION_ORIGIN",
+                "FP_AUTHORIZATION_CA_FILE",
+                "fp.authorization",
+                "authorization:workload-admission",
+                "authorization:sharing-directory",
+            )?),
+            Err(_) => None,
+        };
         let audit_origin = match env::var("FP_WORKLOAD_AUDIT_ORIGIN") {
             Ok(_) => Some(https_origin("FP_WORKLOAD_AUDIT_ORIGIN")?.to_string()),
             Err(_) => None,
@@ -259,6 +284,7 @@ impl Enrollment {
             audit_origin,
             identity,
             audit,
+            authorization,
             cluster_domain,
         }))
     }
@@ -350,14 +376,20 @@ impl Enrollment {
     pub(crate) async fn admit(
         &self,
         organization: &str,
+        plugin: &str,
         identity: &str,
         bundle: &Bundle,
     ) -> Result<()> {
         self.identity
-            .admit(organization, identity, &bundle.readiness_public)
+            .admit(organization, identity, &bundle.readiness_public, None)
             .await?;
         if let (Some(audit), Some(public)) = (&self.audit, &bundle.audit_public) {
-            audit.admit(organization, identity, public).await?;
+            audit.admit(organization, identity, public, None).await?;
+        }
+        if let Some(authorization) = &self.authorization {
+            authorization
+                .admit(organization, identity, &bundle.readiness_public, Some(plugin))
+                .await?;
         }
         Ok(())
     }
@@ -367,6 +399,9 @@ impl Enrollment {
         self.identity.withdraw(organization, identity).await?;
         if let Some(audit) = &self.audit {
             audit.withdraw(organization, identity).await?;
+        }
+        if let Some(authorization) = &self.authorization {
+            authorization.withdraw(organization, identity).await?;
         }
         Ok(())
     }
@@ -382,6 +417,7 @@ impl Enrollment {
         identity: &str,
         name: &str,
         organization: &str,
+        plugin: &str,
         audit: bool,
     ) -> Result<()> {
         let bundle_dir = root.join(identity);
@@ -450,7 +486,7 @@ impl Enrollment {
         fs::File::open(&partial)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| "ENROLLMENT_STORAGE")?;
-        self.admit(organization, identity, &bundle).await?;
+        self.admit(organization, plugin, identity, &bundle).await?;
         if fs::symlink_metadata(&bundle_dir).is_ok() {
             fs::rename(&bundle_dir, &previous).map_err(|_| "ENROLLMENT_STORAGE")?;
         }
@@ -537,7 +573,7 @@ impl Adapter {
             .call(Method::POST, &collection, &[], Some(&object))
             .await?;
         if status == StatusCode::CREATED {
-            enrollment.admit(organization, identity, &bundle).await?;
+            enrollment.admit(organization, &profile.plugin, identity, &bundle).await?;
             return Ok(true);
         }
         if status != StatusCode::CONFLICT {
@@ -554,7 +590,7 @@ impl Adapter {
         }
         // Our Secret from an attempt that did not finish: its keys are unknown, so replace them.
         enrollment.withdraw(organization, identity).await?;
-        enrollment.admit(organization, identity, &bundle).await?;
+        enrollment.admit(organization, &profile.plugin, identity, &bundle).await?;
         // Key by key, so entries other than the bundle's stay.
         let replace: Vec<Value> = std::iter::once(ours[0].clone())
             .chain(data.iter().map(
@@ -769,6 +805,7 @@ mod tests {
                 "identity:workload-readiness",
             ),
             audit: audit.then(|| admission("fp.audit", "audit:workload-admission", "audit:write")),
+            authorization: None,
             cluster_domain: "cluster.local".into(),
         }
     }
@@ -1033,5 +1070,35 @@ mod tests {
         fs::write(root.join("file"), b"").unwrap();
         assert!(compose_bundle_present(&root.join("file")).is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn authorization_binds_the_readiness_key_to_the_plugin_and_others_name_none() {
+        let admission = |audience, scope, key_scope| Admission {
+            origin: Url::parse("https://authorization.invalid/").unwrap(),
+            client: Client::new(),
+            audience,
+            scope,
+            key_scope,
+        };
+        let authorization = admission(
+            "fp.authorization",
+            "authorization:workload-admission",
+            "authorization:sharing-directory",
+        );
+        assert_eq!(
+            authorization.admission(IDENTITY, "KEY", Some("org.fuzzypeanut.calendar")),
+            json!({"action":"admit","issuer":IDENTITY,"scope":"authorization:sharing-directory",
+                "publicKey":"KEY","pluginId":"org.fuzzypeanut.calendar"})
+        );
+        let identity = admission(
+            "fp.identity",
+            "identity:workload-admission",
+            "identity:workload-readiness",
+        );
+        assert_eq!(
+            identity.admission(IDENTITY, "KEY", None),
+            json!({"action":"admit","issuer":IDENTITY,"scope":"identity:workload-readiness","publicKey":"KEY"})
+        );
     }
 }
