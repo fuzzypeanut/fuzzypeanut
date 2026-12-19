@@ -11,12 +11,15 @@
 //           third account that joins the organization (PRD 0008). With that mailbox, the administrator's Mail also
 //           suggests recipients from the real Contacts lookup and keeps, inserts, edits and removes a template (PRD 0045)
 //   actions PRD 0042: Contacts shows Create meeting (Calendar) and Compose email (Mail) on an open contact, and each
-//           opens its provider's composer pre-filled, saving and sending nothing until the member does
+//           opens its provider's composer pre-filled, saving and sending nothing until the member does. A second member,
+//           denied Calendar by the role no-calendar (set up here in the Administrative Shell, /state/ungranted.json),
+//           watches its own contact concurrently and never receives or draws Create meeting (CA-3)
 //   actions_withdraw  disabling Calendar and Mail in the Administrative Shell withdraws each action from an open
 //           Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere. Available plugins then
 //           offers no second installation, and re-enabling both in Manage plugins brings each action back to the
 //           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115),
-//           each finding the `members` group in its sharing directory under its new workload identity (issue #125)
+//           each finding the `members` group in its sharing directory under its new workload identity (issue #125).
+//           The member denied Calendar watches throughout and never receives or draws Create meeting (CA-3)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -958,6 +961,140 @@ try {
         assert.ok(tab.url().includes(workspace + contacts), tab.url())
       }
 
+      // CA-3: a second member who may open Contacts and Mail but not Calendar. The actions phase creates the account in
+      // the Administrative Shell: it joins `members`, which opens every application, and holds the role
+      // `no-calendar`, which denies Calendar's route permission. Both phases then sign it in and keep its own contact
+      // open in a concurrent session, which records every Create meeting the Gateway serves it or the Shell draws.
+      const denied = 'org.fuzzypeanut.calendar.personal'
+      async function setUpUngranted() {
+        await nav.getByRole('button', {name: 'Manage accounts'}).click()
+        await shell.getByRole('textbox', {name: 'Account display name'}).fill('Ungranted Household Member ' + suffix)
+        const creation = shell.waitForResponse(response => response.url().endsWith('/api/v1/admin/accounts')
+          && response.request().method() === 'POST')
+        await shell.getByRole('button', {name: 'Create account', exact: true}).click()
+        const created = await creation
+        assert.equal(created.status(), 200, await created.text())
+        const {accountId} = await created.json()
+        await shell.getByText(`Created account ${accountId}. Sign-in requires enrollment.`).waitFor()
+        await shell.getByRole('button', {name: 'Look up account'}).click()
+        await shell.getByRole('button', {name: 'Issue enrollment invitation'}).click()
+        const invitation = shell.getByRole('textbox', {name: 'Enrollment invitation code'})
+        await invitation.waitFor()
+        const token = await invitation.inputValue()
+        const enrollContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+        const account = {accountId, login: 'suite-ungranted', password: 'Suite ungranted ' + randomUUID()}
+        try {
+          const page = await enrollContext.newPage()
+          page.setDefaultTimeout(30000)
+          account.key = (await enroll(page, token, account.login, account.password)).key
+        } finally {
+          await enrollContext.close()
+        }
+        await nav.getByRole('button', {name: 'Membership', exact: true}).click()
+        await shell.getByLabel('Account ID to add').fill(accountId)
+        await shell.getByRole('button', {name: 'Add membership', exact: true}).click()
+        await shell.getByText('Membership added.', {exact: true}).waitFor()
+        // The role, defined before anyone holds it: deny Calendar's route permission.
+        await nav.getByRole('button', {name: 'Groups', exact: true}).click()
+        await shell.getByLabel('Group name').fill('no-calendar')
+        await shell.getByRole('button', {name: 'Create group', exact: true}).click()
+        await shell.getByText('Created group no-calendar.', {exact: true}).waitFor()
+        const changeAccess = async (fill, confirmation) => {
+          await nav.getByRole('button', {name: 'Application access', exact: true}).click()
+          await fill()
+          await shell.getByRole('button', {name: 'Review access change', exact: true}).click()
+          await shell.getByRole('dialog', {name: 'Confirm application access change'})
+            .getByRole('button', {name: 'Confirm access change', exact: true}).click()
+          await shell.getByText(confirmation, {exact: true}).waitFor()
+        }
+        await changeAccess(async () => {
+          await shell.getByLabel('Access type').selectOption('rule')
+          await shell.getByRole('combobox', {name: 'Application role', exact: true}).selectOption('no-calendar')
+          await shell.getByLabel('Permission', {exact: true}).fill(denied)
+          await shell.getByLabel('Effect', {exact: true}).selectOption('deny')
+        }, 'Role rule updated.')
+        // `members` opens every application; then the role takes Calendar away.
+        await nav.getByRole('button', {name: 'Groups', exact: true}).click()
+        await shell.getByRole('combobox', {name: 'Group', exact: true}).selectOption('members')
+        await shell.getByLabel('Organization member account ID').fill(accountId)
+        await shell.getByLabel('Membership change').selectOption({label: 'Add to group'})
+        await shell.getByRole('button', {name: 'Update membership'}).click()
+        await shell.getByText('Added the account to the group.').waitFor()
+        await changeAccess(async () => {
+          await shell.getByLabel('Access type').selectOption('role')
+          await shell.getByLabel('Member account ID', {exact: true}).fill(accountId)
+          await shell.getByRole('combobox', {name: 'Application role', exact: true}).selectOption('no-calendar')
+        }, 'Role assignment updated.')
+        await writeFile('/state/ungranted.json', JSON.stringify(account), {mode: 0o600})
+        pass('the administrator gave a second member `members` and the role no-calendar, which denies '
+          + `${denied}, in the Administrative Shell`)
+        return account
+      }
+      // The ungranted member's session, with its own contact open (address books are personal). Every contributions
+      // answer and every drawn menu item is recorded on this side, so a reload of its tab loses nothing.
+      async function watchUngranted(account) {
+        const watched = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+        const record = {served: [], drawn: 0, answers: 0}
+        await watched.exposeBinding('fp0042Drawn', () => { record.drawn++ })
+        await watched.addInitScript(() => {
+          const check = () => {
+            for (const button of document.querySelectorAll('.contact-actions button'))
+              if (button.textContent.trim() === 'Create meeting') window.fp0042Drawn()
+          }
+          new MutationObserver(check).observe(document, {subtree: true, childList: true, characterData: true})
+        })
+        const page = await watched.newPage()
+        page.setDefaultTimeout(30000)
+        page.on('pageerror', error => failures.push(error.message))
+        page.on('response', async response => {
+          if (new URL(response.url()).pathname !== '/api/v1/registry/contributions' || response.status() !== 200) return
+          const body = await response.json().catch(() => null)
+          if (!body) return
+          record.answers++
+          for (const action of body.actions ?? []) if (action.provider === calendar) record.served.push(action.id)
+        })
+        await page.goto(origin)
+        await signIn(page, account.login, account.password, account.key)
+        const contact = {name: 'Ungranted Contact ' + suffix, email: `ungranted-${suffix}@example.test`}
+        await call(watched, 'POST', contacts, '/contacts', {...contact, telephone: ''}, [201])
+        await mountApplication(page, origin + workspace + contacts, contacts, response => response.ok()
+          && response.url().includes(`/api/v1/plugins/${contacts}/`) && new URL(response.url()).searchParams.has('sort'),
+          'actions-ungranted')
+        await page.getByRole('button', {name: contact.name, exact: true}).click()
+        await page.getByRole('heading', {name: contact.name, exact: true}).waitFor()
+        // What the member may hold: Compose email (Mail), never Create meeting.
+        const check = async expected => {
+          const response = await watched.request.get(origin + '/api/v1/registry/contributions',
+            {headers: {Origin: origin, 'X-FP-Organization': organization}})
+          assert.equal(response.status(), 200, await response.text())
+          assert.deepEqual(((await response.json()).actions ?? []).map(action => action.id), expected)
+          const drawn = page.locator('.contact-actions button').filter({hasText: /^Compose email$/})
+          if (expected.length) {
+            await drawn.waitFor({state: 'attached'})
+            if (!await drawn.isVisible()) await page.locator('.contact-actions').getByText('Actions', {exact: true}).click()
+            await drawn.waitFor()
+            assert.deepEqual(await page.locator('.contact-actions button').allTextContents(), ['Compose email'])
+          }
+          // A dispatch needs the provider: its routes and its module are refused to this member.
+          await call(watched, 'GET', calendar, '/calendars', undefined, [403])
+          const digest = (await served()).applications.find(application => application.pluginId === calendar)?.entryDigest
+          if (digest) {
+            const module = `${origin}/api/v1/ui/${encodeURIComponent(organization)}/${calendar}/${digest.slice(7)}`
+            assert.equal((await context.request.get(module)).status(), 200, 'the administrator cannot load the Calendar module')
+            const refused = await watched.request.get(module)
+            assert.ok(!refused.ok(), `the ungranted member loaded the Calendar module: ${refused.status()}`)
+          }
+        }
+        const close = async () => {
+          assert.ok(record.answers > 0, 'the ungranted member received no catalog refresh')
+          assert.deepEqual(record.served, [], 'the Gateway served Calendar\'s action to the ungranted member')
+          assert.equal(record.drawn, 0, 'the Shell drew Create meeting for the ungranted member')
+          await watched.close()
+          return record.answers
+        }
+        return {check, close}
+      }
+
       const initial = await served()
       assert.deepEqual(initial.actions.map(action => action.id).sort(), [meeting, compose])
       assert.deepEqual(initial.actions.find(action => action.id === meeting),
@@ -972,6 +1109,9 @@ try {
         + 'the catalog carries the contact-actions point constraints')
 
       if (!withdrawal) {
+        // CA-3: the ungranted member watches from here to the end of the phase.
+        const ungranted = await watchUngranted(await setUpUngranted())
+        await ungranted.check([compose])
         // CA-4: Create meeting opens the Calendar composer, pre-filled, in a second tab; nothing exists until Save.
         const dispatchTab = await context.newPage()
         dispatchTab.setDefaultTimeout(30000)
@@ -1029,6 +1169,10 @@ try {
         const exposedMail = await dispatchTab.evaluate(() => location.href + JSON.stringify(history.state))
         assert.ok(!exposedMail.includes(person.email), 'an action value reached the address or history')
         await dispatchTab.close()
+        await ungranted.check([compose])
+        const answers = await ungranted.close()
+        pass(`a concurrent member denied ${denied} never received Create meeting in ${answers} catalog answers or saw it `
+          + 'drawn, while Compose email was offered to it; the Gateway refused it Calendar\'s route and module')
       } else {
         // A second workspace tab keeps showing the catalog from before each withdrawal, to force a click on a stale menu.
         const staleTab = await context.newPage()
@@ -1040,6 +1184,9 @@ try {
           await route.fulfill({status: 200, contentType: 'application/json', body: stale, headers: {'cache-control': 'no-store'}})
         })
         await openContact(staleTab)
+        // CA-3: the ungranted member watches across the withdrawal and the re-enablement of Calendar.
+        const ungranted = await watchUngranted(JSON.parse(await readFile('/state/ungranted.json', 'utf8')))
+        await ungranted.check([compose])
         // Issue #115: data written before the disablement, to find again after the re-enablement.
         const kept = randomUUID()
         await api('POST', calendar, '/calendars', {id: kept, name: 'Kept while disabled', color: '#23716c'}, [200, 201],
@@ -1167,6 +1314,11 @@ try {
             `the re-enabled ${name} sharing directory did not find the members group: ${JSON.stringify(found)}`)
           pass(`the re-enabled ${name} found the members group in its sharing directory under its new workload identity`)
         }
+        await ungranted.check([compose])
+        const answers = await ungranted.close()
+        pass(`while Calendar and Mail were disabled and re-enabled, a concurrent member denied ${denied} never received `
+          + `Create meeting in ${answers} catalog answers or saw it drawn; afterwards Compose email came back to it, and the `
+          + 'Gateway still refused it Calendar\'s route and module')
         await staleTab.close()
       }
     } finally {

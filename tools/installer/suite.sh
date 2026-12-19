@@ -1331,14 +1331,21 @@ case "${1:-}" in
     ;;
   mail-servers)
     # Approve private IMAP/SMTP servers for Mail (INSTALL.md, "Connecting a private mail server"), replacing any earlier
-    # list, then restart Mail so it loads them. Mail must be able to reach them from its egress network.
+    # list, then restart Mail so it loads them. Mail must be able to reach them from its egress network; on Helm the
+    # chart's mail-destinations policy admits each server's network on its IMAP and SMTP ports.
     [[ -f "$state/workload-mail" ]] || fail 'Mail is not installed. Run install first.'
     follow_workloads
-    [[ "$fp_target" == compose ]] || fail 'mail-servers is not yet available with FP_TARGET=helm (INSTALL.md, section 14).'
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
     scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.mail | tr -d '\r')
-    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" \
+    docker run --rm -i --network none -e FP_TARGET="$fp_target" -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/$installer/configure.py:/configure.py:ro" \
         "$python_image" python -B /configure.py mail-servers "$scope" "$(id -u)" <"$2"
+    if [[ "$fp_target" == helm ]]; then
+        # configure.py validated the list. The chart reads the approved networks from state on every later release.
+        jq -c '[.servers[] | {cidr: .network, ports: ([.imap.port, .smtp.port] | unique)}]' "$2" >"$state/mail-egress.json.partial"
+        mv "$state/mail-egress.json.partial" "$state/mail-egress.json"
+        release true
+    fi
     { read -r fence; read -r host; read -r request; } <"$state/workload-mail"
     sync_inputs
     stop_workload mail

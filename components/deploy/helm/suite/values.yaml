@@ -49,6 +49,9 @@ persistence:
   packages: 10Gi
 # FP_MAIL_PUBLIC_HOSTS=1: Mail may reach public IMAP and SMTP servers (ports 25, 143, 465, 587, 993).
 mailPublicHosts: false
+# Private IMAP and SMTP servers the operator approved with suite.sh mail-servers: each entry lets Mail reach its
+# ports on the server's address block, for example [{cidr: 192.168.1.20/32, ports: [993, 465]}]. suite.sh sets it.
+mailPrivateServers: []
 # FP_FILES_EXTERNAL_STORAGE=1: Files may reach the operator-approved external storage (PRD 0048) over public HTTPS,
 # and on privatePorts of privateCidrs, such as a MinIO server on the local network.
 filesExternalStorage:

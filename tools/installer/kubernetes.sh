@@ -196,6 +196,8 @@ chart_values() {
         --set "mailPublicHosts=$([[ "$FP_MAIL_PUBLIC_HOSTS" == 1 ]] && echo true || echo false)"
         --set "filesExternalStorage.enabled=$([[ "$FP_FILES_EXTERNAL_STORAGE" == 1 ]] && echo true || echo false)"
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
+    # Private mail servers the operator approved with suite.sh mail-servers: their networks and ports.
+    [[ ! -s "$state/mail-egress.json" ]] || chart_args+=(--set-json "mailPrivateServers=$(cat "$state/mail-egress.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")
