@@ -70,6 +70,57 @@ async function open(page, url) {
   }
 }
 
+// Open an application in the workspace Shell and return the first response its page receives that `accepts` (a
+// plugin API response through the Gateway). The settle step before each phase does not cover a workload the phase
+// itself starts: when the controller starts one, Docker changes a host link, and the host-network browser aborts the
+// module or API request then in flight with ERR_NETWORK_CHANGED. The application then shows its error and asks for
+// nothing more. Only such a load is opened again, at most three times. Any other outcome fails within 60 s with the
+// page's API responses, failed requests and console.
+async function mountApplication(page, url, plugin, accepts, label) {
+  const log = []
+  for (let attempt = 1; ; attempt++) {
+    let settle
+    const outcome = new Promise(resolve => { settle = resolve })
+    const answered = response => {
+      if (!response.url().includes('/api/v1/')) return
+      log.push(`${attempt}: ${response.status()} ${response.url()}`)
+      if (accepts(response)) settle(response)
+    }
+    const failed = request => {
+      const reason = request.failure()?.errorText ?? ''
+      log.push(`${attempt}: failed ${request.url()} ${reason}`)
+      // The navigation itself is retried by open().
+      if (reason.includes('ERR_NETWORK_CHANGED') && !request.isNavigationRequest() && (request.url().includes(
+        `/api/v1/plugins/${plugin}/`) || request.url().includes(`/${plugin}/`) && request.url().includes('/api/v1/ui/'))) {
+        settle('changed')
+      }
+    }
+    const record = message => log.push(`${attempt}: ${message.type()}: ${message.text()}`)
+    page.on('response', answered)
+    page.on('requestfailed', failed)
+    page.on('console', record)
+    let timer
+    try {
+      await open(page, url)
+      const result = await Promise.race([outcome,
+        new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 60000) })])
+      if (typeof result !== 'string') return result
+      if (result === 'timeout' || attempt >= 3) {
+        await page.screenshot({path: `/evidence/${label}-failure.png`}).catch(() => {})
+        throw new Error(`${plugin} answered no accepted API response at ${url} (${result}, attempt ${attempt}). `
+          + `Page: ${await page.locator('body').innerText().catch(failure => String(failure))}\n${log.join('\n')}`)
+      }
+      console.log(`RETRY ${plugin}: the browser aborted its load with ERR_NETWORK_CHANGED (attempt ${attempt})`)
+    } finally {
+      clearTimeout(timer)
+      page.off('response', answered)
+      page.off('requestfailed', failed)
+      page.off('console', record)
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000))
+  }
+}
+
 function totp(input) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   const bits = input.toUpperCase().replace(/[^A-Z2-7]/g, '').split('').map(c => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
@@ -899,8 +950,11 @@ try {
       await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
 
       // The measured tab: Contacts with the contact open. A marker on window proves the page never reloads.
+      // A workload the phase just started or removed can abort the contact list load (see mountApplication).
       const openContact = async page => {
-        await open(page, origin + workspace + contacts)
+        await mountApplication(page, origin + workspace + contacts, contacts, response => response.ok()
+          && response.url().includes(`/api/v1/plugins/${contacts}/`) && new URL(response.url()).searchParams.has('sort'),
+          'actions-contacts')
         await page.getByRole('button', {name: person.name, exact: true}).click()
         await page.getByRole('heading', {name: person.name, exact: true}).waitFor()
       }
@@ -1126,10 +1180,8 @@ try {
           'the calendar written before the disablement is gone')
         assert.deepEqual(await mailAccounts(), accountsBefore, 'Mail accounts changed across the disablement')
         for (const plugin of [calendar, mail]) {
-          const ready = staleTab.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`)
-            && response.ok(), {timeout: 60000})
-          await open(staleTab, origin + workspace + plugin)
-          await ready
+          await mountApplication(staleTab, origin + workspace + plugin, plugin,
+            response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), `actions-reenabled-${plugin}`)
           await staleTab.locator('#content').waitFor()
         }
         pass('re-enabled Calendar and Mail serve again in the API and the workspace; the calendar and the Mail accounts '
@@ -1220,9 +1272,9 @@ try {
       pass('one confirmation installed Ledger: fetched, verified, provisioned, enrolled and activated by the platform')
 
       const digest = createHash('sha256').update(secret).digest('hex')
-      const ready = tab.waitForResponse(response => response.url().endsWith('/api/v1/plugins/net.example.ledger/status'), {timeout: 60000})
-      await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/net.example.ledger`)
-      assert.equal((await ready).status(), 200)
+      const ready = await mountApplication(tab, `${origin}/apps/${encodeURIComponent(organization)}/net.example.ledger`,
+        'net.example.ledger', response => response.url().endsWith('/api/v1/plugins/net.example.ledger/status'), 'plugin-page')
+      assert.equal(ready.status(), 200)
       const shown = tab.getByText(/^Ledger database role fp_a[0-9a-f]{16}_r, migration migrated; administrator secret SHA-256 [0-9a-f]{64}$/)
       try {
         await shown.waitFor()
@@ -1258,9 +1310,9 @@ try {
 
       // Ledger's page in the workspace Shell and its status: the database it reached and the secret it holds.
       const serves = async (digest, label) => {
-        const ready = tab.waitForResponse(response => response.url().endsWith(`/api/v1/plugins/${ledger}/status`), {timeout: 60000})
-        await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${ledger}`)
-        assert.equal((await ready).status(), 200)
+        const ready = await mountApplication(tab, `${origin}/apps/${encodeURIComponent(organization)}/${ledger}`, ledger,
+          response => response.url().endsWith(`/api/v1/plugins/${ledger}/status`), `reinstall-${label}`)
+        assert.equal(ready.status(), 200)
         await tab.getByText(/^Ledger database role fp_a[0-9a-f]{16}_r, migration migrated; administrator secret SHA-256 [0-9a-f]{64}$/).waitFor()
         await tab.screenshot({path: `/evidence/reinstall-${label}.png`})
         const report = await api('GET', ledger, '/status')
