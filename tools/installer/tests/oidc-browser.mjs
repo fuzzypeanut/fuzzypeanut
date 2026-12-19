@@ -44,18 +44,6 @@ const local = ['login', 'recover', 'recovery-codes/rotate', 'authenticator/repla
 const sessionFile = '/state/oidc-session.json'
 const memberFile = '/state/oidc-member.json'
 
-// Chromium aborts a navigation with ERR_NETWORK_CHANGED while Docker attaches containers on the host; retry the load.
-async function open(page, url) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await page.goto(url)
-    } catch (error) {
-      if (attempt >= 5 || !String(error?.message).includes('net::ERR_NETWORK_CHANGED')) throw error
-      await new Promise(resolve => setTimeout(resolve, 2000))
-    }
-  }
-}
-
 const browser = await chromium.launch({args: ['--no-sandbox']})
 const failures = []
 const contexts = []
@@ -97,7 +85,7 @@ async function waitSession(context, shell) {
   throw new Error(`no session at ${shell}`)
 }
 async function signInWithProvider(page, shell, user) {
-  await open(page, shell)
+  await page.goto(shell)
   // The provider either asks for credentials or, holding a session, returns at once.
   await Promise.all([page.waitForNavigation({timeout: 60000}),
     page.getByRole('button', {name: 'Sign in with your identity provider'}).click()])
@@ -115,7 +103,7 @@ async function openApps(context, page, label) {
   for (const [name, plugin, path] of apps) {
     await call(context, 'GET', plugin, path)
     const ready = page.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-    await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+    await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
     await ready
     await page.locator('#content').waitFor()
     await page.screenshot({path: `/evidence/oidc-${label}-${plugin}.png`})
@@ -124,7 +112,7 @@ async function openApps(context, page, label) {
 }
 // Opens LINK (an invitation) in PAGE and signs in as USER at the provider; returns where the Shell landed.
 async function acceptInvitation(page, link, user) {
-  await open(page, link)
+  await page.goto(link)
   await atProvider(page)
   await submitLogin(page, admin, user)
   await page.waitForLoadState('networkidle')
@@ -204,7 +192,7 @@ try {
     assert.equal(methods.deviceCredentials, false)
     const page = await newPage(context)
     for (const plugin of ['org.fuzzypeanut.contacts', 'org.fuzzypeanut.calendar']) {
-      await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+      await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
       // The panels live in Contacts' "Manage Contacts" disclosure and in Calendar's settings menu.
       if (plugin.endsWith('contacts')) {
         const management = page.getByText('Manage Contacts', {exact: true})
@@ -217,7 +205,7 @@ try {
       assert.equal(await page.getByRole('button', {name: 'Connected devices'}).count(), 0)
     }
     pass('Contacts and Calendar explain that the identity provider issues no device passwords, and offer no device control')
-    await open(page, origin)
+    await page.goto(origin)
     await page.getByRole('button', {name: 'Account', exact: true}).first().click()
     await page.getByRole('heading', {name: 'Session'}).waitFor()
     // Exact matches: the page description itself mentions "sign-in options".
@@ -226,7 +214,7 @@ try {
     }
     const fresh = await newPage(await newContext())
     for (const shell of [origin, admin]) {
-      await open(fresh, shell)
+      await fresh.goto(shell)
       await fresh.getByRole('button', {name: 'Sign in with your identity provider'}).waitFor()
       for (const label of ['Password', 'Verification code', 'Recovery code']) assert.equal(await fresh.getByLabel(label).count(), 0)
       for (const name of ['Sign in with a passkey', 'Use a recovery code']) assert.equal(await fresh.getByRole('button', {name}).count(), 0)
@@ -238,7 +226,7 @@ try {
   } else if (phase === 'members') {
     const context = await newContext(sessionFile)
     const shell = await newPage(context)
-    await open(shell, admin)
+    await shell.goto(admin)
     const nav = shell.getByRole('navigation', {name: 'Workspace'})
     await nav.getByRole('button', {name: 'Membership', exact: true}).click()
     await shell.getByLabel('New member display name').fill('Invited Member ' + randomUUID().slice(0, 8))
@@ -251,7 +239,7 @@ try {
 
     const memberContext = await newContext()
     const member = await newPage(memberContext)
-    await open(member, admin)
+    await member.goto(admin)
     await member.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await member.getByLabel('Invitation code').fill(token)
     await member.getByRole('button', {name: 'Continue with your identity provider'}).click()
@@ -265,7 +253,7 @@ try {
     for (const [, plugin, path] of apps) await call(memberContext, 'GET', plugin, path, undefined, [403])
     // The invitation joined the organization once: reusing it is refused.
     const reuse = await newPage(await newContext())
-    await open(reuse, admin)
+    await reuse.goto(admin)
     await reuse.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await reuse.getByLabel('Invitation code').fill(token)
     await reuse.getByRole('button', {name: 'Continue with your identity provider'}).click()
@@ -286,7 +274,7 @@ try {
     const {accountId} = JSON.parse(await readFile(memberFile, 'utf8'))
     const context = await newContext(sessionFile)
     const shell = await newPage(context)
-    await open(shell, admin)
+    await shell.goto(admin)
     await shell.getByRole('navigation', {name: 'Workspace'}).getByRole('button', {name: 'Manage accounts'}).click()
     await shell.getByRole('textbox', {name: 'Account ID'}).fill(accountId)
     await shell.getByRole('button', {name: 'Look up account'}).click()
@@ -326,7 +314,7 @@ try {
     await call(context, 'GET', 'org.fuzzypeanut.files', '/recent')
     pass('with the identity provider stopped, the signed-in session and the applications keep working')
     const page = await newPage(await newContext())
-    await open(page, origin)
+    await page.goto(origin)
     await page.getByRole('button', {name: 'Sign in with your identity provider'}).click()
     await page.getByText('Federated sign-in is temporarily unavailable.').waitFor()
     assert.equal(new URL(page.url()).origin, origin)

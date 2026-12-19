@@ -32,21 +32,13 @@ arch=$(docker version --format '{{.Server.Arch}}')
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 # The acceptance IDs of increment 5, on Helm only.
 on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
-settle() {
-    local deadline=$((SECONDS + 120))
-    while (( SECONDS < deadline )); do
-        [[ -z $(docker events --since 10s --until "$(date +%s)" --filter type=network --format '{{.Action}}') ]] && return
-        sleep 2
-    done
-}
+# shellcheck source=tools/installer/tests/browser.sh
+source "$harness/browser.sh"
 state=$work/browser
 browser() {
-    settle
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-        --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
-        -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
+    browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$state:/state" -v "$evidence:/evidence" \
-        -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
+        -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 # On Helm the Shells are ClusterIP Services, reached through suite.sh forward, which follows only the Pods that exist
