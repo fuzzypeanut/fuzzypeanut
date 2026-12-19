@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-const SCOPE: &str = "authorization:sharing-directory";
+use crate::trust::{Enrolled, SHARING_SCOPE as SCOPE};
 const PAGE_SIZE: usize = 10;
 const MAX_RESULTS: usize = 50;
 
@@ -92,15 +92,31 @@ struct AccountName {
     id: Uuid, display_name: String, email: Option<String>, username: Option<String>,
 }
 
+/// One application's admission to the directory for one route and resource type. With `issuer`, it names one
+/// operator-pinned workload principal. Without it, it admits every current workload the deployment controller enrolled
+/// for the plugin that owns the route, in the route's organization, so it holds across re-enables and upgrades.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Admission {
-    issuer: String,
+    issuer: Option<String>,
     route: policy::Resource,
     action: String,
     resource_type: String,
     #[serde(default)]
     group_ids: HashSet<String>,
+}
+
+impl Admission {
+    /// Whether this entry admits the proof's signer: the pinned principal it names, or else a controller-enrolled
+    /// workload of the plugin that owns the route, in the route's organization.
+    fn admits(&self, issuer: &str, enrolled: Option<&Enrolled>) -> bool {
+        match (&self.issuer, enrolled) {
+            (Some(pinned), None) => pinned == issuer,
+            (None, Some(workload)) => workload.plugin_id == self.route.owner
+                && workload.organization_id == self.route.organization_id,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -185,8 +201,8 @@ pub(super) async fn discover(State(app): State<Arc<App>>, headers: HeaderMap, by
     let invalid = || failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     let Some(broker) = &app.sharing_broker else { return denied() };
-    let endorsement = match app.trust.verify(&app.db, &headers, SCOPE).await {
-        Ok(Some(claims)) if claims.iss == claims.sub => claims,
+    let (endorsement, enrolled) = match app.trust.verify_enrolled(&app.db, &headers, SCOPE).await {
+        Ok(Some((claims, enrolled))) if claims.iss == claims.sub => (claims, enrolled),
         Ok(_) => return denied(),
         Err(_) => return unavailable(),
     };
@@ -221,7 +237,7 @@ pub(super) async fn discover(State(app): State<Arc<App>>, headers: HeaderMap, by
         Ok(serde_json::from_slice(&bytes)?)
     })();
     let Ok(admissions) = admissions else { return unavailable(); };
-    let Some(admission) = admissions.iter().find(|item| item.issuer == endorsement.iss
+    let Some(admission) = admissions.iter().find(|item| item.admits(&endorsement.iss, enrolled.as_ref())
         && item.route == *route && item.action == check.action && item.resource_type == request.resource_type)
     else { return denied() };
     if !broker.permit_request(&check.organization_id, actor) {
@@ -300,6 +316,30 @@ mod tests {
         assert_eq!(cursor_offset(&key, "original", &format!("{cursor}x")), None);
         let cursor = make_cursor(&key, "original".into(), 50).unwrap();
         assert_eq!(cursor_offset(&key, "original", &cursor), None);
+    }
+
+    #[test]
+    fn admissions_bind_a_pinned_principal_or_the_enrolled_workloads_of_the_route_owner() {
+        let entry = |issuer: Option<&str>| -> Admission { serde_json::from_value(json!({
+            "issuer": issuer, "action": "org.fuzzypeanut.calendar.personal", "resourceType": "calendar",
+            "route": {"organizationId": "household", "owner": "org.fuzzypeanut.calendar", "type": "platform.route",
+                      "id": "personal", "capabilityVersion": "1.0.0"}})).unwrap() };
+        let enrolled = |organization: &str, plugin: &str| Enrolled {
+            organization_id: organization.into(), plugin_id: plugin.into() };
+        let (first, second) = ("fp.workload.".to_owned() + &"a".repeat(64), "fp.workload.".to_owned() + &"b".repeat(64));
+        // An entry without an issuer follows the plugin: any workload the controller enrolled for it, such as the new
+        // workload identity of a Shell re-enable, and nothing else.
+        let plugin = entry(None);
+        assert!(plugin.admits(&first, Some(&enrolled("household", "org.fuzzypeanut.calendar"))));
+        assert!(plugin.admits(&second, Some(&enrolled("household", "org.fuzzypeanut.calendar"))));
+        assert!(!plugin.admits(&first, Some(&enrolled("household", "org.fuzzypeanut.mail"))));
+        assert!(!plugin.admits(&first, Some(&enrolled("other", "org.fuzzypeanut.calendar"))));
+        assert!(!plugin.admits(&first, None), "an operator-pinned principal needs an entry naming it");
+        // An entry naming a principal admits only that operator-pinned principal.
+        let pinned = entry(Some(&first));
+        assert!(pinned.admits(&first, None));
+        assert!(!pinned.admits(&second, None));
+        assert!(!pinned.admits(&first, Some(&enrolled("household", "org.fuzzypeanut.calendar"))));
     }
 
     #[test]

@@ -9,12 +9,10 @@ interruption converges on the same state. Nothing here prints a secret.
   broker                        Authorization recipient-directory keys and Identity's trust in its projection
   policy ORG ACTOR GROUP        organization policy: the first administrator holds every platform action, and
                                 every member of GROUP holds every application route
-  directory ORG GROUP PRINCIPAL=APP ...
-                                recipient-directory and group-check admissions for these workloads; the readiness
-                                key of a workload the controller enrolled is read from its Compose credential
-                                bundle, or on Kubernetes from operator/PRINCIPAL.pub (workload-key)
-  workload-key PRINCIPAL        on standard input, the readiness public key of a workload the controller enrolled on
-                                Kubernetes; prints "changed" if it differs from the recorded one
+  directory ORG GROUP APP ...   recipient-directory and group-check admissions for these applications' routes; each
+                                admits the workloads the controller enrolls for the application's plugin
+  authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
+                                to its plugin for the recipient directory
   inputs APP SCOPE UID          the operator inputs of Mail, Files or Calendar: Files' storage credential, and on
                                 Kubernetes each egress profile's destination document (the Compose controller delivers
                                 those itself); the controller generates Mail's key
@@ -205,24 +203,32 @@ def policy(organization, actor, group):
         sharing_directory={"visibleMemberGroups": [group], "visibleGroups": {group: "Members"}}))
 
 
-def directory(organization, group, *entries):
-    sharing = []
+def directory(organization, group, *apps):
+    # Each entry names an application's route, not a workload: Authorization admits every workload the controller
+    # enrolled for the plugin that owns the route (issue #125), so the entry holds across the new workload identities
+    # of an upgrade, a rollback or a re-enable in the Administrative Shell. Entries an earlier installer wrote for one
+    # workload principal are kept, so a workload enrolled before Authorization bound keys to plugins keeps its access.
+    path = root / "authorization" / "sharing-admission.json"
+    sharing = [entry for entry in json.loads(path.read_text()) if "issuer" in entry]
     checks = json.loads((root / "authorization" / "group-admission.json").read_text())
-    for entry in entries:
-        principal, app = entry.split("=", 1)
-        bundle = root / "workload-credentials" / principal
-        if not KUBERNETES and (bundle / "controller-enrollment").is_file():
-            # The controller generated this workload's readiness key when it enrolled it (PRD 0031 increment 3).
-            secure(operator / f"{principal}.pub",
-                   openssl("pkey", "-inform", "DER", "-in", bundle / "readiness.pk8", "-pubout").decode())
-        sharing.append(dict(issuer=principal, route=route(organization, app), action=action(app),
-                            resourceType=SHARED[app], groupIds=[group]))
+    for app in apps:
+        sharing.append(dict(route=route(organization, app), action=action(app), resourceType=SHARED[app],
+                            groupIds=[group]))
         if not any(c["organizationId"] == organization and c["action"] == action(app) for c in checks):
             checks.append(dict(organizationId=organization, action=action(app), resource=route(organization, app),
                                groupIds=[group]))
-        trust("authorization", principal, (operator / f"{principal}.pub").read_text(), "authorization:sharing-directory")
-    secure(root / "authorization" / "sharing-admission.json", sharing)
+    secure(path, sharing)
     secure(root / "authorization" / "group-admission.json", checks)
+
+
+def authorization_controller():
+    """Authorization's trust in the controller's key for binding enrolled workloads' keys to their plugins."""
+    secure(root / "authorization" / "owner-controller.pub", (operator / "owner-controller.pub").read_bytes())
+    entries = json.loads((root / "authorization" / "trust.json").read_text())
+    # The controller signs with key ID "default" (FP_CONTROLLER_KEY_ID), as it does for Identity and Audit.
+    entries["owner-controller"] = {"keys": {"default": "/run/fp/owner-controller.pub"},
+                                   "scopes": ["authorization:workload-admission"]}
+    secure(root / "authorization" / "trust.json", entries)
 
 
 def inputs(app, scope, uid):
@@ -267,19 +273,6 @@ def inputs(app, scope, uid):
         "calendar": ("calendar-subscriptions", {"destinations": []}),
     }[app]
     secure(target / f"egress.{profile}.json", json.dumps(document), 0o440, uid)
-
-
-def workload_key(principal):
-    """Records the readiness public key the controller enrolled for PRINCIPAL on Kubernetes."""
-    if not (principal.startswith("fp.workload.") and len(principal) == 76
-            and all(c in "0123456789abcdef" for c in principal[12:])):
-        raise SystemExit("invalid workload identity")
-    public = sys.stdin.read()
-    openssl("pkey", "-pubin", "-noout", data=public.encode())
-    path = operator / f"{principal}.pub"
-    if not path.exists() or path.read_text() != public:
-        secure(path, public)
-        print("changed")
 
 
 def mail_servers(scope, uid):
@@ -457,7 +450,7 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
-                   "audit-writers": audit_writers, "workload-key": workload_key})
+                   "audit-writers": audit_writers, "authorization-controller": authorization_controller})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])

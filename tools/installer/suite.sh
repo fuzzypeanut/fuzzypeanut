@@ -214,7 +214,6 @@ prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
 restore_cluster() { :; }
-workload_keys() { :; }
 platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
 observe_running() { :; }
@@ -456,6 +455,14 @@ start_platform() {
         done
         mark audit-writers-registry
     fi
+    # Authorization trusts the controller to bind each workload it enrolls to its plugin for the sharing directory
+    # (issue #125), in a new installation and in one created before that.
+    configure authorization-controller
+    if ! done_stage authorization-controller; then
+        dc up -d --wait postgres >/dev/null
+        operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
+        mark authorization-controller
+    fi
     if ! done_stage storage-volume; then
         # The provider runs as 999:999 and serves one bucket from its private volume.
         dc create storage >/dev/null 2>&1
@@ -626,21 +633,12 @@ source_install() {
     mark "active/$app" "$(source_version "$app")"
 }
 
-# The sharing directory names each application's enrolled workload; Authorization admits each key once.
+# The sharing directory admits each application's route. Authorization binds the workloads the controller enrolls to
+# their plugin (issue #125), so the admission holds for every workload identity an activation gives the application,
+# including a re-enable, upgrade or rollback in the Administrative Shell.
 directory() {
-    workload_keys
     done_stage directory && return
-    local -a entries=()
-    local app entry
-    for app in contacts calendar mail files documents spreadsheets presentations; do
-        entries+=("$(sed -n 4p "$state/workload-$app")=$app")
-    done
-    configure directory "$FP_ORGANIZATION" members "${entries[@]}"
-    for entry in "${entries[@]}"; do
-        done_stage "directory-admitted/${entry%%=*}" && continue
-        operator authorization authorization workload-key admit installer "${entry%%=*}" "/bootstrap/${entry%%=*}.pub" >/dev/null
-        mark "directory-admitted/${entry%%=*}"
-    done
+    configure directory "$FP_ORGANIZATION" members contacts calendar mail files documents spreadsheets presentations
     platform_restart identity authorization
     platform_ready
     mark directory
@@ -663,8 +661,8 @@ source_applications() {
 
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
-# controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which
-# the sharing directory then admits.
+# controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
+# controller admits for its plugin, so the sharing directory admits them too.
 reconcile_applications() {
     local app fence request approved plugin entry
     local -A seen=()
@@ -694,7 +692,6 @@ reconcile_applications() {
         observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" ||
             printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
     done
-    [[ ! -f "$state/directory" ]] || directory
 }
 
 # Stops APP's running workload, if it is the installation's current fence; reconcile starts it again.

@@ -15,7 +15,8 @@
 //   actions_withdraw  disabling Calendar and Mail in the Administrative Shell withdraws each action from an open
 //           Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere. Available plugins then
 //           offers no second installation, and re-enabling both in Manage plugins brings each action back to the
-//           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115)
+//           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115),
+//           each finding the `members` group in its sharing directory under its new workload identity (issue #125)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -1133,6 +1134,18 @@ try {
         }
         pass('re-enabled Calendar and Mail serve again in the API and the workspace; the calendar and the Mail accounts '
           + 'from before the disablement are intact')
+        // Issue #125: each re-enabled application runs under a new workload identity, and its sharing directory still
+        // answers: a recipient search finds the `members` group with no installer step after the re-enablement.
+        const directory = [['Calendar', calendar, `/shares/recipients`, {calendarId: kept}]]
+        const owned = (await api('GET', mail, '/accounts')).items.find(account => account.access === 'owner')
+        if (owned) directory.push(['Mail', mail, `/accounts/access/recipients?account=${owned.id}`, {}])
+        else console.log('NOT RUN Mail sharing-directory search after the re-enablement: this installation has no mailbox')
+        for (const [name, plugin, path, body] of directory) {
+          const found = await api('POST', plugin, path, {...body, query: 'Members'})
+          assert.ok(found.items.some(item => item.kind === 'group' && item.id === 'members'),
+            `the re-enabled ${name} sharing directory did not find the members group: ${JSON.stringify(found)}`)
+          pass(`the re-enabled ${name} found the members group in its sharing directory under its new workload identity`)
+        }
         await staleTab.close()
       }
     } finally {

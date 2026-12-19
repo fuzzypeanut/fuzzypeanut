@@ -30,3 +30,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
 docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
     -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
     -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/conformance.py
+# Controller sharing-directory key admission (issue #125).
+docker run --rm --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-authorization:/app/fp-authorization:ro" \
+    -v "$root/deps:/deps:ro" -v "$PWD/components/authorization/tests:/tests:ro" "$python" python -B /tests/workload_admission.py
