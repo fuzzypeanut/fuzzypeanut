@@ -20,10 +20,21 @@ work=$(mktemp -d "$output/.frontend.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive HEAD | tar -xf - -C "$work/source"
+context=$work/source
 args=(--file "$work/source/components/$directory/Web.Dockerfile")
 if [[ ! -f "$work/source/components/$directory/Web.Dockerfile" ]]; then
     args=(--file "$work/source/tools/installer/web.Dockerfile" --build-arg "APP=$directory" --build-arg "NODE_IMAGE=$node_image")
 fi
-docker buildx build --platform "linux/$arch" "${args[@]}" --output "type=local,dest=$work/out" "$work/source"
+# An application that moved to its own repository (PRD 0052 R-6): that repository's Web.Dockerfile at the commit
+# compat/suite.json pins, as build-image.sh builds its image; a release never builds a local checkout.
+# shellcheck source=tools/installer/components.sh
+source tools/installer/components.sh
+if component_pin "$app" commit >/dev/null; then
+    unset "FP_COMPONENT_DIR_${app^^}"
+    context=$(component_source "$app")
+    args=(--file "$context/Web.Dockerfile")
+    echo "$app: building the frontend from $(component_pin "$app" repository) at $(component_pin "$app" commit)"
+fi
+docker buildx build --platform "linux/$arch" "${args[@]}" --output "type=local,dest=$work/out" "$context"
 [[ -s "$work/out/dist/main.js" ]] || { echo "$app: the build produced no main.js" >&2; exit 1; }
 mv "$work/out/dist/main.js" "$output/$app.main.js"

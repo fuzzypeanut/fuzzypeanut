@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/container-candidates.yml'
       - 'tools/distribution/**'
+      - 'compat/suite.json'
 concurrency:
   group: container-candidates-${{ github.ref }}
   cancel-in-progress: true

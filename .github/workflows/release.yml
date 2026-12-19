@@ -21,6 +21,9 @@ on:
       - '.github/workflows/release.yml'
       - 'tools/distribution/**'
       - 'tools/installer/publish.py'
+      # The applications built from their own repositories at the commits compat/suite.json pins (PRD 0052 R-6).
+      - 'compat/suite.json'
+      - 'tools/installer/components.sh'
       - 'tools/installer/plan.py'
       - 'tools/installer/install.sh.in'
       # The released installer's release path (increment 4).

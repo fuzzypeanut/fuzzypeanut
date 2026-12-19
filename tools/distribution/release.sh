@@ -37,6 +37,8 @@ declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=ma
 notices_type=application/vnd.fuzzypeanut.notices.v1+tar
 trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
 mounts=(-v "$repo:$repo:ro")
+# shellcheck source=tools/installer/components.sh
+source tools/installer/components.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -192,9 +194,20 @@ stage() {
     docker pull -q "$registry_image" >/dev/null
 
     say 'Signing the seven packages with the publisher key'
-    local root="$out/publisher" incoming
+    local root="$out/publisher" incoming packagers=() pinned
     mkdir -p "$root/operator" "$root/sources" "$root/ca"
     cp "$out/trust.json" "$root/operator/publisher-trust.json"
+    # Each packager runs from the source its image was built from: an application that moved to its own repository
+    # from the commit compat/suite.json pins (PRD 0052 R-6), the others from components/.
+    for app in "${apps[@]}"; do
+        if component_pin "$app" commit >/dev/null; then
+            unset "FP_COMPONENT_DIR_${app^^}"
+            pinned=$(component_source "$app")
+            packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
+        else
+            packagers+=(-v "$repo/components/${source_dir[$app]}:/components/${source_dir[$app]}:ro")
+        fi
+    done
     for app in "${apps[@]}"; do
         digest=$(awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt")
         incoming="$root/sources/.incoming-$app"
@@ -203,7 +216,7 @@ stage() {
         cp "$artifacts/amd64/$app.main.js" "$incoming/main.js"
         # The key directory is the packagers' ca/, where some write their signing payload; nothing else is in it.
         docker run --rm --network none -v "$root:/owner" -v "$keys/publisher:/owner/ca" \
-            -v "$repo/components:/components:ro" -v "$repo/tools/installer/publish.py:/publish.py:ro" \
+            "${packagers[@]}" -v "$repo/tools/installer/publish.py:/publish.py:ro" \
             -e "FP_PUBLISHER_KEY_ID=$key_id" "$python_image" python -B /publish.py package "$app" "${source_dir[$app]}" \
             "$(base_version "$app")-dev.$n" "$official_registry/$app@$digest" amd64,arm64 "$(id -u)"
         rm -rf "$incoming"

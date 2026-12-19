@@ -136,9 +136,13 @@ fi
 if [[ -n "$rebaseline" ]]; then
     base=HEAD
     git worktree add -q --detach "$target" HEAD
-    release=$(sed -n 's/^declare -A release=.*\[contacts\]=\([^ ]*\).*/\1/p' "$suite")
-    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || { echo "Cannot read the Contacts release from $suite" >&2; exit 1; }
-    sed -i "s/\[contacts\]=$release/[contacts]=${release%.*}.$(( ${release##*.} + 1 ))/" "$target/$suite"
+    # Contacts' version is in the pinned suite manifest (PRD 0052 R-6).
+    manifest=compat/suite.json
+    release=$(jq -r '.components[] | select(.id == "org.fuzzypeanut.contacts") | .version' "$manifest")
+    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || { echo "Cannot read the Contacts release from $manifest" >&2; exit 1; }
+    jq --arg version "${release%.*}.$(( ${release##*.} + 1 ))" \
+        '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) = $version' "$manifest" >"$work/suite.json"
+    cp "$work/suite.json" "$target/$manifest"
     git -C "$target" -c user.name=qualification -c user.email=qualification@invalid commit -q -a -m 'Qualification: bump the Contacts release'
     current=$target
     suite="$target/$suite"

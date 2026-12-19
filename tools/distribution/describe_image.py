@@ -37,7 +37,9 @@ def notice_bundles(layers):
         listed |= components(c["purl"] for c in inventory["components"])
     return listed
 
-def describe(archive, architecture):
+def describe(archive, architecture, revision=None):
+    """The digest of ARCHIVE's linux/ARCHITECTURE image; with REVISION, its org.opencontainers.image.revision label
+    must name that commit (a moved application's pinned commit, PRD 0052 R-6)."""
     with tarfile.open(archive, "r:") as store:
         def read(path):
             with store.extractfile(path) as stream:
@@ -63,6 +65,9 @@ def describe(archive, architecture):
         config = json.loads(blob(manifest["config"]))
         if (config["os"], config["architecture"]) != ("linux", architecture):
             raise ValueError("Image platform mismatch")
+        labels = config.get("config", {}).get("Labels") or {}
+        if revision is not None and labels.get("org.opencontainers.image.revision") != revision:
+            raise ValueError(f"Image was not built from {revision}")
         listed = notice_bundles(blob(layer) for layer in manifest["layers"])
         predicates, scanned = set(), set()
         for record in descriptors:

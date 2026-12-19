@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
+      # The pinned suite manifest of the applications built from their own repositories (PRD 0052 R-6).
+      - 'compat/suite.json'
       - 'components/deploy/owner-dev-secrets.py'
       - 'components/deploy/helm/suite/**'
       # The installer installs the default applications through the Registry's source path (PRD 0031 increment 7).
@@ -119,6 +121,21 @@ jobs:
           # PRD 0041: the OIDC adapter image the FP_IDENTITY=oidc jobs install.
           FP_IDENTITY=oidc bash tools/installer/suite.sh build-images
           echo "MEASURE suite images built in $(( $(date +%s) - started )) s"
+      # PRD 0052 R-6: Contacts, Files, Mail and Calendar are built from their own repositories at the commits the
+      # pinned suite manifest names, not from components/.
+      - name: Check the moved applications were built from their pinned commits
+        run: |
+          set -o pipefail
+          tag=$(git rev-parse --short=12 HEAD)
+          jq -r '.components[] | "\(.id | ltrimstr("org.fuzzypeanut.")) \(.repository) \(.commit)"' compat/suite.json |
+            while read -r app repository commit; do
+              built=$(docker image inspect "fuzzypeanut-$app:$tag" --format \
+                '{{index .Config.Labels "org.opencontainers.image.source"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
+              [[ "$built" == "$repository $commit" ]] ||
+                { echo "fuzzypeanut-$app:$tag was built from '$built', not $repository $commit" >&2; exit 1; }
+              echo "PINNED fuzzypeanut-$app:$tag was built from $repository at $commit"
+            done
+          [[ $(jq '.components | length' compat/suite.json) == 4 ]]
       - name: Save the images and record the digests signing will use
         run: |
           set -o pipefail

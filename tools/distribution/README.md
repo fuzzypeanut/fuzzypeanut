@@ -66,3 +66,10 @@ throwaway local registries:
 `release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
 placeholders until the owner's keys exist; a publish refuses them. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.
+
+Contacts, Files, Mail and Calendar are built from their own repositories (PRD 0052 R-6). `build-image.sh`,
+`build-frontend.sh` and `release.sh stage` fetch the commit pinned in `compat/suite.json`
+(`tools/installer/components.sh`). They build that commit with the repository's own Dockerfiles in place of its
+`components/` directory, and package it with the repository's own `package.py`. The image's
+`org.opencontainers.image.source` and `revision` labels name that repository and commit, and `describe_image.py`
+checks them. A release never builds a contributor's `FP_COMPONENT_DIR_<APP>` checkout.
