@@ -348,10 +348,7 @@ reenable_timing() {
     local plugin label appeared activated
     for entry in 'org.fuzzypeanut.calendar Create meeting' 'org.fuzzypeanut.mail Compose email'; do
         read -r plugin label <<<"$entry"
-        appeared=$(jq -r --arg plugin "$plugin" 'if has($plugin) then .[$plugin] else "missing" end' "$work/reenable.json")
-        # The browser phase printed NOT MEASURED when a host network change made the Shell reload.
-        [[ $appeared == null ]] && continue
-        [[ $appeared =~ ^[0-9]+$ ]] || { echo "No appearance time for $plugin" >&2; exit 1; }
+        appeared=$(jq -er --arg plugin "$plugin" '.[$plugin]' "$work/reenable.json")
         activated=$(registry_sql "SELECT (extract(epoch FROM activated_at) * 1000)::bigint FROM registry_runtime_activation
             WHERE organization='household' AND plugin='$plugin'")
         measure "$label appeared in the open Contacts tab $((appeared - activated)) ms after the re-enabled $plugin was activated"
@@ -381,6 +378,46 @@ done
     { printf 'Workload Pods changed beyond Calendar and Mail: gone %s, added %s\n' "$gone" "$added" >&2; exit 1; }
 pass 'disabling and re-enabling Calendar and Mail replaced exactly their two workload Pods; every other Pod, the Shell Pod and the Contacts Pod and activation were unchanged'
 workloads_running 'after re-enabling Calendar and Mail'
+# Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
+# The Registry's operator CLI runs as suite.sh's operator does: a one-off Pod of the Registry's own spec with the
+# operator Secret, which completes before its output is read.
+registry_catalog() {
+    local pod phase input="" status=0
+    pod="fp-test-op-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+    if [[ "$1" == --input ]]; then
+        input=$2
+        shift 2
+        kubectl -n fuzzypeanut-system create secret generic "$pod" --from-file=file="$input" >/dev/null
+    fi
+    kubectl -n fuzzypeanut-system get deployment registry -o json | jq -c --arg pod "$pod" --arg input "$input" '
+        {apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: {"app.kubernetes.io/name": "operator",
+            "app.kubernetes.io/part-of": "fuzzypeanut"}}, spec: (.spec.template.spec
+        | .containers[0] |= (del(.readinessProbe, .livenessProbe, .startupProbe, .ports)
+            | .args = ["catalog"] + $ARGS.positional
+            | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")]
+                + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/registry-url"}])
+            | .volumeMounts += [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]
+                + if $input == "" then [] else [{name: "input", mountPath: "/input", readOnly: true}] end)
+        | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]
+            + if $input == "" then [] else [{name: "input", secret: {secretName: $pod, defaultMode: 288}}] end
+        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' --args "$@" |
+        kubectl -n fuzzypeanut-system create -f - >/dev/null
+    for _ in $(seq 1 180); do
+        phase=$(kubectl -n fuzzypeanut-system get pod "$pod" -o jsonpath='{.status.phase}')
+        [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+        sleep 1
+    done
+    kubectl -n fuzzypeanut-system logs "$pod" || status=1
+    kubectl -n fuzzypeanut-system delete pod "$pod" --wait=false >/dev/null 2>&1 || true
+    [[ -z "$input" ]] || kubectl -n fuzzypeanut-system delete secret "$pod" >/dev/null 2>&1 || true
+    [[ "$phase" == Succeeded ]] || { echo "Registry operator Pod ended: ${phase:-not started}" >&2; return 1; }
+    return "$status"
+}
+postgres_sql() {
+    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d "$0" -v ON_ERROR_STOP=1 -Atc "$1"' "$1" "$2"
+}
+source tools/installer/tests/reinstall.sh
 bash "$suite" recover-administrator >/dev/null
 bash "$suite" recover-administrator >/dev/null
 foreign_intact
