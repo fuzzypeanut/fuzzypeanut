@@ -949,8 +949,11 @@ try {
       await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
 
       // The measured tab: Contacts with the contact open. A marker on window proves the page never reloads.
+      // A workload the phase just started or removed can abort the contact list load (see mountApplication).
       const openContact = async page => {
-        await open(page, origin + workspace + contacts)
+        await mountApplication(page, origin + workspace + contacts, contacts, response => response.ok()
+          && response.url().includes(`/api/v1/plugins/${contacts}/`) && new URL(response.url()).searchParams.has('sort'),
+          'actions-contacts')
         await page.getByRole('button', {name: person.name, exact: true}).click()
         await page.getByRole('heading', {name: person.name, exact: true}).waitFor()
       }
