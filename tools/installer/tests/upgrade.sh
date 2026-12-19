@@ -38,25 +38,15 @@ chmod 0755 "$work"
 mkdir "$work/seeds"
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
-# Containers that start after a command returns attach network interfaces, and the host-network browser aborts a load
-# with ERR_NETWORK_CHANGED when that happens mid-navigation. The browser phases may come from an earlier revision, so
-# wait here, up to two minutes, until Docker has reported no network event for 10 seconds.
-settle() {
-    local deadline=$((SECONDS + 120))
-    while (( SECONDS < deadline )); do
-        [[ -z $(docker events --since 10s --until "$(date +%s)" --filter type=network --format '{{.Action}}') ]] && return
-        sleep 2
-    done
-}
+# The browser phases may come from an earlier revision; the browser's network setup is always this checkout's.
+# shellcheck source=tools/installer/tests/browser.sh
+source tools/installer/tests/browser.sh
 browser() {
     local checkout=$1
     shift
-    settle
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-        --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
-        -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
+    browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$checkout/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
+        -v "$checkout/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # Each seed phase records its records in seed.json; keep every one so that all writes are verified, not only the last.
