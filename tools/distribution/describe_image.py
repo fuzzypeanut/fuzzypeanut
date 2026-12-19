@@ -90,9 +90,18 @@ def describe(archive, architecture, revision=None):
             p.startswith("https://slsa.dev/provenance/") for p in predicates
         ):
             raise ValueError("SBOM or provenance missing")
-        if scanned != listed:
+        # A binary built with cargo-auditable (the application repositories, PRD 0052 R-6) carries its crate list,
+        # which the scanner reads too. That list comes from `cargo metadata`, so it also names crates that are not
+        # compiled for the target (host-only proc-macro features, other platforms). notices.sh has already checked
+        # the bundle against `cargo tree` for the target, so extra crates are allowed in the SBOM; every crate in the
+        # bundle must still be in it, and nothing else may differ.
+        extra = scanned - listed
+        if listed - scanned or any(not purl.startswith("pkg:cargo/") for purl in extra):
             raise ValueError("SBOM differs from the notice bundles: not in SBOM "
-                             f"{sorted(listed - scanned)}, not in notices {sorted(scanned - listed)}")
+                             f"{sorted(listed - scanned)}, not in notices {sorted(extra)}")
+        if extra:
+            print(f"SBOM also lists {len(extra)} crates from the binary's cargo-auditable record that `cargo tree` "
+                  f"does not link for this target: {' '.join(sorted(extra))}", file=sys.stderr)
         return image["digest"]
 
 
