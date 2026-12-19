@@ -268,3 +268,46 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - R-5: Mail signed releases, after the PRD 0040 owner setup.
 - R-6: Mail in the official source index, and `suite.sh` installing it from there.
 - R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.
+
+### 2026-12-19: release workflows (R-5 dry run) and cargo-auditable
+
+**Templates.** R-1 is complete for all three templates, with the expiring Trivy exceptions file (`tools/trivy-exceptions.txt`, checked for expiry, scanned with `--show-suppressed`):
+- [plugin-template-rust#5](https://github.com/fuzzypeanut/plugin-template-rust/pull/5) (`95632e6`) adds the file with its header only, because the scratch image has no exception.
+- [plugin-template-python#3](https://github.com/fuzzypeanut/plugin-template-python/pull/3) (`fbdeeec`) and [plugin-template-typescript#3](https://github.com/fuzzypeanut/plugin-template-typescript/pull/3) (`b3ed982`) carry the only approved entry. That entry is CVE-2026-146838 in glibc from the distroless `cc-debian13` base, and it expires on 2027-02-28. The TypeScript PR also converts the PKCS#8 v2 Ed25519 key to v1 in `readiness.ts`, because Bun's BoringSSL rejects v2.
+
+**R-5 release workflows, as a dry run** (D-3: nothing is published). Each application repository copies the Rust template's release path and adapts it to its own images and manifest:
+
+| Repository | Pull request |
+|---|---|
+| Files | [files#2](https://github.com/fuzzypeanut/files/pull/2) (`47b1636`) |
+| Contacts | [contacts#2](https://github.com/fuzzypeanut/contacts/pull/2) (`4339db8`); it also adds the `plugin.json` release manifest |
+| Calendar | [calendar#2](https://github.com/fuzzypeanut/calendar/pull/2) (squash-merged as `ead3aa0`) |
+| Mail | [mail#2](https://github.com/fuzzypeanut/mail/pull/2) (`43b1bb2`) |
+
+On every pull request and on `main`, the workflow does the following:
+1. It builds the images for AMD64 and ARM64.
+2. It scans them with Trivy. HIGH and CRITICAL findings fail the run, and none were found.
+3. It writes a PRD 0040 release document and a sources v1 index, signs them with an ephemeral key generated in the job, and verifies the signature.
+4. On both architectures, it installs that release into the pinned platform through the PRD 0031 sources path. The install test first uninstalls the platform's bundled copy of the application, keeping its data, because the Registry refuses an in-place change of a stateful release (`STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY`). It then proves that the application mounts and that its API answers through the Gateway.
+
+The application repositories are pinned to platform `1cddcf9`, which includes the reinstall fix for issue #124.
+
+**cargo-auditable.** Every Rust binary is built with cargo-auditable 0.7.8, so Trivy (`--list-all-pkgs`, result type `rustbinary`) lists the crates linked into each scratch image. The release scan fails if Trivy finds no Rust packages.
+
+| Repository | Pull request | Crates Trivy lists |
+|---|---|---|
+| Rust template | [plugin-template-rust#6](https://github.com/fuzzypeanut/plugin-template-rust/pull/6) (`6b28773`) | 184 |
+| Files | [files#3](https://github.com/fuzzypeanut/files/pull/3) (`bc4b635`) | 200 |
+| Contacts | [contacts#3](https://github.com/fuzzypeanut/contacts/pull/3) (`71e5ab8`) | 202 |
+| Calendar | [calendar#3](https://github.com/fuzzypeanut/calendar/pull/3) (`3481c38`) | 196 |
+| Mail | [mail#3](https://github.com/fuzzypeanut/mail/pull/3) (`d29f197`) | 231 |
+
+The template binary grew by 3,280 bytes.
+
+Every check passed on each of these pull requests before it was merged.
+
+**Remaining.**
+- R-5: real signed publication after the beta and the PRD 0040 owner setup.
+- R-6: the applications in the official source index, with `suite.sh` installing them from there.
+- Step 5: the Office applications.
+- R-7: removing `components/*`.
