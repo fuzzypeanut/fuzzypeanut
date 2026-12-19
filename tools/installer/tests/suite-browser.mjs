@@ -15,7 +15,8 @@
 //   actions_withdraw  disabling Calendar and Mail in the Administrative Shell withdraws each action from an open
 //           Contacts tab within 5 s, without a reload; a stale menu click navigates nowhere. Available plugins then
 //           offers no second installation, and re-enabling both in Manage plugins brings each action back to the
-//           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115)
+//           same tab (its time goes to /state/reenable.json) and the applications back with their data (issue #115),
+//           each finding the `members` group in its sharing directory under its new workload identity (issue #125)
 //   carddav a connected device issued in Contacts for two address books synchronizes over CardDAV through the Gateway:
 //           discovery, PROPFIND, PUT, GET, REPORT, PROPPATCH, COPY, MOVE, LOCK and DELETE; revocation ends its access
 //   webdav  a connected device issued in Files answers WebDAV through the Gateway; its credential goes to /state/webdav.json
@@ -905,27 +906,29 @@ try {
       }
       await openContact(tab)
       await tab.evaluate(() => { window.fp0042 = 'mounted' })
-      // Diagnostics for an action that does not come back: page loads and catalog refreshes that failed in this tab.
+      // Diagnostics for a reload or an action that does not come back: page loads and the catalog and membership
+      // refreshes that failed in this tab.
       const tabEvents = []
-      const networkChanges = []
       const at = () => new Date().toISOString()
       tab.on('load', () => tabEvents.push(`${at()} load ${tab.url()}`))
       tab.on('requestfailed', request => {
-        if (!request.url().includes('/api/v1/registry/contributions')) return
+        const path = new URL(request.url()).pathname
+        if (path !== '/api/v1/registry/contributions' && path !== '/api/v1/session/organizations') return
         const reason = request.failure()?.errorText
-        if (reason === 'net::ERR_NETWORK_CHANGED') networkChanges.push(Date.now())
-        tabEvents.push(`${at()} catalog ${reason}`)
+        tabEvents.push(`${at()} ${path} ${reason}`)
       })
       tab.on('response', response => {
-        if (response.url().includes('/api/v1/registry/contributions') && response.status() !== 200)
-          tabEvents.push(`${at()} catalog HTTP ${response.status()}`)
+        const path = new URL(response.url()).pathname
+        if ((path === '/api/v1/registry/contributions' || path === '/api/v1/session/organizations') && response.status() !== 200)
+          tabEvents.push(`${at()} ${path} HTTP ${response.status()}`)
       })
       const anchor = tab.locator('.contact-actions')
       const menu = page => page.locator('.contact-actions').getByText('Actions', {exact: true})
       const item = (page, label) => page.locator('.contact-actions button').filter({hasText: new RegExp(`^${label}$`)})
       const labels = () => anchor.locator('button').allTextContents()
       const stillMounted = async () => {
-        assert.equal(await tab.evaluate(() => window.fp0042), 'mounted', 'the Contacts tab reloaded')
+        assert.equal(await tab.evaluate(() => window.fp0042), 'mounted',
+          `the Contacts tab reloaded. Tab events: ${JSON.stringify(tabEvents.slice(-40))}`)
         await tab.getByRole('heading', {name: person.name, exact: true}).waitFor()
         assert.ok(tab.url().includes(workspace + contacts), tab.url())
       }
@@ -1085,30 +1088,14 @@ try {
           await dialog.waitFor({state: 'hidden'})
           assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
             `the Registry rejected re-enabling ${name}`)
-          const confirmed = Date.now()
-          // The browser shares the host's network namespace. Starting the workload adds a link there, so Chromium can
-          // abort an in-flight catalog refresh with ERR_NETWORK_CHANGED, and the Shell then fails closed with a reload.
-          // A browser on another machine never sees that link. Such a run cannot measure CA-2 and says so; any other
-          // reload fails the phase.
+          // Any reload of the Contacts tab fails the phase. The Shell retries a catalog refresh once after a transport
+          // error (such as ERR_NETWORK_CHANGED when the workload's host link appears), so a host network change alone
+          // must not reload it.
           const shown = item(tab, label).waitFor({state: 'attached', timeout: 600000}).then(() => 'shown')
           const reloaded = tab.waitForEvent('load', {timeout: 600000}).then(() => 'reloaded', () => new Promise(() => {}))
           const outcome = await Promise.race([shown, reloaded]).catch(error => error)
-          if (outcome === 'reloaded') {
-            const aborted = networkChanges.some(time => time >= confirmed)
-            if (!aborted) throw new Error(`The Shell reloaded the Contacts tab while ${name} was re-enabled. Tab events: `
-              + JSON.stringify(tabEvents.slice(-40)))
-            console.log(`NOT MEASURED ${label} appearance without a reload after re-enabling ${name}: Chromium on the host `
-              + 'network aborted a catalog refresh with ERR_NETWORK_CHANGED when the workload started, and the Shell '
-              + 'reloaded. The action is checked after reopening the contact.')
-            await openContact(tab)
-            await tab.evaluate(() => { window.fp0042 = 'mounted' })
-            await item(tab, label).waitFor({state: 'attached', timeout: 60000})
-            appeared[plugin] = null
-            await stillMounted()
-            assert.deepEqual(await servedIds(), remaining)
-            pass(`re-enabling ${name} in Manage plugins brought ${label} back to the Contacts tab`)
-            return
-          }
+          if (outcome === 'reloaded') throw new Error(`The Shell reloaded the Contacts tab while ${name} was re-enabled. `
+            + `Tab events: ${JSON.stringify(tabEvents.slice(-40))}`)
           try {
             if (outcome !== 'shown') throw outcome
           } catch (error) {
@@ -1147,6 +1134,18 @@ try {
         }
         pass('re-enabled Calendar and Mail serve again in the API and the workspace; the calendar and the Mail accounts '
           + 'from before the disablement are intact')
+        // Issue #125: each re-enabled application runs under a new workload identity, and its sharing directory still
+        // answers: a recipient search finds the `members` group with no installer step after the re-enablement.
+        const directory = [['Calendar', calendar, `/shares/recipients`, {calendarId: kept}]]
+        const owned = (await api('GET', mail, '/accounts')).items.find(account => account.access === 'owner')
+        if (owned) directory.push(['Mail', mail, `/accounts/access/recipients?account=${owned.id}`, {}])
+        else console.log('NOT RUN Mail sharing-directory search after the re-enablement: this installation has no mailbox')
+        for (const [name, plugin, path, body] of directory) {
+          const found = await api('POST', plugin, path, {...body, query: 'Members'})
+          assert.ok(found.items.some(item => item.kind === 'group' && item.id === 'members'),
+            `the re-enabled ${name} sharing directory did not find the members group: ${JSON.stringify(found)}`)
+          pass(`the re-enabled ${name} found the members group in its sharing directory under its new workload identity`)
+        }
         await staleTab.close()
       }
     } finally {

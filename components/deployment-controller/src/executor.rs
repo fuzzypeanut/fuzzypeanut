@@ -93,12 +93,16 @@ pub(crate) struct ConnectedWorkload {
     application_config: bool,
     inputs: Option<application::Inputs>,
     audit: bool,
+    /// The plugin whose signed release the workload runs; enrollment binds its sharing-directory key to it.
+    plugin: String,
     /// Kubernetes: the provisioned database's runtime URL, which enrollment writes into `application.json`.
     database_url: Option<String>,
 }
 
 impl ConnectedWorkload {
-    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>, audit: bool) -> Result<Self> {
+    fn new(target: &Target, identity: &str, port: u16, inputs: Option<application::Inputs>, audit: bool, plugin: &str)
+        -> Result<Self>
+    {
         if !workload_identity(identity) || port < 1024 {
             return Err("INVALID_WORKLOAD_IDENTITY");
         }
@@ -144,6 +148,7 @@ impl ConnectedWorkload {
             })
         };
         Ok(Self { identity: identity.into(), port, network, credential_dir, application_config, inputs, audit,
+            plugin: plugin.into(),
             database_url: None })
     }
 
@@ -857,9 +862,10 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         }
                         // A bundle that exists, whoever wrote it, is used as it is.
                         enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
-                            fence.organization, audit).await?;
+                            fence.organization, &snapshot.plugin, audit).await?;
                     }
-                    let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit)?;
+                    let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,
+                        &snapshot.plugin)?;
                     // On Kubernetes the workload's database URL reaches it only through enrollment, which writes
                     // the complete application.json without reading the Secret.
                     if matches!(adapter.target, Target::Kubernetes { .. })
