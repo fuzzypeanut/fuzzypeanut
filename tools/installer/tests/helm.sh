@@ -19,12 +19,12 @@ chmod 0755 "$work"
 results="$evidence/qualification.txt"
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
+# shellcheck source=tools/installer/tests/browser.sh
+source tools/installer/tests/browser.sh
 browser() {
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-        --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
-        -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
+    browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
+        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 # suite.sh forward follows the Services' current Pods only from when it starts, so restart it after Pods change.

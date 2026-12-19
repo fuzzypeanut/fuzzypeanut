@@ -57,67 +57,38 @@ const apps = [
   ['Files', 'org.fuzzypeanut.files', '/recent'],
 ]
 
-// Chromium aborts a navigation with ERR_NETWORK_CHANGED when the host's interfaces change mid-load, which happens
-// while Docker attaches containers on the test host. That says nothing about the Shell, so the load is retried.
-async function open(page, url) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await page.goto(url)
-    } catch (error) {
-      if (attempt >= 5 || !String(error?.message).includes('net::ERR_NETWORK_CHANGED')) throw error
-      await new Promise(resolve => setTimeout(resolve, 2000))
-    }
-  }
-}
-
 // Open an application in the workspace Shell and return the first response its page receives that `accepts` (a
-// plugin API response through the Gateway). The settle step before each phase does not cover a workload the phase
-// itself starts: when the controller starts one, Docker changes a host link, and the host-network browser aborts the
-// module or API request then in flight with ERR_NETWORK_CHANGED. The application then shows its error and asks for
-// nothing more. Only such a load is opened again, at most three times. Any other outcome fails within 60 s with the
-// page's API responses, failed requests and console.
+// plugin API response through the Gateway). Any other outcome fails within 60 s with the page's API responses, failed
+// requests and console. The browser runs off the host network (browser.sh), so a workload's link appearing on the
+// host no longer aborts its requests with ERR_NETWORK_CHANGED, and nothing here retries the load.
 async function mountApplication(page, url, plugin, accepts, label) {
   const log = []
-  for (let attempt = 1; ; attempt++) {
-    let settle
-    const outcome = new Promise(resolve => { settle = resolve })
-    const answered = response => {
-      if (!response.url().includes('/api/v1/')) return
-      log.push(`${attempt}: ${response.status()} ${response.url()}`)
-      if (accepts(response)) settle(response)
-    }
-    const failed = request => {
-      const reason = request.failure()?.errorText ?? ''
-      log.push(`${attempt}: failed ${request.url()} ${reason}`)
-      // The navigation itself is retried by open().
-      if (reason.includes('ERR_NETWORK_CHANGED') && !request.isNavigationRequest() && (request.url().includes(
-        `/api/v1/plugins/${plugin}/`) || request.url().includes(`/${plugin}/`) && request.url().includes('/api/v1/ui/'))) {
-        settle('changed')
-      }
-    }
-    const record = message => log.push(`${attempt}: ${message.type()}: ${message.text()}`)
-    page.on('response', answered)
-    page.on('requestfailed', failed)
-    page.on('console', record)
-    let timer
-    try {
-      await open(page, url)
-      const result = await Promise.race([outcome,
-        new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 60000) })])
-      if (typeof result !== 'string') return result
-      if (result === 'timeout' || attempt >= 3) {
-        await page.screenshot({path: `/evidence/${label}-failure.png`}).catch(() => {})
-        throw new Error(`${plugin} answered no accepted API response at ${url} (${result}, attempt ${attempt}). `
-          + `Page: ${await page.locator('body').innerText().catch(failure => String(failure))}\n${log.join('\n')}`)
-      }
-      console.log(`RETRY ${plugin}: the browser aborted its load with ERR_NETWORK_CHANGED (attempt ${attempt})`)
-    } finally {
-      clearTimeout(timer)
-      page.off('response', answered)
-      page.off('requestfailed', failed)
-      page.off('console', record)
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000))
+  let settle
+  const outcome = new Promise(resolve => { settle = resolve })
+  const answered = response => {
+    if (!response.url().includes('/api/v1/')) return
+    log.push(`${response.status()} ${response.url()}`)
+    if (accepts(response)) settle(response)
+  }
+  const failed = request => log.push(`failed ${request.url()} ${request.failure()?.errorText ?? ''}`)
+  const record = message => log.push(`${message.type()}: ${message.text()}`)
+  page.on('response', answered)
+  page.on('requestfailed', failed)
+  page.on('console', record)
+  let timer
+  try {
+    await page.goto(url)
+    const result = await Promise.race([outcome,
+      new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), 60000) })])
+    if (result !== 'timeout') return result
+    await page.screenshot({path: `/evidence/${label}-failure.png`}).catch(() => {})
+    throw new Error(`${plugin} answered no accepted API response at ${url} within 60 s. `
+      + `Page: ${await page.locator('body').innerText().catch(failure => String(failure))}\n${log.join('\n')}`)
+  } finally {
+    clearTimeout(timer)
+    page.off('response', answered)
+    page.off('requestfailed', failed)
+    page.off('console', record)
   }
 }
 
@@ -166,7 +137,7 @@ try {
       page.on('requestfailed', failed)
       try {
         const ready = page.waitForResponse(response => response.url().includes(`/api/v1/plugins/${plugin}/`) && response.ok(), {timeout: 60000})
-        await open(page, `${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
+        await page.goto(`${origin}/apps/${encodeURIComponent(organization)}/${plugin}`)
         await ready
         await page.locator('#content').waitFor()
       } catch (error) {
@@ -259,7 +230,7 @@ try {
 
   // The shared enrollment interaction (Enrollment.svelte) in the Administrative Shell, for every kind of invitation.
   async function openInvitation(page, token) {
-    await open(page, admin)
+    await page.goto(admin)
     await page.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await page.getByLabel('Invitation code', {exact: true}).fill(token)
     const opened = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/enrollment/setup'))
@@ -327,7 +298,7 @@ try {
     await page.getByText('Passkey enrolled.', {exact: true}).waitFor()
   }
   async function passkeySignIn(page) {
-    await open(page, origin)
+    await page.goto(origin)
     const finished = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/passkeys/finish'))
     await page.getByRole('button', {name: 'Sign in with a passkey'}).click()
     return finished
@@ -342,7 +313,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await open(shell, admin)
+      await shell.goto(admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
 
@@ -383,7 +354,7 @@ try {
           setupToken: material.setupToken, code: totp(key)}})
       assert.equal(replay.status(), 409, 'a replayed enrollment setup was accepted')
       pass('unknown and consumed invitations and a replayed setup are refused in the shared enrollment interaction')
-      await open(member, origin)
+      await member.goto(origin)
       await signIn(member, login, password, key)
       pass('the second account enrolled with its invitation and signed in to the workspace Shell')
       await virtualAuthenticator(member)
@@ -511,7 +482,7 @@ try {
         page.on('pageerror', error => failures.push(error.message))
         const newPassword = 'Suite member reset ' + randomUUID()
         const {key: newKey} = await enroll(page, resetToken, login, newPassword)
-        await open(page, origin)
+        await page.goto(origin)
         await signIn(page, login, newPassword, newKey)
         const current = await resetContext.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})
         assert.equal((await current.json()).actorId, accountId, 'the reset account re-enrolled as a different account')
@@ -589,7 +560,7 @@ try {
     const suffix = randomUUID().slice(0, 8)
     const contactName = `Quillon Suggested ${suffix}`
     await api('POST', 'org.fuzzypeanut.contacts', '/contacts', {name: contactName, email: `quillon-${suffix}@example.test`, telephone: ''}, [201])
-    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${mail}`)
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${mail}`)
     const newMessage = tab.getByRole('button', {name: 'New message'})
     await newMessage.waitFor({timeout: 60000})
     const discard = async compose => {
@@ -682,7 +653,7 @@ try {
     const contacts = 'org.fuzzypeanut.contacts'
     const bookName = 'Device sync ' + randomUUID().slice(0, 8)
     const second = (await api('POST', contacts, '/books', {name: bookName, access: 'private'}, [201])).id
-    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${contacts}`)
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${contacts}`)
     await tab.getByRole('heading', {name: 'Contacts', exact: true}).waitFor()
     const management = tab.getByText('Manage Contacts', {exact: true})
     if (!await management.evaluate(summary => summary.parentElement.open)) await management.click()
@@ -813,7 +784,7 @@ try {
   // rclone, a standard WebDAV client, and webdav_revoke checks the result in the Files API and revokes the device.
   const files = 'org.fuzzypeanut.files'
   const devicesDialog = async () => {
-    await open(tab, `${origin}/apps/${encodeURIComponent(organization)}/${files}`)
+    await tab.goto(`${origin}/apps/${encodeURIComponent(organization)}/${files}`)
     await tab.getByRole('button', {name: 'Connected devices'}).click()
     return tab.getByRole('dialog', {name: 'Connected devices'})
   }
@@ -942,7 +913,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await open(shell, admin)
+      await shell.goto(admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
       const organizations = nav.getByRole('combobox', {name: 'Organization'})
@@ -1142,9 +1113,7 @@ try {
           await dialog.waitFor({state: 'hidden'})
           assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
             `the Registry rejected re-enabling ${name}`)
-          // Any reload of the Contacts tab fails the phase. The Shell retries a catalog refresh once after a transport
-          // error (such as ERR_NETWORK_CHANGED when the workload's host link appears), so a host network change alone
-          // must not reload it.
+          // Any reload of the Contacts tab fails the phase.
           const shown = item(tab, label).waitFor({state: 'attached', timeout: 600000}).then(() => 'shown')
           const reloaded = tab.waitForEvent('load', {timeout: 600000}).then(() => 'reloaded', () => new Promise(() => {}))
           const outcome = await Promise.race([shown, reloaded]).catch(error => error)
@@ -1212,7 +1181,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await open(shell, admin)
+      await shell.goto(admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
       const organizations = nav.getByRole('combobox', {name: 'Organization'})
@@ -1302,7 +1271,7 @@ try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
       shell.on('pageerror', error => failures.push(error.message))
-      await open(shell, admin)
+      await shell.goto(admin)
       await signIn(shell, administrator.login, administrator.password, administrator.key)
       const nav = shell.getByRole('navigation', {name: 'Workspace'})
       const organizations = nav.getByRole('combobox', {name: 'Organization'})
@@ -1414,7 +1383,7 @@ try {
     const login = 'suite-administrator'
     const password = 'Suite qualification ' + randomUUID()
     if (phase === 'recover') await tab.context().clearCookies()
-    await open(tab, admin)
+    await tab.goto(admin)
     await tab.getByRole('button', {name: 'Use an enrollment invitation'}).click()
     await tab.getByLabel('Invitation code', {exact: true}).fill((await readFile('/state/enrollment-invitation', 'utf8')).trim())
     await tab.getByRole('button', {name: 'Open invitation'}).click()

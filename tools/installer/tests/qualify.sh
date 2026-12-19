@@ -24,25 +24,12 @@ chmod 0755 "$work"
 results="$evidence/qualification.txt"
 pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
-# Containers that start after a command returns attach network interfaces, and the host-network browser aborts a load
-# with ERR_NETWORK_CHANGED when that happens mid-navigation: wait, up to two minutes, until Docker has reported no
-# network event for 10 seconds.
-settle() {
-    local deadline=$((SECONDS + 120))
-    while (( SECONDS < deadline )); do
-        [[ -z $(docker events --since 10s --until "$(date +%s)" --filter type=network --format '{{.Action}}') ]] && return
-        sleep 2
-    done
-}
+# shellcheck source=tools/installer/tests/browser.sh
+source tools/installer/tests/browser.sh
 browser() {
-    settle
-    # Fixed host entries: *.localhost resolution through the runner's resolver is not reliable on every image.
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-        ${FP_TEST_BROWSER_CGROUP_PARENT:+--cgroup-parent "$FP_TEST_BROWSER_CGROUP_PARENT"} \
-        --add-host fp-app.localhost:127.0.0.1 --add-host fp-admin.localhost:127.0.0.1 \
-        -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
+    browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" \
+        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 # The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
