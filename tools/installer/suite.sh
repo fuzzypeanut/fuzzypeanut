@@ -1337,10 +1337,10 @@ case "${1:-}" in
     follow_workloads
     [[ -f "${2:-}" ]] || fail 'Usage: suite.sh mail-servers FILE'
     scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.mail | tr -d '\r')
-    docker run --rm -i --network none -e FP_TARGET="$fp_target" -v "$FP_SECRETS_DIR:/owner" \
+    docker run --rm -i --network none -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" \
         "$python_image" python -B /configure.py mail-servers "$scope" "$(id -u)" <"$2"
-    if [[ "$fp_target" == helm ]]; then
+    if [[ "$fp_target" == kubernetes ]]; then
         # configure.py validated the list. The chart reads the approved networks from state on every later release.
         jq -c '[.servers[] | {cidr: .network, ports: ([.imap.port, .smtp.port] | unique)}]' "$2" >"$state/mail-egress.json.partial"
         mv "$state/mail-egress.json.partial" "$state/mail-egress.json"
