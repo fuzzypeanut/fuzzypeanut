@@ -29,6 +29,8 @@
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
 #                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
+#   FP_COMPONENT_DIR_CONTACTS, _FILES, _MAIL, _CALENDAR  local only: build that application from this local checkout
+#                    of its repository instead of the commit compat/suite.json pins (contributors; components.sh)
 #   FP_TARGET        compose (default) or helm: the complete suite on a Restricted Kubernetes cluster (INSTALL.md,
 #                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH
 #   FP_KUBE_CONTEXT  helm only: the kubeconfig context to install on       default: KUBECONFIG's current context;
@@ -140,9 +142,12 @@ FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}'
 apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
-# Signed release versions of this source (STATUS.md). Calendar's version is fixed by its manifest template.
-declare -A release=([contacts]=1.0.0-dev.27 [mail]=1.0.0-dev.9 [documents]=1.0.0-dev.20
-    [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13 [files]=1.0.0-dev.7)
+# Signed release versions of the applications built from components/ (STATUS.md). Contacts, Files, Mail and Calendar
+# are built from their own repositories at the commits compat/suite.json pins, with the versions it records
+# (components.sh, PRD 0052 R-6).
+declare -A release=([documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13)
+# shellcheck source=tools/installer/components.sh
+source "$installer/components.sh"
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
 # them with FP_IDENTITY=oidc. auth_image is the image they run, auth_db their database and provider_key the Identity
 # proof key they sign with.
@@ -185,9 +190,21 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
-# The local directory source's publisher (publish.py); reads standard input for install-index.
+# The source directory APP is built and packaged from: its pinned repository (compat/suite.json) or components/.
+app_source() {
+    if component_pin "$1" commit >/dev/null; then component_source "$1"; else printf '%s\n' "$checkout/components/${source_dir[$1]}"; fi
+}
+# The local directory source's publisher (publish.py); reads standard input for install-index. Each application's
+# packager runs from the source its image was built from, at /components/DIR.
 publisher() {
-    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/components:/components:ro" \
+    local mounts=() app directory
+    if [[ "$1" == package ]]; then
+        for app in "${apps[@]}"; do
+            directory=$(app_source "$app") || fail "The source of $app is not available."
+            mounts+=(-v "$directory:/components/${source_dir[$app]}:ro")
+        done
+    fi
+    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" "${mounts[@]}" \
         -v "$checkout/$installer/publish.py:/publish.py:ro" "$python_image" python -B /publish.py "$@"
 }
 fp_target=compose
@@ -292,7 +309,22 @@ build_images() {
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
     build "fuzzypeanut-shell:$FP_SUITE_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fuzzypeanut-gateway:$FP_SUITE_TAG"
     for app in "${apps[@]}"; do
-        local dir=${source_dir[$app]}
+        local dir=${source_dir[$app]} source override="FP_COMPONENT_DIR_${app^^}" labels=()
+        if component_pin "$app" commit >/dev/null; then
+            # PRD 0052 R-6: from its own repository, with that repository's Dockerfiles, as its release workflow
+            # builds them. The image records the repository and commit it was built from, unless a contributor's
+            # local checkout replaces the pinned commit.
+            source=$(component_source "$app") || fail "The source of $app is not available."
+            if [[ -z "${!override:-}" ]]; then
+                printf '    %s from %s at %s (compat/suite.json)\n' "$app" "$(component_pin "$app" repository)" \
+                    "$(component_pin "$app" commit)"
+                labels=(--label "org.opencontainers.image.source=$(component_pin "$app" repository)"
+                    --label "org.opencontainers.image.revision=$(component_pin "$app" commit)")
+            fi
+            build "fuzzypeanut-$app:$FP_SUITE_TAG" "$source/Dockerfile" "$source" "${labels[@]}"
+            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "$source/Web.Dockerfile" "$source"
+            continue
+        fi
         build "fuzzypeanut-$app:$FP_SUITE_TAG" "components/$dir/Dockerfile" .
         if [[ -f "components/$dir/Web.Dockerfile" ]]; then
             build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "components/$dir/Web.Dockerfile" .
@@ -917,7 +949,7 @@ restore() {
 source_version() {
     if [[ "$fp_source" == release ]]; then
         jq -er --arg app "$1" '.activation[] | select(.application == $app) | .version' "$home/verified-plan/plan.json"
-    elif [[ $1 == calendar ]]; then jq -er .version components/calendar/manifest.template.json; else echo "${release[$1]}"; fi
+    elif [[ -n "${release[$1]:-}" ]]; then echo "${release[$1]}"; else component_pin "$1" version; fi
 }
 installed_version() {
     # A release installation keeps no manifest copies; each install and upgrade records the version it activated.

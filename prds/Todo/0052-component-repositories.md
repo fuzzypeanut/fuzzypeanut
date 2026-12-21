@@ -311,3 +311,27 @@ Every check passed on each of these pull requests before it was merged.
 - R-6: the applications in the official source index, with `suite.sh` installing them from there.
 - Step 5: the Office applications.
 - R-7: removing `components/*`.
+
+### 2026-12-19: installer builds the moved applications from their repositories (R-6, first increment)
+
+Nothing is published before the beta (D-3), so neither the official source index nor `fp-auth`'s signed release exists to install from. This increment does what works without publication. The complete-suite installer takes Contacts, Files, Mail and Calendar from their own repositories at pinned commits instead of from `components/*`, and still installs them through the PRD 0031 sources path.
+
+**Pinned suite manifest.** [`compat/suite.json`](../../compat/suite.json) uses the D-5 format the application repositories already use (`components`, each with `id`, `repository`, `version` and `commit`). The application repositories use it to pin the platform. Here it pins the four applications at their `main` commits of 2026-12-19: Contacts `71e5ab8`, Files `bc4b635`, Mail `d29f197` and Calendar `3eb2799`. It also records the version each is published as in the local source. Those versions moved out of `suite.sh`'s release map, which keeps only the Office applications. PRD 0040's signed `suite.json` was not reused, because it pins published digests, and none exist yet.
+
+**Acceptance criteria for this increment.**
+1. `suite.sh install` and `build-images` build the four images and their frontends from their repositories' own `Dockerfile` and `Web.Dockerfile`, at the pinned commit. The commit is fetched alone (depth 1) and must equal the pin. Compose and `FP_TARGET=helm` both use this path. Each image is labelled with its repository and commit, and the `installer.yml` `images` job fails unless all four labels match `compat/suite.json` (log lines `PINNED fuzzypeanut-<app>:<tag> was built from <repository> at <commit>`).
+2. Each package is signed by the packager (`package.py`) from that same commit, through the same local signed source, fetch, provisioning and activation path as before. Calendar is checked against the pinned Contacts contract.
+3. `FP_COMPONENT_DIR_<APP>` (for example `FP_COMPONENT_DIR_FILES=~/src/files`) builds a contributor's local checkout instead. The release scripts never honour it.
+4. The release workflow builds and signs the four applications from the same pinned commits: `build-image.sh` (notice bundle, SBOM, provenance), `build-frontend.sh` and `release.sh stage`. `describe_image.py` fails unless the image's revision label is the pinned commit. The bundle, `install.sh`, `mirror`, the release install and the update need no change, because a release builds nothing.
+5. On hosted CI, AMD64 and ARM64, these pass: `installer.yml` (clean-install with the offline reinstall, upgrade from the base revision, helm, oidc and helm-oidc), `small-host.yml` (4 GiB, `FP_CARGO_JOBS=1`), `release.yml` and `container-candidates.yml`, plus a dispatched native qualification run. `components/*` stays until R-7.
+6. A build limits Rust jobs to `FP_CARGO_JOBS` even though the repositories' Dockerfiles set `CARGO_BUILD_JOBS=4`. Otherwise the 4 GiB host would build with four jobs.
+
+| Requirement | Change | Evidence |
+| --- | --- | --- |
+| R-6 pinned suite manifest | `compat/suite.json` | Criteria 1 and 4: label checks in `installer.yml` and `describe_image.py` |
+| R-6 `suite.sh` without `components/*` source (Compose, Helm) | `tools/installer/components.sh`; `suite.sh` `build_images`, `publisher` and `source_version` | `installer.yml` clean-install, helm, oidc, helm-oidc and upgrade; `small-host.yml` |
+| R-6 contributor path | `FP_COMPONENT_DIR_<APP>` in `components.sh` | Container check of the override and refusals (below) |
+| R-6 release and offline paths | `build-image.sh`, `build-frontend.sh`, `release.sh`, `images.tsv` | `release.yml` dry run and `release-install` (Compose, K3s, mirror) |
+| R-6 complete-suite workflows keep passing | the same | Criterion 5 |
+
+**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. Until then `fp-auth` is built from `components/fp-auth`, and the moved applications are built locally from their pinned commits and signed with the installation's local publisher key. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.

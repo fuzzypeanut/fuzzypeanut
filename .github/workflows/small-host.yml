@@ -11,6 +11,8 @@ on:
     paths:
       - '.github/workflows/small-host.yml'
       - 'tools/installer/**'
+      # The pinned suite manifest of the applications built from their own repositories (PRD 0052 R-6).
+      - 'compat/suite.json'
       - 'components/deploy/owner-dev-secrets.py'
 concurrency:
   group: small-host-${{ github.ref }}

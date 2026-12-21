@@ -5,9 +5,10 @@ local `org.fuzzypeanut` publisher key, and installs them from it through the sam
 activation path as a plugin an administrator installs in the Shell. Until PRD 0010 supplies the official source and
 its index key, this is the only source a new installation has.
 
-Runs as root in a disposable, network-less container with the private runtime directory at /owner and the checkout's
-components at /components (read-only). The source is /owner/sources/local, served to the fetcher as
-file:///sources/local/: `index.json` and `blobs/sha256/<hex>` in OCI image layout.
+Runs as root in a disposable, network-less container with the private runtime directory at /owner and each
+application's source at /components/DIR (read-only): the checkout's components/DIR, or for an application built
+from its own repository the commit compat/suite.json pins (PRD 0052 R-6). The source is /owner/sources/local, served
+to the fetcher as file:///sources/local/: `index.json` and `blobs/sha256/<hex>` in OCI image layout.
 
   index-key UID                 create the local index key (ca/index.key) once; print its fingerprint
   package APP DIR VERSION IMAGE ARCHES UID

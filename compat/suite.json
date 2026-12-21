@@ -1,0 +1,28 @@
+{
+  "components": [
+    {
+      "id": "org.fuzzypeanut.contacts",
+      "repository": "https://github.com/fuzzypeanut/contacts",
+      "version": "1.0.0-dev.27",
+      "commit": "71e5ab897aa079451894c62217667af4dedc7a0a"
+    },
+    {
+      "id": "org.fuzzypeanut.files",
+      "repository": "https://github.com/fuzzypeanut/files",
+      "version": "1.0.0-dev.7",
+      "commit": "bc4b635d4e385c8afecd9856bfe7f85e331e9979"
+    },
+    {
+      "id": "org.fuzzypeanut.mail",
+      "repository": "https://github.com/fuzzypeanut/mail",
+      "version": "1.0.0-dev.9",
+      "commit": "d29f1970f5adf6d0e3c0e7e8803eaed0f58b63e6"
+    },
+    {
+      "id": "org.fuzzypeanut.calendar",
+      "repository": "https://github.com/fuzzypeanut/calendar",
+      "version": "1.0.0-dev.18",
+      "commit": "3eb27999e69c2326006652491df34900a990113d"
+    }
+  ]
+}

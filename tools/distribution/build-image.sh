@@ -12,10 +12,24 @@ work=$(mktemp -d "$output/.build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive "$revision" | tar -xf - -C "$work/source"
+# An application that moved to its own repository (PRD 0052 R-6) is built from the commit compat/suite.json pins, with
+# that repository's Dockerfile, in place of its components/ directory; a release never builds a local checkout.
+component=$(basename "$(dirname "$dockerfile")")
+source_url=https://github.com/fuzzypeanut/fuzzypeanut source_revision=$revision
+# shellcheck source=tools/installer/components.sh
+source tools/installer/components.sh
+if component_pin "$image" commit >/dev/null; then
+    unset "FP_COMPONENT_DIR_${image^^}"
+    pinned=$(component_source "$image")
+    source_url=$(component_pin "$image" repository) source_revision=$(component_pin "$image" commit)
+    rm -rf -- "${work:?}/source/components/$component"
+    cp -a "$pinned" "$work/source/components/$component"
+    echo "$image: building $source_url at $source_revision (compat/suite.json)"
+fi
 # The image's license notice bundle (PRD 0061 N-1 to N-5), from the same source tree and locked dependencies.
 configs=()
 [[ "$frontend" == - ]] || IFS=, read -ra configs <<<"$frontend"
-bash tools/distribution/notices.sh "$work/source" "$(basename "$(dirname "$dockerfile")")" "$arch" "$work/notices" \
+bash tools/distribution/notices.sh "$work/source" "$component" "$arch" "$work/notices" \
     "${configs[@]}"
 awk '
     /^RUN .*cargo |^RUN target=/ {
@@ -42,12 +56,12 @@ SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
 # Every image says what it is (PRD 0040 R-7): no image of this repository is a production release.
 docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
     --label "org.opencontainers.image.description=FuzzyPeanut $image: development release, not for production" \
-    --label org.opencontainers.image.source=https://github.com/fuzzypeanut/fuzzypeanut \
-    --label "org.opencontainers.image.revision=$revision" --label org.opencontainers.image.licenses=Apache-2.0 \
+    --label "org.opencontainers.image.source=$source_url" \
+    --label "org.opencontainers.image.revision=$source_revision" --label org.opencontainers.image.licenses=Apache-2.0 \
     --tag "ghcr.io/fuzzypeanut/$image:git-$revision" \
     --output "type=oci,dest=$work/$image.oci.tar,rewrite-timestamp=true" \
     "${args[@]}" --file "$work/Dockerfile" "$work/source/$context"
-python3 tools/distribution/describe_image.py "$work/$image.oci.tar" "$arch" >"$work/$image.digest"
+python3 tools/distribution/describe_image.py "$work/$image.oci.tar" "$arch" "$source_revision" >"$work/$image.digest"
 printf '%s\n' "$revision" >"$work/$image.revision"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -cf "$work/$image.notices.tar" \
     -C "$work/notices" .

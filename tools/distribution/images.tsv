@@ -7,10 +7,10 @@ registry             .                                 components/registry/Docke
 deployment-controller components/deployment-controller  components/deployment-controller/Dockerfile -                                                  0.1.0
 gateway              components/gateway                components/gateway/Dockerfile               -                                                  0.1.0
 shell                .                                 components/shell/Dockerfile                 vite.config.ts                                     0.1.0
-contacts             .                                 components/contacts-starter/Dockerfile      web/vite.config.mjs                                1.0.0
-calendar             .                                 components/calendar/Dockerfile              web/vite.config.mjs                                1.0.0
-mail                 .                                 components/mail/Dockerfile                  web/vite.config.mjs                                1.0.0
+contacts             components/contacts-starter       components/contacts-starter/Dockerfile      web/vite.config.mjs                                1.0.0
+calendar             components/calendar               components/calendar/Dockerfile              web/vite.config.mjs                                1.0.0
+mail                 components/mail                   components/mail/Dockerfile                  web/vite.config.mjs                                1.0.0
 documents            .                                 components/documents/Dockerfile             vite.authority.config.ts,vite.native.config.ts     1.0.0
 spreadsheets         .                                 components/spreadsheets/Dockerfile          vite.worker.config.ts,vite.native.config.ts        1.0.0
 presentations        .                                 components/presentations/Dockerfile         vite.native.config.ts                              1.0.0
-files                .                                 components/files/Dockerfile                 web/vite.config.mjs                                1.0.0
+files                components/files                  components/files/Dockerfile                 web/vite.config.mjs                                1.0.0

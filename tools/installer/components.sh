@@ -1,0 +1,55 @@
+# shellcheck shell=bash
+# The applications that moved to repositories of their own (PRD 0052 R-6). compat/suite.json is the pinned suite
+# manifest, in the D-5 format the application repositories use: each component's plugin id, repository, the version
+# this checkout publishes it as, and the exact commit qualified with this platform revision. An application it does
+# not list (Documents, Spreadsheets, Presentations) is still built from components/.
+#
+# Sourced from the repository root by suite.sh and the release scripts (tools/distribution). Needs git, jq and tar.
+#
+#   component_pin APP FIELD   APP's FIELD in the manifest; fails for an application it does not list
+#   component_source APP      prints the directory to build APP from: the contributor's local checkout in
+#                             FP_COMPONENT_DIR_<APP> (such as FP_COMPONENT_DIR_FILES=~/src/files), or else the pinned
+#                             commit, fetched alone (depth 1) and checked to be that commit, then kept by commit in
+#                             ${XDG_CACHE_HOME:-~/.cache}/fuzzypeanut/components, so a later build needs no network
+components_manifest=compat/suite.json
+
+component_pin() {
+    jq -er --arg id "org.fuzzypeanut.$1" --arg field "$2" \
+        '.components[] | select(.id == $id) | .[$field] | select(type == "string")' "$components_manifest" 2>/dev/null
+}
+
+component_source() {
+    local app=$1 override="FP_COMPONENT_DIR_${1^^}" repository commit cache partial
+    if [[ -n "${!override:-}" ]]; then
+        [[ -f "${!override}/Dockerfile" && -f "${!override}/package.py" ]] ||
+            { echo "$override=${!override} is not a checkout of the $app repository." >&2; return 1; }
+        printf '    %s: the local checkout %s (%s), not the commit compat/suite.json pins\n' "$app" "${!override}" \
+            "$override" >&2
+        (cd "${!override}" && pwd -P)
+        return
+    fi
+    repository=$(component_pin "$app" repository) && commit=$(component_pin "$app" commit) ||
+        { echo "$components_manifest pins no repository and commit for $app." >&2; return 1; }
+    [[ "$repository" == https://* && "$commit" =~ ^[0-9a-f]{40}$ ]] ||
+        { echo "$components_manifest: $app needs an https repository and a full commit hash." >&2; return 1; }
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}/fuzzypeanut/components
+    if [[ ! -f "$cache/$app-$commit/Dockerfile" ]]; then
+        mkdir -p "$cache"
+        partial=$(mktemp -d "$cache/.$app.XXXXXXXX")
+        # Git checks every fetched object against its hash, so the tree is exactly the pinned commit's.
+        if ! git init -q "$partial/git" ||
+            ! git -C "$partial/git" -c transfer.fsckObjects=true fetch -q --depth 1 "$repository" "$commit" ||
+            [[ "$(git -C "$partial/git" rev-parse --verify -q 'FETCH_HEAD^{commit}')" != "$commit" ]]; then
+            rm -rf -- "$partial"
+            echo "Could not fetch $app from $repository at $commit." >&2
+            return 1
+        fi
+        mkdir "$partial/tree"
+        git -C "$partial/git" archive FETCH_HEAD | tar -x -C "$partial/tree"
+        rm -rf -- "${cache:?}/$app-$commit"
+        mv "$partial/tree" "$cache/$app-$commit"
+        rm -rf -- "$partial"
+        printf '    %s: fetched %s at %s and checked the commit\n' "$app" "$repository" "$commit" >&2
+    fi
+    printf '%s\n' "$cache/$app-$commit"
+}

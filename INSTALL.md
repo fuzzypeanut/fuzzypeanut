@@ -118,7 +118,7 @@ bash tools/installer/suite.sh install
 
 In a clone, `FP_SOURCE=local` is the default and the only choice: the clone installs what it builds. `install` does the following:
 
-1. Builds every platform and application image from this checkout.
+1. Builds every platform and application image. The platform, Documents, Spreadsheets and Presentations come from this checkout. Contacts, Files, Mail and Calendar come from their own repositories at the exact commits pinned in [`compat/suite.json`](compat/suite.json). Each commit is fetched once and checked, then kept in `~/.cache/fuzzypeanut/components`, so later builds need no network for it. To build your own checkout of one of them instead, set `FP_COMPONENT_DIR_FILES` (or `_CONTACTS`, `_MAIL`, `_CALENDAR`) to its directory. Images are tagged with this checkout's revision, so remove that application's two images (`fuzzypeanut-files` and `fuzzypeanut-files-web` with that tag) before rebuilding it.
 2. Generates a local certificate authority, server certificates, database credentials, platform keys, a local publisher key, a local index key and the deployment controller's workload certificate authority.
 3. Starts PostgreSQL, provisions a separate database and roles for each platform service, and runs migrations.
 4. Creates the first administrator account, the default organization and its `members` group.

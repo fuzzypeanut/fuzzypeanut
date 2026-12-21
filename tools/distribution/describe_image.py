@@ -37,7 +37,9 @@ def notice_bundles(layers):
         listed |= components(c["purl"] for c in inventory["components"])
     return listed
 
-def describe(archive, architecture):
+def describe(archive, architecture, revision=None):
+    """The digest of ARCHIVE's linux/ARCHITECTURE image; with REVISION, its org.opencontainers.image.revision label
+    must name that commit (a moved application's pinned commit, PRD 0052 R-6)."""
     with tarfile.open(archive, "r:") as store:
         def read(path):
             with store.extractfile(path) as stream:
@@ -63,6 +65,9 @@ def describe(archive, architecture):
         config = json.loads(blob(manifest["config"]))
         if (config["os"], config["architecture"]) != ("linux", architecture):
             raise ValueError("Image platform mismatch")
+        labels = config.get("config", {}).get("Labels") or {}
+        if revision is not None and labels.get("org.opencontainers.image.revision") != revision:
+            raise ValueError(f"Image was not built from {revision}")
         listed = notice_bundles(blob(layer) for layer in manifest["layers"])
         predicates, scanned = set(), set()
         for record in descriptors:
@@ -85,9 +90,18 @@ def describe(archive, architecture):
             p.startswith("https://slsa.dev/provenance/") for p in predicates
         ):
             raise ValueError("SBOM or provenance missing")
-        if scanned != listed:
+        # A binary built with cargo-auditable (the application repositories, PRD 0052 R-6) carries its crate list,
+        # which the scanner reads too. That list comes from `cargo metadata`, so it also names crates that are not
+        # compiled for the target (host-only proc-macro features, other platforms). notices.sh has already checked
+        # the bundle against `cargo tree` for the target, so extra crates are allowed in the SBOM; every crate in the
+        # bundle must still be in it, and nothing else may differ.
+        extra = scanned - listed
+        if listed - scanned or any(not purl.startswith("pkg:cargo/") for purl in extra):
             raise ValueError("SBOM differs from the notice bundles: not in SBOM "
-                             f"{sorted(listed - scanned)}, not in notices {sorted(scanned - listed)}")
+                             f"{sorted(listed - scanned)}, not in notices {sorted(extra)}")
+        if extra:
+            print(f"SBOM also lists {len(extra)} crates from the binary's cargo-auditable record that `cargo tree` "
+                  f"does not link for this target: {' '.join(sorted(extra))}", file=sys.stderr)
         return image["digest"]
 
 
