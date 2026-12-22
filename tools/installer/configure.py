@@ -308,6 +308,10 @@ def mail_servers(scope, uid):
         if block is None or block.prefixlen < (24 if block.version == 4 else 64):
             raise SystemExit(f"{server.get('id', '?')}: network must be an address block such as 192.168.1.20/32, "
                              "no wider than /24 (IPv6 /64).")
+        # suite.sh keeps this text for the chart, and Kubernetes takes only the canonical form. Python also reads a
+        # dotted mask (/255.255.255.0), a padded prefix (/024) and an IPv6 scope (%eth0).
+        if value != str(block) or "%" in value:
+            raise SystemExit(f"{server.get('id', '?')}: write network as {re.sub('%[^/]*', '', str(block))}.")
 
     providers, seen = [], set()
     for server in servers if isinstance(servers, list) else [None]:

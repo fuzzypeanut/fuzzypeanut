@@ -191,6 +191,23 @@ bash "$suite" mail-servers "$work/mail-servers.json"
 kubectl -n fp-workloads get networkpolicy fp-egress-profile-mail-destinations -o json | jq -e --arg cidr "$mail_address/32" '
     .spec.egress == [{to: [{ipBlock: {cidr: $cidr}}], ports: [{protocol: "TCP", port: 3465}, {protocol: "TCP", port: 3993}]}]' >/dev/null
 pass 'mail-servers on Helm refused a server without network, then approved the private mail server; the chart'"'"'s mail-destinations policy admits only its address on ports 3465 and 3993, and Mail restarted'
+# A block that Python reads but Kubernetes refuses is refused before anything changes: the approved networks, Mail's
+# destinations and the policy stay as they were, so later releases still render.
+mail_egress_state() {
+    sha256sum "$FP_HOME/state/mail-egress.json" &&
+    kubectl -n fp-workloads get secret "fp-application-$(scope_hash org.fuzzypeanut.mail)" -o jsonpath='{.data}' &&
+    kubectl -n fp-workloads get networkpolicy fp-egress-profile-mail-destinations -o jsonpath='{.spec}'
+}
+before=$(mail_egress_state)
+for refused in 192.168.1.0/255.255.255.0 192.168.1.0/0.0.0.255 192.168.1.0/024 fe80::1%eth0/128; do
+    jq --arg network "$refused" '.servers[0].network = $network' "$work/mail-servers.json" >"$work/mail-servers-refused.json"
+    if bash "$suite" mail-servers "$work/mail-servers-refused.json" >"$work/mail-servers.out" 2>&1; then
+        echo "mail-servers accepted the network $refused" >&2; exit 1
+    fi
+    grep -q 'write network as' "$work/mail-servers.out"
+    [[ "$(mail_egress_state)" == "$before" ]] || { echo "refusing the network $refused changed the approved state" >&2; exit 1; }
+done
+pass 'mail-servers on Helm refused a dotted mask, a host mask, a padded prefix and a scoped address, and left the approved networks, Mail'"'"'s destinations and the policy unchanged'
 workloads_running 'after mail-servers'
 FP_TEST_MAIL_PASSWORD=$mail_password browser members
 # PRD 0042: Contacts shows the actions Calendar and Mail contribute, and each opens its provider's composer, with the
