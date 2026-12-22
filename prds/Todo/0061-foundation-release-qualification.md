@@ -36,10 +36,10 @@ These were left open when their PRDs moved to Done. Each is a release gate, not 
 
 | From | Gate |
 | --- | --- |
-| [0005](../Done/0005-conformance-plugin.md), [0005-3](../Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall: the Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation; fix or document before release. |
+| [0005](../Done/0005-conformance-plugin.md), [0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall: the Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation; fix or document before release. |
 | [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | A recovery-specific multi-replica measurement (AR-4). The chart and Compose run one replica of each platform service, so AC-7 relies on PRD 0002's evidence. |
-| [0012-4](../Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
-| [0013](../Done/0013-files-native.md) Files | ARM64 measurements, VersityGW licensing, security and operational qualification. |
+| [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
+| [0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) Files | ARM64 measurements, VersityGW licensing, security and operational qualification. |
 | [0014-3](../Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](../../components/documents/LICENSING.md)). |
 | [0015-3](../Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |
 | [0016](../Done/0016-presentations-native.md#outstanding-qualification) Presentations | Dependency advisories, public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |

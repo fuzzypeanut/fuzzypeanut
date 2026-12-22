@@ -10,42 +10,42 @@ All *release*. Use a fresh `tools/installer/suite.sh install` ([INSTALL.md](../I
 - [ ] Enrollment, organization invitation, authenticator replacement and administrator reset. [PRD 0008](../prds/Done/0008-native-enrollment-completion.md); [verification-prd-0008](verification-prd-0008.md).
 - [ ] Authentication providers: profile staging, activation and browser binding migration. [PRD 0019](../prds/Done/0019-oidc-profile-and-binding-administration.md); [verification-prd-0019](verification-prd-0019.md).
 - [ ] Organization members, role editing and Audit filtering and export. [PRD 0018](../prds/Done/0018-organization-and-audit-administration.md); [verification-prd-0018](verification-prd-0018.md).
-- [ ] Contacts, Calendar (all four views, event editor, recurrence and sharing dialogs) and Mail (three-pane reader, compose). [PRD 0005](../prds/Done/0005-conformance-plugin.md), [PRD 0012-2](../prds/Done/0012-2-calendar-organize-and-share.md), [PRD 0011](../prds/Done/0011-mail-proposal.md) M1-01.
-- [ ] Files, Documents, Spreadsheets and Presentations (library, editor, sharing and comments; Presentations playback). [PRD 0013](../prds/Done/0013-files-native.md), [0014](../prds/Done/0014-documents-native.md), [0015](../prds/Done/0015-spreadsheets-native.md), [0016](../prds/Done/0016-presentations-native.md#outstanding-qualification).
+- [ ] Contacts, Calendar (all four views, event editor, recurrence and sharing dialogs) and Mail (three-pane reader, compose). [PRD 0005](../prds/Done/0005-conformance-plugin.md), [PRD 0012-2](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-2-calendar-organize-and-share.md), [PRD 0011](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0011-mail-proposal.md) M1-01.
+- [ ] Files, Documents, Spreadsheets and Presentations (library, editor, sharing and comments; Presentations playback). [PRD 0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md), [0014](../prds/Done/0014-documents-native.md), [0015](../prds/Done/0015-spreadsheets-native.md), [0016](../prds/Done/0016-presentations-native.md#outstanding-qualification).
 
 ## Client interoperability
 
 A client on another device needs an installation it can reach: install with `FP_BIND`, `FP_APP_HOST` and `FP_ADMIN_HOST` set for your private network ([remote access](../INSTALL.md#4-trust-the-development-certificate)) and trust `development-ca.crt` on the device. In the app, **Connected devices** issues a per-client password after reauthentication. CardDAV is at `https://<app host>/dav/carddav/` and CalDAV at `https://<app host>/dav/caldav/` (discovery at `/.well-known/carddav` and `/.well-known/caldav`). For each client, record version and platform, and check account setup from the server URL, book or calendar selection, create, edit and delete in both directions, reconnect, incremental sync, a stale-write conflict and revocation (the next sync fails).
 
-- [ ] CardDAV with Thunderbird. [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md); record in [verification-prd-0005](verification-prd-0005.md).
-- [ ] CardDAV with Apple Contacts (macOS or iOS). [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md).
-- [ ] CardDAV with DAVx5 (Android). [PRD 0005-2](../prds/Done/0005-2-contacts-carddav.md).
-- [ ] CalDAV with Thunderbird, beyond the operations already recorded, including recurrence and shared-calendar writes. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md); record in [verification-calendar](verification-calendar.md).
-- [ ] CalDAV with Apple Calendar. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
-- [ ] CalDAV with DAVx5. [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
-- [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](../prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
+- [ ] CardDAV with Thunderbird. [PRD 0005-2](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md); record in [verification-prd-0005](verification-prd-0005.md).
+- [ ] CardDAV with Apple Contacts (macOS or iOS). [PRD 0005-2](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md).
+- [ ] CardDAV with DAVx5 (Android). [PRD 0005-2](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md).
+- [ ] CalDAV with Thunderbird, beyond the operations already recorded, including recurrence and shared-calendar writes. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md); record in [verification-calendar](verification-calendar.md).
+- [ ] CalDAV with Apple Calendar. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
+- [ ] CalDAV with DAVx5. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
+- [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](../components/mail/VERIFICATION.md).
 - [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](../prds/Done/0016-4-presentations-office-interoperability.md).
-- [ ] WebDAV for Files with Windows Explorer, macOS Finder and GNOME Files at `https://<app host>/dav/webdav/`, with an application password from **Connected devices** in Files: mount, browse, upload a large file, edit a file (a new revision appears in Files), rename, move, delete (the item goes to the trash), and revocation (the next request fails). Record client version and platform. [PRD 0048](../prds/Done/0048-files-interoperability.md) D-3; record in [Files verification](../components/files/VERIFICATION.md#prd-0048-traceability-webdav-and-desktop-sync).
-- [ ] Files external storage with a real S3-compatible provider (for example Backblaze B2 or Wasabi): approve it with `suite.sh files-external-storage` on an installation made with `FP_FILES_EXTERNAL_STORAGE=1`, create an external folder, upload, download and preview a large file, add a revision, delete a file permanently (its objects leave the bucket), and delete the folder. Record the provider, region and Files version. [PRD 0048](../prds/Done/0048-files-interoperability.md) E-18; record in [Files verification](../components/files/VERIFICATION.md#prd-0048-increment-2-traceability-external-storage).
+- [ ] WebDAV for Files with Windows Explorer, macOS Finder and GNOME Files at `https://<app host>/dav/webdav/`, with an application password from **Connected devices** in Files: mount, browse, upload a large file, edit a file (a new revision appears in Files), rename, move, delete (the item goes to the trash), and revocation (the next request fails). Record client version and platform. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) D-3; record in [Files verification](../components/files/VERIFICATION.md#prd-0048-traceability-webdav-and-desktop-sync).
+- [ ] Files external storage with a real S3-compatible provider (for example Backblaze B2 or Wasabi): approve it with `suite.sh files-external-storage` on an installation made with `FP_FILES_EXTERNAL_STORAGE=1`, create an external folder, upload, download and preview a large file, add a revision, delete a file permanently (its objects leave the bucket), and delete the folder. Record the provider, region and Files version. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) E-18; record in [Files verification](../components/files/VERIFICATION.md#prd-0048-increment-2-traceability-external-storage).
 
 ## Signed releases in owner-dev
 
 Owner-dev runs from its dedicated checkout ([owner-dev operations](../components/deploy/owner-dev.md#operate-from-the-dedicated-owner-dev-checkout)).
 
 - [ ] Back up and reinstall owner-dev. It was installed before PRD 0031 increment 7, so its databases cannot apply the edited migrations (owner decision 2026-12-12, [decision register](decisions.md)). Take the private backups first. The items below need it.
-- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `components/contacts-starter/tests/browser-sharing.mjs`. [PRD 0017](../prds/Done/0017-contacts-address-book-sharing.md).
-- [ ] Deploy signed Contacts with CardDAV protocol conformance (dev.23 or later). [PRD 0005-3](../prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
-- [ ] Sign and deploy Calendar with shared-calendar CalDAV writes (dev.14 or later). [PRD 0012-4](../prds/Done/0012-4-calendar-interoperate.md).
+- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `components/contacts-starter/tests/browser-sharing.mjs`. [PRD 0017](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0017-contacts-address-book-sharing.md).
+- [ ] Deploy signed Contacts with CardDAV protocol conformance (dev.23 or later). [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
+- [ ] Sign and deploy Calendar with shared-calendar CalDAV writes (dev.14 or later). [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 
 ## Owner acceptances and approvals
 
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
-- [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](../prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
+- [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
 - [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](../prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](../prds/Todo/0050-spreadsheets-office-fidelity.md).
-- [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](../prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](../prds/Todo/0055-contacts-provider-migration.md).
+- [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## One-time GitHub setup for PRD 0040
