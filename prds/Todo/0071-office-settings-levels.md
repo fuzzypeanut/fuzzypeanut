@@ -1,0 +1,29 @@
+# PRD 0071 — Documents, Spreadsheets and Presentations: settings levels
+
+Status: **Not started; proposed 2026-12-22.** Applies [PRD 0066](0066-settings-levels.md) to the three Office applications. It moves with them when they get their own repositories ([0052](0052-component-repositories.md)). The Office feature freeze must be lifted, or this work exempted, before it starts.
+
+## Current state
+
+None of the three has server or organization settings or stores preferences on the server. Documents keeps its default page setup, editor preferences and library layout in the browser. Presentations keeps its editor preferences there, and Spreadsheets its theme. They are lost on another device, and an administrator can't set a standard.
+
+## Settings
+
+| Application | Setting | Level | Rule |
+| --- | --- | --- | --- |
+| Documents | Default page size, orientation and margins for new documents | Server, organization, personal | `override` |
+| Documents | Editor preferences and library layout | Personal | |
+| Spreadsheets | Theme | Personal | |
+| Presentations | Editor preferences | Personal | |
+
+## Requirements
+
+| ID | Measurable acceptance criterion | Verification |
+| --- | --- | --- |
+| O-1 | Each application declares the settings above and implements settings v1, including diagnosis. | Shared contract fixtures |
+| O-2 | New documents use the effective page setup. Existing documents and imported files don't change. | Service and browser tests: default, personal change, locked |
+| O-3 | Personal settings follow the member to another browser. A value already in the browser is saved once to the server if the member has none there, then removed from the browser. | Browser test with two contexts |
+| O-4 | If the server can't be reached, the editor opens with the last known values and says that settings could not be loaded. | Browser test |
+
+## Out of scope
+
+- Organization templates and fonts.
