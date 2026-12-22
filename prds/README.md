@@ -30,7 +30,7 @@ These are planning baselines. Each milestone must be refined into independently 
 
 ## Phase 3 — interoperable applications
 - Scope: Files, Contacts, Calendar and Mail as native independent plugins, including real IMAP/SMTP and standards-based exchange.
-- Non-goals: building mail transport or depending on other plugins' internal tables.
+- Non-goals: building mail transport as a prerequisite or shortcut for the client, or depending on other plugins' internal tables. Optional native mail hosting is separately gated under 0058.
 - Dependencies: verified Phase 2; optional capabilities must degrade gracefully.
 - Contracts/data: plugin-owned schemas, contacts autocomplete, storage references, calendar invitations and mail delivery APIs.
 - Security: per-resource permissions, HTML sanitization, remote image blocking, header injection prevention and secure transports.
@@ -82,7 +82,28 @@ These are planning baselines. Each milestone must be refined into independently 
    - [0052 Component repositories](Todo/0052-component-repositories.md) needs 0040's release scheme and 0031's install path.
    - [0053 Developer, installation and distribution scopes](Todo/0053-ecosystem-follow-ons.md): INST-01 replaces the installer's hardcoded application list with a selection resolved from manifests, after 0043 has inverted the editors' edges.
    - [0054 Capability provider administration](Todo/0054-capability-provider-administration.md), then the provider and migration follow-ups that reuse it: [0055 Contacts migration](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md), [0056 Calendar migration](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md), [0057 Calendar resource booking](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0057-calendar-resource-booking.md).
-   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md): deferred (2026-12-17) until after Mail moves to its own repository (0052), then specified in depth with the owner.
+   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md): proposed 2026-12-22 owner-directed native Rust hosting change; after Mail repository transition (0052 R-7), Mail delivery fixes 0062–0065 and settings prerequisites 0066–0067. Keep existing external-client workflows and production-security gates. Review 0072 first; implementation order by the numbered dependency graph, with public exposure only after qualification. The full matrix and PRDs live in Mail, not in the platform repository.
+   - [0072 Native Mail: Baseline and parity contract](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md)
+   - [0073 Native Mail: Hosting lifecycle and domain provisioning](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0073-mail-hosting-lifecycle-and-domain-provisioning.md)
+   - [0074 Native Mail: Authentication and channel security](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0074-mail-authentication-and-channel-security.md)
+   - [0075 Native Mail: SMTP ingress and anti-relay safeguards](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0075-mail-smtp-ingress-and-anti-relay-safeguards.md)
+   - [0076 Native Mail: Address rewriting, maps and routing](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md)
+   - [0077 Native Mail: Durable outbound delivery and queue engine](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0077-mail-durable-outbound-delivery-and-queue-engine.md)
+   - [0078 Native Mail: MTA transports and extension interfaces](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0078-mail-mta-transports-and-extension-interfaces.md)
+   - [0079 Native Mail: Native mailbox storage and delivery](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0079-mail-native-mailbox-storage-and-delivery.md)
+   - [0080 Native Mail: IMAP server and extensions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0080-mail-imap-server-and-extensions.md)
+   - [0081 Native Mail: POP3, submission relay and protocol proxying](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0081-mail-pop3-submission-relay-and-protocol-proxying.md)
+   - [0082 Native Mail: Sharing, quotas, retention and policy](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0082-mail-sharing-quotas-retention-and-policy.md)
+   - [0083 Native Mail: Search, indexing and repair](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0083-mail-search-indexing-and-repair.md)
+   - [0084 Native Mail: Spam analysis core and policy](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0084-mail-spam-analysis-core-and-policy.md)
+   - [0085 Native Mail: Sieve and native mail automation](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0085-mail-sieve-and-native-mail-automation.md)
+   - [0086 Native Mail: Mail authentication, signing and reports](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0086-mail-mail-authentication-signing-and-reports.md)
+   - [0087 Native Mail: Reputation, greylisting and abuse controls](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0087-mail-reputation-greylisting-and-abuse-controls.md)
+   - [0088 Native Mail: Statistical learning and fuzzy scanning](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0088-mail-statistical-learning-and-fuzzy-scanning.md)
+   - [0089 Native Mail: External integrations and extensibility](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0089-mail-external-integrations-and-extensibility.md)
+   - [0090 Native Mail: Administrative tooling and diagnosis](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0090-mail-administrative-tooling-and-diagnosis.md)
+   - [0091 Native Mail: Migration, recovery and format compatibility](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0091-mail-migration-recovery-and-format-compatibility.md)
+   - [0092 Native Mail: Production qualification and parity closure](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0092-mail-production-qualification-and-parity-closure.md)
    - [0059 Provider roadmap](Todo/0059-provider-roadmap.md) and [0060 AI roadmap](Todo/0060-ai-roadmap.md), Track D after the core product.
    - [0061 Foundation release qualification](Todo/0061-foundation-release-qualification.md) last: it collects every production gate.
 
