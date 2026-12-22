@@ -12,7 +12,7 @@ All phases are required product scope, not an MVP. SPECIFICATION.md defines comp
 
 Gates per PRD: implementation readiness (approved relevant decisions and testable contracts); verification readiness (environment and test dependencies); release readiness (actual passing applicable tests, documented limitations, human review). No unrelated phase blocks progress; no security gate bypass or unverified release claim. Use explicit states not started, implemented/unverified, verified, blocked. Keep evidence paths, commands and results in STATUS/PRD. Request approval for consequential unresolved decisions, not routine reversible implementation details.
 
-Open PRDs are numbered in the order they will run; see the [execution order](../prds/README.md#execution-order). The [definition of done](decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13) moves production gates to PRD 0061 and manual gates to the [owner checklist](owner-checklist.md).
+Open PRDs run in the [execution order](../prds/README.md#execution-order) of the PRD index, not in number order. The [definition of done](decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13) moves production gates to PRD 0061 and manual gates to the [owner checklist](owner-checklist.md).
 
 The [ADR 009 inventory](infrastructure-providers.md#roadmap) sequences capability interfaces with their bundled defaults. Add alternate providers through dependent PRDs and behavioral conformance without requiring every alternative for the initial release.
 
