@@ -77,7 +77,7 @@ start_server() {
     docker run -d --name "$project-server" --network "$network" --network-alias mail --network-alias imposter \
         --memory 768m --cpus 1 -v "$root/mailserver:/certs:ro" \
         -e JAVA_OPTS=-Xmx384m -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email \
-            -Dgreenmail.users=alice:alice-secret@example.test,bob:bob-secret@example.test,carol:carol-secret@example.test,dave:dave-secret@example.test,erin:erin-secret@example.test,frank:frank-secret@example.test,perf:perf-secret@example.test,$dovecot_users \
+            -Dgreenmail.users=alice:alice-secret@example.test,bob:bob-secret@example.test,carol:carol-secret@example.test,dave:dave-secret@example.test,erin:erin-secret@example.test,grace:grace-secret@example.test,perf:perf-secret@example.test,$dovecot_users \
             -Dgreenmail.tls.keystore.file=/certs/mail.p12 -Dgreenmail.tls.keystore.password=fixture-keystore -Dgreenmail.api.hostname=0.0.0.0" \
         "$greenmail" >/dev/null
 }
@@ -214,7 +214,19 @@ run_phase reconcile_unknown_missing
 expect 'content of an ambiguous message without a copy' "$(stored 'Unknown copy')" 'true true'
 run_phase reconcile_resent
 run_phase reconcile_relayed
+# Move the clock while a lookup is waiting for the paused server: its outdated result must not hold up the next one.
+docker pause "$project-server" >/dev/null
+as_owner <<'SQL'
+UPDATE submission SET reconcile_next=clock_timestamp() WHERE subject='Never saved';
+SQL
+for _ in $(seq 1 30); do
+    waiting=$(submission_row 'Never saved' 'coalesce(lease_until > clock_timestamp(), false)')
+    [ "$waiting" = f ] || break
+    sleep 1
+done
+expect 'a lookup waiting for the server' "$waiting" t
 close_window 'Never saved'
+docker unpause "$project-server" >/dev/null
 run_phase reconcile_relayed_missing
 expect 'content of a delivered message without a copy' "$(stored 'Never saved')" 'false false'
 echo 'PASS finished searches of delivered messages keep no content; an ambiguous message keeps it for a resend'
