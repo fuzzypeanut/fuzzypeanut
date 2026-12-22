@@ -2,7 +2,7 @@
 
 Read CHARTER.md, SPECIFICATION.md, docs/review-amendments.md, docs/decisions.md, docs/roadmap.md, docs/handoff.md, STATUS.md and the active PRD before changing code. The product specification is binding except where the explicit amendments supersede it. Existing architecture, security, contracts, design and manifest documents are proposals to reconcile, not evidence of implementation. Do not access or modify the archived v1 or Craft Anything workspace.
 
-- Native plugin-driven groupware platform; never wrap complete third-party end-user applications. Use mature infrastructure and libraries, not reinvented authentication or cryptography.
+- Native plugin-driven groupware platform; never wrap complete third-party end-user applications. Use mature infrastructure and libraries, not reinvented authentication or cryptography. PRD 0058 is the owner-directed exception to preferring complete third-party mail server daemons: independently implement Mail hosting functionality in Rust rather than requiring Postfix, Dovecot CE/Pigeonhole or Rspamd at runtime; continue to prefer mature vetted libraries for parsing, protocol, authentication and cryptography. This exception changes no security, licensing, settings, dependency or production gates.
 - Rust-first core backend. Implement PRD 0002 directly in Rust and preserve the superseded Python prototype in Git. Plugins may use any conforming backend language. Use Svelte/TypeScript/Vite for the first-party frontend. PostgreSQL, RabbitMQ, cache under ADR 010, S3-compatible storage and Rust/WASM for justified editing engines remain in scope. No React. Docker Compose and Helm are mandatory peers.
 - Independent component build, release, test, data ownership and public contracts. No cross-component internal imports, cross-service SQL, hardcoded application registration or arbitrary gateway destinations.
 - All development and test tooling runs in containers. Use workspace-write sandbox and request approval for specific Docker commands as needed. Never bypass host permissions, mount the Docker socket into web services, or disable the sandbox globally. Do not touch unrelated host containers or volumes.
@@ -24,7 +24,7 @@ Read CHARTER.md, SPECIFICATION.md, docs/review-amendments.md, docs/decisions.md,
 Always prefer the simplest implementation that satisfies the documented functional, security and operational requirements.
 
 - Prefer a static executable over an operating system userspace.
-- Prefer a mature library over a custom implementation.
+- Prefer a mature library over a custom implementation. The PRD 0058 exception applies to complete reference mail daemons, not appropriate vetted libraries.
 - Prefer an existing standard over a proprietary protocol.
 - Prefer a generic protocol wrapper over numerous vendor-specific adapters.
 - Prefer shared infrastructure over duplicated infrastructure.
