@@ -1,6 +1,6 @@
 # PRD — Cross-app contextual actions
 
-Status: **Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented and verified: CA-1 to CA-11 are met (see [Implementation and evidence](#implementation-and-evidence)); installer run [50939824877](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/50939824877) closed CA-11 (PR #136).** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
+Status: **Done. Approved 2026-12-17 ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)). Implemented and verified: CA-1 to CA-11 are met (see [Implementation and evidence](#implementation-and-evidence)); installer run [50939824877](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/50939824877) closed CA-11 (PR #136).** It closes divergence D-6 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md).
 
 ## Decision
 
@@ -14,7 +14,7 @@ Most of the parts already exist, but no one uses them:
 
 - The manifest schema has `registrations.extensionPoints` (ID, version, contract artifact) and `registrations.contributions` (ID, point, version, handler, label, order, permission). The schema is in `contracts/plugin-manifest.schema.json`. The Registry checks that contribution IDs are unique and that extension points sit in the owner's namespace (`components/registry/src/manifest.rs`). No first-party package declares either.
 - `GET /api/v1/registry/contributions` (`contracts/shell/v1.openapi.yaml`, operation `listApplications`) returns only the authorized application catalog. The Gateway builds it per user (`components/gateway/src/browser.rs`, `authorized_catalog`), and the Shell polls it every 2 s (`components/shell/src/App.svelte`, `refreshInterval`).
-- Optional features already appear and disappear live. The Shell pushes optional capability bindings to a mounted module through `subscribeOptionalCapabilities`. PRD 0004 measured withdrawal within five seconds while the consumer stayed mounted ([0004](../Done/0004-shell-design-sdks.md), [optional capability rebinding](../Done/optional-capability-rebinding.md)).
+- Optional features already appear and disappear live. The Shell pushes optional capability bindings to a mounted module through `subscribeOptionalCapabilities`. PRD 0004 measured withdrawal within five seconds while the consumer stayed mounted ([0004](0004-shell-design-sdks.md), [optional capability rebinding](optional-capability-rebinding.md)).
 - That mechanism only works for features the consumer wrote itself, such as Mail's Attach from Files. Contacts cannot show a Create meeting action that Calendar provides, unless Contacts takes a dependency on Calendar and ships Calendar-specific code. The owner's model forbids that.
 
 ## Goal
@@ -50,7 +50,7 @@ The provider declares one contribution per action. Example for Calendar:
 - `permission` must be the permission of one of the provider's own routes. The Registry already resolves permission references (`REFERENCE_UNKNOWN`, [manifest contract](../../contracts/plugin-manifest.md)).
 - `handler` is a key that only the provider's frontend interprets. It is never a path or a URL.
 - The contribution creates no dependency or capability edge. Installing Calendar adds no Contacts → Calendar edge, and installing Contacts adds no Calendar → Contacts edge, so no cycle is possible (gap analysis D-2).
-- First-party IDs use `org.fuzzypeanut` ([PRD 0040](0040-official-container-distribution.md) D-E). Packages built before that change use `org.example`.
+- First-party IDs use `org.fuzzypeanut` ([PRD 0040](../Todo/0040-official-container-distribution.md) D-E). Packages built before that change use `org.example`.
 
 ### Serving contributions
 
@@ -171,7 +171,7 @@ Done in PR #136 and verified by installer run [50939824877](https://github.com/f
 
 ## Dependencies
 
-- [Optional capability rebinding](../Done/optional-capability-rebinding.md) and the [PRD 0004](../Done/0004-shell-design-sdks.md) catalog and mount ABI. Used unchanged.
-- [PRD 0031](../Done/0031-installation-from-sources.md) one-click installation, used to install the provider in CA-2.
+- [Optional capability rebinding](optional-capability-rebinding.md) and the [PRD 0004](0004-shell-design-sdks.md) catalog and mount ABI. Used unchanged.
+- [PRD 0031](0031-installation-from-sources.md) one-click installation, used to install the provider in CA-2.
 - The D-2 amendment to [PRD 0012](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-calendar-proposal.md), under which Calendar requires Contacts. It doesn't block this PRD. A contribution adds no edge either way.
-- The `org.fuzzypeanut` rename ([PRD 0040](0040-official-container-distribution.md) D-E) changes only IDs.
+- The `org.fuzzypeanut` rename ([PRD 0040](../Todo/0040-official-container-distribution.md) D-E) changes only IDs.

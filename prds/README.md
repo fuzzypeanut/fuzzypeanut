@@ -64,48 +64,84 @@ These are planning baselines. Each milestone must be refined into independently 
 
 - **Where PRDs live** (since 2026-12-22). A PRD for an application that has its own repository lives there: [Mail](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/prds/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/prds/README.md) and [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/prds/README.md). PRDs for the platform, for several applications, and for Documents, Spreadsheets and Presentations stay here; the Office PRDs move when those applications do ([0052](Todo/0052-component-repositories.md)).
 - This index covers every repository. Numbers are shared, and the next free one is taken here.
-- `Todo/` holds open PRDs, numbered in execution order. `Done/` holds closed PRDs, which keep their numbers.
+- `Todo/` holds open PRDs and `Done/` holds closed ones. PRDs keep their numbers. The [execution order](#execution-order) below decides what comes next, not the number.
 - **Definition of done** (owner, 2026-12-13): a PRD moves to `Done/` once its implementation is complete and its CI verification passes. Production release gates belong to [0061](Todo/0061-foundation-release-qualification.md). Manual owner gates are on the [owner checklist](../docs/owner-checklist.md) and do not keep a PRD open.
 - An application PRD has one PRD per increment. The first keeps the original number and the shared context; later done increments are `<number>-<increment>`, and open ones have their own number in `Todo/`.
 - Evidence directories and verification files keep the numbers they were written with, such as `docs/evidence/prd-0005`. The table below maps old numbers.
 
 ## Execution order
 
-1. [0040 Official container distribution](Todo/0040-official-container-distribution.md), next (owner decision 2026-12-13).
-2. [0041 External identity provider](Done/0041-external-identity-provider.md) (done).
-3. [0042 Cross-app contextual actions](Todo/0042-cross-app-contextual-actions.md).
-4. Application increments: [0043 Office editors require Files](Todo/0043-office-editors-require-files.md) (needs 0042), Mail [0044](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0044-mail-organize-and-find.md) (done), [0045](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0045-mail-daily-productivity.md) (done) and [0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) (done), Files [0047](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0047-files-storage-and-administration.md) (done) and [0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) (done), [0049 Documents Office fidelity](Todo/0049-documents-office-fidelity.md) and [0050 Spreadsheets Office fidelity](Todo/0050-spreadsheets-office-fidelity.md). Mail's increments only lack verification, so they come first among the apps; 0049 and 0050 need the owner to lift the Office feature freeze.
-5. Mail delivery fixes (proposed 2026-12-22, numbered after 0061 to keep existing numbers): [0062 Sent-copy reconciliation](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0062-mail-sent-copy-reconciliation.md), [0063 Retry keeps draft edits](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0063-mail-retry-preserves-drafts.md), [0064 Send authority](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0064-mail-send-authority.md) and [0065 Delivery isolation](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0065-mail-delivery-isolation.md), in that order and before Mail's first signed release ([0052](Todo/0052-component-repositories.md) R-5). They change the same worker, so implement them one at a time. Until 0052 R-7, each lands both in `components/mail` and in the [mail repository](https://github.com/fuzzypeanut/mail), with a regression test in each.
-6. Settings levels (proposed 2026-12-22): [0066 Server, organization and personal settings](Todo/0066-settings-levels.md) first, then [Mail 0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md), then [Files 0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md), [Contacts 0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md), [Calendar 0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) and [Office 0071](Todo/0071-office-settings-levels.md) in any order. Its place relative to 0040 and 0042 is the owner's decision.
-7. The rest, in dependency order:
-   - [0051 Complete-suite installation](Todo/0051-installation-complete-suite.md) closes once 0040 publishes the packages it verifies.
-   - [0052 Component repositories](Todo/0052-component-repositories.md) needs 0040's release scheme and 0031's install path.
-   - [0053 Developer, installation and distribution scopes](Todo/0053-ecosystem-follow-ons.md): INST-01 replaces the installer's hardcoded application list with a selection resolved from manifests, after 0043 has inverted the editors' edges.
-   - [0054 Capability provider administration](Todo/0054-capability-provider-administration.md), then the provider and migration follow-ups that reuse it: [0055 Contacts migration](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md), [0056 Calendar migration](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md), [0057 Calendar resource booking](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0057-calendar-resource-booking.md).
-   - [0058 Self-hosted mail](Todo/0058-integrated-mail-hosting.md): owner-approved 2026-12-22 native Rust hosting direction (implementation PRDs remain proposed; [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) confirmed 2026-12-22, with some questions open); after Mail repository transition (0052 R-7), Mail delivery fixes 0062–0065 and settings prerequisites 0066–0067. Keep existing external-client workflows and production-security gates. Complete 0072 and its open questions first; follow the Mail stage dependency graph, including 0077-A after 0074 and before 0075, then 0077-B after 0076. The 0075-I ingress gate unblocks downstream PRDs; full 0075 closure follows the downstream integration dependencies. Public exposure only after qualification. The full matrix and PRDs live in Mail, not in the platform repository.
-   - [0072 Native Mail: Baseline and parity contract](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md)
-   - [0073 Native Mail: Hosting lifecycle and domain provisioning](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0073-mail-hosting-lifecycle-and-domain-provisioning.md)
-   - [0074 Native Mail: Authentication and channel security](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0074-mail-authentication-and-channel-security.md)
-   - [0075 Native Mail: SMTP ingress and anti-relay safeguards](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0075-mail-smtp-ingress-and-anti-relay-safeguards.md)
-   - [0076 Native Mail: Address rewriting, maps and routing](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md)
-   - [0077 Native Mail: Durable outbound delivery and queue engine](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0077-mail-durable-outbound-delivery-and-queue-engine.md)
-   - [0078 Native Mail: MTA transports and extension interfaces](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0078-mail-mta-transports-and-extension-interfaces.md)
-   - [0079 Native Mail: Native mailbox storage and delivery](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0079-mail-native-mailbox-storage-and-delivery.md)
-   - [0080 Native Mail: IMAP server and extensions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0080-mail-imap-server-and-extensions.md)
-   - [0081 Native Mail: POP3, submission relay and protocol proxying](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0081-mail-pop3-submission-relay-and-protocol-proxying.md)
-   - [0082 Native Mail: Sharing, quotas, retention and policy](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0082-mail-sharing-quotas-retention-and-policy.md)
-   - [0083 Native Mail: Search, indexing and repair](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0083-mail-search-indexing-and-repair.md)
-   - [0084 Native Mail: Spam analysis core and policy](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0084-mail-spam-analysis-core-and-policy.md)
-   - [0085 Native Mail: Sieve and native mail automation](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0085-mail-sieve-and-native-mail-automation.md)
-   - [0086 Native Mail: Mail authentication, signing and reports](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0086-mail-mail-authentication-signing-and-reports.md)
-   - [0087 Native Mail: Reputation, greylisting and abuse controls](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0087-mail-reputation-greylisting-and-abuse-controls.md)
-   - [0088 Native Mail: Statistical learning and fuzzy scanning](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0088-mail-statistical-learning-and-fuzzy-scanning.md)
-   - [0089 Native Mail: External integrations and extensibility](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0089-mail-external-integrations-and-extensibility.md)
-   - [0090 Native Mail: Administrative tooling and diagnosis](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0090-mail-administrative-tooling-and-diagnosis.md)
-   - [0091 Native Mail: Migration, recovery and format compatibility](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0091-mail-migration-recovery-and-format-compatibility.md)
-   - [0092 Native Mail: Production qualification and parity closure](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0092-mail-production-qualification-and-parity-closure.md)
-   - [0059 Provider roadmap](Todo/0059-provider-roadmap.md) and [0060 AI roadmap](Todo/0060-ai-roadmap.md), Track D after the core product.
-   - [0061 Foundation release qualification](Todo/0061-foundation-release-qualification.md) last: it collects every production gate.
+This list decides the order of work. Numbers don't: they are identifiers, and stay the same when priorities change. Finished PRDs are not listed. Reordered 2026-12-22.
+
+### A. Already started
+
+These run alongside section B. 0051 and 0052 both wait on 0040.
+
+1. [0040](Todo/0040-official-container-distribution.md) Official container distribution. Real publication waits for the [owner actions](Todo/0040-official-container-distribution.md#owner-actions-manual).
+2. [0051](Todo/0051-installation-complete-suite.md) Complete-suite installation. Closes once 0040 publishes the packages it verifies.
+3. [0052](Todo/0052-component-repositories.md) Component repositories. Signed releases (R-5), installation from them (R-6), then removing the platform's copies (R-7).
+
+### B. Next, in this order
+
+| Step | PRD | Needs first |
+| --- | --- | --- |
+| 1 | [0062](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0062-mail-sent-copy-reconciliation.md) Mail: Sent-copy checks | Nothing |
+| 2 | [0063](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0063-mail-retry-preserves-drafts.md) Mail: retry keeps draft edits | 0062 |
+| 3 | [0064](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0064-mail-send-authority.md) Mail: send permission | 0063 |
+| 4 | [0065](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0065-mail-delivery-isolation.md) Mail: isolate slow deliveries | 0064 |
+| 5 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
+| 6 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
+| 7 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
+| 8 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
+| 9 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
+| 10 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
+
+Steps 1 to 4 change the same Mail worker, so they are done one at a time, and before Mail's first signed release (0052 R-5). Until 0052 R-7, each Mail, Files and Calendar change lands both in the application's repository and in `components/`, with a regression test in each.
+
+### C. Waiting for the owner to lift a feature freeze
+
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
+
+### D. Release qualification
+
+[0061](Todo/0061-foundation-release-qualification.md) Foundation release qualification collects the production gates for the suite. It does not wait for the optional work in sections E and F. Nothing is exposed publicly before it passes.
+
+### E. Native mail hosting (optional)
+
+[0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Work starts after 0052 R-7 and 0062 to 0067, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
+
+1. [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) Baseline and parity contract
+2. [0073](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0073-mail-hosting-lifecycle-and-domain-provisioning.md) Hosting lifecycle and domain provisioning
+3. [0074](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0074-mail-authentication-and-channel-security.md) Authentication and channel security
+4. [0077 stage A](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0077-mail-durable-outbound-delivery-and-queue-engine.md) Durable outbound delivery and queue engine
+5. [0075 stage I](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0075-mail-smtp-ingress-and-anti-relay-safeguards.md) SMTP ingress and anti-relay safeguards
+6. [0076](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0076-mail-address-rewriting-maps-and-routing.md) Address rewriting, maps and routing
+7. [0077 stage B](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0077-mail-durable-outbound-delivery-and-queue-engine.md) Durable outbound delivery and queue engine
+8. [0078](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0078-mail-mta-transports-and-extension-interfaces.md) MTA transports and extension interfaces
+9. [0079](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0079-mail-native-mailbox-storage-and-delivery.md) Native mailbox storage and delivery
+10. [0080](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0080-mail-imap-server-and-extensions.md) IMAP server and extensions
+11. [0081](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0081-mail-pop3-submission-relay-and-protocol-proxying.md) POP3, submission relay and protocol proxying
+12. [0082](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0082-mail-sharing-quotas-retention-and-policy.md) Sharing, quotas, retention and policy
+13. [0083](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0083-mail-search-indexing-and-repair.md) Search, indexing and repair
+14. [0084](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0084-mail-spam-analysis-core-and-policy.md) Spam analysis core and policy
+15. [0085](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0085-mail-sieve-and-native-mail-automation.md) Sieve and native mail automation
+16. [0086](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0086-mail-mail-authentication-signing-and-reports.md) Mail authentication, signing and reports
+17. [0087](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0087-mail-reputation-greylisting-and-abuse-controls.md) Reputation, greylisting and abuse controls
+18. [0075 completion](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0075-mail-smtp-ingress-and-anti-relay-safeguards.md) SMTP ingress and anti-relay safeguards
+19. [0088](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0088-mail-statistical-learning-and-fuzzy-scanning.md) Statistical learning and fuzzy scanning
+20. [0089](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0089-mail-external-integrations-and-extensibility.md) External integrations and extensibility
+21. [0090](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0090-mail-administrative-tooling-and-diagnosis.md) Administrative tooling and diagnosis
+22. [0091](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0091-mail-migration-recovery-and-format-compatibility.md) Migration, recovery and format compatibility
+23. [0092](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0092-mail-production-qualification-and-parity-closure.md) Production qualification and parity closure
+
+This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzypeanut/mail/blob/main/prds/mail-native-parity-matrix.md#prd-roadmap), which has the exact dependencies. Some steps can run in parallel. The public test in 0092 needs 0061 first.
+
+### F. Later
+
+1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope comes before 0054, which uses it.
+2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
+3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration, [0056](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md) Calendar migration and [0057](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0057-calendar-resource-booking.md) Calendar resource booking. The two migrations reuse 0054.
+4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 
 ## Renumbering (2026-12-13)
 

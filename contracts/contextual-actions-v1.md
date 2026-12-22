@@ -3,7 +3,7 @@
 An application (the *host*) declares an extension point it owns. Another application (the *provider*) contributes an
 action to it. The Shell shows the action inside the host to every member who may use the provider, and removes it when
 the provider is uninstalled, disabled or the member loses access. Neither application depends on the other.
-[PRD 0042](../prds/Todo/0042-cross-app-contextual-actions.md) records the decision and the acceptance evidence.
+[PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) records the decision and the acceptance evidence.
 
 ## Declarations
 
