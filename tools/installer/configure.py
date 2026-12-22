@@ -292,10 +292,32 @@ def mail_servers(scope, uid):
             raise SystemExit(f"{server.get('id', '?')}: {name} needs host, port and security (tls or starttls).")
         return value
 
+    def network(server):
+        """On Helm, the address block the chart lets Mail reach (suite.sh reads it); Mail never sees it."""
+        import ipaddress
+        value = server.get("network")
+        if value is None:
+            if KUBERNETES:
+                raise SystemExit(f"{server.get('id', '?')}: on Helm each server needs network, the address block "
+                                 "of the server, such as 192.168.1.20/32.")
+            return
+        try:
+            block = ipaddress.ip_network(value, strict=True) if isinstance(value, str) and "/" in value else None
+        except ValueError:
+            block = None
+        if block is None or block.prefixlen < (24 if block.version == 4 else 64):
+            raise SystemExit(f"{server.get('id', '?')}: network must be an address block such as 192.168.1.20/32, "
+                             "no wider than /24 (IPv6 /64).")
+        # suite.sh keeps this text for the chart, and Kubernetes takes only the canonical form. Python also reads a
+        # dotted mask (/255.255.255.0), a padded prefix (/024) and an IPv6 scope (%eth0).
+        if value != str(block) or "%" in value:
+            raise SystemExit(f"{server.get('id', '?')}: write network as {re.sub('%[^/]*', '', str(block))}.")
+
     providers, seen = [], set()
     for server in servers if isinstance(servers, list) else [None]:
-        if not isinstance(server, dict) or not set(server) <= {"id", "name", "imap", "smtp", "ca", "domains"}:
-            raise SystemExit("Each server takes only id, name, imap, smtp, ca and domains.")
+        if not isinstance(server, dict) or not set(server) <= {"id", "name", "imap", "smtp", "ca", "domains", "network"}:
+            raise SystemExit("Each server takes only id, name, imap, smtp, ca, domains and network.")
+        network(server)
         ident, name = server.get("id"), server.get("name")
         if not (isinstance(ident, str) and re.fullmatch(r"[A-Za-z0-9-]{1,40}", ident)) or ident in seen or ident == "custom":
             raise SystemExit("Each server needs a unique id of up to 40 letters, digits and hyphens (not custom).")

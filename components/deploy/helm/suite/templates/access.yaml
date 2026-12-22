@@ -134,9 +134,11 @@ spec:
   egress:
     - to: [{ipBlock: {cidr: {{ .Values.podCidr }}}}]
       ports: [{protocol: TCP, port: 5432}]
-{{- if .Values.mailPublicHosts }}
+{{- if or .Values.mailPublicHosts .Values.mailPrivateServers }}
 ---
-# Mail reaches public IMAP and SMTP servers only when the operator allowed it at installation.
+# Mail reaches public IMAP and SMTP servers only when the operator allowed it at installation, and each private
+# server the operator approved with suite.sh mail-servers only on that server's address block and ports. Mail itself
+# connects only to the endpoints in its operator-written destination document.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -146,8 +148,17 @@ spec:
   podSelector: {matchLabels: {egress.fuzzypeanut.io/mail-destinations: approved}}
   policyTypes: [Egress]
   egress:
+    {{- if .Values.mailPublicHosts }}
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]}}]
       ports: [{protocol: TCP, port: 25}, {protocol: TCP, port: 143}, {protocol: TCP, port: 465}, {protocol: TCP, port: 587}, {protocol: TCP, port: 993}]
+    {{- end }}
+    {{- range .Values.mailPrivateServers }}
+    - to: [{ipBlock: {cidr: {{ .cidr | quote }}}}]
+      ports:
+        {{- range .ports }}
+        - {protocol: TCP, port: {{ int . }}}
+        {{- end }}
+    {{- end }}
 {{- end }}
 {{- if .Values.filesExternalStorage.enabled }}
 ---
