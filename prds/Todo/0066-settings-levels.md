@@ -38,6 +38,14 @@ Values pass from server to organization to personal. A setting with more than on
 
 If a limit is tightened, a personal value outside it is kept but the limit applies. Loosening the limit restores the member's choice.
 
+**Conflicting limits.** The higher level wins, and the allowed range is never empty. Levels are applied from server to personal. A minimum or maximum outside the range already set above it counts as the nearest end of that range.
+
+Example: an organization requires at least 30 days of trash retention, then the server sets a maximum of 7. The organization's minimum counts as 7, so the effective value is exactly 7 days for everyone in it. The stored 30 is kept and applies again if the server's maximum is raised or removed.
+
+- A level can't save a minimum above its own maximum, or a new limit outside the range it inherits. The write is refused with `LIMIT_CONFLICT` and the allowed range.
+- A higher level can save a limit that conflicts with a lower one. The write is first refused with `LIMIT_CONFIRMATION_REQUIRED` and the affected organizations, and succeeds only when repeated with confirmation. The affected organization's administrators then see that their limit is overridden, and by which level.
+- An application that deletes content must treat the changed range as a new limit, with its usual warning and delay. In Files that is [F-3](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md).
+
 ## Administrator diagnosis
 
 An organization administrator, for members of that organization, or a server administrator, for any member, can answer "why isn't this working for Olivia?" without asking Olivia to search her settings:
@@ -66,6 +74,20 @@ An organization administrator, for members of that organization, or a server adm
 | S-12 | The Rust, TypeScript and Python SDKs provide the combining rules, checked against one shared set of test vectors. The plugin template includes a working example. | SDK conformance; template CI |
 | S-13 | With one organization, no organization level is shown. Settings that belong to an organization, such as its profile or a member's quota, appear on the server page. Creating a second organization shows the organization level without changing any stored or effective value, and first lists the server settings that the new organization will inherit. | Browser and service tests: one organization, then two |
 | S-14 | In a multi-organization installation, organization administrators see the server values that affect them, but nothing about other organizations. | Service, including the raw response |
+| S-15 | Conflicting limits resolve as described under *Conflicting limits*, and the same stored values always give the same effective value, whatever order they were saved in. | Shared vectors run by all three SDKs, below; service tests for both refusals, the confirmation and the notice |
+
+### Shared vectors for conflicting limits
+
+The value is days. The member chose 45, and "none" means that no limit is set.
+
+| Step | Server | Organization | Effective range | Effective value |
+| --- | --- | --- | --- | --- |
+| 1. The organization sets a minimum of 30 | none | at least 30 | 30 or more | 45 |
+| 2. The server sets a maximum of 7 and confirms | at most 7 | at least 30 (stored) | 7 to 7 | 7 |
+| 3. The server raises its maximum to 60 | at most 60 | at least 30 | 30 to 60 | 45 |
+| 4. The server removes its maximum | none | at least 30 | 30 or more | 45 |
+| Reverse order: the server's maximum of 7 is already set | at most 7 | at least 30 refused, `LIMIT_CONFLICT` | 7 or less | 7 |
+| Opposite bounds: the server sets a minimum of 60 over an organization maximum of 30, and confirms | at least 60 | at most 30 (stored) | 60 to 60 | 60 |
 
 ## Core settings
 
