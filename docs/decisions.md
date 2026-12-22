@@ -28,7 +28,7 @@ The specification and amendments mandate the boundaries below. The owner approve
 - ADR 008. Provision trust roots out of band; scope publisher approvals to namespaces. Keep signing keys in controlled custody, rotate with an explicit overlap, revoke compromised keys and distribute emergency trust removal through disable/quarantine. The five-second target starts when authoritative revocation commits. Cover synchronous checks, cached grants, active user sessions, subscriptions and affected disclosure paths, including representative load and degraded operation. Fail closed when policy cannot be trusted.
 - ADR 005. Deferral to Phase 4 is approved.
 
-- The owner approved the native Calendar proposal and all four increments on 2026-12-07. Personal scheduling includes all four views, pointer and keyboard scheduling, and desktop and mobile support in the first increment. Keep persistent owner-dev integration coordinated and production release blocked. [Approved Calendar PRD](../prds/Done/0012-calendar-proposal.md)
+- The owner approved the native Calendar proposal and all four increments on 2026-12-07. Personal scheduling includes all four views, pointer and keyboard scheduling, and desktop and mobile support in the first increment. Keep persistent owner-dev integration coordinated and production release blocked. [Approved Calendar PRD](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-calendar-proposal.md)
 
 - The owner accepted Calendar Increment 1 at `aad7d07` for private controlled-development integration and requested hands-on owner review before Increment 2. Production release remains blocked. [Calendar qualification](verification-calendar.md)
 
@@ -77,15 +77,15 @@ The owner answered four questions that the product architecture directive (12 De
 
 ## Files media previews (owner-directed, 2026-12-14)
 
-Files media previews: Shell CSP allows `media-src 'self' blob:`; audio/video previews capped at 25 MiB; signed media URLs not adopted. The module fetches the verified chunks through the normal authenticated API, plays a blob URL and revokes it when the preview closes. Larger files offer Download only. See [PRD 0047](../prds/Done/0047-files-storage-and-administration.md) R4-2.
+Files media previews: Shell CSP allows `media-src 'self' blob:`; audio/video previews capped at 25 MiB; signed media URLs not adopted. The module fetches the verified chunks through the normal authenticated API, plays a blob URL and revokes it when the preview closes. Larger files offer Download only. See [PRD 0047](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0047-files-storage-and-administration.md) R4-2.
 
 ## Files local storage (owner-directed, 2026-12-15)
 
-Local filesystem storage for Files ([PRD 0047](../prds/Done/0047-files-storage-and-administration.md) R3) is met by the bundled versitygw POSIX backend, which stores content as files in a local or NAS-mounted directory. No workload volume contract is built: workloads keep read-only roots, and persistent state stays one database per module plus bundled object storage.
+Local filesystem storage for Files ([PRD 0047](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0047-files-storage-and-administration.md) R3) is met by the bundled versitygw POSIX backend, which stores content as files in a local or NAS-mounted directory. No workload volume contract is built: workloads keep read-only roots, and persistent state stays one database per module plus bundled object storage.
 
 ## Files external storage (owner-directed, 2026-12-15)
 
-External storage for Files ([PRD 0048](../prds/Done/0048-files-interoperability.md) increment 2) is option A: operator-approved external storage, limited to S3-compatible destinations in this increment (for example Backblaze B2, Wasabi or MinIO). The operator approves each named destination with the existing secret-reference and egress-profile delivery, on Compose and Helm. Members and administrators supply no URLs or credentials at runtime. The organization administrator exposes an approved destination to chosen members or groups as a folder in Files. Member-added credentials (option B), consumer cloud drives (option C) and WebDAV-backed mounts are deferred.
+External storage for Files ([PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) increment 2) is option A: operator-approved external storage, limited to S3-compatible destinations in this increment (for example Backblaze B2, Wasabi or MinIO). The operator approves each named destination with the existing secret-reference and egress-profile delivery, on Compose and Helm. Members and administrators supply no URLs or credentials at runtime. The organization administrator exposes an approved destination to chosen members or groups as a folder in Files. Member-added credentials (option B), consumer cloud drives (option C) and WebDAV-backed mounts are deferred.
 
 ## Identity, contextual actions, component repositories and mail hosting (owner-directed, 2026-12-17)
 

@@ -18,7 +18,7 @@ FuzzyPeanut is one monorepo of **independently built components**. Components ne
 | `components/oidc-wrapper` | External OpenID Connect provider wrapper |
 | `contracts/` | Platform contracts: plugin manifest schema, Shell, Authorization, Registry handoff, plugin configuration, installation and AI |
 | `docs/` | Architecture, ADRs, security, verification records and evidence |
-| `prds/` | Product requirements and acceptance criteria per feature |
+| `prds/` | Product requirements and acceptance criteria for the platform and the applications still in this repository, and the index of all PRDs |
 
 ## Architecture in brief
 

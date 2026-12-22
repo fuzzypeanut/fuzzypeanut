@@ -1,10 +1,10 @@
 # PRD 0005 — Native conformance plugin and Phase 1 verification
 
-Status: **Done** (definition of done, 2026-12-13). This PRD holds the shared Contacts context, the Phase 1 conformance gate and the first owner-dev increment. The later increments are [0005-2 CardDAV controlled development](0005-2-contacts-carddav.md) and [0005-3 CardDAV protocol conformance](0005-3-contacts-carddav-protocol-conformance.md), both done. Manual gates are on the [owner checklist](../../docs/owner-checklist.md); production gates are in [PRD 0061](../Todo/0061-foundation-release-qualification.md).
+Status: **Done** (definition of done, 2026-12-13). This PRD holds the shared Contacts context, the Phase 1 conformance gate and the first owner-dev increment. The later increments are [0005-2 CardDAV controlled development](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-2-contacts-carddav.md) and [0005-3 CardDAV protocol conformance](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md), both done. Manual gates are on the [owner checklist](../../docs/owner-checklist.md); production gates are in [PRD 0061](../Todo/0061-foundation-release-qualification.md).
 
 Contacts Starter is installed in persistent owner-dev. The owner accepted the evidence at `ac144be` and approved integration into local main for private controlled development. Production qualification remains open. [Increment verification](../../docs/verification-prd-0005.md). Verification and release are separate gates. Record exact commands, results and artifacts before review.
 
-The owner accepted `1.0.0-dev.19` as interim product delivery and froze further Contacts feature expansion for PRD 0005. Direct Google People API, Microsoft Graph and remote CardDAV imports are tracked in the [Contacts provider migration follow-up](../Todo/0055-contacts-provider-migration.md). Existing CardDAV interoperability and mandatory protocol requirements retain their recorded gates.
+The owner accepted `1.0.0-dev.19` as interim product delivery and froze further Contacts feature expansion for PRD 0005. Direct Google People API, Microsoft Graph and remote CardDAV imports are tracked in the [Contacts provider migration follow-up](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md). Existing CardDAV interoperability and mandatory protocol requirements retain their recorded gates.
 
 ## Scope and entry gate
 
