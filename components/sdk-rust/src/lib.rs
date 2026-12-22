@@ -7,6 +7,7 @@ use std::time::Duration;
 pub mod authorization;
 pub mod office_resources;
 pub mod recipient_discovery;
+pub mod settings;
 pub use authorization::{AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference};
 pub use office_resources::OfficeResources;
 

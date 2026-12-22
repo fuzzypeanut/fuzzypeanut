@@ -14,7 +14,7 @@ from .authorization import (
     check_current_group_membership,
 )
 from ._wire import page_limit, pages
-from . import office_resources, recipient_discovery
+from . import office_resources, recipient_discovery, settings
 from .office_resources import OfficeResources
 
 OUTCOME_UNKNOWN = "OPERATION_OUTCOME_UNKNOWN"

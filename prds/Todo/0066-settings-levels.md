@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Not started; proposed 2026-12-22 from the owner's direction of the same day.** Items marked *proposed* need the owner's confirmation.
+Status: **Implementation in progress; proposed 2026-12-22 from the owner's direction of the same day.** Items marked *proposed* need the owner's confirmation.
 
 ## Decision
 
@@ -114,6 +114,10 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) | Organization-wide address books |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) | Working hours |
 | Documents, Spreadsheets and Presentations | [0071](0071-office-settings-levels.md) | Default page size |
+
+## Implementation increments
+
+- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. CI qualification, signed declaration, service-side write validation, permissions, storage, audit, Shell and application adoption remain distinct acceptance gates; this PRD stays in `Todo/`.
 
 ## Order
 

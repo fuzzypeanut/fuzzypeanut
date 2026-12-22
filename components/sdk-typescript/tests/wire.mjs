@@ -229,3 +229,21 @@ test('facades keep their established wire requests', async () => {
     ['/api/v1/admin/publishers', 'PUT', 'org-household', '"4"', 'k9', `{"operation":"revoke","keyId":"net.example.key","fingerprint":"${'a'.repeat(64)}"}`],
   ])
 })
+
+test('settings combining rules match the shared vectors', async () => {
+  const {settings} = await import('../dist/index.js')
+  const vectors = JSON.parse(readFileSync(new URL('../../../contracts/settings/combining-v1.json', import.meta.url)))
+  for (const {levels, expected} of vectors.merge) {
+    assert.deepEqual(settings.mergeLists(levels), expected)
+  }
+  for (const {levels, expected} of vectors.override) {
+    assert.deepEqual(settings.resolveOverride(levels), expected)
+  }
+  for (const {levels, chosen, expected, error} of vectors.limit) {
+    if (error) assert.throws(() => settings.resolveLimit(levels, chosen), RangeError)
+    else assert.deepEqual(settings.resolveLimit(levels, chosen), expected)
+  }
+  assert.throws(() => settings.resolveLimit({}, NaN), RangeError)
+  assert.throws(() => settings.resolveLimit({server: {min: Infinity}}, 0), RangeError)
+  assert.throws(() => settings.resolveLimit({server: {min: true}}, 0), RangeError)
+})

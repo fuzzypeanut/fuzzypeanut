@@ -150,3 +150,30 @@ class WireContract(unittest.TestCase):
                          {"import": [], "export": []})
         self.assertEqual(authorization.OPERATIONS, ("checkCurrentGroupMembership", "checkAuthorization"))
         self.assertEqual(len(office_resources.OPERATIONS), 11)
+
+
+class SettingsCombiningContract(unittest.TestCase):
+    def test_shared_vectors(self):
+        from fuzzypeanut_sdk import settings
+        vectors = json.loads(
+            (Path(__file__).resolve().parents[3] / "contracts/settings/combining-v1.json").read_text()
+        )
+        for case in vectors["merge"]:
+            with self.subTest(case=case):
+                self.assertEqual(settings.merge_lists(case["levels"]), case["expected"])
+        for case in vectors["override"]:
+            with self.subTest(case=case):
+                self.assertEqual(settings.resolve_override(case["levels"]), case["expected"])
+        for case in vectors["limit"]:
+            with self.subTest(case=case):
+                if case.get("error"):
+                    with self.assertRaises(ValueError):
+                        settings.resolve_limit(case["levels"], case["chosen"])
+                else:
+                    self.assertEqual(settings.resolve_limit(case["levels"], case["chosen"]), case["expected"])
+        with self.assertRaises(ValueError):
+            settings.resolve_limit({}, float("nan"))
+        with self.assertRaises(ValueError):
+            settings.resolve_limit({"server": {"min": float("inf")}}, 0)
+        with self.assertRaises(ValueError):
+            settings.resolve_limit({"server": {"min": True}}, 0)
