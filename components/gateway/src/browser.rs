@@ -1150,6 +1150,7 @@ struct MemberInput {
 
 const STAGE_PROVIDER: &str = "platform.authentication.providers.configure";
 const ACTIVATE_PROVIDER: &str = "platform.authentication.providers.activate";
+const MANAGE_SERVER_SETTINGS: &str = "platform.settings.server.manage";
 const MANAGE_PROVIDER_POLICY: &str = "platform.organizations.authentication.manage";
 const DISABLE_PLUGIN: &str = "platform.plugins.disable";
 const PURGE_PLUGIN: &str = "platform.plugins.purge";
@@ -1369,6 +1370,8 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         (PUBLISHERS, "GET" | "PUT") if app.registry_catalog_key.is_some() =>
             ("/internal/v1/registry/publishers/administration", MANAGE_SOURCES),
         (SOURCES | PUBLISHERS, _) => return Err(StatusCode::NOT_FOUND),
+        ("/api/v1/admin/server-appearance", "GET" | "PUT") =>
+            ("/internal/v1/authorization/server-appearance", MANAGE_SERVER_SETTINGS),
         ("/api/v1/admin/organization-appearance", "GET" | "PUT") =>
             ("/internal/v1/authorization/organization-appearance", "platform.organizations.profile.manage"),
         ("/api/v1/admin/organization-profile", "GET" | "PUT") =>
@@ -1468,7 +1471,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             let mut command = if action == "platform.application-access.manage" || route == APPLICATION_ACTIONS {
                 let change: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 json!({"change":change})
-            } else if path.ends_with("/organization-appearance") {
+            } else if action == MANAGE_SERVER_SETTINGS || path.ends_with("/organization-appearance") {
                 let policy: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 json!({"appearance":policy})
             } else if action == "platform.organizations.profile.manage" {
@@ -1484,7 +1487,9 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 let input: GroupInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 json!({"groupId":input.group_id})
             };
-            command["organizationId"] = json!(organization);
+            if action != MANAGE_SERVER_SETTINGS {
+                command["organizationId"] = json!(organization);
+            }
             command["requestId"] = json!(request_id.to_string());
             command["revision"] = json!(revision);
             Some(command)
@@ -1496,6 +1501,13 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         let mut delegation = json!({"handle":handle,"organizationId":organization,
             "action":action,"resourceOwner":"fp.authorization",
             "resourceType":"platform.organization","resourceId":organization,"capabilityVersion":"1.0.0"});
+        // Bind the proof to the exact bytes Authorization will receive.
+        let server_command = if action == MANAGE_SERVER_SETTINGS && let Some(command) = &mutation {
+            let bytes = serde_json::to_vec(command).map_err(|_| INVALID)?;
+            delegation["commandDigest"] = json!(URL_SAFE_NO_PAD.encode(
+                ring::digest::digest(&ring::digest::SHA256, &bytes)));
+            Some(bytes)
+        } else { None };
         if action == "platform.organizations.members.add" && let Some(command) = &mutation {
             delegation["membership"] = json!({"accountId":command["memberId"], "revision":command["revision"],
                 "requestId":command["requestId"]});
@@ -1576,9 +1588,11 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             }
         } else {
             let url = peer.url(path, query);
-            match mutation {
-                Some(value) => peer.client.request(parts.method, url).json(&value),
-                None => peer.client.get(url),
+            match (server_command, mutation) {
+                (Some(bytes), _) => peer.client.request(parts.method, url)
+                    .header(header::CONTENT_TYPE, "application/json").body(bytes),
+                (_, Some(value)) => peer.client.request(parts.method, url).json(&value),
+                (_, None) => peer.client.get(url),
             }.bearer_auth(token)
         };
         let mut result = upstream.send().await.map_err(|_| UNAVAILABLE)?;
