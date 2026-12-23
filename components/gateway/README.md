@@ -1,5 +1,12 @@
 # FuzzyPeanut Gateway
 
+The Administration origin exposes [server appearance](../../contracts/shell/appearance-v1.openapi.yaml)
+at `/api/v1/admin/server-appearance`. GET returns the server revision as an ETag.
+PUT takes that ETag in `If-Match`, a UUID in `Idempotency-Key` and a policy or JSON
+null to clear it. Both requests require a session and `X-FP-Organization`.
+Authorization checks `platform.settings.server.manage` in the installation
+administration organization. Identity signs the digest of each write command.
+
 The private gateway listens on HTTPS with a dedicated Registry key, a
 dedicated Identity delegation key and no deployment API credentials. Mount
 the listener key and certificate at `/run/fp/tls.key` and `/run/fp/tls.crt`.

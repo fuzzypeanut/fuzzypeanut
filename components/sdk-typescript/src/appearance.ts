@@ -32,6 +32,16 @@ export type AccountAppearanceWrite = {
   preferences: Preferences
 }
 
+export type ServerAppearance = {
+  revision: number
+  appearance: ServerPolicy
+}
+
+export type ServerPolicy = null | {
+  branding: Theme
+  allowOverrides: boolean
+}
+
 export type OrganizationAppearance = {
   branding: Theme | null
   allowOverrides: boolean
@@ -45,6 +55,12 @@ export type WriteAccountAppearanceResponse = AccountAppearance
 
 export type ReadOrganizationAppearanceResponse = OrganizationAppearance
 
+export type ReadServerAppearanceResponse = ServerAppearance
+
+export type UpdateServerAppearanceRequest = ServerPolicy
+
+export type UpdateServerAppearanceResponse = ServerAppearance
+
 export type ReadAdministrativeOrganizationAppearanceResponse = unknown
 
 export type UpdateAdministrativeOrganizationAppearanceRequest = OrganizationAppearance
@@ -55,6 +71,8 @@ export const OPERATIONS = [
   'readAccountAppearance',
   'writeAccountAppearance',
   'readOrganizationAppearance',
+  'readServerAppearance',
+  'updateServerAppearance',
   'readAdministrativeOrganizationAppearance',
   'updateAdministrativeOrganizationAppearance',
 ] as const
@@ -69,6 +87,14 @@ export function writeAccountAppearance(params: {body: WriteAccountAppearanceRequ
 
 export function readOrganizationAppearance(params: {organization: string}, options: OperationOptions = {}): Promise<ReadOrganizationAppearanceResponse> {
   return operation<ReadOrganizationAppearanceResponse>('/api/v1/session/organization-appearance', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function readServerAppearance(params: {organization: string}, options: OperationOptions = {}): Promise<ReadServerAppearanceResponse> {
+  return operation<ReadServerAppearanceResponse>('/api/v1/admin/server-appearance', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function updateServerAppearance(params: {organization: string; ifMatch: string; idempotencyKey: string; body: UpdateServerAppearanceRequest}, options: OperationOptions = {}): Promise<UpdateServerAppearanceResponse> {
+  return operation<UpdateServerAppearanceResponse>('/api/v1/admin/server-appearance', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function readAdministrativeOrganizationAppearance(params: {organization: string}, options: OperationOptions = {}): Promise<ReadAdministrativeOrganizationAppearanceResponse> {
