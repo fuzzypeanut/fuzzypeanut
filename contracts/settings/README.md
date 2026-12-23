@@ -47,3 +47,53 @@ payload.
 | S-1–S-11, S-13–S-15 remaining | Signed declaration, settings API, permission and storage enforcement, UI, diagnostics/audit, write conflict/confirmation and timing, plugin-template example | Subsequent PRs; not implemented by this increment |
 
 Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. Do not mark PRD 0066 Done until every criterion and the dependent application declarations have been verified.
+
+## Settings v1 HTTP contract
+
+[OpenAPI 3.1](v1.openapi.json) defines the five routes for PRD 0066 S-3. Replace
+the example prefix with the signed plugin route prefix. The gateway and service
+must both enforce the delegated operation. An application declaration grants
+no permissions. Existing configuration v1 clients continue to work during adoption.
+
+| Route | Authority and scope |
+| --- | --- |
+| server | Server settings permission for this application across the installation |
+| organization | Organization settings permission for the delegated organization |
+| personal | The authenticated member in the delegated organization |
+| effective | Read-only for that same member |
+| diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
+
+Resolve organization and acting member from the verified delegation. Never
+accept a tenant or actor override in a request body. Verify the diagnostic target
+belongs to that organization before retrieving values. Apply the same checks
+on replay. Return a generic refusal without distinguishing foreign members.
+Only diagnosis accepts a target member, and it has no write operation.
+
+A snapshot holds the revision and explicitly stored values for one scope.
+PUT applies a nonempty map of changes atomically. Omitted keys are unchanged
+and null removes a local choice. Reject unknown IDs and undeclared levels,
+wrong types, invalid choices, more than 10,000 strings per stored list, and
+invalid or unauthorized locks. Accept plain values for a single level, arrays
+for merge, value and lock objects for override, and numeric bounds for limit.
+A personal numeric choice within a limit is a plain number. Only a higher
+level can lock a value. Enforce the declared rule and type in the application.
+
+Scope each request ID by application, route, organization where applicable,
+and authenticated actor. Check for an exact authorized replay before comparing
+revisions. Return the stored response for a retry and refuse a different
+payload under that ID. Check the revision and inherited limits under the same
+transaction as the update and replay record. A stale write changes nothing.
+
+For a conflicting higher-level change return LIMIT_CONFIRMATION_REQUIRED
+only to an administrator entitled to see the affected organizations. Bind
+the opaque confirmation to that actor, scope, proposed values, revisions and
+impact. Repeat with a fresh request ID. Recheck permission and impact before
+commit. A lower-level conflict returns LIMIT_CONFLICT with the permitted range.
+A confirmation never bypasses an application's warning or retention delay.
+
+Effective responses use the shared SDK outputs. A merged list can include up
+to 30,000 distinct sourced entries. For a private diagnostic result return only
+`{"private":true,"set":true}` or `{"private":true,"set":false}`, never a value,
+source, bounds, count or content. Use the trusted declaration to project this
+response on the server. Structural schema validation alone cannot establish
+which IDs are private. Never log values or include them in a refusal.
