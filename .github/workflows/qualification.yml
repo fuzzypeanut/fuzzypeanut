@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/qualification.yml'
+      - 'compat/suite.json'
+      - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
       - 'tools/distribution/check-namespace.sh'
       - 'components/**'
