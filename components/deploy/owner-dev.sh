@@ -353,10 +353,6 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     require_install_file calendar-complete 'Contacts requires the development conformance fixture. See INSTALL.md section 8.'
     require_install_file app/client.pem 'Contacts requires the development Gateway workload client identity.'
     owner_package_source contacts
-    contacts_image="fuzzypeanut-contacts:owner-dev-$package_revision"
-    contacts_web_image="fuzzypeanut-contacts-web:owner-dev-$package_revision"
-    build_image "$contacts_image" "$package_source/Dockerfile" "$package_source"
-    docker build -f "$package_source/Web.Dockerfile" -t "$contacts_web_image" "$package_source"
     source components/deploy/owner-dev-contacts.sh
     install_contacts
     ;;

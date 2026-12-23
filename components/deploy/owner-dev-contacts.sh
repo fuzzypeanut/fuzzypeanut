@@ -1,16 +1,28 @@
 #!/usr/bin/env bash
 # Sourced by owner-dev.sh after confirming the persistent installation and operator boundary.
+# Both first install and refresh build the native module from the same
+# standalone pin as the packager. Keep the explicit backend upgrade input.
+build_contacts() {
+    contacts_image=${1:-fuzzypeanut-contacts:owner-dev-$package_revision}
+    contacts_web_image="fuzzypeanut-contacts-web:owner-dev-$package_revision"
+    if [[ -z ${1:-} ]]; then
+        build_image "$contacts_image" "$package_source/Dockerfile" "$package_source"
+    fi
+    docker build -f "$package_source/Web.Dockerfile" -t "$contacts_web_image" "$package_source"
+}
+
 install_contacts() {
     local org=owner-contacts request=owner-contacts-first actor image reference candidate generation
     local postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-    local web_image=$contacts_web_image
+    local contacts_image contacts_web_image
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && -f "$FP_SECRETS_DIR/calendar-complete" ]]
     [[ -f "$FP_SECRETS_DIR/app/client.pem" && ! -f "$FP_SECRETS_DIR/contacts-complete" ]]
+    build_contacts
     actor=$(jq -er '.members | keys | if length == 1 then .[0] else error("one bootstrap owner required") end' "$FP_SECRETS_DIR/operator/policy.json")
     reference=$(docker image inspect "$contacts_image" --format '{{index .RepoDigests 0}}')
     [[ "$reference" == *@sha256:* ]]
     image="docker.io/$reference"
-    candidate=$(stage_contacts "$contacts_image" "$web_image" "$image" "$package_version")
+    candidate=$(stage_contacts "$contacts_image" "$contacts_web_image" "$image" "$package_version")
 
     configure_contacts database
     docker run --rm --network "$network" --user 999:999 -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
@@ -81,12 +93,13 @@ activate_contacts() {
 
 refresh_contacts() {
     local version=$1 org=owner-contacts plugin=org.fuzzypeanut.contacts candidate generation old_request image reference
-    local contacts_image=${FP_CONTACTS_NEXT_IMAGE:-fuzzypeanut-contacts:starter} web_image=fuzzypeanut-contacts-web:review
+    local contacts_image contacts_web_image
     [[ "$version" =~ ^1\.0\.0-dev\.[0-9]+$ ]]
     [[ -f "$FP_SECRETS_DIR/contacts-complete" ]]
     local -a installed
     mapfile -t installed <"$FP_SECRETS_DIR/contacts-workload"
     old_request=${installed[2]:-owner-contacts-first}
+    build_contacts "${FP_CONTACTS_NEXT_IMAGE:-}"
     reference=$(docker image inspect "$contacts_image" --format '{{index .RepoDigests 0}}')
     image="docker.io/$reference"
     local prior
@@ -95,7 +108,7 @@ refresh_contacts() {
     previous_image=$(jq -er .workloads.api <<<"$prior")
     [[ "$previous_image" == "$image" || "${FP_CONTACTS_EXPAND:-}" == 1 ]]
     generation=$(jq -er .generation <<<"$prior")
-    candidate=$(stage_contacts "$contacts_image" "$web_image" "$image" "$version")
+    candidate=$(stage_contacts "$contacts_image" "$contacts_web_image" "$image" "$version")
 
     mkdir -p "$FP_SECRETS_DIR/backups"
     local backup="$FP_SECRETS_DIR/backups/contacts-before-$version.sql"
