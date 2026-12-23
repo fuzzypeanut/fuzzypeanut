@@ -164,6 +164,16 @@ case "${1:-}" in
         node --test tests/wire.mjs
         npm pack --pack-destination /packages
         tar -tzf /packages/fuzzypeanut-sdk-*.tgz | grep -qx package/LICENSE
+        cp -R /work/components/design-system /tmp/w/components/
+        cd /tmp/w/components/design-system
+        npm pack --pack-destination /packages
+        mkdir /tmp/consumer
+        cd /tmp/consumer
+        tar -xzf /packages/fuzzypeanut-design-system-*.tgz
+        cmp /work/LICENSE package/LICENSE
+        cp -R /work/components/design-system/tests package/
+        node --test package/tests/theme.mjs
+        node --input-type=module < /work/tools/distribution/check-design-exports.mjs
       '
     mkdir -p "$work/cargo" "$work/target"
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
@@ -172,6 +182,9 @@ case "${1:-}" in
         cargo test --locked -j 4
         cargo package --locked --allow-dirty -j 4
         tar -tzf /target/package/fuzzypeanut-sdk-*.crate | grep -q "^fuzzypeanut-sdk-[0-9.]*/LICENSE$"
+        cd office-provider
+        cargo package --locked --allow-dirty -j 4
+        tar -tzf /target/package/fp-office-provider-*.crate | grep -q "^fp-office-provider-[0-9.]*/LICENSE$"
       '
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/sdk-python:/source:ro" \
       -v "$work/packages:/packages" "$python" sh -ec '
