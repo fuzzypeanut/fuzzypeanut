@@ -49,6 +49,8 @@ def mutate(base, operations):
 
 
 def main():
+    from settings import check_settings
+    check_settings(read("settings/v1.openapi.json"), read("settings/combining-v1.json"))
     manifest = validator("plugin-manifest.schema.json")
     examples = {}
     for name in ("application", "connector", "ui-extension"):
