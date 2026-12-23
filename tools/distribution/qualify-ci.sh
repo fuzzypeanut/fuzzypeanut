@@ -12,6 +12,13 @@ build() {
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
     docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
+build_provider() {
+    # Conformance and Shell fixtures must match the provider image under test.
+    source tools/installer/components.sh
+    unset FP_COMPONENT_DIR_FP_AUTH
+    provider=$(component_source fp-auth)
+    build "$provider" "$provider/Dockerfile" fp-ci-fp-auth:local
+}
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
 build_frontend() {
     mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
@@ -97,10 +104,10 @@ case "${1:-}" in
   platform)
     case "$default_app" in
       fp-auth)
-        build components/fp-auth components/fp-auth/Dockerfile fp-ci-fp-auth:local
+        build_provider
         build components/identity components/identity/Dockerfile fp-ci-identity:local
         FP_TEST_FP_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
-          bash components/fp-auth/tests/run.sh ;;
+          FP_PLATFORM_DIR="$PWD" bash "$provider/tests/run.sh" ;;
       authorization)
         build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
         FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local bash components/authorization/tests/run.sh ;;
@@ -185,14 +192,15 @@ case "${1:-}" in
     # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
     # separate fresh fixture run; K3s, plugin admission and other modes stay with their own gates.
     # The Gateway accepts account and provider administration only on the administrative origin.
-    for component in fp-auth identity authorization gateway oidc-wrapper audit; do
+    build_provider
+    for component in identity authorization gateway oidc-wrapper audit; do
       build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
     done
     build . components/registry/Dockerfile fp-ci-registry:local
     build . components/shell/Dockerfile fp-ci-shell:local --build-arg FP_GATEWAY_IMAGE=fp-ci-gateway:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     mkdir "$work/wheels"
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/fp-auth/tests:/tests:ro" -v "$work/wheels:/wheels" \
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$provider/tests:/tests:ro" -v "$work/wheels:/wheels" \
       "$python" python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
       --require-hashes -r /tests/rust-requirements.lock --dest /wheels
     export FP_TEST_WHEELS="$work/wheels" FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_TEST_SHELL_IMAGE=fp-ci-shell:local \

@@ -282,3 +282,7 @@ The isolated `prd/office-files-providers` worktree implements the Documents and 
 ## Suite visual remediation
 
 The owner-approved visual release at `6bf6fcf` was integrated into local main at `f491aff` and deployed to the persistent unified workspace. The signed releases are Contacts dev.21, Calendar dev.13, Mail dev.7, Documents dev.19, Spreadsheets dev.15, Presentations dev.12, and Files dev.6. All seven mounted through the authenticated Shell in both themes, and all ten existing capability bindings resolved. Signed isolated testing verified a populated Calendar inbox, the pending badge changing from two to one to zero, RSVP persistence, and restoration of the previous Calendar release. Data, credentials, grants, persistent volumes, loopback access, and unrelated activations were preserved. Restricted K3s visual requalification, exhaustive accessibility, and production release remain open. [Rollout and browser evidence](docs/evidence/suite-visual-rollout/README.md)
+
+### PRD 0052 R-6 provider build input (2026-12-23)
+
+The Compose and Helm suite builder and distribution image builder use the standalone fp-auth commit in `compat/suite.json`. The OIDC selection remains independent. Docker checks covered shell syntax, fetching the exact revision, source and migration parity and the local checkout override. The installer workflow checks source and revision labels on AMD64 and ARM64. Hosted results, verified bootstrap and retained-data qualification remain outstanding. The internal directory still exists.

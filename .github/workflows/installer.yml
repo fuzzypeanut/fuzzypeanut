@@ -128,7 +128,7 @@ jobs:
         run: |
           set -o pipefail
           tag=$(git rev-parse --short=12 HEAD)
-          jq -r '.components[] | "\(.id | ltrimstr("org.fuzzypeanut.")) \(.repository) \(.commit)"' compat/suite.json |
+          jq -r '.components[] | "\(.image // (.id | ltrimstr("org.fuzzypeanut."))) \(.repository) \(.commit)"' compat/suite.json |
             while read -r app repository commit; do
               built=$(docker image inspect "fuzzypeanut-$app:$tag" --format \
                 '{{index .Config.Labels "org.opencontainers.image.source"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
@@ -136,7 +136,7 @@ jobs:
                 { echo "fuzzypeanut-$app:$tag was built from '$built', not $repository $commit" >&2; exit 1; }
               echo "PINNED fuzzypeanut-$app:$tag was built from $repository at $commit"
             done
-          [[ $(jq '.components | length' compat/suite.json) == 4 ]]
+          [[ $(jq '.components | length' compat/suite.json) == 5 ]]
       - name: Save the images and record the digests signing will use
         run: |
           set -o pipefail

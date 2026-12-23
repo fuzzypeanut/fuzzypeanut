@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The applications that moved to repositories of their own (PRD 0052 R-6). compat/suite.json is the pinned suite
+# The components that moved to repositories of their own (PRD 0052 R-6). compat/suite.json is the pinned suite
 # manifest, in the D-5 format the application repositories use: each component's plugin id, repository, the version
 # this checkout publishes it as, and the exact commit qualified with this platform revision. An application it does
 # not list (Documents, Spreadsheets, Presentations) is still built from components/.
@@ -14,14 +14,17 @@
 components_manifest=compat/suite.json
 
 component_pin() {
-    jq -er --arg id "org.fuzzypeanut.$1" --arg field "$2" \
-        '.components[] | select(.id == $id) | .[$field] | select(type == "string")' "$components_manifest" 2>/dev/null
+    jq -er --arg image "$1" --arg field "$2" \
+        '.components[] | select((.image // (.id | ltrimstr("org.fuzzypeanut."))) == $image) | .[$field] | select(type == "string")' "$components_manifest" 2>/dev/null
 }
 
 component_source() {
     local app=$1 override="FP_COMPONENT_DIR_${1^^}" repository commit cache partial
+    override=${override//-/_}
     if [[ -n "${!override:-}" ]]; then
-        [[ -f "${!override}/Dockerfile" && -f "${!override}/package.py" ]] ||
+        local marker=package.py
+        [[ $(component_pin "$app" image) != "$app" ]] || marker=Cargo.toml
+        [[ -f "${!override}/Dockerfile" && -f "${!override}/$marker" ]] ||
             { echo "$override=${!override} is not a checkout of the $app repository." >&2; return 1; }
         printf '    %s: the local checkout %s (%s), not the commit compat/suite.json pins\n' "$app" "${!override}" \
             "$override" >&2
