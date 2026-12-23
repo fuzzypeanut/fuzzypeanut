@@ -335,3 +335,10 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
 **Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. Until then `fp-auth` is built from `components/fp-auth`, and the moved applications are built locally from their pinned commits and signed with the installation's local publisher key. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+
+
+### 2026-12-23 Office history splits (R-3)
+
+The [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) and [Presentations](https://github.com/fuzzypeanut/presentations) repositories start with the public histories of their component directories at platform `8c82ea4`. Each initial tree matched its source Git tree and had one public snapshot root. The initial splits contained 14, 8 and 8 commits respectively.
+
+The standalone build branches pin the SDK, Office provider and design system to that platform commit under the R-2 interim provision. Application PRDs belong in those repositories. The platform still builds the internal Office directories until suite input migration. Independent release qualification, signed installation, upgrades and R-7 removal remain open.
