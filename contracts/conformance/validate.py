@@ -70,6 +70,33 @@ def main():
         manifest.validate(mutate(examples[case["base"]], case["patch"]))
     print(f"PASS structural eligibility of {len(vectors)} registry vectors")
 
+    settings = read("fixtures/settings-declarations.json")
+    application = dict(examples["application"], settings=settings)
+    manifest.validate(application)
+    manifest.validate(dict(application, settings=[]))
+    invalid_settings = [
+        [["remove", f"/settings/0/{field}"]]
+        for field in ("id", "title", "description", "levels", "type", "rule")
+    ] + [
+        [["remove", "/settings/3/choices"]],
+        [["add", "/settings/4/choices", ["yes"]]],
+        [["add", "/settings/4/rule", "override"]],
+        [["add", "/settings/4/value", True]],
+        [["replace", "/settings/0/levels", []]],
+        [["replace", "/settings/0/levels", ["server", "server"]]],
+        [["replace", "/settings/0/levels", ["group"]]],
+        [["replace", "/settings/0/title", "   "]],
+        [["replace", "/settings/1/type", "text"]],
+        [["replace", "/settings/2/type", "boolean"]],
+        [["replace", "/settings/3/choices", []]],
+        [["replace", "/settings/3/private", "false"]],
+        [["replace", "/settings", None]],
+    ]
+    for patch in invalid_settings:
+        if manifest.is_valid(mutate(application, patch)):
+            raise ValueError(f"Accepted invalid settings declaration {patch}")
+    print(f"PASS settings declarations and {len(invalid_settings)} structural rejections")
+
     provider = copy.deepcopy(examples["connector"])
     provider["category"] = "infrastructure-provider"
     provider["providerDeclarations"] = [read("fixtures/provider-declaration.json")]
