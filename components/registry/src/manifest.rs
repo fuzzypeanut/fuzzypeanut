@@ -76,6 +76,7 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
     for definitions in [
         &permissions["definitions"], &capabilities["provided"], &registration["resourceTypes"],
         &registration["extensionPoints"], &registration["aiTools"], &value["providerDeclarations"],
+        &value["settings"],
     ] {
         if unique(definitions, "id")?.iter().any(|name| !name.starts_with(&owned)) {
             return Err("NAMESPACE_VIOLATION");

@@ -119,6 +119,8 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 - [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. CI qualification, signed declaration, service-side write validation, permissions, storage, audit, Shell and application adoption remain distinct acceptance gates; this PRD stays in `Todo/`.
 
+- S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
+
 ## Order
 
 1. Settings v1 contract, manifest declaration, SDK rules and permissions.
