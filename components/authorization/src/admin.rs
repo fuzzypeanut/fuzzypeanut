@@ -317,6 +317,75 @@ pub async fn set_profile(State(app): State<Arc<App>>, headers: HeaderMap,
 }
 
 
+async fn server_admin(app: &App, headers: &HeaderMap)
+    -> std::result::Result<(trust::Claims, Uuid, i64), Response>
+{
+    let (claims, checked, _) = authorized(app, headers, "platform.settings.server.manage").await?;
+    if app.settings_admin_organization.as_deref() != Some(claims.organization_id.as_str())
+        || trust::workload_issuer(&claims.iss) {
+        return Err(failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"));
+    }
+    let actor = Uuid::parse_str(&claims.sub).map_err(|_| unavailable())?;
+    Ok((claims, actor, checked))
+}
+
+pub async fn server_appearance(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let (claims, _, checked) = match server_admin(&app, &headers).await {
+        Ok(value) => value, Err(error) => return error,
+    };
+    match sqlx::query_as::<_, (i64, Option<Value>)>("SELECT s.revision, s.appearance
+        FROM server_appearance s CROSS JOIN organization_policy p
+        WHERE p.organization_id=$1 AND p.revision=$2 AND NOT pg_is_in_recovery()")
+        .bind(&claims.organization_id).bind(checked).fetch_optional(&app.db).await {
+        Ok(Some((revision, appearance))) if Utc::now().timestamp() < claims.exp =>
+            response(StatusCode::OK, json!({"revision":revision,"appearance":appearance})),
+        _ => unavailable(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ServerAppearanceMutation {
+    revision: i64,
+    request_id: Uuid,
+    appearance: Value,
+}
+
+pub async fn set_server_appearance(State(app): State<Arc<App>>, headers: HeaderMap,
+    bytes: axum::body::Bytes) -> Response {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
+    let (claims, actor, checked) = match server_admin(&app, &headers).await {
+        Ok(value) => value, Err(error) => return error,
+    };
+    if claims.command_digest.as_deref() != Some(URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)).as_str()) {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    let Ok(body) = serde_json::from_slice::<ServerAppearanceMutation>(&bytes) else {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    };
+    let proposed = (!body.appearance.is_null()).then_some(&body.appearance);
+    if !(0..9_007_199_254_740_991).contains(&body.revision)
+        || proposed.is_some_and(|v| !valid_appearance(v) || v["branding"].is_null()) {
+        return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    }
+    match sqlx::query_scalar::<_, Option<i64>>("SELECT update_server_appearance($1,$2,$3,$4,$5,$6,$7)")
+        .bind(&claims.organization_id).bind(actor).bind(body.request_id).bind(proposed)
+        .bind(body.revision).bind(claims.exp).bind(checked).fetch_one(&app.db).await {
+        Ok(Some(revision)) => response(StatusCode::OK, json!({"revision":revision,"appearance":body.appearance})),
+        Ok(None) => failure(StatusCode::CONFLICT, "POLICY_CONFLICT"),
+        Err(_) => unavailable(),
+    }
+}
+
+fn valid_appearance(appearance: &Value) -> bool {
+    appearance.as_object().is_some_and(|value| value.len() == 2
+        && value.get("allowOverrides").is_some_and(Value::is_boolean)
+        && value.get("branding").is_some_and(|theme| theme.is_null() || super::appearance::valid_theme(theme)))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AppearanceMutation {
@@ -345,9 +414,7 @@ pub async fn set_appearance(State(app): State<Arc<App>>, headers: HeaderMap,
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
     let Ok(Json(body)) = supplied else { return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST"); };
     if !(1..=9_007_199_254_740_991).contains(&body.revision)
-        || !body.appearance.as_object().is_some_and(|value| value.len() == 2
-            && value.get("allowOverrides").is_some_and(Value::is_boolean)
-            && value.get("branding").is_some_and(|theme| theme.is_null() || super::appearance::valid_theme(theme))) {
+        || !valid_appearance(&body.appearance) {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
     let (claims, checked, _) = match authorized(&app, &headers, MANAGE_PROFILE).await {

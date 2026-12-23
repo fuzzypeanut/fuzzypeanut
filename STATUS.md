@@ -109,6 +109,8 @@ Native retained plugin uninstall is verified. An authorized Shell administrator 
 
 Native retained-data purge passed through Chromium on live Compose and Restricted K3s with a separate organization grant, explicit scope consent, and a signed Registry handoff. Completion appeared after independent PostgreSQL owner authorization and receipt verification. [Purge verification](docs/verification-prd-0004.md#native-retained-data-purge)
 
+[PRD 0066 server appearance](components/authorization/README.md#server-appearance) adds a default and lock shared across organizations through Authorization. An upgrade starts unset. The administrative endpoint is internal. AMD64 Docker verification passed with `bash tools/distribution/qualify-ci.sh unit authorization`, `docker build -t fp-authz-settings:0066 components/authorization` and `FP_TEST_AUTHORIZATION_IMAGE=fp-authz-settings:0066 bash components/authorization/tests/run.sh`, including PostgreSQL, HTTPS, lock restoration, revision races and revocation. Public Gateway and Shell integration, Audit delivery and installation qualification remain open.
+
 Native application configuration uses signed routes, a generic scalar settings schema, and application-owned validation, persistence and audit. Chromium verified editing, persistence, scoped secret references and tenant denial against the signed application fixture. [Configuration verification](docs/verification-prd-0004.md#native-application-configuration) The owner accepted the application configuration and Restricted K3s purge results at `f1f4935` as interim evidence.
 
 The owner accepted the reported password change, application role definition editing and protected account administrator management results at `ece8d74` as interim evidence.

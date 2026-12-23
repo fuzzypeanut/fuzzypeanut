@@ -1,6 +1,7 @@
 """Policy, tenant isolation and committed-revision checks over private HTTPS."""
 from base64 import urlsafe_b64encode
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,10 +59,10 @@ def main():
 
         subprocess.run([executable,"workload-key","admit","fixture","caller",str(public)], env=admin, check=True)
 
-        def install(expected, *, allowed=True, name=None):
+        def install(expected, *, allowed=True, name=None, target=org, snapshot=None):
             path = folder / "policy.json"
-            path.write_text(json.dumps(policy))
-            rc = subprocess.run([executable,"install-policy","fixture-operator",org,str(expected),str(path),
+            path.write_text(json.dumps(policy if snapshot is None else snapshot))
+            rc = subprocess.run([executable,"install-policy","fixture-operator",target,str(expected),str(path),
                                  *([name] if name is not None else [])], env=admin, capture_output=True).returncode
             assert (rc == 0) == allowed, rc
 
@@ -307,6 +308,131 @@ def main():
                 print("PASS an invitation completed after the inviter lost member addition admits nobody")
             finally:
                 invited.terminate()
+
+        # PRD 0066. Exercise the installation policy through the real HTTPS handlers and runtime role.
+        anchor, later = str(uuid4()), str(uuid4())
+        server_action = "platform.settings.server.manage"
+        profile = "platform.organizations.profile.manage"
+        runtime["FP_SETTINGS_ADMIN_ORGANIZATION"] = anchor
+        (folder / "ceiling.json").write_text(json.dumps({"allow":[server_action, profile]}))
+        (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
+            "scopes":["authorization:check","authorization:list-organizations"]}}))
+
+        def appearance_policy(tenant, revision=0, *, allow_server=True):
+            permissions = [server_action, profile] if allow_server else [profile]
+            target = {**organization, "organizationId":tenant, "id":tenant}
+            snapshot = {"organization":{"allow":permissions}, "groups":{},
+                        "members":{actor:{"groupIds":[], "scopes":{"allow":permissions}}},
+                        "entitlements":[{"actorId":actor,"action":permission,"effect":"allow","resource":target}
+                                        for permission in permissions]}
+            install(revision, target=tenant, snapshot=snapshot)
+
+        def appearance_api(payload=None, *, tenant=anchor, local=False, **overrides):
+            path = "organization-appearance" if local else "server-appearance"
+            claims = {**scope, "organization_id":tenant, "resource_id":tenant,
+                      "action":profile if local else server_action}
+            if payload is not None:
+                digest = hashlib.sha256(json.dumps(payload).encode()).digest()
+                claims["command_digest"] = urlsafe_b64encode(digest).rstrip(b"=").decode()
+            return check(payload, endpoint=path, base="internal", method="GET" if payload is None else "PUT",
+                         **{**claims, **overrides})
+
+        def effective(tenant, member=actor):
+            return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}",
+                         method="GET", scope="authorization:list-organizations", sub=member)
+
+        def mutation(revision, appearance):
+            return {"revision":revision, "appearance":appearance, "requestId":str(uuid4())}
+
+        def branding(name, allowed):
+            return {"branding":{"schemaVersion":1, "name":name, "font":"serif",
+                                "light":{"accent":"#234e70","onAccent":"#ffffff"},
+                                "dark":{"accent":"#a8c9ef","onAccent":"#132c46"}},
+                    "allowOverrides":allowed}
+
+        appearance_policy(anchor)
+        unconfigured = runtime.copy()
+        del unconfigured["FP_SETTINGS_ADMIN_ORGANIZATION"]
+        with subprocess.Popen([executable], env=unconfigured) as service:
+            try:
+                wait_ready(service)
+                assert appearance_api()[0] == 403
+                assert appearance_api(mutation(0, None))[0] == 403
+            finally:
+                service.terminate()
+        base_theme = branding("Server", True)
+        local_theme = branding("Local", True)
+        locked = branding("Locked", False)
+        first = mutation(0, base_theme)
+        local_change = dict(mutation(1, local_theme), organizationId=anchor)
+        with subprocess.Popen([executable], env=runtime) as service:
+            try:
+                wait_ready(service)
+                assert appearance_api() == (200, {"revision":0,"appearance":None})
+                assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})
+                assert appearance_api(first, command_digest="unbound")[0] == 403
+                assert appearance_api(first, action=profile)[0] == 403
+                assert appearance_api(first, sub=foreign_actor)[0] == 403
+                assert appearance_api(dict(first, organizationId=later))[0] == 400
+                assert appearance_api(mutation(0, {"branding":None,"allowOverrides":False}))[0] == 400
+                assert appearance_api(mutation(0, dict(base_theme, branding={"css":"url(external)"})))[0] == 400
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    results = list(workers.map(appearance_api, [first, mutation(0, base_theme)]))
+                assert sorted(status for status, _ in results) == [200,409], results
+                assert effective(anchor) == (200, base_theme)
+                appearance_policy(later)
+                assert effective(later) == (200, base_theme)
+                assert effective(later, foreign_actor)[0] == 403
+                assert appearance_api(tenant=later)[0] == 403
+                assert appearance_api(mutation(1,locked), tenant=later)[0] == 403
+                assert appearance_api(local_change,local=True) == (200, {"revision":2,"appearance":local_theme})
+                assert effective(anchor) == (200, local_theme)
+                assert effective(later) == (200, base_theme)
+                lock = mutation(1, locked)
+                assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
+                assert effective(anchor) == (200, locked)
+                assert effective(later) == (200, locked)
+                assert appearance_api(local=True) == (200, {"revision":2,"appearance":local_theme})
+                assert appearance_api(local_change,local=True)[0] == 200
+                assert appearance_api(dict(mutation(2,base_theme),organizationId=anchor),local=True)[0] == 409
+            finally:
+                service.terminate()
+
+        with subprocess.Popen([executable], env=runtime) as service:
+            try:
+                wait_ready(service)
+                assert effective(anchor) == (200, locked)
+                assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
+                assert appearance_api(dict(lock,appearance=base_theme))[0] == 409
+                assert appearance_api(dict(lock,revision=2))[0] == 409
+                clear = mutation(2, None)
+                assert appearance_api(clear) == (200, {"revision":3,"appearance":None})
+                assert appearance_api(clear) == (200, {"revision":3,"appearance":None})
+                assert effective(anchor) == (200, local_theme)
+                assert effective(later) == (200, {"branding":None,"allowOverrides":True})
+                assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
+                assert appearance_api() == (200, {"revision":3,"appearance":None})
+                appearance_policy(anchor, 2, allow_server=False)
+                assert appearance_api(lock)[0] == 403
+                assert appearance_api()[0] == 403
+                assert appearance_api(local=True)[0] == 200
+                with psycopg.connect(urls["migration"], autocommit=True) as db:
+                    assert db.execute("SELECT actor::text, revision FROM server_appearance_receipt ORDER BY revision"
+                                      ).fetchall() == [(actor, n) for n in (1, 2, 3)]
+                with psycopg.connect(urls["runtime"], autocommit=True) as db:
+                    direct = "SELECT update_server_appearance(%s,%s,%s,NULL,3,%s,3)"
+                    assert db.execute(direct, (anchor,actor,uuid4(),int(time.time())+5)).fetchone() == (None,)
+                    for sql in ("UPDATE server_appearance SET appearance=NULL",
+                                "SELECT * FROM server_appearance_receipt",
+                                "SELECT update_unlocked_organization_appearance(NULL,NULL,NULL,NULL,NULL,NULL,NULL)"):
+                        try:
+                            db.execute(sql)
+                        except psycopg.errors.InsufficientPrivilege:
+                            continue
+                        raise AssertionError(sql)
+                print("PASS server appearance across organizations, lock, restart, restoration, CAS, replay and revocation")
+            finally:
+                service.terminate()
 
 
 if __name__ == "__main__":
