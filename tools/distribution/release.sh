@@ -197,16 +197,11 @@ stage() {
     local root="$out/publisher" incoming packagers=() pinned
     mkdir -p "$root/operator" "$root/sources" "$root/ca"
     cp "$out/trust.json" "$root/operator/publisher-trust.json"
-    # Each packager runs from the source its image was built from: an application that moved to its own repository
-    # from the commit compat/suite.json pins (PRD 0052 R-6), the others from components/.
+    # The packager and both artifacts must come from the same standalone revision.
     for app in "${apps[@]}"; do
-        if component_pin "$app" commit >/dev/null; then
-            unset "FP_COMPONENT_DIR_${app^^}"
-            pinned=$(component_source "$app")
-            packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
-        else
-            packagers+=(-v "$repo/components/${source_dir[$app]}:/components/${source_dir[$app]}:ro")
-        fi
+        unset "FP_COMPONENT_DIR_${app^^}"
+        pinned=$(component_source "$app")
+        packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
     done
     for app in "${apps[@]}"; do
         digest=$(awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt")

@@ -18,7 +18,7 @@ component=$(basename "$(dirname "$dockerfile")")
 source_url=https://github.com/fuzzypeanut/fuzzypeanut source_revision=$revision
 # shellcheck source=tools/installer/components.sh
 source tools/installer/components.sh
-if [[ "$image" == fp-auth ]] || component_pin "$image" commit >/dev/null; then
+if [[ "$image" == fp-auth || ( "$frontend" != - && "$image" != shell ) ]]; then
     override="FP_COMPONENT_DIR_${image^^}"
     unset "${override//-/_}"
     pinned=$(component_source "$image")

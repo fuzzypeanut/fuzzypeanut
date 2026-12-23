@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # The components that moved to repositories of their own (PRD 0052 R-6). compat/suite.json is the pinned suite
 # manifest, in the D-5 format the application repositories use: each component's plugin id, repository, the version
-# this checkout publishes it as, and the exact commit qualified with this platform revision. An application it does
-# not list (Documents, Spreadsheets, Presentations) is still built from components/.
+# this checkout publishes it as, and the exact commit qualified with this platform revision. Missing suite inputs fail the build.
 #
 # Sourced from the repository root by suite.sh and the release scripts (tools/distribution). Needs git, jq and tar.
 #

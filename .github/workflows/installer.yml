@@ -135,7 +135,7 @@ jobs:
                 { echo "fuzzypeanut-$app:$tag was built from '$built', not $repository $commit" >&2; exit 1; }
               echo "PINNED fuzzypeanut-$app:$tag was built from $repository at $commit"
             done
-          [[ $(jq '.components | length' compat/suite.json) == 5 ]]
+          [[ $(jq '.components | length' compat/suite.json) == 8 ]]
       - name: Save the images and record the digests signing will use
         run: |
           set -o pipefail
