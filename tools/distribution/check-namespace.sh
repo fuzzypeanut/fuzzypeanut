@@ -19,9 +19,17 @@ scan() {
       *) echo "Cannot scan $*" >&2; exit 2 ;;
     esac
 }
-for app in contacts-starter calendar mail files documents spreadsheets presentations; do
+# Inspect the exact suite inputs even on a contributor machine with overrides or a populated cache.
+source tools/installer/components.sh
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export XDG_CACHE_HOME="$scratch"
+for app in contacts calendar mail files documents spreadsheets presentations fp-auth; do
+    override=${app^^}
+    unset "FP_COMPONENT_DIR_${override//-/_}"
+    directory=$(component_source "$app")
     # Tests and qualification fixtures may use org.example; applied migrations are immutable; *.md records history.
-    scan "components/$app" --exclude-dir=tests --exclude-dir=qualification --exclude-dir=migrations \
+    scan "$directory" --exclude-dir=tests --exclude-dir=qualification --exclude-dir=migrations \
         --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=target --exclude='*.md'
 done
 scan contracts/capabilities tools/distribution/verify-packages.sh tools/installer/configure.py tools/installer/publish.py \
