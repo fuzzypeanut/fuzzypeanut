@@ -296,7 +296,7 @@ case "${1:-}" in
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-    FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
+    FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash tools/distribution/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
   *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | files-browser | mail-browser | mail-performance | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;

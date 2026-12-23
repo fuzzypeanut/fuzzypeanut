@@ -6,6 +6,7 @@ on:
       - '.github/workflows/qualification.yml'
       - 'tools/distribution/qualify-ci.sh'
       - 'tools/distribution/check-namespace.sh'
+      - 'tools/distribution/files-interop.*'
       - 'components/**'
       - 'contracts/**'
 concurrency:

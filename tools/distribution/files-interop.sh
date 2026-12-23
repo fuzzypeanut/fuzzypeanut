@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Signed Mail, Files and Office interoperability qualification on an isolated Compose installation.
-# Run from a checkout that contains the Mail consumer, the Files provider and the Documents, Spreadsheets and
+# Run from the platform checkout using pinned Mail and Files plus Documents, Spreadsheets and
 # Presentations resource providers (prds/files-capabilities.md, flows 1-6). Builds the platform and all five
-# applications from that checkout (Cargo limited to FP_CARGO_JOBS, default 4), signs and stages each package,
+# applications from the suite pins and platform checkout (Cargo limited to FP_CARGO_JOBS, default 4), signs and stages each package,
 # approves them for one organization, activates Mail, Files, then the three Office providers, delivers each
 # application's operator inputs through the deployment controller, enables the recipient directory, and drives
 # Chromium through the real Shell with two synthetic members against a synthetic TLS mail server and a disposable
@@ -12,9 +12,7 @@
 # disposable installation for inspection; remove it with `files-interop.sh down STATE_DIR`.
 set -euo pipefail
 umask 077
-cd "$(dirname "${BASH_SOURCE[0]}")/../../../.."
-here=components/mail/tests/signed
-files_here=components/files/tests/signed
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 project=fp-mx-qual
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
@@ -28,15 +26,15 @@ evidence=${FP_MX_QUAL_EVIDENCE:-$state/evidence}
 export FP_CONNECTED_ID=${FP_CONNECTED_ID:-$(printf '%064d' 0)}
 storage_volume=fp-mx-qual-storage
 dc() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
-    -f components/deploy/owner-dev-sharing.compose.yaml -f "$here/files-interop.compose.yaml" "$@"; }
+    -f components/deploy/owner-dev-sharing.compose.yaml -f tools/distribution/files-interop.compose.yaml "$@"; }
 operator() {
     local service=$1 database=$2
     shift 2
     dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
 }
-mail_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
-files_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$files_here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
-office_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$here:/signed:ro" "$python_image" python -B /signed/office.py "$@"; }
+mail_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
+files_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$files_here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
+office_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$here:/signed:ro" "$python_image" python -B /signed/office.py "$@"; }
 office_apps=(documents spreadsheets presentations)
 # Rust build stages get CARGO_BUILD_JOBS from a disposable copy of each Dockerfile; the checkout is not changed.
 build() {
@@ -60,6 +58,14 @@ teardown() {
     rmdir "$state"
 }
 if [[ "${1:-}" == down ]]; then teardown; exit 0; fi
+source tools/installer/components.sh
+unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES
+declare -A plugin_root
+for app in mail files; do
+    plugin_root[$app]=$(component_source "$app")
+done
+here=${plugin_root[mail]}/tests/signed
+files_here=${plugin_root[files]}/tests/signed
 if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap teardown EXIT; else echo "State: $state"; fi
 mkdir -p "$evidence"
 
@@ -85,6 +91,12 @@ ARG APP
 COPY --from=build /work/components/$APP/dist-native /dist
 WEB
 for app in mail files "${office_apps[@]}"; do
+    if [[ -n ${plugin_root[$app]:-} ]]; then
+        directory=${plugin_root[$app]}
+        build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
+        build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
+        continue
+    fi
     build "fp-mx-qual-$app:$FP_QUAL_TAG" "components/$app/Dockerfile" .
     if [[ -f "components/$app/Web.Dockerfile" ]]; then build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "components/$app/Web.Dockerfile" .
     else docker build -q --build-arg "APP=$app" -f "$state/office-web.Dockerfile" -t "fp-mx-qual-$app-web:$FP_QUAL_TAG" . >/dev/null; fi
@@ -184,7 +196,7 @@ stage() {
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
         --strip-components=2 --no-same-owner blobs/sha256
     if [[ "$app" == mail || "$app" == files ]]; then
-        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/$app:/app:ro" \
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "${plugin_root[$app]}:/app:ro" \
             -e FP_PUBLISHER_KEY=/owner/ca/publisher.key "$python_image" sh -ec '
             python -B /app/package.py /owner "$1" /artifacts/main.js /owner/operator/publisher-trust.json "$3" >/dev/null' sh "$image" "$(id -u)" "$version"
     else
@@ -201,8 +213,9 @@ stage() {
     operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages amd64 | jq -er .candidate
 }
 declare -A candidate
-declare -A version=([files]=1.0.0-dev.4 [mail]=1.0.0-dev.5 [documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.20 [presentations]=1.0.0-dev.20)
+declare -A version=([documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.20 [presentations]=1.0.0-dev.20)
 for app in "${office_apps[@]}" files mail; do
+    if [[ -n ${plugin_root[$app]:-} ]]; then version[$app]=$(component_pin "$app" version); fi
     candidate[$app]=$(stage "$app" "${image[$app]}" "${version[$app]}")
     echo "$app candidate ${candidate[$app]}" | tee -a "$evidence/candidates.txt"
 done
@@ -307,7 +320,7 @@ pass "Authorization's recipient broker admits exactly the Files and Office workl
 
 step "Seed synthetic mail"
 smtp() {
-    docker run --rm --network "${project}_mailnet" -v "$FP_SECRETS_DIR/development-ca.crt:/ca.crt:ro" -v "$PWD/$here:/signed:ro" \
+    docker run --rm --network "${project}_mailnet" -v "$FP_SECRETS_DIR/development-ca.crt:/ca.crt:ro" -v "$here:/signed:ro" \
         "$python_image" python -B /signed/mailbox.py "$@"
 }
 smtp seed-attachment >"$state/seeded-attachment.json"
@@ -319,7 +332,7 @@ browser() {
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -e MAIL_APP_ORIGIN=https://fp-app.localhost:48443 -e MAIL_ADMIN_ORIGIN=https://fp-admin.localhost:48444 \
         -e MAIL_ORGANIZATION="$org" -v "$state:/state" -v "$evidence:/evidence" \
-        -v "$PWD/$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
+        -v "$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
 browser browser.mjs enroll
