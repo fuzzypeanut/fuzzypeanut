@@ -8,6 +8,7 @@ on:
       - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
       - 'tools/distribution/check-namespace.sh'
+      - 'tools/distribution/files-interop.*'
       - 'components/**'
       - 'contracts/**'
 concurrency:
@@ -32,7 +33,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-${{ matrix.app }}-${{ hashFiles(format('components/{0}/package-lock.json', matrix.app)) }}
+          key: npm-${{ matrix.app }}-${{ hashFiles('compat/suite.json', format('components/{0}/package-lock.json', matrix.app)) }}
       - env:
           COMPONENT: ${{ matrix.app }}
         run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
@@ -154,7 +155,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-files-browser-${{ hashFiles('components/files/package-lock.json', 'components/shell/package-lock.json') }}
+          key: npm-files-browser-${{ hashFiles('compat/suite.json', 'components/shell/package-lock.json') }}
       - run: bash tools/distribution/qualify-ci.sh files-browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -279,7 +280,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-mail-${{ hashFiles('components/mail/package-lock.json') }}
+          key: npm-mail-${{ hashFiles('compat/suite.json') }}
       - env:
           SUITE: ${{ matrix.suite }}
         run: bash tools/distribution/qualify-ci.sh "$SUITE"

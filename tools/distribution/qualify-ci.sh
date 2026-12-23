@@ -7,6 +7,22 @@ rust=rust@sha256:c0a38f5662afdb298898da1d70b909af4bda4e0acff2dc52aea6360a9b9c695
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 default_app=${2:-}
+# Use the installer pins and each repository's own test entry points.
+source tools/installer/components.sh
+export FP_PLATFORM_DIR="$PWD"
+app=
+case "${1:-}:$default_app" in
+  files-browser:*) default_app=files ;;
+  mail-browser:*|mail-performance:*) default_app=mail ;;
+esac
+app_source="$PWD/components/$default_app"
+case "$default_app" in
+  contacts-starter|calendar|files|mail)
+    app=${default_app%-starter}
+    unset "FP_COMPONENT_DIR_${app^^}"
+    app_source=$(component_source "$app")
+    ;;
+esac
 build() {
     local context=$1 dockerfile=$2 tag=$3
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
@@ -21,6 +37,15 @@ build_provider() {
 }
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
 build_frontend() {
+    if [[ -n "$app" ]]; then
+        mkdir -p "$work/tree/app/dist"
+        docker build -f "$app_source/Web.Dockerfile" -t fp-ci-web:local "$app_source"
+        local cid
+        cid=$(docker create fp-ci-web:local none)
+        docker cp "$cid:/dist/." "$work/tree/app/dist/" || { docker rm "$cid"; return 1; }
+        docker rm "$cid" >/dev/null
+        return
+    fi
     mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
       -v "$PWD/components/$1:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
@@ -42,64 +67,60 @@ case "${1:-}" in
     [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
     build_frontend "$default_app"
     case "$default_app" in
-      files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "components/$default_app/tests/manifest.sh" ;;
+      files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "$app_source/tests/manifest.sh" ;;
     esac
     ;;
   service)
     [[ "$default_app" =~ ^(contacts-starter|calendar|documents|files|mail)$ ]]
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
-    build . "components/$default_app/Dockerfile" fp-ci-app:local
+    if [[ "$default_app" == documents ]]; then
+        build . "$app_source/Dockerfile" fp-ci-app:local
+    else
+        build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
+    fi
     export FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local
     case "$default_app" in
       contacts-starter)
-        # Retained-data upgrade from the Contacts source on main (the previous release until this change merges).
+        # Seed retained books and DAV state with the standalone revision selected by platform main.
         git fetch --no-tags --depth=1 origin main
-        mkdir -p "$work/base"
-        git archive FETCH_HEAD components/contacts-starter components/sdk-rust | tar -x -C "$work/base"
-        if grep -rq 'fp_contacts_runtime' "$work/base/components/contacts-starter/migrations"; then
-          # Owner decision 2026-12-12 (PRD 0031 increment 7): the migrations were edited in place to derive the
-          # runtime role, so a database migrated by main's release cannot be migrated by this one. Installations
-          # reinstall; the retained-data upgrade resumes once main carries the edited migrations.
-          echo 'NOT RUN retained-data upgrade from main: main predates the runtime-role migration change (REBASELINED, reinstall required)'
-          FP_TEST_CONTACTS_IMAGE=fp-ci-app:local bash components/contacts-starter/tests/run.sh
-        else
-          build "$work/base" "$work/base/components/contacts-starter/Dockerfile" fp-ci-contacts-base:local
-          FP_TEST_CONTACTS_IMAGE=fp-ci-app:local FP_TEST_CONTACTS_UPGRADE_IMAGE=fp-ci-contacts-base:local \
-            bash components/contacts-starter/tests/run.sh
-        fi ;;
+        git show FETCH_HEAD:compat/suite.json >"$work/base.json"
+        base=$(components_manifest="$work/base.json" component_source contacts)
+        build "$base" "$base/Dockerfile" fp-ci-contacts-base:local
+        FP_TEST_CONTACTS_IMAGE=fp-ci-app:local FP_TEST_CONTACTS_UPGRADE_IMAGE=fp-ci-contacts-base:local \
+          bash "$app_source/tests/run.sh" ;;
       calendar)
         build components/audit components/audit/Dockerfile fp-ci-audit:local
         CALENDAR_IMAGE=fp-ci-app:local CALENDAR_AUTHORIZATION_IMAGE=fp-ci-authorization:local CALENDAR_AUDIT_IMAGE=fp-ci-audit:local \
           CALENDAR_INCREMENT_TWO=1 CALENDAR_GROUP_TEST=1 CALENDAR_INCREMENT_THREE=1 CALENDAR_MAIL_TEST=1 \
           CALENDAR_INTERCHANGE_TEST=1 CALENDAR_SUBSCRIPTION_TEST=1 CALENDAR_DAV_TEST=1 \
-          bash components/calendar/tests/run-service.sh ;;
+          bash "$app_source/tests/run-service.sh" ;;
       documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash components/documents/tests/run-backend.sh ;;
-      files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash components/files/tests/run.sh ;;
-      mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash components/mail/tests/run.sh ;;
+      files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash "$app_source/tests/run.sh" ;;
+      mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash "$app_source/tests/run.sh" ;;
     esac
     ;;
   files-browser)
     # The Files module in Chromium under the Shell CSP against the real service, Authorization and storage.
     build_frontend files
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
-    build . components/files/Dockerfile fp-ci-app:local
+    build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     mkdir -p "$RUNNER_TEMP/files-evidence"
     FP_TEST_SUITE=ui FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_FILES_IMAGE=fp-ci-app:local \
       FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_TEST_DIST="$work/tree/app/dist" \
-      FP_FILES_SCREENSHOTS="$RUNNER_TEMP/files-evidence" bash components/files/tests/run.sh
+      FP_FILES_SCREENSHOTS="$RUNNER_TEMP/files-evidence" bash "$app_source/tests/run.sh"
     ;;
   mail-browser|mail-performance)
     # Mail's Chromium suite (GreenMail) or its Dovecot performance suite with browser frame timing.
     build_frontend mail
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
-    build . components/mail/Dockerfile fp-ci-app:local
+    build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
     suite=ui; [[ "$1" == mail-performance ]] && suite=performance
     mkdir -p "$RUNNER_TEMP/mail-evidence"
     FP_TEST_SUITE=$suite FP_TEST_DIST="$work/tree/app/dist" FP_MAIL_SCREENSHOTS="$RUNNER_TEMP/mail-evidence" \
       FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_BROWSER_IMAGE=fp-ci-browser:local \
-      bash components/mail/tests/run.sh
+      bash "$app_source/tests/run.sh"
     ;;
   platform)
     case "$default_app" in
@@ -130,6 +151,10 @@ case "${1:-}" in
   unit)
     # Rust unit tests of one component, in its pinned build image.
     case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter|identity|files) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
+    if [[ -n "$app" ]]; then
+      docker build --target test "$app_source"
+      exit 0
+    fi
     rust=$(sed -n 's/^FROM \(rust@sha256:[0-9a-f]*\) AS build$/\1/p' "components/$default_app/Dockerfile")
     [[ -n "$rust" ]]
     mkdir -p "$work/cargo" "$work/target" "$work/build"
@@ -279,7 +304,7 @@ case "${1:-}" in
   signed-compose)
     df -h "$RUNNER_TEMP"
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-    FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash components/mail/tests/signed/files-interop.sh
+    FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_CARGO_JOBS=4 bash tools/distribution/files-interop.sh
     df -h "$RUNNER_TEMP"
     ;;
   *) echo 'Usage: qualify-ci.sh frontend APP | service APP | platform fp-auth|authorization|identity|oidc-wrapper|audit | sdk | browser | files-browser | mail-browser | mail-performance | unit COMPONENT | sources | provisioning | enrollment compose|k3s | signed-compose' >&2; exit 2 ;;
