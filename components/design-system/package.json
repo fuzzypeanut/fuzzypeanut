@@ -3,6 +3,7 @@
   "version": "0.3.0",
   "license": "Apache-2.0",
   "type": "module",
+  "files": ["src", "LICENSE", "README.md"],
   "exports": {
     "./tokens.css": "./src/tokens.css",
     "./Button.svelte": "./src/Button.svelte",
