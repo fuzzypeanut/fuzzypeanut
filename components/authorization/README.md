@@ -37,6 +37,14 @@ organization writes and preserve stored values for later restoration.
 | S-5, S-11, S-14 | Reject unauthorized, foreign and revoked server administration. Return only the member's effective policy |
 | S-7, S-10 | Apply the lock on the next read and reject organization edits until the server policy permits them |
 
+The native qualification job first runs the clean installation suite. It
+then runs `components/authorization/tests/run.sh` with both
+`FP_TEST_AUTHORIZATION_IMAGE` and `FP_TEST_AUTHORIZATION_UPGRADE_IMAGE`.
+Build the latter from `8c82ea4058a0926a5377d0003d5c5f22ca35096e` for
+migration 0016. The previous binary installs the policy with its operator CLI
+and saves an organization theme through HTTPS. The new binary must preserve the policy, replay receipt and journal
+through migration, a server lock, restart and removal of the lock.
+
 The public Gateway route, shared Shell controls, personal override UI and
 delivery of administrative changes to Audit remain separate work.
 

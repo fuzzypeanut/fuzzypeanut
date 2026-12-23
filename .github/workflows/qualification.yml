@@ -65,6 +65,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
+      - name: Upgrade populated Authorization policy from migration 0016
+        env:
+          FP_TEST_AUTHORIZATION_IMAGE: fp-ci-authorization:local
+          FP_TEST_AUTHORIZATION_UPGRADE_IMAGE: fp-ci-authorization:0016
+        run: |
+          set -o pipefail
+          base=8c82ea4058a0926a5377d0003d5c5f22ca35096e
+          git fetch --no-tags --depth=1 origin "$base"
+          git archive "$base:components/authorization" | docker build -t "$FP_TEST_AUTHORIZATION_UPGRADE_IMAGE" -
+          bash components/authorization/tests/run.sh
   namespace:
     # PRD 0040 R-12: first-party manifests, application sources and installer trust use org.fuzzypeanut.
     runs-on: ubuntu-24.04
