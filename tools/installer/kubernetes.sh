@@ -376,6 +376,7 @@ database_up() {
         ensure_cluster
         release false
     fi
+    say "Waiting for the PostgreSQL StatefulSet" >&2
     ns rollout status statefulset/postgres --timeout=10m >/dev/null
 }
 
@@ -410,6 +411,7 @@ start_platform() {
     release true
     ns scale deployment "${deployments[@]}" --replicas=1 >/dev/null
     ns rollout restart deployment "${deployments[@]}" >/dev/null
+    say "Waiting for the platform rollout" >&2
     local deployment
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
     platform_ready

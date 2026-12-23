@@ -415,6 +415,7 @@ databases() {
     provision identity "$auth_db" authorization audit registry
     provision_provisioner
     operator identity identity migrate >/dev/null
+    say "Identity database migrated" >&2
     operator "${auth_services[0]}" "$auth_db" migrate >/dev/null
     operator authorization authorization migrate >/dev/null
     operator audit audit migrate >/dev/null
@@ -641,6 +642,7 @@ source_install() {
     prepare_image "$app"
     registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
+    say "Submitted installation of $app to the Registry" >&2
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
         outcome=$(jq -r .state <<<"$status")
