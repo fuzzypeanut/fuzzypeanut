@@ -106,7 +106,7 @@ jobs:
           else
             echo .github/workflows/qualification.yml > "$RUNNER_TEMP/changed"
           fi
-          shared='^(\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
+          shared='^(compat/suite\.json|tools/installer/components\.sh|\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
           choose() {
             if grep -Eq -e "$shared" -e "^components/($2)/" "$RUNNER_TEMP/changed"; then
               echo "$1=true" >> "$GITHUB_OUTPUT"
