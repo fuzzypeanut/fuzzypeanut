@@ -103,6 +103,8 @@ The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercis
 
 The server level of theme and sign-in policy is new. It starts unset, so an upgrade changes nothing. Existing appearance and sign-in values, routes and permissions keep working. They gain declarations and appear on the shared pages.
 
+[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. Public Gateway and Shell administration, source display and the remaining core settings are open.
+
 ## Not settings
 
 Sharing a file, calendar or address book is a permission on that item and stays where it is. Interface state, such as the last open tab, is not a setting.

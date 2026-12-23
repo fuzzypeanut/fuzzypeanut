@@ -12,6 +12,42 @@ An entitlement names either one member (`actorId`) or one group (`groupId`). A g
 
 Role-definition editing covers groups whose rules concern only application permissions and that the administrator does not hold. New rules must fit both the installation and organization ceilings. For a role that members hold, adding an allow or removing a deny also requires the administrator to hold that action, and the change is refused if any holder would gain an entitlement that neither they nor the administrator could reach before. Editing an assigned role changes every holder's access at once. Administrative permission rules, group entitlements and the sharing directory stay under the protected operator policy path.
 
+## Server appearance
+
+Authorization stores an optional installation-wide appearance default. A new
+installation or upgrade starts at revision zero with no default. The internal
+`GET` and `PUT /internal/v1/authorization/server-appearance` operations require
+a current `platform.settings.server.manage` grant on the exact organization
+resource named by `FP_SETTINGS_ADMIN_ORGANIZATION`. Compose and Helm use the
+installation organization. Absent configuration disables administration.
+Operators must authorize the action in the installation ceiling and policy.
+
+PUT takes `revision`, a UUID `requestId` and `appearance`. Supply a validated
+theme in `branding` and a boolean `allowOverrides`, or set `appearance` to null
+to remove the server policy. Include the unpadded base64url SHA-256 digest of
+the exact body in the delegation's `command_digest`. GET and successful PUT
+return `revision` and `appearance`. The existing member appearance route returns
+the effective organization policy. The existing organization administrator
+route still reads the saved organization policy. Server locks reject new
+organization writes and preserve stored values for later restoration.
+
+| PRD 0066 criterion | Acceptance in the PostgreSQL conformance suite |
+| --- | --- |
+| S-3, S-4 | Compare revisions atomically, replay identical writes, reject changed intent, retain one server value across restart and later organization creation |
+| S-5, S-11, S-14 | Reject unauthorized, foreign and revoked server administration. Return only the member's effective policy |
+| S-7, S-10 | Apply the lock on the next read and reject organization edits until the server policy permits them |
+
+The native qualification job first runs the clean installation suite. It
+then runs `components/authorization/tests/run.sh` with both
+`FP_TEST_AUTHORIZATION_IMAGE` and `FP_TEST_AUTHORIZATION_UPGRADE_IMAGE`.
+Build the latter from `8c82ea4058a0926a5377d0003d5c5f22ca35096e` for
+migration 0016. The previous binary installs the policy with its operator CLI
+and saves an organization theme through HTTPS. The new binary must preserve the policy, replay receipt and journal
+through migration, a server lock, restart and removal of the lock.
+
+The public Gateway route, shared Shell controls, personal override UI and
+delivery of administrative changes to Audit remain separate work.
+
 ## Scoped group membership
 
 An authorized application can submit `POST /api/v1/authorization/group-membership/check` with its current Gateway-issued application route delegation. The request contains the exact Authorization check and one to 32 stable group IDs. Authorization derives the canonical account from the proof. Applications cannot select another account or enumerate a directory. It returns only matching requested group IDs and the current policy revision.
