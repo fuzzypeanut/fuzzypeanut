@@ -1,5 +1,7 @@
 # FuzzyPeanut v2 status
 
+PRD 0052 R-6 standalone source transfers retry twice with the same repository and commit. The offline Docker check `bash tools/installer/tests/component-fetch.sh` passed on AMD64 for recovery, cache reuse, persistent failure and a mismatched commit. Extraction and suite qualification remain open.
+
 **PRD 0003 is integrated into local main at `b481a70` for controlled AMD64 development. PRD 0004 integrated into local main at `8863807` for private controlled development. PRD 0005 is integrated into local main at `5783f4c` for private controlled development. Production release remains blocked.** Checkpoint `7e46e7a` preserves the superseded Python prototypes and their verification evidence.
 
 **2026-12-13: PRDs renumbered and definition of done changed** ([decision register](docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). A PRD is done when its implementation is complete and CI-verified. Production gates are in [PRD 0061](prds/Todo/0061-foundation-release-qualification.md) (formerly 0009), and manual gates are on the [owner checklist](docs/owner-checklist.md). Open PRDs are numbered from 0040 in execution order; [PRD 0040](prds/Todo/0040-official-container-distribution.md) (formerly 0010) runs next. The [old-to-new mapping](prds/README.md#renumbering-2026-12-13) resolves numbers cited below and in evidence. PRDs 0005, 0006, 0008, 0019, 0020 and 0031 moved to Done, and the application PRDs were split into one PRD per increment.
