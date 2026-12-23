@@ -15,12 +15,12 @@ case "${1:-}:$default_app" in
   files-browser:*) default_app=files ;;
   mail-browser:*|mail-performance:*) default_app=mail ;;
 esac
-app_source="$PWD/components/$default_app"
+app_source=
 case "$default_app" in
-  contacts-starter|calendar|files|mail)
+  contacts-starter|calendar|files|mail|documents|spreadsheets|presentations)
     app=${default_app%-starter}
     unset "FP_COMPONENT_DIR_${app^^}"
-    app_source=$(component_source "$app")
+    app_source=$(XDG_CACHE_HOME="$work/cache" component_source "$app")
     ;;
 esac
 build() {
@@ -37,47 +37,23 @@ build_provider() {
 }
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
 build_frontend() {
-    if [[ -n "$app" ]]; then
-        mkdir -p "$work/tree/app/dist"
-        docker build -f "$app_source/Web.Dockerfile" -t fp-ci-web:local "$app_source"
-        local cid
-        cid=$(docker create fp-ci-web:local none)
-        docker cp "$cid:/dist/." "$work/tree/app/dist/" || { docker rm "$cid"; return 1; }
-        docker rm "$cid" >/dev/null
-        return
-    fi
-    mkdir -p "$work/tree" "${RUNNER_TEMP:?}/fp-npm"
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache \
-      -v "$PWD/components/$1:/source:ro" -v "$PWD/components/design-system/src:/design:ro" \
-      -v "$work/tree:/repo" -v "$RUNNER_TEMP/fp-npm:/cache" "$node" sh -ec '
-        mkdir -p /repo/app /repo/design-system
-        cp -a /source/. /repo/app/
-        cp -a /design /repo/design-system/src
-        cd /repo/app
-        npm ci
-        ln -s app/node_modules ../node_modules
-        npm run check --if-present
-        npm test --if-present
-        npm run build
-        npm run build:native --if-present
-      '
+    mkdir -p "$work/tree/app/dist"
+    docker build -f "$app_source/Web.Dockerfile" -t fp-ci-web:local "$app_source"
+    local cid
+    cid=$(docker create fp-ci-web:local none)
+    docker cp "$cid:/dist/." "$work/tree/app/dist/" || { docker rm "$cid"; return 1; }
+    docker rm "$cid" >/dev/null
 }
 case "${1:-}" in
   frontend)
     [[ "$default_app" =~ ^(contacts-starter|calendar|mail|documents|spreadsheets|presentations|files)$ ]]
-    build_frontend "$default_app"
-    case "$default_app" in
-      files|mail|calendar|contacts-starter) FP_TEST_DIST="$work/tree/app/dist" bash "$app_source/tests/manifest.sh" ;;
-    esac
+    build_frontend
+    FP_TEST_DIST="$work/tree/app/dist" bash "$app_source/tests/manifest.sh"
     ;;
   service)
     [[ "$default_app" =~ ^(contacts-starter|calendar|documents|files|mail)$ ]]
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
-    if [[ "$default_app" == documents ]]; then
-        build . "$app_source/Dockerfile" fp-ci-app:local
-    else
-        build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
-    fi
+    build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
     export FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local
     case "$default_app" in
       contacts-starter)
@@ -94,14 +70,14 @@ case "${1:-}" in
           CALENDAR_INCREMENT_TWO=1 CALENDAR_GROUP_TEST=1 CALENDAR_INCREMENT_THREE=1 CALENDAR_MAIL_TEST=1 \
           CALENDAR_INTERCHANGE_TEST=1 CALENDAR_SUBSCRIPTION_TEST=1 CALENDAR_DAV_TEST=1 \
           bash "$app_source/tests/run-service.sh" ;;
-      documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash components/documents/tests/run-backend.sh ;;
+      documents) FP_TEST_DOCUMENTS_IMAGE=fp-ci-app:local bash "$app_source/tests/run-backend.sh" ;;
       files) FP_TEST_FILES_IMAGE=fp-ci-app:local bash "$app_source/tests/run.sh" ;;
       mail) FP_TEST_MAIL_IMAGE=fp-ci-app:local FP_TEST_GROUPS=1 bash "$app_source/tests/run.sh" ;;
     esac
     ;;
   files-browser)
     # The Files module in Chromium under the Shell CSP against the real service, Authorization and storage.
-    build_frontend files
+    build_frontend
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
     build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
@@ -112,7 +88,7 @@ case "${1:-}" in
     ;;
   mail-browser|mail-performance)
     # Mail's Chromium suite (GreenMail) or its Dovecot performance suite with browser frame timing.
-    build_frontend mail
+    build_frontend
     build components/authorization components/authorization/Dockerfile fp-ci-authorization:local
     build "$app_source" "$app_source/Dockerfile" fp-ci-app:local
     docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
