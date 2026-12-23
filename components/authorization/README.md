@@ -19,3 +19,9 @@ An authorized application can submit `POST /api/v1/authorization/group-membershi
 Configure `FP_GROUP_CHECK_POLICY_FILE` as a private read-only operator file containing an array of entries. Each entry binds `organizationId`, `action`, the exact `resource` from the application route, and allowed `groupIds`. All IDs in a request must appear in a single matching entry. The default is deny. A missing or malformed configured file fails closed. Configure separate entries for approved Mail, Documents, Files and Calendar installations as needed. Use group IDs from the authoritative organization policy and grant no group-administration permission.
 
 The service rereads the operator file and checks membership and route access against the same current policy snapshot on every request. Call with an unexpired delegation for the application operation, check again on the next request, and fail closed for group-derived access when the authority is unavailable. Do not persist matches or use them as proof for another operation. [Authorization OpenAPI](../../contracts/authorization/v1.openapi.json)
+
+## Settings permissions
+
+Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`. An organization administrator needs the latter two on their own organization. Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
+
+Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged. Application-specific delegation, additional administrator provisioning and settings endpoints remain separate PRD 0066 work.
