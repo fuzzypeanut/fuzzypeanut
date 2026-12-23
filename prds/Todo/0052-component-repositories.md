@@ -335,3 +335,9 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
 **Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. Until then `fp-auth` is built from `components/fp-auth`, and the moved applications are built locally from their pinned commits and signed with the installation's local publisher key. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+
+### 2026-12-23: Contacts R-7 removal candidate
+
+The standalone Contacts repository is the authoritative source. `compat/suite.json` advances to the `3e5b469` dev.28 candidate, based on main `a8718d7`, which includes the replay-safe import work and the signed reinstall check for retained creation receipts. Hosted CI, Compatibility, Release and History passed on the parent main revision; the dev.28 candidate and this platform change remain subject to their own hosted gates. Every file in the frozen `components/contacts-starter` tree has a counterpart in the standalone repository; the standalone tree additionally owns its independent build, compatibility, release and installation harnesses.
+
+This change removes the frozen internal tree. Platform qualification, distribution builds and installer packaging already resolve Contacts through `component_source contacts` at the exact suite pin. The pull request's complete-suite, native-qualification, release and container-candidate workflows are the remaining platform-side R-7 gate; until they pass, this is a removal candidate rather than completed evidence. Official publication and production qualification remain open.

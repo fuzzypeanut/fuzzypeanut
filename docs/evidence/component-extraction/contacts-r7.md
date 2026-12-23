@@ -1,0 +1,33 @@
+# Contacts R-7 preservation and removal candidate
+
+Date: 2026-12-23
+
+This evidence is scoped to removing the frozen Contacts source from the platform repository. It does not claim an official release or production qualification.
+
+## Preserved source
+
+- Authoritative repository: `https://github.com/fuzzypeanut/contacts`
+- Candidate commit: `3e5b469a5c0c27547f0b796ba5bf38a112e8e8e3`
+- Parent main commit: `a8718d70b7df18c7d0a79372f950da651c73f53f`
+- Suite version: `1.0.0-dev.28`
+- The standalone tree contains a counterpart for every file in the former `components/contacts-starter` tree. Its expected independent-only files include CI, compatibility, release, license and installation harnesses.
+- The candidate includes Contacts PR #8 (replay-safe import handling) and PR #9 (creation receipts retained through signed uninstall/reinstall).
+
+## Standalone hosted evidence
+
+At the candidate's parent main commit, GitHub Actions completed successfully:
+
+- CI run 51410085047
+- Compatibility run 51410085023
+- Release run 51410085208
+- History run 51410085094
+
+The Release workflow builds the signed dry-run artifact and installs it through the standard source path with test-only keys. PR #9 extends that installation check to verify the retained creation receipt after reinstall. Contacts PR #10 assigns dev.28 to the changed artifact; its own hosted checks remain required before the platform candidate can advance.
+
+## Platform boundary
+
+The platform already selects Contacts with `component_source contacts` from `compat/suite.json` for application builds, frontend and manifest checks, service and unit qualification, distribution images, release packaging, and installer publication. The exact Git commit is fetched and verified; release code ignores contributor checkout overrides. Deleting `components/contacts-starter` therefore removes the obsolete fallback rather than moving implementation into core.
+
+## Pending verification
+
+This executor has no Docker client, so no local container result is claimed. The removal remains a candidate until the platform pull request passes the existing Docker-only hosted workflows, including the complete-suite Compose and Helm lanes, retained-data upgrade, native qualification on both architectures where applicable, release dry run and container candidates. Failures block R-7 completion and must not be waived by this document.
