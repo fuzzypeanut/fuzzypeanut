@@ -15,7 +15,7 @@ work=$(mktemp -d "$output/.frontend.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 source tools/installer/components.sh
 unset "FP_COMPONENT_DIR_${app^^}"
-context=$(component_source "$app")
+context=$(XDG_CACHE_HOME="$work/pins" component_source "$app")
 echo "$app: building the frontend from $(component_pin "$app" repository) at $(component_pin "$app" commit)"
 docker buildx build --platform "linux/$arch" --file "$context/Web.Dockerfile" --output "type=local,dest=$work/out" "$context"
 [[ -s "$work/out/dist/main.js" ]] || { echo "$app: the build produced no main.js" >&2; exit 1; }

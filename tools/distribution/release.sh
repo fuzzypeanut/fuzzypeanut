@@ -198,9 +198,10 @@ stage() {
     mkdir -p "$root/operator" "$root/sources" "$root/ca"
     cp "$out/trust.json" "$root/operator/publisher-trust.json"
     # The packager and both artifacts must come from the same standalone revision.
+    mkdir "$root/pins"
     for app in "${apps[@]}"; do
         unset "FP_COMPONENT_DIR_${app^^}"
-        pinned=$(component_source "$app")
+        pinned=$(XDG_CACHE_HOME="$root/pins" component_source "$app")
         packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
     done
     for app in "${apps[@]}"; do

@@ -21,7 +21,7 @@ source tools/installer/components.sh
 if [[ "$image" == fp-auth || ( "$frontend" != - && "$image" != shell ) ]]; then
     override="FP_COMPONENT_DIR_${image^^}"
     unset "${override//-/_}"
-    pinned=$(component_source "$image")
+    pinned=$(XDG_CACHE_HOME="$work/pins" component_source "$image")
     source_url=$(component_pin "$image" repository) source_revision=$(component_pin "$image" commit)
     rm -rf -- "${work:?}/source/components/$component"
     cp -a "$pinned" "$work/source/components/$component"
