@@ -89,6 +89,8 @@ The value is days. The member chose 45, and "none" means that no limit is set.
 | Reverse order: the server's maximum of 7 is already set | at most 7 | at least 30 refused, `LIMIT_CONFLICT` | 7 or less | 7 |
 | Opposite bounds: the server sets a minimum of 60 over an organization maximum of 30, and confirms | at least 60 | at most 30 (stored) | 60 to 60 | 60 |
 
+The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. Enforcement in a transaction, authorized confirmation, notices and application-specific deletion safeguards remain open.
+
 ## Core settings
 
 | Setting | Level | Rule |
