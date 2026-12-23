@@ -242,7 +242,10 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          ("admit","install","upgrade","rollback","enable","disable","uninstall","purge")],
          # Installation-wide sources and publisher trust (PRD 0031 D-2): the first administrator holds it (Q9);
          # every other administrator needs an explicit grant, since no other action implies it.
-         "platform.sources.manage","org.fuzzypeanut.calendar.read"]
+         "platform.sources.manage",
+         # PRD 0066 S-5. Only the first installation administrator gets all three at bootstrap.
+         "platform.settings.server.manage","platform.settings.organization.manage","platform.settings.diagnose",
+         "org.fuzzypeanut.calendar.read"]
 # Plugin installers may admit installed plugins' own plugin.* actions (PRD 0031 increment 6).
 put("authorization/ceiling.json",{"allow":actions,"applicationActions":"administrator-approved"})
 put("operator/actions.json",actions)
