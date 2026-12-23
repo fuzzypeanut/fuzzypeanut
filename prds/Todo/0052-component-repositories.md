@@ -13,6 +13,12 @@ This replaces the single-repository layout described in [docs/developer-guide.md
 
 On 2026-12-10 the owner also directed that installing a plugin must not need a shell command, and that fuzzypeanut.org will publish what can be installed. Moved applications are therefore installed like any other plugin, through [PRD 0031](../Done/0031-installation-from-sources.md), not through an application-specific path in `suite.sh`.
 
+### Owner clarification — 2026-12-23
+
+Extraction is the priority. Each extracted application or provider repository is its sole authoritative implementation. New features, fixes, migrations, packaging and application-specific tests land there only. Existing internal copies are transitional, frozen and scheduled for deletion; never synchronize them with the standalone repositories. Platform changes may update contracts, compatibility pins, installer orchestration and integration tests, but must not reintroduce application implementations. The complete suite is a curated selection of normal plugins installed through the same signed source, admission, provisioning and activation mechanisms as third-party plugins. The verified provider bootstrap in R-6 retains its identity security requirements.
+
+Official publication remains gated by PRD 0040 and D-3. Before publication, locally built, test-signed artifacts from exact standalone repository commits may demonstrate the same source-installation and lifecycle path in controlled development and CI. Once that path and applicable per-component qualification pass, remove the corresponding internal copy; do not wait for beta publication merely to delete duplicate source. This does not mark the official-release parts of R-5 or R-6 complete, authorize public distribution, weaken signature verification or relax production gates.
+
 ## Problem
 
 The components are already independent at runtime: separate builds, data, migrations, signed packages and public contracts, with no cross-component imports or SQL. The repository does not enforce that boundary.
@@ -33,11 +39,11 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | --- | --- |
 | R-1 | **Plugin template (prerequisite).** Templates in Python, TypeScript and Rust are being built separately. A template repository from which an application, and separately a capability provider, is created without editing platform code. It is the specification's plugin template. Its minimum contents: manifest and signing layout; Rust backend and Svelte/TypeScript frontend skeletons with migrations; a multi-stage scratch Dockerfile for AMD64 and ARM64 with Cargo limited to four jobs; CI with containerized tests, DCO and public-history checks; a conformance and browser-qualification harness against a released platform; a release workflow producing a signed package; Apache-2.0 licensing with license-inventory generation; and CONTRIBUTING, SECURITY and branch-protection settings. The template's own design, and whether a provider is a template variant or a second template, are decided under this PRD before R-3 starts. |
 | R-2 | **Published platform artifacts.** Applications build only against versioned, published artifacts. Those artifacts are the Rust SDK (including `office-provider`), the TypeScript SDK, the design-system package, the manifest schema and the conformance fixtures, each published from this repository under a compatibility and deprecation policy. No path or relative-copy dependency on this repository remains. *Interim (owner decision 2026-12-13):* until the SDKs and design system are published (D-3), a moved component may depend on them pinned to an exact Git commit of this repository, as `plugin-template-rust` already does. Publishing them to crates.io and npm is the follow-up, and replaces the pins. |
-| R-3 | **One repository per component.** Each in-scope component has its own repository in the `fuzzypeanut` organization, created from the template. Each contains that component's source, migrations, packaging, tests and documentation, with its Git history preserved (a subdirectory split, such as `git filter-repo`, not a fresh import). |
+| R-3 | **One repository per component.** Each in-scope component has its own repository in the `fuzzypeanut` organization, created from the template. Each contains that component's source, migrations, packaging, tests and documentation, with its Git history preserved (a subdirectory split, such as `git filter-repo`, not a fresh import). After extraction, that repository is the sole implementation source; no dual-write or synchronization of the former internal directory. |
 | R-4 | **Independent CI on free hosted runners.** Each repository builds and tests itself on both architectures and qualifies the component against a released platform (Registry admission, controller reconcile, browser smoke test) without checking out this repository's source. The protections are the same as here: DCO sign-off, public-history checks, protected `main`, required checks and no bypass. |
 | R-5 | **Independent signed releases.** Each repository publishes signed, digest-pinned releases (package, images, SBOM, license notices) under the release trust and gates of [official container distribution](0040-official-container-distribution.md). Version numbers stay independent; today's release map in `suite.sh` becomes a pinned list of component releases. Release key custody, `-dev.N` versioning and GHCR publication follow PRD 0040 D-A and D-B (2026-12-12). |
 | R-6 | **Installer and suite qualification consume releases through sources.** Each moved application is published in the official source index ([PRD 0031](../Done/0031-installation-from-sources.md) S-1). `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs it from there through PRD 0031's fetch, provisioning and activation path, instead of building `components/*` source. When the installation selects fp_auth ([PRD 0041](../Done/0041-external-identity-provider.md)), `fp-auth` is needed before any administrator exists, so the installer installs it from its verified signed release during bootstrap. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. The installer pulls finished releases by digest under PRD 0040 D-C (2026-12-12). |
-| R-7 | **Platform repository cleanup.** The moved directories, their workflow jobs and their per-application owner-dev scripts are removed only after R-6 passes for that component. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
+| R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
 ## Non-goals
@@ -54,7 +60,7 @@ Each in-scope component is built, tested, versioned, signed and released from it
 3. **Pilot: `fp-auth`.** It has no path dependency on this repository, so it isolates the template and release mechanics.
 4. **Files, then Contacts, Mail and Calendar.** Single-crate applications on the Rust SDK only.
 5. **Documents, Spreadsheets and Presentations.** These need the published `office-provider` crate; they move together.
-6. **Cleanup (R-7)** for each component once the installer consumes its release.
+6. **Cleanup (R-7)** for each component immediately once standalone artifact installation and applicable lifecycle/integration qualification pass; do not wait for unrelated components or public publication. Feature freezes apply to feature expansion, not extraction.
 
 Each step is its own reviewable change set, and this repository stays releasable after each one.
 
@@ -64,7 +70,7 @@ Each step is its own reviewable change set, and this repository stays releasable
 2. For each in-scope component, its repository's history contains the commits that touched its former directory, and its CI passes on AMD64 and ARM64 with DCO, public-history checks and protected `main`.
 3. No in-scope repository has a path, Git-submodule or relative-copy dependency on this repository; `cargo tree` and the npm lockfile resolve only published versions, or, until D-3 publication, a Git dependency pinned to an exact commit of this repository (owner decision 2026-12-13). Publication to crates.io and npm is the follow-up.
 4. `suite.sh install` (Compose and Helm) installs all seven applications from the official source through PRD 0031, and `fp-auth` from its signed release. The clean-install, interruption, upgrade, small-host and Helm qualifications pass, and no application source remains under `components/`.
-5. Each moved component's former directory and its jobs are gone from this repository, and a link check over all tracked Markdown reports no broken links.
+5. Each moved component's former directory and obsolete source-build jobs are gone; no platform build, installer or CI falls back to internal application source. Relevant application and integration checks still run against standalone artifacts; a link check over all tracked Markdown reports no broken links. For pre-beta cleanup, verify the locally signed source path without marking official-release acceptance as passed.
 
 ## Traceability
 
@@ -96,6 +102,8 @@ Each step is its own reviewable change set, and this repository stays releasable
 
 ## Progress
 
+Dated entries record historical transitional states. Any prior requirement to mirror changes or retain internal copies until public publication is superseded by the 2026-12-23 clarification and R-7 above.
+
 ### 2026-12-17: template (R-1) and the `fp-auth` pilot repository (step 3)
 
 Under the owner decisions of 2026-12-17 (D-2 one template with a provider option; D-3 nothing published to package or image registries before the beta, container builds only; D-4 repository creation authorized; D-5 pinned suite manifest plus a scheduled latest run, each compatibility bug a regression test in every repository involved).
@@ -121,7 +129,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - This is the first ARM64 run of the fp_auth conformance suite. It needed the aarch64 wheel hashes in `tests/rust-requirements.lock`, because this repository runs that suite on AMD64 only.
 - The weekly latest-platform workflow runs once fp-auth#1 is merged.
 
-**Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). Until R-7, `components/fp-auth` here and `fuzzypeanut/fp-auth` both exist. A change to fp_auth must land in both, in the same form, so that the later cleanup loses nothing.
+**Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). At this checkpoint `components/fp-auth` and `fuzzypeanut/fp-auth` both existed. The standalone repository is authoritative; the internal copy is frozen pending R-7 cleanup.
 
 **TypeScript and Python templates (R-1 complete).** The `kind` option and the D-5 harness are ported:
 - [plugin-template-typescript#2](https://github.com/fuzzypeanut/plugin-template-typescript/pull/2), merged at `4d47cc1`. Nothing is published before the beta (D-3), so the template has no SDK package dependency. Instead, `tests/compat.sh` builds the platform's TypeScript SDK at the pinned commit and type-checks the template's `AuthorizationCheck` and `MountContext` (applications only) against it, in both directions.
@@ -163,7 +171,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 **Interim, until releases exist.**
 - The fp-auth limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
 - `tests/signed/` and `tests/owner-dev.mjs` run only from `components/files` here. Mail's `files-interop.sh` also uses `components/files` here.
-- Until R-7, a Files change must land in both repositories in the same form.
+- The standalone Files repository is authoritative; the internal copy is frozen pending removal under R-7.
 
 **Remaining.**
 - R-5: Files signed releases, after the PRD 0040 owner setup.
@@ -171,7 +179,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - R-7: remove `components/files` and its `frontend`, `service`, `files-browser` and `unit` jobs and owner-dev paths once R-6 passes.
 
 **Pattern for the remaining applications (Contacts, Mail, Calendar).** Where Files differs from the fp-auth pilot:
-1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, so changes port unchanged until R-7. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
+1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, to preserve existing history and layout during extraction; subsequent changes belong only in the standalone repository. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
 2. Both Dockerfiles build from the repository root. Pin the Rust SDK by Git `rev`. `Web.Dockerfile` fetches `components/design-system/src` at the same commit (`ARG FP_PLATFORM_COMMIT`) into the platform layout, so relative design-system imports still resolve. `tests/compat.sh` checks that the three pins match and overrides them for the latest run.
 3. The image-contents check covers two images: the backend binary with its license notices, and `dist/main.js` alone. The license inventory reads the root `package-lock.json` as well as the crates.
 4. The test scripts take the platform checkout (`FP_PLATFORM_DIR`) and prebuilt images from `tests/compat.sh` instead of `components/...` paths and local image tags. The compose file, fixtures, contracts, Authorization and the Shell browser image come from that checkout.
@@ -200,7 +208,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 **Interim, until releases exist.**
 - The fp-auth and Files limits apply: Authorization, the deployment fixtures and the Identity sharing stub come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
 - The browser workflows above, the PRD 0042 contextual actions with Calendar and Mail, and the complete-suite installer browser tests still run only from this repository.
-- Until R-7, a Contacts change must land in both repositories in the same form.
+- The standalone Contacts repository is authoritative; the internal copy is frozen pending removal under R-7.
 
 **Remaining.**
 - R-5: Contacts signed releases, after the PRD 0040 owner setup.
@@ -233,7 +241,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 **Interim, until releases exist.**
 - The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
 - Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
-- Until R-7, a Calendar change must land in both repositories in the same form.
+- The standalone Calendar repository is authoritative; the internal copy is frozen pending removal under R-7.
 
 **Remaining.**
 - R-5: Calendar signed releases, after the PRD 0040 owner setup.
@@ -261,7 +269,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
 - `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
 - Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
-- Until R-7, a Mail change must land in both repositories in the same form.
+- The standalone Mail repository is authoritative; the internal copy is frozen pending removal under R-7.
 - The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
 
 **Remaining.**

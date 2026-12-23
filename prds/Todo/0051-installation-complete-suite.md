@@ -10,6 +10,8 @@ Today, installing the seven first-party applications means bootstrapping the dev
 
 One documented, reproducible command installs the complete default product on a supported machine. The product consists of the platform, Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations and Files. The command finishes at administrator enrollment in the browser. This is the first concrete slice of [ADR 014](../../docs/install-experience-adr.md): a single execution path that later sits behind the website blueprint and the CLI.
 
+The default suite is a curated selection of independently released plugins, not bundled application source. Apply [PRD 0052](0052-component-repositories.md): install extracted applications through the same signed source, admission, dependency resolution, provisioning and activation path as other plugins. For controlled pre-beta development, use pinned, locally signed standalone artifacts without requiring or falling back to internal application copies. Official publication and verification requirements below remain unchanged.
+
 ## Requirements
 
 | ID | Requirement |
