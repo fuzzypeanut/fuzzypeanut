@@ -1,0 +1,216 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "FuzzyPeanut settings",
+    "version": "1.0.0",
+    "description": "Settings v1. Each signed route requires its own scoped delegation. See README.md for authorization, replay and privacy requirements."
+  },
+  "security": [{"workloadDelegation": []}],
+  "paths": {
+    "/settings/server": {
+      "get": {
+        "operationId": "readServerSettings",
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"}
+        }
+      },
+      "put": {
+        "operationId": "writeServerSettings",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Write"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"},
+          "400": {"description": "Invalid value, level, lock or range"},
+          "409": {
+            "description": "Write conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+          }
+        }
+      }
+    },
+    "/settings/organization": {
+      "get": {
+        "operationId": "readOrganizationSettings",
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"}
+        }
+      },
+      "put": {
+        "operationId": "writeOrganizationSettings",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Write"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"},
+          "400": {"description": "Invalid value, level, lock or range"},
+          "409": {
+            "description": "Write conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+          }
+        }
+      }
+    },
+    "/settings/personal": {
+      "get": {
+        "operationId": "readPersonalSettings",
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"}
+        }
+      },
+      "put": {
+        "operationId": "writePersonalSettings",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Write"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Snapshot",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+          },
+          "403": {"description": "Access denied"},
+          "400": {"description": "Invalid value, level, lock or range"},
+          "409": {
+            "description": "Write conflict",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+          }
+        }
+      }
+    },
+    "/settings/effective": {
+      "get": {
+        "operationId": "readEffectiveSettings",
+        "responses": {
+          "200": {
+            "description": "Effective",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Effective"}}}
+          },
+          "403": {"description": "Access denied"}
+        }
+      }
+    },
+    "/settings/diagnosis/{member}": {
+      "get": {
+        "operationId": "readDiagnosisSettings",
+        "responses": {
+          "200": {
+            "description": "Diagnosis",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Diagnosis"}}}
+          },
+          "403": {"description": "Access denied"}
+        },
+        "parameters": [
+          {
+            "name": "member",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![\\s\\S])"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"workloadDelegation": {"type": "http", "scheme": "bearer"}},
+    "schemas": {
+      "Value": {
+        "oneOf": [{"type": "number"}, {"type": "boolean"}, {"type": "string"}, {"type": "array", "items": {"type": "string"}, "maxItems": 10000}]
+      },
+      "Layer": {
+        "oneOf": [{"$ref": "#/components/schemas/Value"}, {"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "locked": {"type": "boolean"}}, "required": ["value"]}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "number"}, "max": {"type": "number"}}, "required": [], "minProperties": 1}]
+      },
+      "Resolved": {
+        "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "source": {"enum": ["server", "organization", "personal"]}, "locked": {"type": "boolean"}}, "required": ["value", "source"]}, {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"value": {"type": "string"}, "source": {"enum": ["server", "organization", "personal"]}}, "required": ["value", "source"]}, "maxItems": 30000}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}, "minSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "maxSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "value": {"type": "number"}}, "required": ["min", "max", "minSource", "maxSource", "value"]}, {"type": "null"}]
+      },
+      "Snapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+          "values": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
+            "additionalProperties": {"$ref": "#/components/schemas/Layer"}
+          }
+        },
+        "required": ["revision", "values"]
+      },
+      "Write": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![\\s\\S])"
+          },
+          "values": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
+            "additionalProperties": {"oneOf": [{"$ref": "#/components/schemas/Layer"}, {"type": "null"}]},
+            "minProperties": 1
+          },
+          "confirmation": {"type": "string", "minLength": 1}
+        },
+        "required": ["revision", "requestId", "values"]
+      },
+      "Effective": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
+            "additionalProperties": {"$ref": "#/components/schemas/Resolved"}
+          }
+        },
+        "required": ["values"]
+      },
+      "Diagnosis": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
+            "additionalProperties": {
+              "oneOf": [{"$ref": "#/components/schemas/Resolved"}, {"type": "object", "additionalProperties": false, "properties": {"private": {"const": true}, "set": {"type": "boolean"}}, "required": ["private", "set"]}]
+            }
+          }
+        },
+        "required": ["values"]
+      },
+      "Conflict": {
+        "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"code": {"enum": ["STALE_REVISION", "REQUEST_ID_REUSED"]}}, "required": ["code"]}, {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFLICT"}, "min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}, "required": ["code", "min", "max"]}, {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFIRMATION_REQUIRED"}, "confirmation": {"type": "string", "minLength": 1}, "organizations": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}}, "required": ["code", "confirmation", "organizations"]}]
+      }
+    }
+  }
+}

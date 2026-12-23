@@ -247,3 +247,21 @@ test('settings combining rules match the shared vectors', async () => {
   assert.throws(() => settings.resolveLimit({server: {min: Infinity}}, 0), RangeError)
   assert.throws(() => settings.resolveLimit({server: {min: true}}, 0), RangeError)
 })
+
+test('settings limit writes and impact match the shared vectors', async () => {
+  const {settings} = await import('../dist/index.js')
+  const vectors = JSON.parse(readFileSync(new URL('../../../contracts/settings/limit-writes-v1.json', import.meta.url)))
+  for (const {inherited, proposal, expected, error} of vectors.conflict) {
+    const check = () => settings.limitConflict(inherited, proposal)
+    if (error) assert.throws(check, RangeError)
+    else assert.deepEqual(check(), expected)
+  }
+  for (const {server, organizations, expected, error} of vectors.impact) {
+    const check = () => settings.affectedOrganizations(server, new Map(Object.entries(organizations)))
+    if (error) assert.throws(check, RangeError)
+    else assert.deepEqual(check(), new Set(expected))
+  }
+  for (const proposal of [NaN, {max: Infinity}, true]) {
+    assert.throws(() => settings.limitConflict({}, proposal), RangeError)
+  }
+})

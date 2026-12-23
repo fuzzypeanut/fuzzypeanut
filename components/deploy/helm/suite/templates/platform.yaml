@@ -62,6 +62,7 @@
   (dict "name" "admin-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.adminOrigin
       "FP_AUDIT_ISSUER" "owner-auth") $audit $auth))
   (dict "name" "authorization" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+      "FP_SETTINGS_ADMIN_ORGANIZATION" .Values.organization
       "FP_INSTALLATION_CEILING_FILE" "/run/fp/ceiling.json" "FP_GROUP_CHECK_POLICY_FILE" "/run/fp/group-admission.json"
       "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"
       "FP_SHARING_IDENTITY_ORIGIN" "https://identity:8443" "FP_SHARING_IDENTITY_CA_FILE" "/run/fp/ca.crt"

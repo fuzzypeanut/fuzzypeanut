@@ -1,7 +1,7 @@
 //! Settings v1 pure combining rules. These helpers do not authorize or persist values.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,12 +116,7 @@ pub fn resolve_limit(layers: &Layers<Bounds>, chosen: f64) -> Result<LimitResult
     let mut max: Endpoint = None;
     for (source, layer) in layers.ordered() {
         let Some(layer) = layer else { continue };
-        if [layer.min, layer.max].into_iter().flatten().any(|value| !value.is_finite()) {
-            return Err(LimitError::NonFinite);
-        }
-        if matches!((layer.min, layer.max), (Some(lo), Some(hi)) if lo > hi) {
-            return Err(LimitError::InvertedRange);
-        }
+        layer.validate()?;
         let (prior_min, prior_max) = (min, max);
         if let Some(value) = layer.min {
             let bound = clamp_endpoint(value, source, prior_min, prior_max);
@@ -139,4 +134,74 @@ pub fn resolve_limit(layers: &Layers<Bounds>, chosen: f64) -> Result<LimitResult
         max_source: max.map(|bound| bound.1),
         value: clamp_endpoint(chosen, Level::Personal, min, max).0,
     })
+}
+
+impl Bounds {
+    fn validate(&self) -> Result<(), LimitError> {
+        if [self.min, self.max].into_iter().flatten().any(|value| !value.is_finite()) {
+            return Err(LimitError::NonFinite);
+        }
+        if matches!((self.min, self.max), (Some(lo), Some(hi)) if lo > hi) {
+            return Err(LimitError::InvertedRange);
+        }
+        Ok(())
+    }
+
+    fn excludes(&self, value: f64) -> bool {
+        self.min.is_some_and(|lo| value < lo) || self.max.is_some_and(|hi| value > hi)
+    }
+
+    fn overrides(&self, lower: &Bounds) -> bool {
+        [lower.min, lower.max].into_iter().flatten().any(|value| self.excludes(value))
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum LimitProposal {
+    Choice(f64),
+    Range(Bounds),
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "code")]
+pub enum LimitConflict {
+    #[serde(rename = "LIMIT_CONFLICT")]
+    Conflict { min: Option<f64>, max: Option<f64> },
+}
+
+/// Check a shape-validated proposal against the inherited range. None clears a local value.
+pub fn limit_conflict(
+    inherited: &Bounds,
+    proposal: Option<&LimitProposal>,
+) -> Result<Option<LimitConflict>, LimitError> {
+    inherited.validate()?;
+    let conflict = match proposal {
+        None => false,
+        Some(LimitProposal::Choice(value)) => {
+            if !value.is_finite() { return Err(LimitError::NonFinite); }
+            inherited.excludes(*value)
+        }
+        Some(LimitProposal::Range(range)) => match range.validate() {
+            Err(LimitError::InvertedRange) => true,
+            Err(error) => return Err(error),
+            Ok(()) => inherited.overrides(range),
+        },
+    };
+    Ok(conflict.then_some(LimitConflict::Conflict { min: inherited.min, max: inherited.max }))
+}
+
+/// Determine which stored organization limits require confirmation for a server proposal.
+/// The caller enforces permission, confirms the impact and rechecks it at commit.
+pub fn affected_organizations<'a>(
+    server: &Bounds,
+    organizations: &'a BTreeMap<String, Bounds>,
+) -> Result<BTreeSet<&'a str>, LimitError> {
+    server.validate()?;
+    let mut affected = BTreeSet::new();
+    for (id, bounds) in organizations {
+        bounds.validate()?;
+        if server.overrides(bounds) { affected.insert(id.as_str()); }
+    }
+    Ok(affected)
 }
