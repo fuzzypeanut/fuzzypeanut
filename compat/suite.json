@@ -1,6 +1,13 @@
 {
   "components": [
     {
+      "id": "fp.local.provider",
+      "image": "fp-auth",
+      "repository": "https://github.com/fuzzypeanut/fp-auth",
+      "version": "0.1.0",
+      "commit": "519e8f4059a0df0d877095bd33bfb5c6333431db"
+    },
+    {
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
       "version": "1.0.0-dev.27",
