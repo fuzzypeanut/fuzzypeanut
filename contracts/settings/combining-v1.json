@@ -1,0 +1,324 @@
+{
+  "merge": [
+    {
+      "levels": {},
+      "expected": []
+    },
+    {
+      "levels": {
+        "personal": [
+          "a",
+          "p",
+          "p"
+        ],
+        "server": [
+          "a",
+          "s"
+        ],
+        "organization": [
+          "s",
+          "o"
+        ]
+      },
+      "expected": [
+        {
+          "value": "a",
+          "source": "server"
+        },
+        {
+          "value": "s",
+          "source": "server"
+        },
+        {
+          "value": "o",
+          "source": "organization"
+        },
+        {
+          "value": "p",
+          "source": "personal"
+        }
+      ]
+    },
+    {
+      "levels": {
+        "organization": [
+          "team"
+        ],
+        "personal": [
+          "team",
+          "mine"
+        ],
+        "server": null
+      },
+      "expected": [
+        {
+          "value": "team",
+          "source": "organization"
+        },
+        {
+          "value": "mine",
+          "source": "personal"
+        }
+      ]
+    }
+  ],
+  "override": [
+    {
+      "levels": {},
+      "expected": null
+    },
+    {
+      "levels": {
+        "server": {
+          "value": "system"
+        },
+        "organization": {
+          "value": "light"
+        },
+        "personal": {
+          "value": "dark"
+        }
+      },
+      "expected": {
+        "value": "dark",
+        "source": "personal",
+        "locked": false
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "value": false,
+          "locked": true
+        },
+        "personal": {
+          "value": true
+        }
+      },
+      "expected": {
+        "value": false,
+        "source": "server",
+        "locked": true
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "value": 10
+        },
+        "organization": {
+          "value": 0,
+          "locked": true
+        },
+        "personal": {
+          "value": 9
+        }
+      },
+      "expected": {
+        "value": 0,
+        "source": "organization",
+        "locked": true
+      }
+    },
+    {
+      "levels": {
+        "personal": {
+          "value": ""
+        }
+      },
+      "expected": {
+        "value": "",
+        "source": "personal",
+        "locked": false
+      }
+    }
+  ],
+  "limit": [
+    {
+      "levels": {
+        "organization": {
+          "min": 30
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 30,
+        "max": null,
+        "minSource": "organization",
+        "maxSource": null,
+        "value": 45
+      }
+    },
+    {
+      "levels": {
+        "organization": {
+          "min": 30
+        },
+        "server": {
+          "max": 7
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 7,
+        "max": 7,
+        "minSource": "server",
+        "maxSource": "server",
+        "value": 7
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "max": 7
+        },
+        "organization": {
+          "min": 30
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 7,
+        "max": 7,
+        "minSource": "server",
+        "maxSource": "server",
+        "value": 7
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "max": 60
+        },
+        "organization": {
+          "min": 30
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 30,
+        "max": 60,
+        "minSource": "organization",
+        "maxSource": "server",
+        "value": 45
+      }
+    },
+    {
+      "levels": {
+        "server": null,
+        "organization": {
+          "min": 30
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 30,
+        "max": null,
+        "minSource": "organization",
+        "maxSource": null,
+        "value": 45
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "min": 60
+        },
+        "organization": {
+          "max": 30
+        }
+      },
+      "chosen": 45,
+      "expected": {
+        "min": 60,
+        "max": 60,
+        "minSource": "server",
+        "maxSource": "server",
+        "value": 60
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "min": 1,
+          "max": 50
+        },
+        "organization": {
+          "min": 0,
+          "max": 100
+        },
+        "personal": {
+          "min": 10,
+          "max": 20
+        }
+      },
+      "chosen": 25,
+      "expected": {
+        "min": 10,
+        "max": 20,
+        "minSource": "personal",
+        "maxSource": "personal",
+        "value": 20
+      }
+    },
+    {
+      "levels": {
+        "server": {
+          "min": 0,
+          "max": 0
+        },
+        "personal": {
+          "min": 0,
+          "max": 0
+        }
+      },
+      "chosen": -5,
+      "expected": {
+        "min": 0,
+        "max": 0,
+        "minSource": "server",
+        "maxSource": "server",
+        "value": 0
+      }
+    },
+    {
+      "levels": {
+        "personal": {
+          "max": 1.5
+        },
+        "organization": {
+          "min": 0.5
+        }
+      },
+      "chosen": 2.5,
+      "expected": {
+        "min": 0.5,
+        "max": 1.5,
+        "minSource": "organization",
+        "maxSource": "personal",
+        "value": 1.5
+      }
+    },
+    {
+      "levels": {},
+      "chosen": -10,
+      "expected": {
+        "min": null,
+        "max": null,
+        "minSource": null,
+        "maxSource": null,
+        "value": -10
+      }
+    },
+    {
+      "levels": {
+        "organization": {
+          "min": 20,
+          "max": 10
+        }
+      },
+      "chosen": 15,
+      "error": true
+    }
+  ]
+}

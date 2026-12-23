@@ -12,6 +12,7 @@ import * as shell from './shell.js'
 import * as appearance from './appearance.js'
 import * as configuration from './plugin-configuration.js'
 export {shell, appearance}
+export * as settings from './settings.js'
 export {configuration as pluginConfigurationContract}
 
 export interface AuthenticationMethods {

@@ -131,3 +131,36 @@ fn generated_contract_models() {
     assert_eq!(fuzzypeanut_sdk::authorization::OPERATIONS,
         &["checkCurrentGroupMembership", "checkAuthorization"]);
 }
+
+#[test]
+fn settings_combining_vectors() {
+    use fuzzypeanut_sdk::settings::{self, Bounds, Layers, LimitResult, OverrideResult, Sourced};
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../contracts/settings/combining-v1.json"
+    )).unwrap();
+    for case in vectors["merge"].as_array().unwrap() {
+        let layers = serde_json::from_value(case["levels"].clone()).unwrap();
+        let expected: Vec<Sourced<String>> = serde_json::from_value(case["expected"].clone()).unwrap();
+        assert_eq!(settings::merge_lists(&layers), expected, "{case}");
+    }
+    for case in vectors["override"].as_array().unwrap() {
+        let layers = serde_json::from_value(case["levels"].clone()).unwrap();
+        let expected: Option<OverrideResult> = serde_json::from_value(case["expected"].clone()).unwrap();
+        assert_eq!(settings::resolve_override(&layers), expected, "{case}");
+    }
+    for case in vectors["limit"].as_array().unwrap() {
+        let layers: Layers<Bounds> = serde_json::from_value(case["levels"].clone()).unwrap();
+        let actual = settings::resolve_limit(&layers, case["chosen"].as_f64().unwrap());
+        if case["error"] == true {
+            assert!(actual.is_err(), "{case}");
+        } else {
+            let expected: LimitResult = serde_json::from_value(case["expected"].clone()).unwrap();
+            assert_eq!(actual.unwrap(), expected, "{case}");
+        }
+    }
+    let empty = Layers { server: None, organization: None, personal: None };
+    assert_eq!(settings::resolve_limit(&empty, f64::NAN), Err(settings::LimitError::NonFinite));
+    let nonfinite = Layers { server: Some(Bounds { min: Some(f64::INFINITY), max: None }),
+        organization: None, personal: None };
+    assert_eq!(settings::resolve_limit(&nonfinite, 0.0), Err(settings::LimitError::NonFinite));
+}
