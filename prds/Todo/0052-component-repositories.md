@@ -46,6 +46,16 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
+### Remaining consumers before removal
+
+For each component, satisfy R-7 before deleting its directory. Check these consumers against the exact standalone revision and retain the test evidence.
+
+- Switch native provider image builds to the standalone pin and qualify verified bootstrap. Exercise the external OIDC selection independently.
+- Update the Mail pin beyond `51808aba` to include 0063–0065. Verify the signed migration target and retained-data upgrade.
+- Repoint `.github/workflows/qualification.yml` and `tools/distribution/qualify-ci.sh` to standalone artifacts and owning tests. Verify that the build contexts in `tools/distribution/images.tsv` and package mounts in `tools/installer/publish.py` resolve without the internal tree.
+- Replace `components/deploy/owner-dev-*` source consumers and the signed Mail `files-interop.sh` fixture with standalone inputs. Exercise Mail with Files and the Office providers.
+- Preserve `components/contacts-starter/tests/scaffold.sh` in the Contacts repository and run its isolated backend and frontend builds there.
+
 ## Non-goals
 
 - Changing any public contract, data ownership, database schema or runtime behaviour of a component.

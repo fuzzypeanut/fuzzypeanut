@@ -4,7 +4,9 @@
 
 **2026-12-13: PRDs renumbered and definition of done changed** ([decision register](docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)). A PRD is done when its implementation is complete and CI-verified. Production gates are in [PRD 0061](prds/Todo/0061-foundation-release-qualification.md) (formerly 0009), and manual gates are on the [owner checklist](docs/owner-checklist.md). Open PRDs are numbered from 0040 in execution order; [PRD 0040](prds/Todo/0040-official-container-distribution.md) (formerly 0010) runs next. The [old-to-new mapping](prds/README.md#renumbering-2026-12-13) resolves numbers cited below and in evidence. PRDs 0005, 0006, 0008, 0019, 0020 and 0031 moved to Done, and the application PRDs were split into one PRD per increment.
 
-**2026-12-23 architecture clarification:** Extracted applications and fp-auth are authoritative standalone repositories. Internal copies are frozen pending removal under [PRD 0052 R-7](prds/Todo/0052-component-repositories.md); no dual-write or source fallback. Older progress entries are historical. This records a decision, not completed cleanup or qualification.
+**2026-12-23 architecture clarification:** Extracted applications and fp-auth are authoritative standalone repositories. Internal copies are frozen pending removal under [PRD 0052 R-7](prds/Todo/0052-component-repositories.md); no dual-write or source fallback. Older progress entries are historical. Cleanup and qualification remain open.
+
+At platform main `8c82ea4`, the installer builds pinned standalone Contacts, Files, Calendar and Mail. Mail's pin predates the merged 0063–0065 fixes. The native provider build and several CI and owner-dev jobs still consume frozen platform copies. Those results cannot qualify newer standalone code. See the [remaining consumers](prds/Todo/0052-component-repositories.md#remaining-consumers-before-removal).
 
 | Work | Implementation | Verification and integration |
 |---|---|---|
