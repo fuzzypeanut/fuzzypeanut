@@ -92,7 +92,7 @@ install_files() {
     docker save "$files_image" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$files_postgres_image" \
         --skip-old-files -xf - -C /packages --strip-components=2 --no-same-owner blobs/sha256
-    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/files:/files:ro" \
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$package_source:/files:ro" \
         -e FP_PUBLISHER_KEY=/owner/ca/calendar-publisher.key "$python_image" sh -ec '
         python -B /files/package.py /owner "$1" /artifacts/main.js /owner/operator/calendar-trust.json "$3"
         chown "$2:999" /owner/operator/files-manifest.json /owner/operator/files-approval.json

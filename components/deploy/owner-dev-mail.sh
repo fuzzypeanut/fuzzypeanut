@@ -61,7 +61,7 @@ install_mail() {
     docker save "$mail_image" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" \
         --skip-old-files -xf - -C /packages --strip-components=2 --no-same-owner blobs/sha256
-    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/mail:/mail:ro" \
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$package_source:/mail:ro" \
         -e FP_PUBLISHER_KEY=/owner/ca/calendar-publisher.key "$python_image" sh -ec '
         python -B /mail/package.py /owner "$1" /artifacts/main.js /owner/operator/calendar-trust.json "$3"
         chown "$2:999" /owner/operator/mail-manifest.json /owner/operator/mail-approval.json

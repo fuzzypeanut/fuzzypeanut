@@ -3,15 +3,14 @@
 install_contacts() {
     local org=owner-contacts request=owner-contacts-first actor image reference candidate generation
     local postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-    local contacts_image=fuzzypeanut-contacts:starter
-    local web_image=fuzzypeanut-contacts-web:starter
+    local web_image=$contacts_web_image
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && -f "$FP_SECRETS_DIR/calendar-complete" ]]
     [[ -f "$FP_SECRETS_DIR/app/client.pem" && ! -f "$FP_SECRETS_DIR/contacts-complete" ]]
     actor=$(jq -er '.members | keys | if length == 1 then .[0] else error("one bootstrap owner required") end' "$FP_SECRETS_DIR/operator/policy.json")
     reference=$(docker image inspect "$contacts_image" --format '{{index .RepoDigests 0}}')
     [[ "$reference" == *@sha256:* ]]
     image="docker.io/$reference"
-    candidate=$(stage_contacts "$contacts_image" "$web_image" "$image" 1.0.0-dev.20)
+    candidate=$(stage_contacts "$contacts_image" "$web_image" "$image" "$package_version")
 
     configure_contacts database
     docker run --rm --network "$network" --user 999:999 -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
@@ -49,7 +48,7 @@ stage_contacts() {
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" \
         --skip-old-files -xf - -C /packages --strip-components=2 --no-same-owner blobs/sha256
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" \
-        -v "$PWD/components/contacts-starter:/contacts:ro" "$python_image" python /contacts/package.py \
+        -v "$package_source:/contacts:ro" "$python_image" python /contacts/package.py \
         /owner "$image" /artifacts/main.js /owner/operator/calendar-trust.json "$version"
     rm "$artifact/main.js"
     rmdir "$artifact"
