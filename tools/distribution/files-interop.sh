@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Signed Mail, Files and Office interoperability qualification on an isolated Compose installation.
-# Run from a checkout that contains the Mail consumer, the Files provider and the Documents, Spreadsheets and
+# Run from the platform checkout using pinned Mail and Files plus Documents, Spreadsheets and
 # Presentations resource providers (prds/files-capabilities.md, flows 1-6). Builds the platform and all five
-# applications from that checkout (Cargo limited to FP_CARGO_JOBS, default 4), signs and stages each package,
+# applications from the suite pins and platform checkout (Cargo limited to FP_CARGO_JOBS, default 4), signs and stages each package,
 # approves them for one organization, activates Mail, Files, then the three Office providers, delivers each
 # application's operator inputs through the deployment controller, enables the recipient directory, and drives
 # Chromium through the real Shell with two synthetic members against a synthetic TLS mail server and a disposable
@@ -12,9 +12,7 @@
 # disposable installation for inspection; remove it with `files-interop.sh down STATE_DIR`.
 set -euo pipefail
 umask 077
-cd "$(dirname "${BASH_SOURCE[0]}")/../../../.."
-here=components/mail/tests/signed
-files_here=components/files/tests/signed
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 project=fp-mx-qual
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
@@ -28,15 +26,15 @@ evidence=${FP_MX_QUAL_EVIDENCE:-$state/evidence}
 export FP_CONNECTED_ID=${FP_CONNECTED_ID:-$(printf '%064d' 0)}
 storage_volume=fp-mx-qual-storage
 dc() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
-    -f components/deploy/owner-dev-sharing.compose.yaml -f "$here/files-interop.compose.yaml" "$@"; }
+    -f components/deploy/owner-dev-sharing.compose.yaml -f tools/distribution/files-interop.compose.yaml "$@"; }
 operator() {
     local service=$1 database=$2
     shift 2
     dc run --no-deps --rm -T -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" -e "FP_DATABASE_URL_FILE=/bootstrap/$database-url" "$service" "$@"
 }
-mail_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
-files_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$files_here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
-office_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$PWD/$here:/signed:ro" "$python_image" python -B /signed/office.py "$@"; }
+mail_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
+files_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$files_here:/signed:ro" "$python_image" python -B /signed/configure.py "$@"; }
+office_configure() { docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$here:/signed:ro" "$python_image" python -B /signed/office.py "$@"; }
 office_apps=(documents spreadsheets presentations)
 # Rust build stages get CARGO_BUILD_JOBS from a disposable copy of each Dockerfile; the checkout is not changed.
 build() {
@@ -60,34 +58,30 @@ teardown() {
     rmdir "$state"
 }
 if [[ "${1:-}" == down ]]; then teardown; exit 0; fi
+source tools/installer/components.sh
+unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES FP_COMPONENT_DIR_FP_AUTH
+unset FP_COMPONENT_DIR_DOCUMENTS FP_COMPONENT_DIR_SPREADSHEETS FP_COMPONENT_DIR_PRESENTATIONS
+export XDG_CACHE_HOME="$state/cache"
+declare -A plugin_root
+for app in fp-auth mail files "${office_apps[@]}"; do
+    plugin_root[$app]=$(component_source "$app")
+done
+here=${plugin_root[mail]}/tests/signed
+files_here=${plugin_root[files]}/tests/signed
 if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap teardown EXIT; else echo "State: $state"; fi
 mkdir -p "$evidence"
 
 step "Build platform and application images ($FP_QUAL_TAG)"
-for component in identity fp-auth authorization audit gateway deployment-controller; do
+build "fp-mx-qual-fp-auth:$FP_QUAL_TAG" "${plugin_root[fp-auth]}/Dockerfile" "${plugin_root[fp-auth]}"
+for component in identity authorization audit gateway deployment-controller; do
     build "fp-mx-qual-$component:$FP_QUAL_TAG" "components/$component/Dockerfile" "components/$component"
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .
 build "fp-mx-qual-shell:$FP_QUAL_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fp-mx-qual-gateway:$FP_QUAL_TAG"
-# Spreadsheets and Presentations have no frontend image of their own; build their signed native module the same way
-# Documents' Web.Dockerfile does, from the same pinned Node image.
-cat >"$state/office-web.Dockerfile" <<'WEB'
-FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
-ARG APP
-WORKDIR /work/components/$APP
-COPY components/$APP/package.json components/$APP/package-lock.json ./
-RUN npm ci
-COPY components/$APP .
-COPY components/design-system/src ../design-system/src
-RUN npm run build:native
-FROM scratch
-ARG APP
-COPY --from=build /work/components/$APP/dist-native /dist
-WEB
 for app in mail files "${office_apps[@]}"; do
-    build "fp-mx-qual-$app:$FP_QUAL_TAG" "components/$app/Dockerfile" .
-    if [[ -f "components/$app/Web.Dockerfile" ]]; then build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "components/$app/Web.Dockerfile" .
-    else docker build -q --build-arg "APP=$app" -f "$state/office-web.Dockerfile" -t "fp-mx-qual-$app-web:$FP_QUAL_TAG" . >/dev/null; fi
+    directory=${plugin_root[$app]}
+    build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
+    build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
 done
 reference() { local r; r="docker.io/$(docker image inspect "fp-mx-qual-$1:$FP_QUAL_TAG" --format '{{index .RepoDigests 0}}')"; [[ "$r" == *@sha256:* ]]; echo "$r"; }
 declare -A image
@@ -184,12 +178,12 @@ stage() {
         -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar "$postgres_image" --skip-old-files -xf - -C /packages \
         --strip-components=2 --no-same-owner blobs/sha256
     if [[ "$app" == mail || "$app" == files ]]; then
-        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/$app:/app:ro" \
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "${plugin_root[$app]}:/app:ro" \
             -e FP_PUBLISHER_KEY=/owner/ca/publisher.key "$python_image" sh -ec '
             python -B /app/package.py /owner "$1" /artifacts/main.js /owner/operator/publisher-trust.json "$3" >/dev/null' sh "$image" "$(id -u)" "$version"
     else
         # The Office packagers take the blob directory, image, module, signing key and output manifest.
-        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/$app:/app:ro" "$python_image" sh -ec '
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "${plugin_root[$app]}:/app:ro" "$python_image" sh -ec '
             rm -f "/owner/operator/$3-manifest.json"
             python -B /app/package.py /owner/packages "$1" /artifacts/main.js /owner/ca/publisher.key "/owner/operator/$3-manifest.json" \
                 --version "$2" --key-id org.fuzzypeanut.fixture-key >/dev/null
@@ -201,9 +195,9 @@ stage() {
     operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages amd64 | jq -er .candidate
 }
 declare -A candidate
-declare -A version=([files]=1.0.0-dev.4 [mail]=1.0.0-dev.5 [documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.20 [presentations]=1.0.0-dev.20)
 for app in "${office_apps[@]}" files mail; do
-    candidate[$app]=$(stage "$app" "${image[$app]}" "${version[$app]}")
+    version=$(component_pin "$app" version)
+    candidate[$app]=$(stage "$app" "${image[$app]}" "$version")
     echo "$app candidate ${candidate[$app]}" | tee -a "$evidence/candidates.txt"
 done
 for app in files "${office_apps[@]}"; do
@@ -307,7 +301,7 @@ pass "Authorization's recipient broker admits exactly the Files and Office workl
 
 step "Seed synthetic mail"
 smtp() {
-    docker run --rm --network "${project}_mailnet" -v "$FP_SECRETS_DIR/development-ca.crt:/ca.crt:ro" -v "$PWD/$here:/signed:ro" \
+    docker run --rm --network "${project}_mailnet" -v "$FP_SECRETS_DIR/development-ca.crt:/ca.crt:ro" -v "$here:/signed:ro" \
         "$python_image" python -B /signed/mailbox.py "$@"
 }
 smtp seed-attachment >"$state/seeded-attachment.json"
@@ -319,10 +313,18 @@ browser() {
     docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
         -e MAIL_APP_ORIGIN=https://fp-app.localhost:48443 -e MAIL_ADMIN_ORIGIN=https://fp-admin.localhost:48444 \
         -e MAIL_ORGANIZATION="$org" -v "$state:/state" -v "$evidence:/evidence" \
-        -v "$PWD/$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
+        -v "$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
-browser browser.mjs enroll
+# A host network change during the first navigation can interrupt Chromium after
+# Compose restarts. Only retry the initial admin GET, before invitation redemption.
+if ! browser browser.mjs enroll 2>"$state/enroll.err"; then
+    cat "$state/enroll.err" >&2
+    grep -Fxq 'page.goto: net::ERR_NETWORK_CHANGED at https://fp-admin.localhost:48444/' "$state/enroll.err" || exit 1
+    [[ ! -e "$state/session-48443.json" ]] || exit 1
+    echo 'Initial admin navigation interrupted by a network change. Retrying once.' >&2
+    browser browser.mjs enroll
+fi
 browser files-interop.mjs interop | tee "$state/interop.out"
 sent=$(grep -o '"sentSha256":"[0-9a-f]*"' "$state/interop.out" | cut -d'"' -f4)
 smtp attachment "Signed Files attachment" interop.bin "$sent"

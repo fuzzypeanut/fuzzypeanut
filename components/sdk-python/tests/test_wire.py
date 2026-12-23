@@ -177,3 +177,27 @@ class SettingsCombiningContract(unittest.TestCase):
             settings.resolve_limit({"server": {"min": float("inf")}}, 0)
         with self.assertRaises(ValueError):
             settings.resolve_limit({"server": {"min": True}}, 0)
+
+    def test_limit_writes(self):
+        from fuzzypeanut_sdk import settings
+        vectors = json.loads(
+            (Path(__file__).resolve().parents[3] / "contracts/settings/limit-writes-v1.json").read_text()
+        )
+        for case in vectors["conflict"]:
+            with self.subTest(case=case):
+                if case.get("error"):
+                    with self.assertRaises(ValueError):
+                        settings.limit_conflict(case["inherited"], case["proposal"])
+                else:
+                    self.assertEqual(settings.limit_conflict(case["inherited"], case["proposal"]), case["expected"])
+        for case in vectors["impact"]:
+            with self.subTest(case=case):
+                if case.get("error"):
+                    with self.assertRaises(ValueError):
+                        settings.affected_organizations(case["server"], case["organizations"])
+                else:
+                    self.assertEqual(settings.affected_organizations(case["server"], case["organizations"]),
+                                     set(case["expected"]))
+        for proposal in (float("nan"), {"max": float("inf")}, True):
+            with self.assertRaises(ValueError):
+                settings.limit_conflict({}, proposal)

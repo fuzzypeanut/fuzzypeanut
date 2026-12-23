@@ -8,6 +8,7 @@ on:
       - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
       - 'tools/distribution/check-namespace.sh'
+      - 'tools/distribution/files-interop.*'
       - 'components/**'
       - 'contracts/**'
 concurrency:
@@ -28,14 +29,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      # Cache dependency downloads, not the compiled distribution.
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/fp-npm
-          key: npm-${{ matrix.app }}-${{ hashFiles(format('components/{0}/package-lock.json', matrix.app)) }}
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
+        run: |
+          if [[ -d "components/$COMPONENT" ]]; then
+            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
+          fi
+          bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -50,7 +50,11 @@ jobs:
           persist-credentials: false
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
+        run: |
+          if [[ -d "components/$COMPONENT" ]]; then
+            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
+          fi
+          bash tools/distribution/qualify-ci.sh service "$COMPONENT"
   platform-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -67,6 +71,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
+      - name: Upgrade populated Authorization policy from migration 0016
+        env:
+          FP_TEST_AUTHORIZATION_IMAGE: fp-ci-authorization:local
+          FP_TEST_AUTHORIZATION_UPGRADE_IMAGE: fp-ci-authorization:0016
+        run: |
+          set -o pipefail
+          base=8c82ea4058a0926a5377d0003d5c5f22ca35096e
+          git fetch --no-tags --depth=1 origin "$base"
+          git archive "$base:components/authorization" | docker build -t "$FP_TEST_AUTHORIZATION_UPGRADE_IMAGE" -
+          bash components/authorization/tests/run.sh
   namespace:
     # PRD 0040 R-12: first-party manifests, application sources and installer trust use org.fuzzypeanut.
     runs-on: ubuntu-24.04
@@ -116,7 +130,7 @@ jobs:
               echo "$1=false" >> "$GITHUB_OUTPUT"
             fi
           }
-          choose sdk 'sdk-python|sdk-rust|sdk-typescript'
+          choose sdk 'sdk-python|sdk-rust|sdk-typescript|design-system'
           choose files 'files|design-system|authorization|sdk-rust'
           choose identity 'identity|authorization'
           choose oidc 'oidc-wrapper|identity'
@@ -154,7 +168,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-files-browser-${{ hashFiles('components/files/package-lock.json', 'components/shell/package-lock.json') }}
+          key: npm-files-browser-${{ hashFiles('compat/suite.json', 'components/shell/package-lock.json') }}
       - run: bash tools/distribution/qualify-ci.sh files-browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -279,7 +293,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-mail-${{ hashFiles('components/mail/package-lock.json') }}
+          key: npm-mail-${{ hashFiles('compat/suite.json') }}
       - env:
           SUITE: ${{ matrix.suite }}
         run: bash tools/distribution/qualify-ci.sh "$SUITE"

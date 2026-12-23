@@ -53,11 +53,21 @@ pub(crate) async fn current(State(app): State<Arc<App>>, headers: HeaderMap,
     let Ok(actor) = Uuid::parse_str(&claims.sub) else {
         return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     };
-    match sqlx::query_scalar::<_, Option<Value>>("SELECT appearance FROM organization_policy
-        WHERE organization_id=$1 AND snapshot->'members' ? $2 AND NOT pg_is_in_recovery()")
+    // Snapshot both layers and membership together so a newly committed lock takes effect on the next read.
+    match sqlx::query_as::<_, (Option<Value>, Option<Value>)>("SELECT s.appearance, p.appearance
+        FROM organization_policy p CROSS JOIN server_appearance s
+        WHERE p.organization_id=$1 AND p.snapshot->'members' ? $2 AND NOT pg_is_in_recovery()")
         .bind(&query.organization).bind(actor.to_string()).fetch_optional(&app.db).await {
-        Ok(Some(value)) if Utc::now().timestamp() < claims.exp =>
-            response(StatusCode::OK, value.unwrap_or_else(|| json!({"branding":null,"allowOverrides":true}))),
+        Ok(Some((server, organization))) if Utc::now().timestamp() < claims.exp => {
+            let mut policy = server.unwrap_or_else(|| json!({"branding":null,"allowOverrides":true}));
+            if policy["allowOverrides"] == true {
+                if let Some(local) = organization {
+                    if !local["branding"].is_null() { policy["branding"] = local["branding"].clone(); }
+                    policy["allowOverrides"] = local["allowOverrides"].clone();
+                }
+            }
+            response(StatusCode::OK, policy)
+        }
         Ok(_) => failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"),
         Err(_) => unavailable(),
     }
