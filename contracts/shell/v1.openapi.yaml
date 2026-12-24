@@ -2448,6 +2448,60 @@ paths:
         '403': {description: Access denied or foreign origin}
         '404': {description: Unavailable on this origin}
         '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
+  /api/v1/registry/settings/{plugin}:
+    get:
+      operationId: readApplicationSettings
+      description: Public declarations of one currently eligible signed application. Every settings operation still requires its own permission check.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: plugin, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Application settings route and signed metadata, without values
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [path, settings]
+                properties:
+                  path:
+                    type: string
+                    pattern: '^/api/v[1-9][0-9]*/plugins/[^/]+(/[^/]+)*/settings$'
+                  settings:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      description: Public setting declaration from the signed plugin manifest
+                      additionalProperties: false
+                      required: [id, title, description, levels, type]
+                      properties:
+                        id: {type: string}
+                        title: {type: string, maxLength: 100}
+                        description: {type: string, maxLength: 1000}
+                        levels:
+                          type: array
+                          minItems: 1
+                          maxItems: 3
+                          uniqueItems: true
+                          items: {type: string, enum: [server, organization, personal]}
+                        type: {type: string, enum: [boolean, number, text, choice, list]}
+                        rule: {type: string, enum: [override, merge, limit]}
+                        private: {type: boolean}
+                        referenceType: {type: string}
+                        perResource: {type: string}
+                        choices:
+                          type: array
+                          minItems: 1
+                          uniqueItems: true
+                          items: {type: string}
+        '400': {description: Invalid plugin or organization}
+        '401': {description: Sign-in required}
+        '403': {description: Application or settings unavailable to this member}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Application or authority unavailable}
   /api/v1/registry/contributions:
     get:
       operationId: listApplications
@@ -2480,6 +2534,9 @@ paths:
                         navigationParent:
                           type: string
                           description: Resolved navigation parent from declaration 1.0.0. Present only for an authorized launchable parent in this catalog and an acyclic relationship.
+                        hasSettings:
+                          type: boolean
+                          description: The active candidate declares settings. Omitted for older or empty declarations. Grants no permission.
                         configurationPath:
                           type: [string, 'null']
                           description: Current signed application configuration route when both read and write are authorized.

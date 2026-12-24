@@ -154,8 +154,11 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
     let result = tokio::time::timeout(Duration::from_millis(1250), async {
         let Some(key) = authenticate(&db, &headers, &request, "registry:list-applications").await?
             else { return Ok::<_, sqlx::Error>(None) };
-        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>)>(
-            "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.configuration,a.navigation FROM registry_browser_applications a
+        let routes = sqlx::query_as::<_, (String,String,String,String,Option<Value>,bool,Option<Value>,bool)>(
+            "SELECT a.plugin,a.label,a.path,a.candidate,a.frontend,a.configuration,a.navigation,
+                EXISTS (SELECT FROM registry_browser_settings s
+                    WHERE s.organization=a.organization AND s.plugin=a.plugin AND s.candidate=a.candidate)
+             FROM registry_browser_applications a
              JOIN registry_controller_key k ON k.organization=a.organization AND k.issuer=$2
                 AND k.key_id=$3 AND k.public_key=$4 AND k.allow_route_lookup AND NOT k.withdrawn
              WHERE a.organization=$1 AND extract(epoch FROM clock_timestamp()) < $5
@@ -167,7 +170,7 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
         // route) is not a second application.
         let outer: Vec<(String,String)> = routes.iter().map(|row| (row.0.clone(), row.2.clone())).collect();
         let routes: Vec<_> = routes.into_iter().filter(|row| !outer.iter().any(|(plugin, path)|
-            *plugin == row.0 && beneath(&row.2, path))).map(|(plugin,label,path,candidate,frontend,configuration,navigation)| {
+            *plugin == row.0 && beneath(&row.2, path))).map(|(plugin,label,path,candidate,frontend,configuration,navigation,has_settings)| {
             let digest = frontend.as_ref().filter(|_| !configuration).and_then(|bundle| {
                 let range = bundle["mountApi"].as_str()?;
                 if !crate::version::matches(range, &version).ok()? { return None; }
@@ -175,7 +178,10 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
                 bundle["assets"].as_array()?.iter()
                     .find(|asset| asset["path"] == entry)?["digest"].as_str()
             });
-            json!({"pluginId":plugin,"label":label,"path":path,"candidate":candidate,"entryDigest":digest,"configuration":configuration,"navigation":navigation})
+            let mut summary = json!({"pluginId":plugin,"label":label,"path":path,"candidate":candidate,
+                "entryDigest":digest,"configuration":configuration,"navigation":navigation});
+            if has_settings && !configuration { summary["hasSettings"] = json!(true); }
+            summary
         }).collect();
         let rows = sqlx::query_as::<_, OptionalRoute>(
             "SELECT r.plugin,r.candidate,r.capability,r.version_range,r.version,r.provider,r.provider_candidate,r.path
@@ -202,6 +208,46 @@ pub(crate) async fn applications(State(db): State<PgPool>, headers: HeaderMap,
         Ok(Ok(Some((routes,optional,actions)))) if routes.len() <= 100 =>
             reply(StatusCode::OK, json!({"routes":routes,"optional":optional,
                 "actions":actions.actions,"points":actions.points})),
+        Ok(Ok(None)) => reply(StatusCode::FORBIDDEN,json!({"code":"CATALOG_ACCESS_DENIED"})),
+        _ => reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"})),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SettingsQuery {
+    organization: String,
+    plugin: String,
+    candidate: String,
+}
+
+/// Fetch one signed declaration on demand. A regular catalog proof ("applications", "v1")
+/// cannot be replayed here, nor can a proof for a prior activation select its replacement.
+pub(crate) async fn application_settings(State(db): State<PgPool>, headers: HeaderMap,
+    supplied: Result<Json<SettingsQuery>, JsonRejection>) -> Response
+{
+    let Ok(Json(query)) = supplied else { return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"})); };
+    if id(&query.organization).is_err() || id(&query.plugin).is_err()
+        || !query.candidate.strip_prefix("sha256:").is_some_and(|hash|
+            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+        return reply(StatusCode::BAD_REQUEST, json!({"code":"INVALID_REQUEST"}));
+    }
+    let request = Request { organization:query.organization, request:query.plugin, fence:query.candidate };
+    let result = tokio::time::timeout(Duration::from_millis(1250), async {
+        let Some(key) = authenticate(&db, &headers, &request, "registry:list-applications").await?
+            else { return Ok(None) };
+        sqlx::query_scalar::<_,Value>(
+            "SELECT s.declarations FROM registry_browser_settings s
+             JOIN registry_controller_key k ON k.organization=s.organization AND k.issuer=$4
+                AND k.key_id=$5 AND k.public_key=$6 AND k.allow_route_lookup AND NOT k.withdrawn
+             WHERE s.organization=$1 AND s.plugin=$2 AND s.candidate=$3
+               AND extract(epoch FROM clock_timestamp()) < $7")
+            .bind(&request.organization).bind(&request.request).bind(&request.fence)
+            .bind(&key.issuer).bind(&key.key_id).bind(&key.public_key)
+            .bind(i64::try_from(key.expires).unwrap_or(0)).fetch_optional(&db).await
+    }).await;
+    match result {
+        Ok(Ok(Some(settings))) => reply(StatusCode::OK, json!({"settings":settings})),
         Ok(Ok(None)) => reply(StatusCode::FORBIDDEN,json!({"code":"CATALOG_ACCESS_DENIED"})),
         _ => reply(StatusCode::SERVICE_UNAVAILABLE,json!({"code":"CATALOG_UNAVAILABLE"})),
     }

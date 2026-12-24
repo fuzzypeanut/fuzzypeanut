@@ -78,7 +78,7 @@ export const localSession = {
   logout: () => shell.localLogout()
 }
 
-export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
+export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; hasSettings?: boolean; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
 /** A contextual action this member may use (contracts/contextual-actions-v1.md). */
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
