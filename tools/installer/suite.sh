@@ -216,7 +216,6 @@ publisher() {
 }
 fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
-activator() { dc exec -T activator /usr/local/bin/fp-deployment-controller "$@"; }
 # Runs an operator command like operator, with FILE readable at /enrollment/invitation.
 operator_file() {
     local file=$1 service=$2 database=$3
@@ -241,7 +240,6 @@ restore_cluster() { :; }
 platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
 observe_running() { :; }
-workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
 # Package blobs are read by the Registry and Shell (group 999) and by no other user; the fetcher (group 999) adds
 # the blobs it verifies.
 secure_packages() {
@@ -1013,9 +1011,9 @@ installed_version() {
 # provisions the new fence. The Registry refuses an in-place upgrade of a plugin with a database
 # (STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY), so the installer retires the old fence with its data retained instead.
 source_upgrade_app() {
-    local app=$1 plugin="org.fuzzypeanut.$1" version fetch status attempt candidate generation fence host request retirement outcome
+    local app=$1 plugin="org.fuzzypeanut.$1" version fetch status attempt candidate generation fence request retirement outcome
     version=$(source_version "$app")
-    { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
+    { read -r fence; read -r _; read -r request; } <"$state/workload-$app"
     printf '    %s -> %s\n' "$app" "$version"
     fetch=$(cat /proc/sys/kernel/random/uuid)
     for attempt in $(seq 1 300); do
@@ -1047,34 +1045,15 @@ source_upgrade_app() {
         (( attempt < 90 )) || fail "$app: uninstall did not retain its data."
         sleep 2
     done
-    generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" \
-        "/bootstrap/$app-approval.json" | jq -er .generation)
-    request=$(cat /proc/sys/kernel/random/uuid)
-    registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
-    fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    # Retiring a stateful workload can outlast the node's image cache. The
-    # migration Pod needs the replacement image before its Deployment exists.
-    prepare_image "$app"
-    controller provision "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail "$app $version could not be provisioned."
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail "$app $version did not start."
-    # A newly submitted Deployment has no running observation yet. Use the
-    # replacement fence, never the retired workload's host, for the second pass.
-    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    observe_running "$host" "$request" "$fence" "$app" ||
-        fail "$app $version did not reach running state."
-    for attempt in $(seq 1 60); do
-        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then break; fi
-        outcome="FAILED $outcome"
-        sleep 2
-    done
-    if [[ "$outcome" == FAILED* ]]; then
-        workload_logs "$host"
-        fail "$app $version did not become ready: ${outcome#FAILED }"
-    fi
-    record_workload "$app" "$request" "$fence"
-    mark "active/$app" "$version"
+    # Use the same source confirmation as a fresh installation. Its receipt
+    # puts the new fence in the controller's queue for later disablement,
+    # re-enablement and uninstall, including after an installer restart.
+    mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"
+    source_install "$app"
+    { read -r fence; read -r _; read -r request; } <"$state/workload-$app"
+    registry inspect-execution "$FP_ORGANIZATION" "$request" "$fence" |
+        jq -e --arg candidate "$candidate" '.candidate == $candidate' >/dev/null ||
+        fail "$app: the activated release differs from the one staged before retirement."
 }
 
 # Update to this checkout. Build the new images while the installation still serves, then stop every writer, take

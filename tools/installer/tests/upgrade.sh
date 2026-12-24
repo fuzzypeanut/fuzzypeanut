@@ -235,6 +235,9 @@ grep -q "Updated to $new" "$evidence/update.out"
 bash "$suite" health
 browser "$current" signin
 browser "$current" apps
+# Exercise a genuinely changed release before checking the retained records.
+replaced=$(sed -n 's/^    \([a-z]*\) -> .*/\1/p' "$evidence/update.out" | sed -n '1p')
+if [[ -n "$replaced" ]]; then browser "$current" replaced "$replaced"; fi
 verify_all "$current"
 pass "update to $new kept the account and every write, and every application opens"
 grep -q "The local source has a new index key: trusting $(cat "$FP_HOME/state/index-fingerprint") instead of $installed_key" \

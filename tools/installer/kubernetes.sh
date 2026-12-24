@@ -309,7 +309,6 @@ operator_file() {
     return "$status"
 }
 controller() { ns exec deploy/controller -- /usr/local/bin/fp-deployment-controller "$@"; }
-activator() { ns exec deploy/activator -- /usr/local/bin/fp-deployment-controller "$@"; }
 
 # Runs SCRIPT ARGS... in a Pod as the PostgreSQL administrator. The Service's endpoints follow PostgreSQL's readiness
 # with a short delay, so the Pod first waits until it answers.
@@ -541,11 +540,6 @@ restore_cluster() {
          labels: {"fuzzypeanut.io/enrolled-by": "controller", "fuzzypeanut.io/installation": $owner}}}]}' \
         "$1/generated-secrets.json" |
         kubectl apply --server-side --force-conflicts --field-manager fuzzypeanut-installer -f - >/dev/null
-}
-workload_logs() {
-    kubectl -n "$workloads" get pods,services,endpoints,networkpolicies -o wide >&2 || true
-    kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true
-    ns logs deployment/activator --tail 30 >&2 || true
 }
 workload_ready() {
     local deployment=deployment/$1
