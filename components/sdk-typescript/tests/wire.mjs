@@ -196,11 +196,44 @@ test('signed application declarations are fetched for one plugin in the selected
   } finally { globalThis.fetch = previous }
 })
 
+test('managed application settings use only the administrative path and the selected organization', async () => {
+  const {shell} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const calls = []
+  const params = {level:'organization',organization:'org-work',plugin:'org.example.notes'}
+  const body = {revision:0,requestId:'0d2712d5-2ade-4d97-ad81-b01e892e810a',values:{'org.example.notes.flag':false}}
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers.get('X-FP-Organization'), params.organization)
+    assert.equal(options.cache, 'no-store')
+    calls.push([path, options.method, options.body && JSON.parse(options.body)])
+    return Response.json({})
+  }
+  try {
+    await shell.listManagedApplications(params)
+    await shell.readManagedSettings(params)
+    await shell.writeManagedSettings({...params,body})
+    const base = '/api/v1/admin/application-settings/organization'
+    assert.deepEqual(calls,[[base,'GET',undefined],[base+'/'+params.plugin,'GET',undefined],[base+'/'+params.plugin,'PUT',body]])
+    await assert.rejects(shell.writeManagedSettings({...params,plugin:'../other',body}),TypeError)
+    await assert.rejects(shell.readManagedSettings({...params,level:'..'}),TypeError)
+    const member = '1cb8dfc7-bfba-45f3-8ec4-e705cfc156a0'
+    const diagnostic = '/api/v1/admin/application-diagnosis/' + member
+    await shell.listDiagnosticApplications({organization:params.organization,member})
+    await shell.listDiagnosticApplications({...params,member})
+    await shell.readApplicationDiagnosis({...params,member})
+    assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],
+      [diagnostic+'?plugin='+params.plugin,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member:'../other'}),TypeError)
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member,plugin:'../other'}),TypeError)
+  } finally { globalThis.fetch = previous }
+})
+
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 82,
+    shell: 87,
     appearance: 9,
+    pluginSettings: 8,
     pluginConfigurationContract: 2
   }
   for (const [name, count] of Object.entries(counts)) {
@@ -212,6 +245,60 @@ test('generated clients cover every in-scope operation', async () => {
     `/api/v1/ui/org%20household/org.fuzzypeanut.files/${'a'.repeat(64)}`)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
+})
+
+test('settings v1 uses the discovered path and the active organization for every operation', async () => {
+  const {pluginSettings} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  const inherited = []
+  globalThis.fetch = async (path, options) => {
+    inherited.push(options.headers.get('X-FP-Include-Inherited'))
+    assert.equal(options.headers.get('X-FP-Organization'),'org-work')
+    seen.push([path,options.method,options.body ? JSON.parse(options.body) : null])
+    return Response.json({})
+  }
+  try {
+    const path='/api/v1/plugins/org.example.notes/editor/settings'
+    const params={path,organization:'org-work'}
+    const member='927464a1-9d44-4014-a964-ce97eb790ea4'
+    const body={revision:2,requestId:member,values:{'org.example.notes.topic':null}}
+    for (const level of ['Server','Organization','Personal']) {
+      await pluginSettings['read'+level+'Settings'](params)
+      await pluginSettings['write'+level+'Settings']({...params,body})
+      assert.deepEqual(seen.splice(0),[[path+'/'+level.toLowerCase(),'GET',null],[path+'/'+level.toLowerCase(),'PUT',body]])
+    }
+    assert.deepEqual(inherited.splice(0),Array(6).fill(null))
+    await pluginSettings.readOrganizationSettings({...params,includeInherited:'server'})
+    assert.deepEqual(inherited,['server'])
+    assert.deepEqual(seen.splice(0),[[path+'/organization','GET',null]])
+    await pluginSettings.readEffectiveSettings(params)
+    await pluginSettings.readDiagnosisSettings({...params,member})
+    assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null]])
+    for (const invalid of [path+'?actor=other',path+'/',path+'/../settings','/api/v1/admin/settings',
+      '/api/v1/plugins/org.example.notes/export','//other.invalid/settings']) {
+      assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
+    }
+  } finally { globalThis.fetch=previous }
+})
+
+test('deletion confirmation carries only safe counts and cannot become an ordinary limit review', async () => {
+  const previous = globalThis.fetch
+  const impact = {confirmation:'opaque',members:3,items:0,graceDays:7}
+  const code = 'DELETION_CONFIRMATION_REQUIRED'
+  try {
+    for (const patch of [{},{organizations:['elsewhere']},{members:-1},{items:0.5},{items:2**53},
+      {graceDays:0},{organizations:['x','x']},{names:['private']},{confirmation:''}]) {
+      globalThis.fetch = async ()=>Response.json({code,...impact,...patch},{status:409})
+      await assert.rejects(request('/api/v1/test',{method:'PUT'}),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.equal(error.limitConfirmation,undefined)
+        const valid = !Object.keys(patch).length || patch.organizations?.length===1
+        assert.deepEqual(error.deletionConfirmation,valid ? {...impact,...patch} : undefined)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
 })
 
 test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {
@@ -264,6 +351,28 @@ test('personal appearance uses the organization on both methods and binds the wr
     await appearance.writePersonalAppearance({organization,idempotencyKey:key,body})
     assert.deepEqual(seen, [[path,'GET',organization,null,null],[path,'PUT',organization,key,body]])
     assert.throws(()=>appearance.writePersonalAppearance({organization,body}),TypeError)
+  } finally { globalThis.fetch = previous }
+})
+
+test('managed settings retain only explicit, ordered numeric bounds on a limit conflict', async () => {
+  const {shell, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const params = {level:'organization', plugin:'org.example.notes', organization:'home',
+    body:{requestId:crypto.randomUUID(), revision:0, values:{'org.example.notes.days':{max:9}}}}
+  try {
+    for (const [status,code,min,max,valid] of [[409,'LIMIT_CONFLICT',null,7,true],
+        [409,'LIMIT_CONFLICT',0,null,true],[409,'LIMIT_CONFLICT',3,3,true],
+        [409,'LIMIT_CONFLICT',-1,-2,false],[409,'LIMIT_CONFLICT',undefined,3,false],
+        [409,'LIMIT_CONFLICT',null,'3',false],[400,'LIMIT_CONFLICT',0,null,false],
+        [409,'STALE_REVISION',0,9,false]]) {
+      globalThis.fetch = async ()=>Response.json({code,min,max,secret:'unrelated'},{status})
+      await assert.rejects(shell.writeManagedSettings(params),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.deepEqual(error.limitRange,valid ? {min,max} : undefined)
+        assert.doesNotMatch(JSON.stringify(error),/unrelated/)
+        return true
+      })
+    }
   } finally { globalThis.fetch = previous }
 })
 

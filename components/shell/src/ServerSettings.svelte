@@ -1,13 +1,14 @@
 <script lang="ts">
   import core from '../../../contracts/settings/core-appearance-v1.json'
   import {appearance, ApiError} from '../../sdk-typescript/src/index'
+  import InheritancePreview from './InheritancePreview.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import {defaultTheme, fonts, ocean, parseTheme, type Theme} from '../../design-system/src/theme'
 
   const modes = ['light', 'dark'] as const
-  let {organization}: {organization: string} = $props()
+  let {organization, signIn}: {organization:string; signIn:boolean} = $props()
   let current = $state<appearance.ServerAppearance | null>(null)
   let draft = $state<Theme>(structuredClone(defaultTheme))
   let allowOverrides = $state(true)
@@ -86,6 +87,7 @@
 </script>
 
 <PageHeader title="Server settings" description="These settings apply to everyone on this server." />
+{#if current}<InheritancePreview {organization} {signIn} />{/if}
 <section class="fp-panel" aria-label="Core settings">
   <h2>Theme and font</h2>
   {#if error}<Status kind="error">{error}</Status>{/if}
