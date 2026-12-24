@@ -63,7 +63,7 @@ async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Optio
 
     let routes = sqlx::query_as(
         "SELECT p.route, r.target, i.snapshot, r.request_id, f.nonce::text AS fence
-         FROM registry_eligible_activation a
+         FROM registry_serving_activation a
          JOIN registry_runtime_activation r USING (organization,plugin)
          JOIN registry_intent i ON i.organization=r.organization AND i.request_id=r.request_id
          JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
@@ -81,7 +81,7 @@ async fn lookup(db: &PgPool, headers: &HeaderMap, query: &Query) -> Result<Optio
                    WHERE optional.organization=i.organization AND optional.request_id=i.request_id
                      AND optional.capability=binding.key
                ) AND NOT EXISTS (
-                   SELECT 1 FROM registry_eligible_activation e
+                   SELECT 1 FROM registry_serving_activation e
                    WHERE e.organization=a.organization AND e.architecture=a.architecture
                      AND e.plugin=binding.value->>'plugin' AND e.candidate=binding.value->>'candidate'
                )

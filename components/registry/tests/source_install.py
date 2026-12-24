@@ -447,7 +447,9 @@ try:
     dependency = {"id": alpha.manifest["id"], "range": ">=1.0.0 <2.0.0"}
     beta = package("org.example.beta", "1.0.0", dependencies=[dict(dependency, optional=True)])
     reader = package("org.example.reader", "1.0.0", dependencies=[dict(dependency, optional=False)])
-    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta, reader], serial=3,
+    report = package("org.example.report", "1.0.0", dependencies=[
+        {"id": reader.manifest["id"], "range": ">=1.0.0 <2.0.0", "optional": False}])
+    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report], serial=3,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
     assert refresh()
@@ -562,26 +564,54 @@ try:
 
     # A required dependency outlives disablement. An optional consumer and a completed
     # uninstall must not pin it. Use the real signed source and both uninstall interfaces.
+    def install_dependent(package):
+        status, reviewed = review(package)
+        assert status == 200, reviewed
+        command = confirm("install", package, reviewed)
+        request = command["requestId"]
+        assert call(command) == (200, {"requestId": request, "accepted": True})
+        state = until(lambda: (request_state(request) or {}).get("state") in ("pending", "refused")
+                      and request_state(request), "the dependent installation")
+        assert state["state"] == "pending", state
+        activate(request)
+        return package.manifest["id"]
+
     activate(pair[0]["requestId"])
-    status, reviewed = review(reader)
-    assert status == 200, reviewed
-    command = confirm("install", reader, reviewed)
-    request = command["requestId"]
-    assert call(command) == (200, {"requestId": request, "accepted": True})
-    state = until(lambda: (request_state(request) or {}).get("state") in ("pending", "refused")
-                  and request_state(request), "the dependent installation")
-    assert state["state"] == "pending", state
-    activate(request)
+    activate(pair[1]["requestId"])
     target = alpha.manifest["id"]
-    dependent = reader.manifest["id"]
+    optional = beta.manifest["id"]
+    dependent = install_dependent(reader)
+    indirect = install_dependent(report)
+    chain = {target, dependent, indirect}
+
+    def visible(db):
+        return {row[0] for row in db.execute("SELECT plugin FROM registry_browser_applications WHERE organization=%s",
+                                             (ORG,))}
+
+    with connect(s.urls["migration"]) as db:
+        assert chain | {optional} <= visible(db)
+        # Simulate a quarantined provider inside a rolled-back fixture transaction.
+        db.execute("UPDATE registry_execution_observation SET state='quarantined' "
+                   "WHERE organization=%s AND request_id=%s", (ORG, pair[0]["requestId"]))
+        assert not chain.intersection(visible(db)) and optional in visible(db)
+        db.rollback()
+        assert chain | {optional} <= visible(db)
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
     generation = s.catalog("revoke-approval", ORG, target, generation)["generation"]
+    with connect(s.urls["runtime"]) as db:
+        assert not chain.intersection(visible(db)) and optional in visible(db)
+        assert not db.execute("SELECT 1 FROM registry_serving_activation WHERE organization=%s AND plugin=%s",
+                              (ORG, dependent)).fetchall()
+    assert sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, dependent))
+    print("PASS provider loss withdraws direct and transitive dependents without removing approvals or optional users")
     removal = {"plugin": target, "requestId": str(uuid.uuid4()), "generation": generation}
     assert post("catalog/administration", {"uninstall": {"target": "compose", "change": removal}},
                 "catalog-admin", ORG) == (409, {"code": "DEPENDENCY_IN_USE"})
     generation = s.catalog("revoke-approval", ORG, dependent, generation)["generation"]
     s.catalog("uninstall-retain", ORG, target, "remove-provider", "compose", generation, error="DEPENDENCY_IN_USE")
     assert not sql("SELECT 1 FROM registry_uninstall WHERE organization=%s AND plugin=%s", (ORG, target))
+    s.catalog("revoke-approval", ORG, indirect, generation)
+    uninstall(indirect, "remove-indirect")
     uninstall(dependent, "remove-consumer")
     uninstall(target, "remove-provider")
     assert current(pair[1]["requestId"])
