@@ -727,10 +727,12 @@ async fn proxy(State(app): State<Arc<App>>, request: Request) -> Response {
 
 // The suite can name a single ingress interface by its Compose network alias.
 // Never fall back to a wildcard listener on a missing or ambiguous interface.
-fn listener(address: &str) -> Result<SocketAddr> {
-    let mut resolved = address.to_socket_addrs().map_err(|_| INVALID)?;
-    let first = resolved.next().ok_or(INVALID)?;
-    if resolved.any(|next| next != first) { return Err(INVALID); }
+fn listener(address: impl ToSocketAddrs) -> std::result::Result<SocketAddr, &'static str> {
+    let mut resolved = address.to_socket_addrs().map_err(|_| "could not be resolved as a host and port")?;
+    let first = resolved.next().ok_or("resolved to no addresses")?;
+    if resolved.any(|next| next != first) {
+        return Err("resolved to multiple addresses. Select a single ingress address and port");
+    }
     Ok(first)
 }
 
@@ -739,7 +741,11 @@ async fn serve() -> Result<()> {
     let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
     let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
     let app = App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?;
-    let addr = listener(&env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))?;
+    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
+        .map_err(|reason| {
+            eprintln!("FP_GATEWAY_LISTEN {reason}");
+            INVALID
+        })?;
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
     let router = Router::new()
         .route("/", axum::routing::get(browser::shell))
@@ -859,6 +865,17 @@ mod dynamic_tests {
         }
         for address in ["", "fp-admin-ingress", "127.0.0.1:65536"] {
             assert!(listener(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn listener_distinguishes_missing_and_ambiguous_ingress_without_falling_back() {
+        let ipv4 = "192.0.2.1:8443".parse::<std::net::SocketAddr>().unwrap();
+        let ipv6 = "[2001:db8::1]:8443".parse().unwrap();
+        assert_eq!(listener(&[ipv4, ipv4][..]).unwrap(), ipv4);
+        assert_eq!(listener(&[][..]).unwrap_err(), "resolved to no addresses");
+        for pair in [[ipv4, ipv6], [ipv6, ipv4]] {
+            assert!(listener(&pair[..]).unwrap_err().contains("multiple addresses"));
         }
     }
 
