@@ -246,8 +246,10 @@ grep -q "The local source has a new index key: trusting $(cat "$FP_HOME/state/in
 pass 'A-44: update recorded the new index key, re-signed the source index with it and configured its fingerprint, and the applications installed from the re-keyed source'
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
 if [[ "$current" == "$target" ]]; then
-    grep -q 'contacts' "$evidence/update.out" || { echo 'The update did not reinstall Contacts from the source.' >&2; exit 1; }
-    pass 'update fetched the new Contacts release from the local source and replaced its fence with data retained'
+    grep -q '^    contacts -> ' "$evidence/update.out"
+    grep -q '^    calendar -> ' "$evidence/update.out"
+    [[ $(grep -c '^    [a-z]* -> ' "$evidence/update.out") == 2 ]]
+    pass 'a Contacts-only version bump replaced Contacts and its required consumer Calendar, retained their data and left unrelated apps alone'
 fi
 bash "$suite" update | grep -q 'Already up to date'
 pass 'rerunning update on an updated installation changed nothing'

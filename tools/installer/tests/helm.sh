@@ -331,13 +331,13 @@ old=$(git rev-parse --short=12 HEAD)
 git worktree add --detach "$work/newer" HEAD >/dev/null
 sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
     "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
-# Exercise the stateful replacement path as well as a chart-only update.
+# Bump the provider alone. The updater must retain and restore its unchanged required consumer too.
 manifest="$work/newer/compat/suite.json"
-jq '(.components[] | select(.id == "org.fuzzypeanut.calendar") | .version) |=
+jq '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) |=
     (split(".") | .[-1] |= (tonumber + 1 | tostring) | join("."))' "$manifest" >"$work/suite.json"
 cp "$work/suite.json" "$manifest"
 git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
-    commit -q -sam 'Qualification of a chart change and Calendar replacement'
+    commit -q -sam 'Qualification of a chart change and Contacts replacement with Calendar installed'
 new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
 marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
 [[ -z "$(marker)" ]]
@@ -374,7 +374,9 @@ forward
 bash "$work/newer/$suite" health
 browser signin
 browser apps
+grep -q '^    contacts -> ' "$work/update.out"
 grep -q '^    calendar -> ' "$work/update.out"
+[[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]
 browser replaced calendar
 browser verify
 pass "update to $new applied its chart and kept the account and data, and every application opens"

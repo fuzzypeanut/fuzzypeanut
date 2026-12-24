@@ -483,6 +483,20 @@ prepare_image() {
         [[ -f "$entry" ]] || return 0
         reference=$(jq -er --arg arch "$(architecture)" '.version.images[0] | "\(.repository)@\(.platforms[$arch])"' "$entry")
     fi
+    # An unchanged signed package can predate this platform build. Load its original
+    # local image when available. The digest comparison below still decides whether
+    # it can be named for the requested workload.
+    if [[ -f "$entry" ]]; then
+        local signed_image signed_tag
+        signed_image=$(jq -r --arg arch "$(architecture)" --arg ref "$reference" '
+            .version.images[0] | select((.repository + "@" + .platforms[$arch]) == $ref) |
+            .repository + "@" + .index.digest' "$entry")
+        if [[ -n "$signed_image" ]]; then
+            signed_tag=$(docker image inspect "$signed_image" --format '{{range .RepoTags}}{{println .}}{{end}}' 2>/dev/null |
+                awk -F: -v name="fuzzypeanut-$app" '$1 == name && NF == 2 {print $2; exit}') || signed_tag=
+            if [[ -n "$signed_tag" ]]; then tag=$signed_tag; fi
+        fi
+    fi
     built="docker.io/library/fuzzypeanut-$app:$tag"
     target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
     if [[ -z "$target" ]]; then

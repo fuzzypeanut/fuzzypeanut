@@ -15,6 +15,7 @@ to the fetcher as file:///sources/local/: `index.json` and `blobs/sha256/<hex>` 
                                 sign APP's package from the blobs and main.js in sources/.incoming-APP, move its
                                 verified blobs into the source and record its index entry; ARCHES is amd64, arm64
                                 or both, comma-separated, for a multi-architecture image index (PRD 0040 R-6)
+  retain APP VERSION DIGEST ARCH UID  recover the signed package named by an active local installation receipt
   index SERIAL UID [OFFICIAL]   write the unsigned index of every recorded entry to sources/.index-unsigned.json,
                                 for `fp-registry sign-index`; with the official release description
                                 (tools/installer/official-release.json, PRD 0040), the official source's name, index
@@ -30,6 +31,7 @@ from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -169,7 +171,37 @@ def package(app, directory, version, image, arches, uid):
     manifest_bytes = json.dumps(manifest).encode()
     manifest_blob = put(blobs, manifest_bytes)
     validate_staging(blobs, store)
-    repository, index_digest = image.split("@")
+    entry = package_entry(app, manifest, manifest_blob, blobs, image.split("@")[1], arches)
+    # Each blob moves in whole, so the source never holds a partial blob under its digest.
+    for blob in blobs.iterdir():
+        target = store / blob.name
+        if target.exists():
+            blob.unlink()
+            continue
+        os.chown(blob, uid, 999)
+        blob.chmod(0o440)
+        blob.replace(target)
+    record_package(app, manifest, entry, uid)
+
+
+def retain(app, version, digest, arch, uid):
+    """An older checkout could overwrite a source entry without changing the active release.
+    Recover its byte-identical signed manifest. The Registry still verifies every blob and signature."""
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+        raise SystemExit(f"{app}: invalid manifest digest in installation receipt")
+    blob = store / digest.removeprefix("sha256:")
+    check_blob(blob)
+    manifest = json.loads(blob.read_bytes())
+    if manifest["id"] != f"org.fuzzypeanut.{app}" or manifest["version"] != version:
+        raise SystemExit(f"{app}: the retained manifest does not match the installed release")
+    image = manifest["services"][0]["image"]
+    descriptor = {"digest": digest, "size": blob.stat().st_size}
+    entry = package_entry(app, manifest, descriptor, store, image["digest"], arch)
+    record_package(app, manifest, entry, int(uid))
+    print(f'{image["repository"]}@{image["digest"]}')
+
+
+def package_entry(app, manifest, manifest_blob, blobs, index_digest, arches):
     index_bytes = (blobs / index_digest.removeprefix("sha256:")).read_bytes()
     document = json.loads(index_bytes)
     platforms = {}
@@ -190,22 +222,17 @@ def package(app, directory, version, image, arches, uid):
         size = (blobs / asset["digest"].removeprefix("sha256:")).stat().st_size
         assets.append({"path": asset["path"], "digest": asset["digest"], "size": size})
     entry = {"id": manifest["id"], "publisher": manifest["publisher"], "name": manifest["name"],
-             "version": {"version": version, "manifest": manifest_blob, "revoked": False,
+             "version": {"version": manifest["version"], "manifest": manifest_blob, "revoked": False,
                          "images": [{"service": service["id"], "repository": service["image"]["repository"],
                                      "index": {"digest": index_digest, "size": len(index_bytes)},
                                      "platforms": platforms} for service in manifest["services"]],
                          "frontend": assets}}
     if any(service["image"]["digest"] != index_digest for service in manifest["services"]):
         raise SystemExit(f"{app}: every service must run the image published with it")
-    # Each blob moves in whole, so the source never holds a partial blob under its digest.
-    for blob in blobs.iterdir():
-        target = store / blob.name
-        if target.exists():
-            blob.unlink()
-            continue
-        os.chown(blob, uid, 999)
-        blob.chmod(0o440)
-        blob.replace(target)
+    return entry
+
+
+def record_package(app, manifest, entry, uid):
     secure(operator / f"{app}-manifest.json", json.dumps(manifest).encode(), uid)
     secure(operator / f"{app}-approval.json", json.dumps(approval(manifest)).encode(), uid)
     secure(entries / f"{app}.json", json.dumps(entry).encode(), uid)
@@ -250,7 +277,8 @@ def install_index(uid):
     (sources / ".index-unsigned.json").unlink(missing_ok=True)
 
 
-COMMANDS = {"index-key": index_key, "package": package, "index": index, "install-index": install_index}
+COMMANDS = {"index-key": index_key, "package": package, "retain": retain,
+            "index": index, "install-index": install_index}
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         raise SystemExit(__doc__)

@@ -573,6 +573,57 @@ async fn pending_native_install(db: &PgPool, org: &str) -> Result<Value> {
         .map(|(request,fence)| json!({"requestId":request,"fence":fence})).collect::<Vec<_>>()}))
 }
 
+/// Read-only plan for a group of stateful replacements. Take generation,
+/// approvals and live controller fences from one database snapshot. No
+/// authority to retire or install is granted here.
+async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, changes: &[&str]) -> Result<Value> {
+    id(org)?;
+    if changes.is_empty() || !matches!(target, "compose" | "kubernetes") || !matches!(arch, "amd64" | "arm64") {
+        return Err("INVALID_REQUEST");
+    }
+    for plugin in changes { id(plugin)?; }
+    #[derive(sqlx::FromRow)]
+    struct Current {
+        plugin: String,
+        candidate: String,
+        manifest: Value,
+        generation: i64,
+        request: Option<String>,
+        fence: Option<String>,
+        source: Option<String>,
+        manifest_digest: Option<String>,
+        approval: sqlx::types::Json<Approval>,
+    }
+    let current = sqlx::query_as::<_, Current>("
+        SELECT p.plugin,p.candidate,c.manifest,o.generation,r.request_id AS request,f.nonce::text AS fence,
+               s.source,s.command->>'manifestDigest' AS manifest_digest,
+               jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs) AS approval
+        FROM registry_approval p JOIN registry_organization o USING (organization)
+        JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture
+        LEFT JOIN registry_eligible_activation e ON e.organization=p.organization AND e.plugin=p.plugin
+            AND e.candidate=p.candidate AND e.architecture=p.architecture AND e.architecture=$3
+        LEFT JOIN registry_runtime_activation r ON r.organization=e.organization AND r.plugin=e.plugin AND r.target=$2
+        LEFT JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
+        LEFT JOIN registry_source_install s ON s.organization=r.organization AND s.request_id::text=r.request_id
+            AND s.candidate=p.candidate AND s.architecture=p.architecture AND s.state='approved'
+        WHERE p.organization=$1 AND NOT pg_is_in_recovery()")
+        .bind(org).bind(target).bind(arch).fetch_all(db).await.map_err(unavailable)?;
+    let generation = current.first().ok_or("OPERATION_UNKNOWN")?.generation;
+    let by_id: BTreeMap<_, _> = current.iter().map(|row| (row.plugin.as_str(), row)).collect();
+    let mut retire = Vec::new();
+    for plugin in dependency::retirement_order(current.iter().map(|row| &row.manifest), changes)? {
+        let row = by_id.get(plugin).ok_or("OPERATION_UNKNOWN")?;
+        let (Some(request), Some(fence)) = (&row.request, &row.fence) else { return Err("ACTIVATION_REQUIRED"); };
+        if !crate::source_install::matches_unattended(&row.manifest, &row.approval) {
+            return Err("APPROVAL_REQUIRED");
+        }
+        retire.push(json!({"pluginId":plugin, "version":row.manifest["version"], "candidate":row.candidate,
+            "requestId":request, "fence":fence, "grants":row.approval.grants,
+            "source":row.source, "manifestDigest":row.manifest_digest}));
+    }
+    Ok(json!({"generation":generation, "retire":retire}))
+}
+
 /// The native installations of ORG for TARGET whose fence may still run, activated or not: what an operator
 /// reconciles after restoring an installation or restarting its applications.
 async fn native_installs(db: &PgPool, org: &str, target: &str) -> Result<Value> {
@@ -683,11 +734,12 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             Ok(json!({"generation": generation.unwrap_or(0)}))
         }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
+        ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|generation"),
     }
 }
 
