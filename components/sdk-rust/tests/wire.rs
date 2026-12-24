@@ -129,7 +129,7 @@ fn generated_contract_models() {
     assert_eq!(page.items[0].kind, RecipientKind::Group);
     assert_eq!(fuzzypeanut_sdk::office_resources::OPERATIONS.len(), 11);
     assert_eq!(fuzzypeanut_sdk::authorization::OPERATIONS,
-        &["checkCurrentGroupMembership", "checkAuthorization"]);
+        &["checkCurrentGroupMembership", "checkSettingsPermission", "checkAuthorization"]);
 }
 
 #[test]
@@ -163,4 +163,38 @@ fn settings_combining_vectors() {
     let nonfinite = Layers { server: Some(Bounds { min: Some(f64::INFINITY), max: None }),
         organization: None, personal: None };
     assert_eq!(settings::resolve_limit(&nonfinite, 0.0), Err(settings::LimitError::NonFinite));
+}
+
+#[test]
+fn settings_write_vectors() {
+    use fuzzypeanut_sdk::settings::{self, Bounds, LimitError, LimitProposal};
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../contracts/settings/limit-writes-v1.json"
+    )).unwrap();
+    for case in vectors["conflict"].as_array().unwrap() {
+        let inherited = serde_json::from_value(case["inherited"].clone()).unwrap();
+        let proposal: Option<LimitProposal> = serde_json::from_value(case["proposal"].clone()).unwrap();
+        let actual = settings::limit_conflict(&inherited, proposal.as_ref());
+        if case["error"] == true {
+            assert_eq!(actual, Err(LimitError::InvertedRange), "{case}");
+        } else {
+            let expected = serde_json::from_value(case["expected"].clone()).unwrap();
+            assert_eq!(actual.unwrap(), expected, "{case}");
+        }
+    }
+    for case in vectors["impact"].as_array().unwrap() {
+        let server = serde_json::from_value(case["server"].clone()).unwrap();
+        let organizations = serde_json::from_value(case["organizations"].clone()).unwrap();
+        let actual = settings::affected_organizations(&server, &organizations);
+        if case["error"] == true {
+            assert_eq!(actual, Err(LimitError::InvertedRange), "{case}");
+        } else {
+            assert_eq!(serde_json::to_value(actual.unwrap()).unwrap(), case["expected"], "{case}");
+        }
+    }
+    let inherited = Bounds { min: None, max: None };
+    for proposal in [LimitProposal::Choice(f64::NAN),
+                     LimitProposal::Range(Bounds { min: None, max: Some(f64::INFINITY) })] {
+        assert_eq!(settings::limit_conflict(&inherited, Some(&proposal)), Err(LimitError::NonFinite));
+    }
 }

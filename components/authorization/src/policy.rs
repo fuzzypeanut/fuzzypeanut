@@ -419,6 +419,10 @@ impl Policy {
         Some(grant)
     }
 
+    pub fn has_member(&self, id: Uuid) -> bool {
+        self.members.contains_key(&id)
+    }
+
     pub fn permits(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> bool {
         let Some(member) = self.members.get(&actor) else { return false };
         let action = &check.action;
@@ -475,6 +479,45 @@ mod tests {
 
     const MEMBER: &str = "8f9e3c0c-8a29-4d39-9a8e-111111111111";
     const OTHER: &str = "8f9e3c0c-8a29-4d39-9a8e-222222222222";
+
+    #[test]
+    fn settings_grants_are_independent_and_tenant_bound() {
+        let actions = ["platform.settings.server.manage", "platform.settings.organization.manage",
+                       "platform.settings.diagnose"];
+        let actor = Uuid::parse_str(MEMBER).unwrap();
+        let resource = json!({"organizationId":"home","owner":"fp.authorization",
+            "type":"platform.organization","id":"home","capabilityVersion":"1.0.0"});
+        let ceiling: Scope = serde_json::from_value(json!({"allow":actions})).unwrap();
+        // All subsets include a member, individual permissions, organization and server administrators.
+        for mask in 0..8 {
+            let grants: Vec<_> = actions.iter().enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, action)| json!({"actorId":MEMBER,"action":action,"resource":resource,"effect":"allow"}))
+                .collect();
+            let mut policy: Policy = serde_json::from_value(json!({
+                "organization":{"allow":actions},"groups":{},
+                "members":{(MEMBER):{"scopes":{"allow":actions},"groupIds":[]}},
+                "entitlements":grants
+            })).unwrap();
+            assert!(policy.valid("home"));
+            assert!(!policy.permits(actor, &check("personal"), &ceiling));
+            for (i, action) in actions.iter().enumerate() {
+                let mut request: Check = serde_json::from_value(json!({
+                    "organizationId":"home","action":action,"resource":resource
+                })).unwrap();
+                assert_eq!(policy.permits(actor, &request, &ceiling), mask & (1 << i) != 0);
+                request.organization_id = "away".into();
+                request.resource.organization_id = "away".into();
+                request.resource.id = "away".into();
+                assert!(!policy.permits(actor, &request, &ceiling));
+            }
+            policy.members.get_mut(&actor).unwrap().scopes.deny.insert(actions[2].into());
+            let diagnosis: Check = serde_json::from_value(json!({
+                "organizationId":"home","action":actions[2],"resource":resource
+            })).unwrap();
+            assert!(!policy.permits(actor, &diagnosis, &ceiling));
+        }
+    }
 
     #[test]
     fn group_rules_follow_current_membership() {

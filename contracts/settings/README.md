@@ -37,13 +37,133 @@ payload.
   writes, showing overridden settings, and enforcing the result in requests
   and jobs.
 
-## Acceptance/traceability for this increment
+## Checking a proposed limit
+
+For S-12 and S-15, the SDK wire suites run [the same write vectors](limit-writes-v1.json).
+The service first checks the signed declaration, authorization, wire shape and
+revision. Pass the inherited effective range to `limit_conflict` (TypeScript
+`limitConflict`). Use an unbounded range for a server write, the server bounds
+for an organization write and both resolved levels for a personal choice.
+Use a scalar for that choice, a bounds object for an administrative limit or
+null to clear a value. A refusal includes only the allowed range. The service
+must reject the whole write on a conflict or validation error.
+
+After validating a server proposal, call `affected_organizations` (TypeScript
+`affectedOrganizations`) with that range and the stored bounds by organization
+for the same setting. Omit both endpoints when clearing the server constraint. Use only
+trusted server-side data. Return a confirmation challenge only to a caller
+authorized to see the impacted organizations. Bind and recheck the impact,
+proposed values, actor, scope and revisions in the service before committing.
+Never send the map to a client. Personal choices remain stored and are clamped
+on read. These helpers perform no storage, authorization or token issuance.
+
+| PRD criterion | Acceptance | Verification |
+| --- | --- | --- |
+| S-12, S-15 | New inverted or out-of-range writes return `LIMIT_CONFLICT` and the inherited range. Equal endpoints and clearing succeed. | Shared conflict vectors and non-finite number tests in each SDK |
+| S-15 | Identify affected organizations on either bound without exposing values. Preserve stored limits on relaxation and removal. | Shared impact and combining vectors. Service confirmation and notices remain open. |
+
+## Combining rules coverage
 
 | PRD criterion | Scope covered here | Verification |
 | --- | --- | --- |
 | S-12 | All three SDKs export pure merge/override/limit helpers | Existing SDK wire test suites run the same `combining-v1.json` fixtures |
 | S-15 | Order-independent evaluation of stored named levels, including conflicting opposite bounds, relaxation/removal, zero and invalid local ranges | Shared vectors, all three SDKs |
 | S-7/S-8 | Source metadata for effective value/list entries/bounds | Shared vectors; UI, access and redaction remain pending |
-| S-1–S-11, S-13–S-15 remaining | Signed declaration, settings API, permission and storage enforcement, UI, diagnostics/audit, write conflict/confirmation and timing, plugin-template example | Subsequent PRs; not implemented by this increment |
+| S-1–S-11, S-13–S-15 remaining | Signed declaration, settings API, permission and storage enforcement, UI, diagnostics/audit, service-side conflict enforcement, confirmation and timing, plugin-template example | Subsequent PRs; not implemented by this increment |
 
 Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. Do not mark PRD 0066 Done until every criterion and the dependent application declarations have been verified.
+
+## Settings v1 HTTP contract
+
+[OpenAPI 3.1](v1.openapi.json) defines the five routes for PRD 0066 S-3. Replace
+the example prefix with the signed plugin route prefix. The gateway and service
+must both enforce the delegated operation. An application declaration grants
+no permissions. Existing configuration v1 clients continue to work during adoption.
+
+| Route | Authority and scope |
+| --- | --- |
+| server | Server settings permission for this application across the installation |
+| organization | Organization settings permission for the delegated organization |
+| personal | The authenticated member in the delegated organization |
+| effective | Read-only for that same member |
+| diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
+
+Use the [application settings permission check](../../components/authorization/README.md#settings-permissions)
+for server, organization and diagnostic requests. Verify the result on every
+request before reading values, replaying a response or making a change.
+Resolve organization and acting member from the verified delegation. Never
+accept a tenant or actor override in a request body. Verify the diagnostic target
+belongs to that organization before retrieving values. Apply the same checks
+on replay. Return a generic refusal without distinguishing foreign members.
+Only diagnosis accepts a target member, and it has no write operation.
+
+A snapshot holds the revision and explicitly stored values for one scope.
+PUT applies a nonempty map of changes atomically. Omitted keys are unchanged
+and null removes a local choice. Reject unknown IDs and undeclared levels,
+wrong types, invalid choices, more than 10,000 strings per stored list, and
+invalid or unauthorized locks. Accept plain values for a single level, arrays
+for merge, value and lock objects for override, and numeric bounds for limit.
+A personal numeric choice within a limit is a plain number. Only a higher
+level can lock a value. Enforce the declared rule and type in the application.
+
+Scope each request ID by application, route, organization where applicable,
+and authenticated actor. Check for an exact authorized replay before comparing
+revisions. Return the stored response for a retry and refuse a different
+payload under that ID. Check the revision and inherited limits under the same
+transaction as the update and replay record. A stale write changes nothing.
+
+For a conflicting higher-level change return LIMIT_CONFIRMATION_REQUIRED
+only to an administrator entitled to see the affected organizations. Bind
+the opaque confirmation to that actor, scope, proposed values, revisions and
+impact. Repeat with a fresh request ID. Recheck permission and impact before
+commit. A lower-level conflict returns LIMIT_CONFLICT with the permitted range.
+A confirmation never bypasses an application's warning or retention delay.
+
+Effective responses use the shared SDK outputs. A merged list can include up
+to 30,000 distinct sourced entries. For a private diagnostic result return only
+`{"private":true,"set":true}` or `{"private":true,"set":false}`, never a value,
+source, bounds, count or content. Use the trusted declaration to project this
+response on the server. Structural schema validation alone cannot establish
+which IDs are private. Never log values or include them in a refusal.
+
+## Personal resource values
+
+A signed `referenceType` identifies the kind of application record named by a
+personal text value or an ordered list of IDs. Read and edit the records through
+the existing application API. There is one authoritative copy. Changing the
+selection or order grants no access and does not delete a record.
+
+For a signed `perResource` declaration, use a `byResource` object at the
+personal level. Keys are opaque IDs of the declared application resource.
+The following change stores seven days for one collection and clears the
+choice on another. Other collections keep their choices.
+
+```json
+{
+  "revision": 4,
+  "requestId": "93d7497d-ac2b-4090-a250-c6afc1909382",
+  "values": {
+    "org.fuzzypeanut.calendar.history": {
+      "byResource": {"collection-1": 7, "collection-2": null}
+    }
+  }
+}
+```
+
+- A write names at least one resource. Clear individual choices explicitly.
+  Reject a whole-setting null for a resource map, unknown keys, duplicate
+  JSON keys, mismatched types and nested maps. Stored snapshots omit cleared
+  entries. Omit the setting when no personal choice is stored.
+- Check every resource and referenced record against the authenticated member,
+  organization and application before reading or committing, including on
+  retries. Check that a referenced record belongs to the selected resource.
+  Refuse the whole request generically if any check fails. Use existing
+  revision and replay rules for the complete change.
+- For a numeric limit, store server and organization bounds once. Apply the
+  existing limit helpers independently for each resource, including those
+  without a personal choice. Effective results use the same `byResource`
+  keys with each resolved value and its sources.
+- Diagnosis requires the target member's resource access and the caller's
+  separate diagnostic permission. For a private declaration, return **one**
+  `{"private":true,"set":true}` or `{"private":true,"set":false}` across the
+  setting. Never include the map, record IDs, resource IDs or counts.

@@ -186,3 +186,49 @@ mod audit_declaration_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod settings_declaration_tests {
+    use super::{validate_manifest, validator};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn settings_are_optional_during_adoption_but_checked_when_present() {
+        let schema = validator().expect("schema");
+        let mut app: Value = serde_json::from_str(include_str!("../../../contracts/fixtures/application.json")).unwrap();
+        let settings: Value = serde_json::from_str(include_str!("../../../contracts/fixtures/settings-declarations.json")).unwrap();
+        assert!(validate_manifest(&schema, app.clone()).is_ok());
+        for declaration in [json!([]), settings.clone()] {
+            app["settings"] = declaration;
+            assert!(validate_manifest(&schema, app.clone()).is_ok());
+        }
+        for (index, key, value) in [
+            (0, "levels", json!(["personal"])),
+            (0, "rule", json!("merge")),
+            (1, "type", json!("boolean")),
+            (2, "levels", json!(["server", "server"])),
+            (3, "private", json!("true")),
+            (3, "choices", json!(["week", "week"])),
+            (4, "value", json!(false)),
+            (5, "type", json!("number")),
+            (6, "levels", json!(["organization"])),
+            (7, "perResource", json!("not a type")),
+            (8, "levels", json!(["server", "organization"])),
+            (8, "rule", json!("override")),
+        ] {
+            let mut invalid = app.clone();
+            invalid["settings"][index][key] = value;
+            assert_eq!(validate_manifest(&schema, invalid).err(), Some("INVALID_MANIFEST"), "{index} {key}");
+        }
+        for key in ["referenceType", "perResource"] {
+            let mut foreign = app.clone();
+            foreign["settings"][7][key] = json!("org.fuzzypeanut.calendarx.other");
+            assert_eq!(validate_manifest(&schema, foreign).err(), Some("NAMESPACE_VIOLATION"), "{key}");
+        }
+        let mut duplicate = app.clone();
+        duplicate["settings"][1]["id"] = settings[0]["id"].clone();
+        assert_eq!(validate_manifest(&schema, duplicate).err(), Some("DUPLICATE_ID"));
+        app["settings"][0]["id"] = json!("org.fuzzypeanut.other.hours");
+        assert_eq!(validate_manifest(&schema, app).err(), Some("NAMESPACE_VIOLATION"));
+    }
+}

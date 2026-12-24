@@ -49,6 +49,8 @@ def mutate(base, operations):
 
 
 def main():
+    from settings import check_settings
+    check_settings(read("settings/v1.openapi.json"), read("settings/combining-v1.json"))
     manifest = validator("plugin-manifest.schema.json")
     examples = {}
     for name in ("application", "connector", "ui-extension"):
@@ -69,6 +71,41 @@ def main():
     for case in vectors:
         manifest.validate(mutate(examples[case["base"]], case["patch"]))
     print(f"PASS structural eligibility of {len(vectors)} registry vectors")
+
+    settings = read("fixtures/settings-declarations.json")
+    application = dict(examples["application"], settings=settings)
+    manifest.validate(application)
+    manifest.validate(dict(application, settings=[]))
+    invalid_settings = [
+        [["remove", f"/settings/0/{field}"]]
+        for field in ("id", "title", "description", "levels", "type", "rule")
+    ] + [
+        [["remove", "/settings/3/choices"]],
+        [["add", "/settings/4/choices", ["yes"]]],
+        [["add", "/settings/4/rule", "override"]],
+        [["add", "/settings/4/value", True]],
+        [["replace", "/settings/0/levels", []]],
+        [["replace", "/settings/0/levels", ["server", "server"]]],
+        [["replace", "/settings/0/levels", ["group"]]],
+        [["replace", "/settings/0/title", "   "]],
+        [["replace", "/settings/1/type", "text"]],
+        [["replace", "/settings/2/type", "boolean"]],
+        [["replace", "/settings/3/choices", []]],
+        [["replace", "/settings/3/private", "false"]],
+        [["replace", "/settings/5/referenceType", ""]],
+        [["replace", "/settings/5/type", "boolean"]],
+        [["replace", "/settings/6/levels", ["organization"]]],
+        [["replace", "/settings/6/levels", ["organization", "personal"]], ["add", "/settings/6/rule", "merge"]],
+        [["replace", "/settings/7/perResource", "not a type"]],
+        [["replace", "/settings/8/levels", ["server", "organization"]]],
+        [["replace", "/settings/8/rule", "override"]],
+        [["add", "/settings/8/referenceType", "org.fuzzypeanut.calendar.item"]],
+        [["replace", "/settings", None]],
+    ]
+    for patch in invalid_settings:
+        if manifest.is_valid(mutate(application, patch)):
+            raise ValueError(f"Accepted invalid settings declaration {patch}")
+    print(f"PASS settings declarations and {len(invalid_settings)} structural rejections")
 
     provider = copy.deepcopy(examples["connector"])
     provider["category"] = "infrastructure-provider"

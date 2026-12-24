@@ -12,6 +12,42 @@ An entitlement names either one member (`actorId`) or one group (`groupId`). A g
 
 Role-definition editing covers groups whose rules concern only application permissions and that the administrator does not hold. New rules must fit both the installation and organization ceilings. For a role that members hold, adding an allow or removing a deny also requires the administrator to hold that action, and the change is refused if any holder would gain an entitlement that neither they nor the administrator could reach before. Editing an assigned role changes every holder's access at once. Administrative permission rules, group entitlements and the sharing directory stay under the protected operator policy path.
 
+## Server appearance
+
+Authorization stores an optional installation-wide appearance default. A new
+installation or upgrade starts at revision zero with no default. The internal
+`GET` and `PUT /internal/v1/authorization/server-appearance` operations require
+a current `platform.settings.server.manage` grant on the exact organization
+resource named by `FP_SETTINGS_ADMIN_ORGANIZATION`. Compose and Helm use the
+installation organization. Absent configuration disables administration.
+Operators must authorize the action in the installation ceiling and policy.
+
+PUT takes `revision`, a UUID `requestId` and `appearance`. Supply a validated
+theme in `branding` and a boolean `allowOverrides`, or set `appearance` to null
+to remove the server policy. Include the unpadded base64url SHA-256 digest of
+the exact body in the delegation's `command_digest`. GET and successful PUT
+return `revision` and `appearance`. The existing member appearance route returns
+the effective organization policy. The existing organization administrator
+route still reads the saved organization policy. Server locks reject new
+organization writes and preserve stored values for later restoration.
+
+| PRD 0066 criterion | Acceptance in the PostgreSQL conformance suite |
+| --- | --- |
+| S-3, S-4 | Compare revisions atomically, replay identical writes, reject changed intent, retain one server value across restart and later organization creation |
+| S-5, S-11, S-14 | Reject unauthorized, foreign and revoked server administration. Return only the member's effective policy |
+| S-7, S-10 | Apply the lock on the next read and reject organization edits until the server policy permits them |
+
+The native qualification job first runs the clean installation suite. It
+then runs `components/authorization/tests/run.sh` with both
+`FP_TEST_AUTHORIZATION_IMAGE` and `FP_TEST_AUTHORIZATION_UPGRADE_IMAGE`.
+Build the latter from `8c82ea4058a0926a5377d0003d5c5f22ca35096e` for
+migration 0016. The previous binary installs the policy with its operator CLI
+and saves an organization theme through HTTPS. The new binary must preserve the policy, replay receipt and journal
+through migration, a server lock, restart and removal of the lock.
+
+The public Gateway route, shared Shell controls, personal override UI and
+delivery of administrative changes to Audit remain separate work.
+
 ## Scoped group membership
 
 An authorized application can submit `POST /api/v1/authorization/group-membership/check` with its current Gateway-issued application route delegation. The request contains the exact Authorization check and one to 32 stable group IDs. Authorization derives the canonical account from the proof. Applications cannot select another account or enumerate a directory. It returns only matching requested group IDs and the current policy revision.
@@ -19,3 +55,23 @@ An authorized application can submit `POST /api/v1/authorization/group-membershi
 Configure `FP_GROUP_CHECK_POLICY_FILE` as a private read-only operator file containing an array of entries. Each entry binds `organizationId`, `action`, the exact `resource` from the application route, and allowed `groupIds`. All IDs in a request must appear in a single matching entry. The default is deny. A missing or malformed configured file fails closed. Configure separate entries for approved Mail, Documents, Files and Calendar installations as needed. Use group IDs from the authoritative organization policy and grant no group-administration permission.
 
 The service rereads the operator file and checks membership and route access against the same current policy snapshot on every request. Call with an unexpired delegation for the application operation, check again on the next request, and fail closed for group-derived access when the authority is unavailable. Do not persist matches or use them as proof for another operation. [Authorization OpenAPI](../../contracts/authorization/v1.openapi.json)
+
+## Settings permissions
+
+Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`. An organization administrator needs the latter two on their own organization. Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
+
+Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged.
+
+Applications call `POST /api/v1/authorization/settings/check` with the Gateway's interactive route delegation and the exact route check. [The contract](../../contracts/authorization/v1.openapi.json) accepts three permission selectors.
+
+| Selector | Additional entitlement | Target |
+| --- | --- | --- |
+| `server` | `platform.settings.server.manage` | Installation, from the configured administrative organization only |
+| `organization` | `platform.settings.organization.manage` | Delegated organization |
+| `diagnose` | `platform.settings.diagnose` | Required `memberId` in the delegated organization |
+
+Set Authorization's `FP_DELEGATION_ISSUER` to Identity's admitted delegation issuer. Compose and Helm set this for the suite. Without it, application settings checks are refused. Only server checks also require `FP_SETTINGS_ADMIN_ORGANIZATION`. Workload and device proofs cannot authorize these operations.
+
+In Rust, pass `SettingsPermissionCheck { check, permission: SettingsPermission::Server, member_id: None }` and the route proof to `Client::check_settings_permission`. Use `Organization` for organization management or `Diagnose` with a target member. Continue only on a successful `Decision::Allow`. Repeat on every request, including replay. The check reads the current route grant, separate settings grant and diagnostic membership together. It conveys no platform mutation authority. The application still enforces the [settings contract](../../contracts/settings/README.md#settings-v1-http-contract), including audit and privacy.
+
+An application compatibility run with the pinned platform and its built Authorization image can run `(cd "$FP_PLATFORM_DIR" && bash components/authorization/tests/run.sh)` with `FP_TEST_AUTHORIZATION_IMAGE` exported. The fixture uses disposable PostgreSQL and HTTPS. `bash contracts/conformance/run-sdk-https.sh` also exercises the generated clients.

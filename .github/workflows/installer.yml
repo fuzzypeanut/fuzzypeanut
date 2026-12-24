@@ -34,6 +34,7 @@ jobs:
           for script in tools/installer/*.sh tools/installer/tests/*.sh; do bash -n "$script"; done
           # Issue #116: the WebDAV device password reaches rclone obscure intact when it begins with '-'.
           bash tools/installer/tests/webdav-sync.sh --check-obscure
+          bash tools/installer/test-settings-policy.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
@@ -44,6 +45,16 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
+            -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
+            bash tools/installer/tests/component-fetch.sh
+          # PRD 0052 local source staging and retry integrity.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /installer/test-publish.py
           # PRD 0041 IDP-3: the external identity provider preflight.
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
@@ -351,7 +362,8 @@ jobs:
       - name: Collect diagnostics
         if: failure()
         run: |
-          export KUBECONFIG=$(ls -d /tmp/tmp.*/kubeconfig 2>/dev/null | head -1)
+          # Run against the test node itself, even if kubeconfig creation failed.
+          kubectl() { docker exec fp-ci-k3s kubectl "$@"; }
           kubectl get pods,pvc,networkpolicies -A -o wide || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
           for namespace in fuzzypeanut-system fp-workloads; do
@@ -401,6 +413,9 @@ jobs:
           set -o pipefail
           zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
           rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+          # The external-provider install must work without the native provider.
+          # Remove only the tag this disposable job just loaded from the shared archive.
+          docker image rm "fuzzypeanut-fp-auth:$(git rev-parse --short=12 HEAD)"
       # The in-place update rebuilds every image under a new tag from the layers the images job cached.
       - name: Expose the Actions cache service to BuildKit
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
@@ -484,7 +499,8 @@ jobs:
       - name: Collect diagnostics
         if: failure()
         run: |
-          export KUBECONFIG=$(ls -d /tmp/tmp.*/kubeconfig 2>/dev/null | head -1)
+          # Run against the test node itself, even if kubeconfig creation failed.
+          kubectl() { docker exec fp-ci-k3s kubectl "$@"; }
           kubectl get pods,networkpolicies -A -o wide || true
           for pod in $(kubectl -n fuzzypeanut-system get pods -o name 2>/dev/null); do
             echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 40 --all-containers 2>&1 || true

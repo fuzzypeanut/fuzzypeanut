@@ -1,0 +1,77 @@
+[
+  {
+    "id": "org.fuzzypeanut.calendar.hours",
+    "title": "Working hours",
+    "description": "Default working hours for this member.",
+    "levels": ["server", "organization", "personal"],
+    "type": "text",
+    "rule": "override"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.reminder",
+    "title": "Reminder time",
+    "description": "Minutes before an event.",
+    "levels": ["organization", "personal"],
+    "type": "number",
+    "rule": "limit"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.hidden",
+    "title": "Hidden dates",
+    "description": "Dates hidden from the view.",
+    "levels": ["server", "personal"],
+    "type": "list",
+    "rule": "merge"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.view",
+    "title": "Default view",
+    "description": "View shown when opening Calendar.",
+    "levels": ["personal"],
+    "type": "choice",
+    "choices": ["month", "week"],
+    "private": true
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.enabled",
+    "title": "Enabled",
+    "description": "Enable reminders.",
+    "levels": ["server"],
+    "type": "boolean"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.default-collection",
+    "title": "Default collection",
+    "description": "Choose where to save new items.",
+    "levels": ["personal"],
+    "type": "text",
+    "referenceType": "org.fuzzypeanut.calendar.collection"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.templates",
+    "title": "Templates",
+    "description": "Reusable templates for new items.",
+    "levels": ["personal"],
+    "type": "list",
+    "referenceType": "org.fuzzypeanut.calendar.template",
+    "private": true
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.filters",
+    "title": "Filters",
+    "description": "Filters in evaluation order for each collection.",
+    "levels": ["personal"],
+    "type": "list",
+    "referenceType": "org.fuzzypeanut.calendar.filter",
+    "perResource": "org.fuzzypeanut.calendar.collection"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.history",
+    "title": "History",
+    "description": "Days of local history to keep for each collection.",
+    "levels": ["server", "organization", "personal"],
+    "type": "number",
+    "rule": "limit",
+    "perResource": "org.fuzzypeanut.calendar.collection"
+  }
+]

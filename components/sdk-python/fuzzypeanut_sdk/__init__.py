@@ -11,7 +11,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Requ
 from .authorization import (
     AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, EventEnvelope,
     GroupMembershipCheck, GroupMembershipDecision, ResourceReference, check_authorization,
-    check_current_group_membership,
+    check_current_group_membership, SettingsPermissionCheck, check_settings_permission,
 )
 from ._wire import page_limit, pages
 from . import office_resources, recipient_discovery, settings
@@ -96,6 +96,9 @@ class Client:
 
     def check_authorization(self, check: AuthorizationCheck) -> AuthorizationDecision:
         return check_authorization(self.request, check)
+
+    def check_settings_permission(self, check: SettingsPermissionCheck) -> AuthorizationDecision:
+        return check_settings_permission(self.request, check)
 
     def check_current_group_membership(self, check: GroupMembershipCheck) -> GroupMembershipDecision:
         return check_current_group_membership(self.request, check)

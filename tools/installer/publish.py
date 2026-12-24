@@ -26,7 +26,7 @@ and FP_PUBLISHER_KEY_ID set to the official key ID.
 """
 import base64
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -84,10 +84,31 @@ def digest_of(data):
     return "sha256:" + sha256(data).hexdigest()
 
 
+def check_blob(path):
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f"Expected a regular source blob: {path.name}")
+    with path.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != path.name:
+            raise SystemExit(f"Source blob {path.name} does not match its digest")
+
+
+def validate_staging(blobs, destination):
+    # Verify the bytes that the fetcher will read, including deduplicated blobs
+    # left by a previous run. Leave the staging tree intact on failure.
+    for blob in blobs.iterdir():
+        check_blob(blob)
+        target = destination / blob.name
+        if target.exists() or target.is_symlink():
+            check_blob(target)
+
+
 def put(blobs, data):
     path = blobs / sha256(data).hexdigest()
+    if path.is_symlink():
+        raise SystemExit("Refusing a linked manifest blob")
     if not path.exists():
-        path.write_bytes(data)
+        with path.open("xb") as output:
+            output.write(data)
     return {"digest": digest_of(data), "size": len(data)}
 
 
@@ -147,6 +168,7 @@ def package(app, directory, version, image, arches, uid):
     manifest = signed_manifest(app, directory, version, image, incoming)
     manifest_bytes = json.dumps(manifest).encode()
     manifest_blob = put(blobs, manifest_bytes)
+    validate_staging(blobs, store)
     repository, index_digest = image.split("@")
     index_bytes = (blobs / index_digest.removeprefix("sha256:")).read_bytes()
     document = json.loads(index_bytes)
@@ -163,10 +185,6 @@ def package(app, directory, version, image, arches, uid):
             platforms[arch] = index_digest
         else:
             raise SystemExit(f"{app}: several architectures need an image index")
-    # Every blob must carry its digest before anything is moved into the source.
-    for blob in blobs.iterdir():
-        if digest_of(blob.read_bytes()) != "sha256:" + blob.name:
-            raise SystemExit(f"{app}: blob {blob.name} does not match its digest")
     assets = []
     for asset in manifest["frontend"]["assets"]:
         size = (blobs / asset["digest"].removeprefix("sha256:")).stat().st_size
@@ -233,6 +251,7 @@ def install_index(uid):
 
 
 COMMANDS = {"index-key": index_key, "package": package, "index": index, "install-index": install_index}
-if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-    raise SystemExit(__doc__)
-COMMANDS[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        raise SystemExit(__doc__)
+    COMMANDS[sys.argv[1]](*sys.argv[2:])

@@ -26,7 +26,7 @@ Distinguish config-only replacement from stateful migration. Record source freez
 | Object/file storage | Self-hosted S3-compatible default | MinIO, Garage, Ceph, external S3 and filesystem adapter evaluation | Phase 2 |
 | Search | PostgreSQL-backed derived index | OpenSearch, Elasticsearch, Meilisearch, Typesense | Phase 2 |
 | Secrets | Operator-provisioned files/secret objects | OpenBao, Vault, Kubernetes Secrets and scoped adapters | 0001–0003 |
-| Mail | Native application over external IMAP/SMTP; optional native Rust hosting with independently verified Postfix, Dovecot CE and Rspamd functional parity under PRD 0058 | Existing SMTP servers, IMAP and JMAP integrations remain available | Phase 3 client; 0058 hosting |
+| Mail | Native application over external IMAP/SMTP; optional hosting under PRD 0058 with two engines behind one interface: pinned Postfix, Dovecot CE and Rspamd containers (Engine A), replaced part by part by native Rust hosting with independently verified functional parity (Engine B) | Existing SMTP servers, IMAP and JMAP integrations remain available | Phase 3 client; 0058 hosting |
 | Notifications and jobs | In-platform notification and durable execution defaults | SMTP, webhooks, push, self-hosted delivery and alternative workers | Phase 2 |
 | Media and malware scanning | Mature local processors; evaluate ClamAV with quarantine | Hardware accelerated or approved remote processing, enterprise scanners | Phase 2/5 |
 | Observability | Local collector using OTLP | Compatible approved sinks | 0001 onward |

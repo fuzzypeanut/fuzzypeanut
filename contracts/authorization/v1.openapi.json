@@ -20,6 +20,24 @@
         }
       }
     },
+    "/api/v1/authorization/settings/check": {
+      "post": {
+        "operationId": "checkSettingsPermission",
+        "description": "Check the interactive subject's live application route and one independent settings permission together. Server requires the installation administration organization. Organization and diagnosis use the signed organization. Only diagnosis names a target member. This decision cannot be cached or used for platform mutations.",
+        "security": [{"delegation": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SettingsPermissionCheck"}}}
+        },
+        "responses": {
+          "200": {"description": "Decision for this request only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthorizationDecision"}}}},
+          "400": {"description": "Invalid check, permission or diagnostic member"},
+          "401": {"description": "Missing, invalid or expired proof"},
+          "403": {"description": "Delegation or organization not authorized"},
+          "503": {"description": "Current policy unavailable"}
+        }
+      }
+    },
     "/api/v1/authorization/check": {
       "post": {
         "operationId": "checkAuthorization",
@@ -58,6 +76,17 @@
           "matchedGroupIds": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string"}},
           "policyRevision": {"type": "integer", "minimum": 1}
         }
+      },
+      "SettingsPermissionCheck": {
+        "type": "object", "additionalProperties": false, "required": ["check", "permission"],
+        "properties": {
+          "check": {"$ref": "#/components/schemas/AuthorizationCheck"},
+          "permission": {"type": "string", "enum": ["server", "organization", "diagnose"]},
+          "memberId": {"type": "string", "format": "uuid"}
+        },
+        "if": {"properties": {"permission": {"const": "diagnose"}}},
+        "then": {"required": ["memberId"]},
+        "else": {"not": {"required": ["memberId"]}}
       },
       "ResourceReference": {"$ref": "../foundation/v1.schema.json#/$defs/resource"},
       "AuthorizationCheck": {"$ref": "../foundation/v1.schema.json#/$defs/authCheck"},

@@ -1,0 +1,81 @@
+//! Read-only permission checks for an application handling an interactive route delegation.
+use super::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Permission {
+    Server,
+    Organization,
+    Diagnose,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct SettingsCheck {
+    check: Check,
+    permission: Permission,
+    #[serde(default, deserialize_with = "member_id")]
+    member_id: Option<Uuid>,
+}
+
+// An absent target is valid for management. An explicit null is never a UUID.
+fn member_id<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Uuid>, D::Error> {
+    Uuid::deserialize(value).map(Some)
+}
+
+pub(super) async fn check(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    supplied: Result<Json<SettingsCheck>, JsonRejection>,
+) -> Response {
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let unauthorized = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
+    let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    let invalid = || failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
+    let claims = match app.trust.verify(&app.db, &headers, "authorization:check").await {
+        Ok(Some(claims)) => claims,
+        Ok(None) => return unauthorized(),
+        Err(_) => return unavailable(),
+    };
+    let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unauthorized() };
+    let Ok(Json(request)) = supplied else { return invalid() };
+    let route = &request.check;
+    if !route.valid() || !identifier(&route.organization_id)
+        || matches!(request.permission, Permission::Diagnose) != request.member_id.is_some()
+    {
+        return invalid();
+    }
+    // A workload's own check proof and a device's protocol-specific delegation are never
+    // interactive authority, even when they name the same account and route.
+    if app.delegation_issuer.as_deref() != Some(claims.iss.as_str())
+        || !claims.delegated_by.as_deref().is_some_and(|id| identifier(id) && !trust::workload_issuer(id))
+        || claims.device_protocol.is_some() || claims.device_books.is_some() || claims.delegation_id.is_some()
+        || !claims.matches_route(route) || !route.action.starts_with(&format!("{}.", route.resource.owner))
+    {
+        return denied();
+    }
+    let org = &claims.organization_id;
+    let action = match request.permission {
+        Permission::Server if app.settings_admin_organization.as_ref() != Some(org) => return denied(),
+        Permission::Server => "platform.settings.server.manage",
+        Permission::Organization => "platform.settings.organization.manage",
+        Permission::Diagnose => "platform.settings.diagnose",
+    };
+    // One primary snapshot for the route, the independent grant and any diagnostic target.
+    let snapshot = sqlx::query_as::<_, (i64, DbJson<Policy>)>(
+        "SELECT revision,snapshot FROM organization_policy WHERE organization_id=$1 AND NOT pg_is_in_recovery()",
+    ).bind(org).fetch_optional(&app.db).await;
+    let (revision, policy) = match snapshot {
+        Ok(Some((revision, DbJson(policy)))) if policy.valid(org) => (revision, policy),
+        Ok(None) => return denied(),
+        _ => return unavailable(),
+    };
+    let allowed = policy.permits(actor, route, &app.ceiling)
+        && policy.permits(actor, &admin::organization_check(org, action), &app.ceiling)
+        && request.member_id.is_none_or(|member| policy.has_member(member));
+    let now = Utc::now();
+    if now.timestamp() >= claims.exp { return unauthorized() }
+    response(StatusCode::OK, json!({"decision":if allowed {"allow"} else {"deny"},
+        "policyRevision":revision, "validUntil":now}))
+}

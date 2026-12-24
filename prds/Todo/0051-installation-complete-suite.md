@@ -1,6 +1,6 @@
 # PRD — Reproducible installation of the complete native suite
 
-Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm, AMD64 and ARM64, through the local source of PRD 0031. Remaining: I-4's verification of published packages, which [PRD 0040](0040-official-container-distribution.md) delivers (R-8, A-8), and interruption at each install stage on the Helm path (acceptance 3 and 5; the `helm` job interrupts an update, not an install).
+Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm, AMD64 and ARM64, through the local source of PRD 0031. Remaining: I-4's verification of published packages, which [PRD 0040](0040-official-container-distribution.md) delivers (R-8, A-8), and hosted evidence for interrupted fresh installs on Helm (acceptance 3 and 5).
 
 ## Problem
 
@@ -9,6 +9,8 @@ Today, installing the seven first-party applications means bootstrapping the dev
 ## Goal
 
 One documented, reproducible command installs the complete default product on a supported machine. The product consists of the platform, Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations and Files. The command finishes at administrator enrollment in the browser. This is the first concrete slice of [ADR 014](../../docs/install-experience-adr.md): a single execution path that later sits behind the website blueprint and the CLI.
+
+The default suite is a curated selection of independently released plugins, not bundled application source. Apply [PRD 0052](0052-component-repositories.md): install extracted applications through the same signed source, admission, dependency resolution, provisioning and activation path as other plugins. For controlled pre-beta development, use pinned, locally signed standalone artifacts without requiring or falling back to internal application copies. Official publication and verification requirements below remain unchanged.
 
 ## Requirements
 
@@ -83,3 +85,10 @@ Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3
 
 - [Initial administrator credential compromise and recovery](https://github.com/fuzzypeanut/fuzzypeanut/issues/19) requires a documented, qualified operator recovery path under I-6 and I-9. The Identity and fp_auth requirements and implementation are tracked independently in [PR #21](https://github.com/fuzzypeanut/fuzzypeanut/pull/21). This is a production release gate. P0 clean-install qualification can proceed independently.
 - PR #4 head `a886a96` passed the GitHub-hosted installer preflight test, including signature and tamper checks, candidate inventory, ordering and rejection of missing or mismatched package metadata. The definitive offline Registry verification and clean activation of all seven applications still require a complete signed local artifact set.
+
+
+### I-7 and I-10 recovery qualification
+
+The Compose and Helm jobs share [the interruption driver](../../tools/installer/tests/interrupt-install.sh). Helm observes PostgreSQL startup after chart installation, partial database migration, platform rollout, Documents staging and a submitted Spreadsheets installation. Each run must exit from SIGKILL before the stage completes. The final rerun must reuse the recorded request and pass enrollment, all seven application checks and the existing completed-install rerun check. This exercises interruptions between Helm operations. It does not certify recovery from an interrupted Helm release transaction.
+
+Docker process fixtures verified the signal handling at each observation point. Acceptance still requires the real Restricted K3s jobs on both architectures.

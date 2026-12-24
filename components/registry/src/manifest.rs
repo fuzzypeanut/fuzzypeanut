@@ -69,16 +69,24 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
     let services = unique(&value["services"], "id")?;
     let routes = unique(&registration["routes"], "id")?;
     let grants = unique(&permissions["requests"], "id")?;
-    let offered = unique(&capabilities["provided"], "id")?;
     unique(&capabilities["consumed"], "id")?;
     unique(&value["dependencies"], "id")?;
     unique(&registration["contributions"], "id")?;
     for definitions in [
         &permissions["definitions"], &capabilities["provided"], &registration["resourceTypes"],
         &registration["extensionPoints"], &registration["aiTools"], &value["providerDeclarations"],
+        &value["settings"],
     ] {
         if unique(definitions, "id")?.iter().any(|name| !name.starts_with(&owned)) {
             return Err("NAMESPACE_VIOLATION");
+        }
+    }
+    // Settings can refer to private application records without publishing a resource capability.
+    for setting in items(&value["settings"]) {
+        for field in ["perResource", "referenceType"] {
+            if setting.get(field).is_some() && !text(setting, field).starts_with(&owned) {
+                return Err("NAMESPACE_VIOLATION");
+            }
         }
     }
     for direction in ["published", "subscribed"] {
@@ -153,10 +161,17 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
         }
     }
     for provider in items(&value["providerDeclarations"]) {
-        if !services.contains(text(provider, "service")) || !offered.contains(text(provider, "capability"))
+        let offer = items(&capabilities["provided"])
+            .find(|item| text(item, "id") == text(provider, "capability"))
+            .ok_or("REFERENCE_UNKNOWN")?;
+        if !services.contains(text(provider, "service"))
             || items(&provider["permissions"]).any(|p| p.as_str().is_none_or(|permission| !grants.contains(permission)))
         {
             return Err("REFERENCE_UNKNOWN");
+        }
+        let version = semver::Version::parse(text(offer, "version")).map_err(|_| "INVALID_VERSION_RANGE")?;
+        if !crate::version::matches(text(provider, "contractRange"), &version)? {
+            return Err("CONTRACT_MISMATCH");
         }
         let supported: BTreeSet<_> = items(&provider["supportedFeatures"]).filter_map(Value::as_str).collect();
         if items(&provider["unsupportedFeatures"]).filter_map(Value::as_str).any(|feature| supported.contains(feature)) {
@@ -170,6 +185,29 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
 mod tests {
     use super::validate;
     use serde_json::json;
+
+    #[test]
+    fn provider_range_applies_to_the_named_capability() {
+        let mut manifest = json!({
+            "id":"org.example.plugin",
+            "services":[{"id":"api"}],
+            "permissions":{"requests":[{"id":"org.example.plugin.read"}]},
+            "registrations":{"routes":[{"id":"read","prefix":"/api/v1/plugins/org.example.plugin",
+                "methods":["GET"],"service":"api","permission":"org.example.plugin.read"}]},
+            "capabilities":{"provided":[
+                {"id":"org.example.plugin.other","version":"2.1.0","route":"read"},
+                {"id":"org.example.plugin.data","version":"1.0.0","route":"read"}]},
+            "providerDeclarations":[{"id":"org.example.plugin.provider","service":"api",
+                "capability":"org.example.plugin.data","contractRange":">=1.0.0 <2.0.0"}]
+        });
+        assert_eq!(validate(&manifest), Ok(()));
+        manifest["providerDeclarations"][0]["contractRange"] = json!(">=2.0.0 <3.0.0");
+        assert_eq!(validate(&manifest), Err("CONTRACT_MISMATCH"));
+        manifest["providerDeclarations"][0]["capability"] = json!("org.example.plugin.other");
+        assert_eq!(validate(&manifest), Ok(()));
+        manifest["providerDeclarations"][0]["capability"] = json!("org.example.plugin.missing");
+        assert_eq!(validate(&manifest), Err("REFERENCE_UNKNOWN"));
+    }
 
     #[test]
     fn nested_routes_are_allowed_and_equal_prefixes_conflict() {

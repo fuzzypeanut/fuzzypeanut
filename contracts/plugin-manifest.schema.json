@@ -43,6 +43,10 @@
         "ui-extension"
       ]
     },
+    "settings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/setting" }
+    },
     "providerDeclarations": {
       "type": "array",
       "minItems": 1,
@@ -607,6 +611,67 @@
   "then": {"required": ["providerDeclarations"]},
   "else": {"not": {"required": ["providerDeclarations"]}},
   "$defs": {
+    "setting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "description", "levels", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "maxLength": 100, "pattern": "\\S" },
+        "description": { "type": "string", "maxLength": 1000, "pattern": "\\S" },
+        "levels": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "enum": ["server", "organization", "personal"] }
+        },
+        "type": { "enum": ["boolean", "number", "text", "choice", "list"] },
+        "rule": { "enum": ["override", "merge", "limit"] },
+        "referenceType": { "$ref": "#/$defs/id" },
+        "perResource": { "$ref": "#/$defs/id" },
+        "private": { "type": "boolean" },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "\\S" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["referenceType"] },
+          "then": { "properties": { "type": { "enum": ["text", "list"] }, "levels": { "const": ["personal"] } } }
+        },
+        {
+          "if": { "required": ["perResource"] },
+          "then": {
+            "properties": {
+              "levels": { "contains": { "const": "personal" } },
+              "rule": { "const": "limit" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "levels": { "minItems": 2 } } },
+          "then": { "required": ["rule"] },
+          "else": { "not": { "required": ["rule"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "choice" } } },
+          "then": { "required": ["choices"] },
+          "else": { "not": { "required": ["choices"] } }
+        },
+        {
+          "if": { "required": ["rule"], "properties": { "rule": { "const": "merge" } } },
+          "then": { "properties": { "type": { "const": "list" } } }
+        },
+        {
+          "if": { "required": ["rule"], "properties": { "rule": { "const": "limit" } } },
+          "then": { "properties": { "type": { "const": "number" } } }
+        }
+      ]
+    },
     "aiTool": {
       "type": "object",
       "additionalProperties": false,
