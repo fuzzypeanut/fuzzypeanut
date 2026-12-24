@@ -5,7 +5,9 @@
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
-  let {organization}: {organization: string} = $props()
+  let {organization, single}: {organization: string; single: boolean} = $props()
+  const label = $derived(single ? 'Workspace' : 'Organization')
+  const subject = $derived(label.toLowerCase())
   let profile = $state<OrganizationProfile>()
   let appearanceRevision = $state<number | null>(null)
 
@@ -31,8 +33,8 @@
       if (signal.aborted) return
       profile = undefined
       error = failure instanceof ApiError && failure.status === 403
-        ? 'You do not have permission to manage this organization profile.'
-        : 'The organization profile is unavailable.'
+        ? 'You do not have permission to manage this profile.'
+        : 'The profile is unavailable.'
     }
   }
 
@@ -70,7 +72,7 @@
       if (failure instanceof ApiError && failure.status === 409) {
         attempted = undefined
         await load(org, signal)
-        if (!signal.aborted && profile) error = 'The organization changed. Review the current profile before saving again.'
+        if (!signal.aborted && profile) error = `The ${subject} changed. Review the current profile before saving again.`
       } else if (failure instanceof ApiError && [401, 403].includes(failure.status)) {
         attempted = undefined
         profile = undefined
@@ -84,19 +86,22 @@
   }
 </script>
 
-<h2>Organization profile</h2>
+<h2>{label} profile</h2>
+{#if single}
+  <p class="fp-hint">These choices stay with this workspace if you add another one.</p>
+{/if}
 {#if error}<Status kind="error">{error}</Status>{/if}
-{#if saved}<Status kind="success">Organization profile saved.</Status>{/if}
+{#if saved}<Status kind="success">{label} profile saved.</Status>{/if}
 {#if profile}
   <section class="fp-panel">
     <form class="fp-form" onsubmit={save}>
-      <label data-setting={core.organizationName.id}>{core.organizationName.title} <input bind:value={input} required maxlength="120"></label>
-      <Button type="submit" primary disabled={busy || !input.trim()}>Save organization profile</Button>
+      <label data-setting={core.organizationName.id}>{single ? 'Workspace display name' : core.organizationName.title} <input bind:value={input} required maxlength="120"></label>
+      <Button type="submit" primary disabled={busy || !input.trim()}>Save {subject} profile</Button>
     </form>
   </section>
-  <OrganizationAppearance {organization} bind:revision={appearanceRevision} onsaved={appearanceSaved} />
+  <OrganizationAppearance {organization} {label} bind:revision={appearanceRevision} onsaved={appearanceSaved} />
 {:else if !error}
   <Status kind={organization ? 'loading' : 'empty'}>
-    {organization ? 'Loading organization profile…' : 'Select an organization to view its profile.'}
+    {organization ? 'Loading profile…' : 'Select an organization to view its profile.'}
   </Status>
 {/if}

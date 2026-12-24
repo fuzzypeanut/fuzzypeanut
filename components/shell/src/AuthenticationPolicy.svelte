@@ -8,9 +8,10 @@
   import Status from '../../design-system/src/Status.svelte'
 
   // testProviders: the enabled configured adapters to test here when provider administration is unavailable.
-  let {organization,testProviders=[],providerAdministration,server=false,onchanged}:
-    {organization:string; testProviders?:string[]; providerAdministration?:boolean; server?:boolean; onchanged?:()=>void} = $props()
-  const title = $derived(server ? 'Server sign-in' : 'Organization sign-in')
+  let {organization,testProviders=[],providerAdministration,server=false,single=false,onchanged}:
+    {organization:string; testProviders?:string[]; providerAdministration?:boolean; server?:boolean; single?:boolean; onchanged?:()=>void} = $props()
+  const subject = $derived(single ? 'workspace' : 'organization')
+  const title = $derived(server ? 'Server sign-in' : single ? 'Workspace sign-in' : 'Organization sign-in')
   let current = $state<AuthenticationPolicy>()
   let restricted = $state(false)
   let selected = $state<string[]>([])
@@ -46,7 +47,7 @@
       current = undefined
       error = failure instanceof ApiError && failure.status === 403
         ? (server ? 'You do not have permission to manage server sign-in policy.'
-          : 'You do not have permission to manage sign-in policy for this organization.')
+          : `You do not have permission to manage sign-in policy for this ${subject}.`)
         : title+' policy could not be loaded.'
     }
   }
@@ -107,7 +108,12 @@
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if current}
   <section class="fp-panel" aria-label={title} data-setting={core.signIn.id}>
-    <p>{core.signIn.description}</p>
+    {#if single}
+      <p>{server ? 'Set the sign-in providers available across this server.'
+        : 'Choose which of the providers allowed by this server people can use in this workspace.'}</p>
+    {:else}
+      <p>{core.signIn.description}</p>
+    {/if}
     {#if !server && current.serverRestricted}
       <p>Server limit · {current.providers.filter(p=>p.enabled && p.serverAllowed).map(p=>p.id).join(', ')}</p>
       {#each current.providers.filter(p=>p.allowed && !p.serverAllowed) as provider (provider.id)}
@@ -146,16 +152,16 @@
   <Status kind={organization ? 'loading' : 'empty'}>{organization ? 'Loading sign-in policy…' : 'Select an organization.'}</Status>
 {/if}
 
-<Dialog bind:open title={server ? 'Confirm server sign-in policy' : 'Confirm organization sign-in policy'}>
+<Dialog bind:open title={server ? 'Confirm server sign-in policy' : `Confirm ${subject} sign-in policy`}>
   {#if pending}
     {#if pending.restricted}
-      <p>{server ? 'Limit sign-in on this server to these providers.' : 'Allow sign-in through these providers for this organization.'}</p>
+      <p>{server ? 'Limit sign-in on this server to these providers.' : `Allow sign-in through these providers for this ${subject}.`}</p>
       <ul>{#each pending.allowedProviders as provider (provider)}<li>{provider}</li>{/each}</ul>
       {#if server}
-        <p>Anyone who relies on an excluded provider will lose access, even in organizations
-          without a sign-in restriction. Only organizations with explicit choices appear in the review.</p>
+        <p>Anyone who relies on an excluded provider will lose access.
+          {#if !single}This includes organizations without a sign-in restriction. Only organizations with explicit choices appear in the review.{/if}</p>
       {/if}
-    {:else}<p>{server ? 'Remove the server limit. Organization restrictions stay in place.' :
+    {:else}<p>{server ? 'Remove the server limit. Existing workspace restrictions stay in place.' :
         'Use all enabled providers permitted by the server.'}</p>{/if}
     {#if pending.review}
       <p>The server limit will override sign-in choices in these organizations. Their choices will be kept.</p>
