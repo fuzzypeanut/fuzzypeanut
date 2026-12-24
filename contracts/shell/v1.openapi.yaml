@@ -1056,7 +1056,7 @@ paths:
         schema: {type: string, maxLength: 128}
     get:
       operationId: readPluginAdministrationCatalog
-      description: Returns approved plugin digests and the current organization catalog generation.
+      description: Returns approved plugin digests, required dependents and the current organization catalog generation.
       responses:
         '200':
           description: Approved plugins in the selected organization
@@ -1078,6 +1078,11 @@ paths:
                         publisher: {type: string}
                         candidate: {type: string}
                         architecture: {enum: [amd64, arm64]}
+                        requiredBy:
+                          description: Other approved plugin IDs that require this plugin directly or transitively in this organization and architecture. Optional dependencies are excluded.
+                          type: array
+                          uniqueItems: true
+                          items: {type: string}
         '401': {description: Browser session required}
         '403': {description: Current organization authority or Registry admission required}
         '404': {description: Unavailable on this origin}

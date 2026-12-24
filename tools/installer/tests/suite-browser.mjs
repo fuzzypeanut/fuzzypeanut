@@ -927,6 +927,18 @@ try {
       if (await organizations.count()) await organizations.selectOption(organization)
       await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
 
+      if (withdrawal) {
+        // Inspect the real confirmation, then cancel. Calendar requires Contacts. Mail only uses it optionally.
+        await shell.getByRole('button', {name: 'Disable Contacts', exact: true}).click()
+        const dialog = shell.getByRole('dialog', {name: 'Disable plugin'})
+        const affected = dialog.getByRole('list', {name: 'Affected plugins'})
+        await affected.getByText(calendar, {exact: true}).waitFor()
+        assert.equal(await affected.getByText(mail, {exact: true}).count(), 0)
+        await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+        await dialog.waitFor({state: 'hidden'})
+        pass('disabling Contacts warns about Calendar and omits optional Mail before confirmation')
+      }
+
       // The measured tab: Contacts with the contact open. A marker on window proves the page never reloads.
       // A workload the phase just started or removed can abort the contact list load (see mountApplication).
       const openContact = async page => {
