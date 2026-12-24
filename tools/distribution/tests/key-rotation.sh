@@ -160,6 +160,19 @@ for app in contacts calendar mail documents spreadsheets presentations files; do
     refused VERSION_REVOKED verify verify-index "$index" "$fingerprint" --select "org.fuzzypeanut.$app" "$old"
     verify verify-index "$index" "$fingerprint" --select "org.fuzzypeanut.$app" "$(base "$app")-dev.$((n + 13))" >/dev/null
 done
+# An update must still derive the new approvals from the signed index verified
+# above. The withdrawn releases' manifests are not in this site's blob store.
+owner=$(mktemp -d "$work/owner.XXXXXX")
+mkdir "$owner/operator"
+docker run --rm --network none -v "$owner:/owner" -v "${index%/*}:/release:ro" \
+    -v "$work/revoke-a.json:/official.json:ro" -v "$PWD/tools/installer/release.py:/release.py:ro" \
+    "$python_image" python -B /release.py approvals "$(id -u)"
+for app in contacts calendar mail documents spreadsheets presentations files; do
+    jq -e --slurpfile manifest "$(manifest "${index%/*}" "$app")" \
+        '.grants == [$manifest[0].permissions.requests[].id] and .frontend == ($manifest[0] | has("frontend"))' \
+        "$owner/operator/$app-approval.json" >/dev/null
+done
+pass 'A-43: installer approvals use the active manifest of every application despite retained revoked versions'
 cp "$index" "$work/revoked-index.json"
 pass "A-43: revoking the publisher key marks every version it signed revoked in the next release's index, and selecting one is refused with VERSION_REVOKED; the new release's versions select"
 echo "PASS rotation and revocation of the release keys (test-only keys, release $n)" | tee -a "$results"

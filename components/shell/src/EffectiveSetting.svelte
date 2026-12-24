@@ -2,7 +2,7 @@
   import type {pluginSettings} from '../../sdk-typescript/src/index'
   import {levelName} from './setting-value'
 
-  let {item}: {item:pluginSettings.ResolvedItem} = $props()
+  let {item, measured = false}: {item:pluginSettings.ResolvedItem; measured?:boolean} = $props()
 </script>
 
 {#if item === null}
@@ -19,13 +19,21 @@
     {/if}
   {/each}
 {:else if 'min' in item}
-  <p>Current value · {item.value}</p>
+  {#if item.valueSource === null}
+    <p>Built-in default · {item.value}</p>
+  {:else if item.valueSource}
+    <p>Current value from {levelName[item.valueSource]} · {item.value}</p>
+  {:else}
+    <p>Current value · {item.value}</p>
+  {/if}
   {#if item.minSource}<p>Minimum from {levelName[item.minSource]} · {item.min}</p>{/if}
   {#if item.maxSource}<p>Maximum from {levelName[item.maxSource]} · {item.max}</p>{/if}
+{:else if measured}
+  <p>Calculated for this member · {item.value}</p>
 {:else}
-  <p>Current value from {levelName[item.source]} · {Array.isArray(item.value) ? item.value.join(', ') :
+  <p>{item.source === null ? 'Built-in default' : 'Current value from ' + levelName[item.source]} · {Array.isArray(item.value) ? item.value.join(', ') :
       typeof item.value === 'boolean' ? (item.value ? 'On' : 'Off') : item.value}</p>
-  {#if item.locked}<p>Locked by {levelName[item.source]}.</p>{/if}
+  {#if item.locked && item.source}<p>Locked by {levelName[item.source]}.</p>{/if}
 {/if}
 
 <style>

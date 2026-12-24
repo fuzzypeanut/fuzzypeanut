@@ -171,7 +171,8 @@ fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) ->
         let Some(id) = body["requestId"].as_str() else { return false };
         if values.is_empty() || !Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
             || !map.keys().all(|k| matches!(k.as_str(),"requestId"|"revision"|"values"|"confirmation"))
-            || map.get("confirmation").is_some_and(|v| level != "server" || v.as_str().is_none_or(str::is_empty))
+            || map.get("confirmation").is_some_and(|v| v.as_str().is_none_or(str::is_empty)
+                || !matches!(level, "server" | "organization") || !includes_limit(body, settings))
         { return false; }
     } else if map.len() != 2 { return false; }
     values.iter().all(|(id, value)| settings.iter().any(|s| s["id"] == id.as_str()
@@ -203,6 +204,12 @@ fn managed_reply(mut body: Value, settings: &[Value], level: &str, write: bool) 
 // A diagnostic is an allowlist projection of the signed declarations. The
 // settings schema alone cannot tell which fields are private.
 fn resolved_item(field: &Value, item: &Value) -> bool {
+    if field["readOnly"] == true {
+        // A signed measurement is a number for this member. It cannot
+        // carry a lock, a built-in default or supplemental metadata.
+        return item.as_object().is_some_and(|m| m.len() == 2)
+            && item["source"] == "personal" && item["value"].is_number();
+    }
     if item.is_null() { return true; }
     let source = |v: &Value| field["levels"].as_array().is_some_and(|levels| levels.contains(v));
     match field["rule"].as_str() {
@@ -219,13 +226,16 @@ fn resolved_item(field: &Value, item: &Value) -> bool {
                     _ => false,
                 }
             };
-            item.as_object().is_some_and(|m| m.len() == 5)
+            let origin = item.get("valueSource");
+            item.as_object().is_some_and(|m| m.len() == 5 + usize::from(origin.is_some()))
+                && origin.is_none_or(|v| v.is_null() || source(v))
                 && valid_bound("min","minSource",true) && valid_bound("max","maxSource",false)
         }
         Some("override") | None => item.as_object().is_some_and(|m| {
             m.keys().all(|key| matches!(key.as_str(),"source"|"value"|"locked"))
                 && m.get("locked").is_none_or(Value::is_boolean)
-                && source(&item["source"]) && scalar(field,&item["value"])
+                && m.get("source").is_some_and(|v| if v.is_null() { item["locked"] != true } else { source(v) })
+                && scalar(field,&item["value"])
         }),
         _ => false,
     }
@@ -256,18 +266,38 @@ fn diagnostic_reply(body: Value, settings: &[Value]) -> Result<Value> {
     Ok(body)
 }
 
+fn includes_limit(body: &Value, settings: &[Value]) -> bool {
+    settings.iter().any(|s| s["rule"] == "limit"
+        && s["id"].as_str().is_some_and(|id| body["values"].get(id).is_some()))
+}
+
+fn affected_organizations(value: &Value) -> bool {
+    value.as_array().is_some_and(|orgs| {
+        let mut seen = std::collections::HashSet::new();
+        !orgs.is_empty() && orgs.iter().all(|v| v.as_str().is_some_and(|id| !id.is_empty() && seen.insert(id)))
+    })
+}
+
 fn valid_conflict(body: &Value, level: &str) -> bool {
     let Some(map) = body.as_object() else { return false };
+    let token = body["confirmation"].as_str().is_some_and(|s| !s.is_empty());
     match body["code"].as_str() {
         Some("STALE_REVISION" | "REQUEST_ID_REUSED") => map.len() == 1,
+        Some("STALE_CONFIRMATION") => matches!(level, "organization" | "server") && map.len() == 1,
         Some("LIMIT_CONFLICT") => map.len() == 3 && ["min","max"].iter()
             .all(|k| map.get(*k).is_some_and(|v| v.is_null() || v.is_number())),
-        Some("LIMIT_CONFIRMATION_REQUIRED") if level == "server" => map.len() == 3
-            && body["confirmation"].as_str().is_some_and(|s| !s.is_empty())
-            && body["organizations"].as_array().is_some_and(|a| {
-                let mut seen = std::collections::HashSet::new();
-                !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|id| !id.is_empty() && seen.insert(id)))
-            }),
+        Some("LIMIT_CONFIRMATION_REQUIRED") => level == "server" && map.len() == 3 && token
+            && affected_organizations(&body["organizations"]),
+        // An organization can review its own counts. Only a server administrator
+        // can also receive the list of overridden organizations.
+        Some("DELETION_CONFIRMATION_REQUIRED") => matches!(level, "organization" | "server") && token
+            && ["members","items","graceDays"].iter()
+                .all(|k| body[*k].as_u64().is_some_and(|n| n <= 9_007_199_254_740_991))
+            && body["graceDays"] != 0
+            && match map.get("organizations") {
+                Some(orgs) => level == "server" && map.len() == 6 && affected_organizations(orgs),
+                None => map.len() == 5,
+            },
         _ => false,
     }
 }
@@ -341,6 +371,8 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let peer = &workload.peer;
     let mut upstream = peer.client.request(target.access.method.clone(), peer.url(&target.access.path, None))
         .bearer_auth(proof);
+    let limit_change = input.as_ref().is_some_and(|body| includes_limit(body, &target.settings));
+    let confirming = input.as_ref().is_some_and(|body| body.get("confirmation").is_some());
     if let Some(body) = input {
         if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
         upstream = upstream.json(&body);
@@ -354,7 +386,9 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let (status, body) = result?;
     match status {
         StatusCode::OK => Ok(reply(status, managed_reply(body, &read.settings, &scope.level, write)?)),
-        StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level) => Ok(reply(status, body)),
+        StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level)
+            && (confirming || body["code"] != "STALE_CONFIRMATION")
+            && (limit_change || body.get("confirmation").is_none()) => Ok(reply(status, body)),
         _ => Err(UNAVAILABLE),
     }
 }
@@ -388,6 +422,26 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_keeps_defaults_and_measurements_distinct() {
+        let plain = json!({"levels":["personal"],"type":"boolean"});
+        for field in [plain.clone(),json!({"levels":["personal"],"type":"boolean","rule":"override"})] {
+            assert!(diagnostic_value(&field,&json!({"value":false,"source":null})));
+            assert!(diagnostic_value(&field,&json!({"value":false,"source":null,"locked":false})));
+            for bad in [json!({"value":false}),json!({"value":false,"source":null,"locked":true}),
+                json!({"value":"false","source":null}),json!({"value":false,"source":"organization"})] {
+                assert!(!diagnostic_value(&field,&bad));
+            }
+        }
+        let used = json!({"levels":["personal"],"type":"number","readOnly":true});
+        assert!(diagnostic_value(&used,&json!({"value":0,"source":"personal"})));
+        for bad in [json!(null),json!({"value":42,"source":"personal","locked":false}),
+            json!({"value":42,"source":null}),json!({"value":42,"source":"server"}),
+            json!({"value":"42","source":"personal"}),json!({"value":42,"source":"personal","path":"hidden"})] {
+            assert!(!diagnostic_value(&used,&bad));
+        }
+    }
+
+    #[test]
     fn diagnosis_checks_effective_types_sources_limits_and_resources() {
         let levels = json!(["server","personal"]);
         let choice = json!({"levels":levels,"type":"choice","choices":["yes"],"rule":"override"});
@@ -404,6 +458,15 @@ mod tests {
         let value = json!({"value":7,"min":null,"minSource":null,"max":7,"maxSource":"server"});
         assert!(diagnostic_value(&limit,&json!({"byResource":{"one":value,"two":null}})));
         assert!(!diagnostic_value(&limit,&value));
+        for origin in [json!(null),json!("personal"),json!("server"),json!("organization"),
+            json!(true),json!(1),json!({"debug":true})] {
+            let mut item = value.clone();
+            item["valueSource"] = origin.clone();
+            assert_eq!(diagnostic_value(&limit,&json!({"byResource":{"one":item}})),
+                origin.is_null() || origin == "personal" || origin == "server");
+            item["extra"] = json!(true);
+            assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":item}})));
+        }
         assert!(!diagnostic_value(&limit,&json!({"byResource":{"bad name":value}})));
         assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":value},"ids":[] })));
         for (key,bad) in [("minSource",json!("server")),("maxSource",json!(null)),("value",json!(8)),("extra",json!(true))] {
@@ -500,6 +563,34 @@ mod tests {
     }
 
     #[test]
+    fn deletion_reviews_accept_counts_only_and_never_name_other_tenants_at_the_organization_level() {
+        let impact = json!({"code":"DELETION_CONFIRMATION_REQUIRED","confirmation":"opaque",
+            "members":1,"items":0,"graceDays":7});
+        assert!(valid_conflict(&impact,"organization"));
+        assert!(valid_conflict(&impact,"server"));
+        assert!(!valid_conflict(&impact,"personal"));
+        let mut combined = impact.clone();
+        combined["organizations"] = json!(["elsewhere"]);
+        assert!(valid_conflict(&combined,"server"));
+        assert!(!valid_conflict(&combined,"organization"));
+        for (key, value) in [("confirmation",json!("")), ("members",json!(-1)), ("items",json!(true)),
+            ("items",json!(9_007_199_254_740_992_u64)), ("items",json!(1.5)), ("graceDays",json!(0)),
+            ("filename",json!("sensitive")), ("organizations",json!([])), ("organizations",json!(["same","same"]))] {
+            let mut invalid = impact.clone();
+            invalid[key] = value;
+            assert!(!valid_conflict(&invalid,"server"));
+            assert!(!valid_conflict(&invalid,"organization"));
+        }
+        let settings = [json!({"id":"org.example.days","rule":"limit","type":"number"})];
+        let mut write = json!({"requestId":Uuid::new_v4().to_string(),"revision":2,
+            "confirmation":"opaque","values":{"org.example.days":{"max":7}}});
+        assert!(valid_document(&write,&settings,true,"organization"));
+        write["values"]["org.example.days"] = Value::Null;
+        assert!(valid_document(&write,&settings,true,"organization"));
+        assert!(!valid_document(&write,&settings,true,"personal"));
+    }
+
+    #[test]
     fn conflict_responses_cannot_disclose_other_organizations_to_a_local_administrator() {
         let mut conflict = json!({"code":"LIMIT_CONFIRMATION_REQUIRED","organizations":["org"],"confirmation":"opaque"});
         assert!(valid_conflict(&conflict,"server"));
@@ -507,6 +598,11 @@ mod tests {
         conflict["organizations"] = json!(["org","org"]);
         assert!(!valid_conflict(&conflict,"server"));
         assert!(valid_conflict(&json!({"code":"LIMIT_CONFLICT","min":null,"max":0}),"organization"));
+        let expired = json!({"code":"STALE_CONFIRMATION"});
+        assert!(valid_conflict(&expired,"server"));
+        assert!(valid_conflict(&expired,"organization"));
+        assert!(!valid_conflict(&expired,"personal"));
+        assert!(!valid_conflict(&json!({"code":"STALE_CONFIRMATION","items":5}),"organization"));
         assert!(valid_conflict(&json!({"code":"STALE_REVISION"}),"server"));
         assert!(!valid_conflict(&json!({"code":"STALE_REVISION","private":"secret"}),"server"));
     }

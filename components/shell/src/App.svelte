@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   const applicationIcons = {
     'org.fuzzypeanut.contacts': 'contacts',
     'org.fuzzypeanut.calendar': 'calendar',
@@ -774,6 +775,26 @@
   }
 </script>
 
+{#snippet colorMode(label: string)}
+  <label class="fp-inline-field" data-setting={core.mode.id}>{label}
+    <select disabled={personalLoading} value={theme} onchange={event => selectTheme(themeFrom(event.currentTarget.value))}>
+      {#each core.mode.choices as mode}
+        <option value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>
+      {/each}
+    </select>
+  </label>
+{/snippet}
+
+{#snippet densitySelector()}
+  <label class="fp-inline-field" data-setting={core.density.id}>{core.density.title}
+    <select disabled={personalLoading} value={density} onchange={event => selectDensity(event.currentTarget.value)}>
+      {#each core.density.choices as value}
+        <option {value}>{value[0].toUpperCase() + value.slice(1)}</option>
+      {/each}
+    </select>
+  </label>
+{/snippet}
+
 <svelte:window onkeydown={handleMobileNavigationKey} />
 
 <a class="fp-skip" href="#content" onclick={event => {
@@ -797,11 +818,7 @@
       </select>
     </label>
   {/if}
-  <label class="fp-inline-field">Theme
-    <select disabled={personalLoading} value={theme} onchange={(event) => selectTheme(themeFrom(event.currentTarget.value))}>
-      <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-    </select>
-  </label>
+  {@render colorMode('Theme')}
   </div>
 </header>
 <div class:fp-workspace={session} class:fp-nav-collapsed={collapsed && !methods?.administration}>
@@ -954,13 +971,12 @@
             <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography}
               policy={personalLoading ? undefined : policy} save={saveAppearance} />
           {/key}
-          <label class="fp-inline-field"><input type="checkbox" checked={!collapsed} disabled={personalLoading}
-            onchange={toggleNavigation}> Expand workspace navigation</label>
-          <label class="fp-inline-field">Density
-            <select disabled={personalLoading} value={density} onchange={event => selectDensity(event.currentTarget.value)}>
-              <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
-            </select>
+          {@render colorMode(core.mode.title)}
+          <label class="fp-inline-field" data-setting={core.navigation.id}>
+            <input type="checkbox" checked={!collapsed} disabled={personalLoading} onchange={toggleNavigation}>
+            {core.navigation.title}
           </label>
+          {@render densitySelector()}
         </section>
       {/if}
       {#if !methods?.administration && organization && catalogOrganization === organization && catalog.some(app=>app.hasSettings)}
@@ -1123,9 +1139,7 @@
       </PageHeader>
       <StylingReference />
       <Toolbar label="Catalog settings">
-        <label>Density <select disabled={personalLoading} value={density} onchange={event => selectDensity(event.currentTarget.value)}>
-          <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
-        </select></label>
+        {@render densitySelector()}
         <Button primary onclick={() => example = true}>Open example dialog</Button>
         <Button disabled>Disabled example</Button>
       </Toolbar>

@@ -146,7 +146,7 @@
             {#if resource}<EffectiveSetting item={checkedEffective(field,resources[resource])} />{/if}
           {:else}<Status kind="empty">No matching resources.</Status>{/if}
         {:else if !value || !('private' in value)}
-          <EffectiveSetting item={checkedEffective(field,value)} />
+          <EffectiveSetting item={checkedEffective(field,value)} measured={field.readOnly} />
         {/if}
       </div>
     {/if}

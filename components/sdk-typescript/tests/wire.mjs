@@ -282,6 +282,25 @@ test('settings v1 uses the discovered path and the active organization for every
   } finally { globalThis.fetch=previous }
 })
 
+test('deletion confirmation carries only safe counts and cannot become an ordinary limit review', async () => {
+  const previous = globalThis.fetch
+  const impact = {confirmation:'opaque',members:3,items:0,graceDays:7}
+  const code = 'DELETION_CONFIRMATION_REQUIRED'
+  try {
+    for (const patch of [{},{organizations:['elsewhere']},{members:-1},{items:0.5},{items:2**53},
+      {graceDays:0},{organizations:['x','x']},{names:['private']},{confirmation:''}]) {
+      globalThis.fetch = async ()=>Response.json({code,...impact,...patch},{status:409})
+      await assert.rejects(request('/api/v1/test',{method:'PUT'}),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.equal(error.limitConfirmation,undefined)
+        const valid = !Object.keys(patch).length || patch.organizations?.length===1
+        assert.deepEqual(error.deletionConfirmation,valid ? {...impact,...patch} : undefined)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
+})
+
 test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {
   const {administration, ApiError} = await import('../dist/index.js')
   const previous = globalThis.fetch

@@ -21,7 +21,7 @@
   let selected = $state('')
   let draft = $state<Draft>()
   let pending = $state.raw<pluginSettings.Write>()
-  let review = $state.raw<ApiError['limitConfirmation']>()
+  let review = $state.raw<ApiError['limitConfirmation'] | ApiError['deletionConfirmation']>()
   let stale = $state(false)
   let error = $state('')
   let message = $state('')
@@ -103,7 +103,7 @@
     if (!open || !signal || signal.aborted || !field || !draft || !snapshot || !application || saving || stale || locked) return
     error = message = ''
     if (confirm) {
-      if (!pending || !review || level!=='server') return
+      if (!pending || !review || (level!=='server' && review.organizations)) return
       pending = {...pending,requestId:crypto.randomUUID(),confirmation:review.confirmation}
       review = undefined
     } else if (review) return
@@ -149,11 +149,16 @@
       if (signal.aborted) return
       if (!(failure instanceof ApiError) || failure.code===OUTCOME_UNKNOWN || failure.status>=500) {
         error = 'The save could not be confirmed. Retry the same change or reload to check.'
+      } else if (field.rule==='limit' && failure.deletionConfirmation &&
+          (level==='server' || !failure.deletionConfirmation.organizations)) {
+        review = failure.deletionConfirmation
       } else if (level==='server' && field.rule==='limit' && failure.limitConfirmation) {
         review = failure.limitConfirmation
       } else {
         pending = undefined
-        if (failure.limitRange) {
+        if (failure.status===409 && failure.code==='STALE_CONFIRMATION' && body.confirmation) {
+          error = 'The confirmation expired or the impact changed. Nothing was saved. Submit the change again for a fresh review.'
+        } else if (failure.limitRange) {
           const {min,max} = failure.limitRange
           error = 'The limit was refused. Allowed minimum: '+(min ?? 'none')+'. Maximum: '+(max ?? 'none')+'.'
         } else if (failure.status===400) error = 'The application refused this value.'
@@ -234,9 +239,18 @@
     {/if}
   {/if}
   {#if review}
-    <Status>The new limit overrides saved limits in these organizations. Their choices will be kept.</Status>
-    <ul>{#each review.organizations as org (org)}<li>{org}</li>{/each}</ul>
-    <Button primary onclick={()=>save(false,true)}>Confirm limit</Button>
+    {#if 'members' in review}
+      <Status kind="error">
+        This change could delete content sooner for {review.members} {review.members===1 ? 'member' : 'members'}.
+        It affects {review.items} {review.items===1 ? 'item' : 'items'}.
+        The new limit cannot delete content for {review.graceDays} {review.graceDays===1 ? 'day' : 'days'}.
+      </Status>
+    {/if}
+    {#if review.organizations}
+      <Status>The new limit overrides saved limits in these organizations. Their choices will be kept.</Status>
+      <ul>{#each review.organizations as org (org)}<li>{org}</li>{/each}</ul>
+    {/if}
+    <Button primary onclick={()=>save(false,true)}>{'members' in review ? 'Confirm earlier deletion' : 'Confirm limit'}</Button>
     <Button onclick={()=>{review = pending = undefined}}>Keep editing</Button>
   {:else if pending && !saving}
     <Button onclick={()=>save()}>Retry the same change</Button>

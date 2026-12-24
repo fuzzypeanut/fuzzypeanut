@@ -419,7 +419,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         # The provider fixture grants both organizations the same action. Only the
         # designated administration organization may exercise it on the server.
         if (test_provider_policy and eligible) or (test_server_settings and organization == "org-household"):
-            for action in ([manage_server, manage_organization, diagnose] if test_server_settings else [manage_server]):
+            for action in ([manage_server, manage_organization, diagnose] if test_server_settings and organization == "org-household" else [manage_server]):
                 scopes.append(action)
                 entitlements.append({"actorId":actor,"effect":"allow","action":action,
                     "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
