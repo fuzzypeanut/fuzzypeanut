@@ -45,3 +45,24 @@ export function watchLifecycle(context, admin) {
   context.on('requestfailed', request => finish(request, true))
   return () => history.map(event => ({...event, elapsedMs: event.elapsedMs ?? elapsed() - event.startMs}))
 }
+
+// The same transport result can leave different controls on screen. Only
+// emit known state names, even if the page has unrelated alerts or is gone.
+export async function lifecycleState(page) {
+  if (!page || page.isClosed()) return 'page-unavailable'
+  try {
+    for (const [message, state] of [
+      ['Uninstall could not be confirmed. Retry to check the same request.', 'uninstall-unconfirmed'],
+      ['Uninstall was rejected. Review the current plugin status.', 'uninstall-rejected'],
+      ['Disablement could not be confirmed. Retrying checks the same request.', 'disable-unconfirmed'],
+      ['Disablement was rejected. Review the current plugin approvals.', 'disable-rejected'],
+      ['Disabled plugins could not be loaded.', 'catalog-unavailable'],
+      ['Uninstall requested. Workload cleanup is pending.', 'cleanup-pending'],
+    ]) {
+      if (await page.getByText(message, {exact: true}).first().isVisible()) return state
+    }
+    return 'other'
+  } catch {
+    return 'page-unavailable'
+  }
+}
