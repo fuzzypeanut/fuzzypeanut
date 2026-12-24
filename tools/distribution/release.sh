@@ -31,7 +31,7 @@ oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51ae
 staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
 official_registry=ghcr.io/fuzzypeanut
 # Install order of suite.sh: capability providers before their consumers.
-apps=(contacts documents spreadsheets presentations files mail calendar)
+apps=(contacts files documents spreadsheets presentations mail calendar)
 notices_type=application/vnd.fuzzypeanut.notices.v1+tar
 trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
 mounts=(-v "$repo:$repo:ro")
