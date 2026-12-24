@@ -63,16 +63,27 @@ export type Diagnosis = {
   }>
 }
 
-export type Conflict = {
+export type PersonalConflict = {
   code: 'STALE_REVISION' | 'REQUEST_ID_REUSED'
 } | {
   code: 'LIMIT_CONFLICT'
   min: number | null
   max: number | null
+}
+
+export type Conflict = PersonalConflict | {
+  code: 'STALE_CONFIRMATION'
 } | {
   code: 'LIMIT_CONFIRMATION_REQUIRED'
   confirmation: string
   organizations: string[]
+} | {
+  code: 'DELETION_CONFIRMATION_REQUIRED'
+  confirmation: string
+  members: number
+  items: number
+  graceDays: number
+  organizations?: string[]
 }
 
 export type ReadServerSettingsResponse = Snapshot

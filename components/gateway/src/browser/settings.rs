@@ -141,25 +141,46 @@ fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) ->
         let Some(id) = body["requestId"].as_str() else { return false };
         if values.is_empty() || !Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
             || !map.keys().all(|k| matches!(k.as_str(),"requestId"|"revision"|"values"|"confirmation"))
-            || map.get("confirmation").is_some_and(|v| level != "server" || v.as_str().is_none_or(str::is_empty))
+            || map.get("confirmation").is_some_and(|v| v.as_str().is_none_or(str::is_empty)
+                || !matches!(level, "server" | "organization") || !includes_limit(body, settings))
         { return false; }
     } else if map.len() != 2 { return false; }
     values.iter().all(|(id, value)| settings.iter().any(|s| s["id"] == id.as_str()
         && (write && value.is_null() || layer(s, value))))
 }
 
+fn includes_limit(body: &Value, settings: &[Value]) -> bool {
+    settings.iter().any(|s| s["rule"] == "limit"
+        && s["id"].as_str().is_some_and(|id| body["values"].get(id).is_some()))
+}
+
+fn affected_organizations(value: &Value) -> bool {
+    value.as_array().is_some_and(|orgs| {
+        let mut seen = std::collections::HashSet::new();
+        !orgs.is_empty() && orgs.iter().all(|v| v.as_str().is_some_and(|id| !id.is_empty() && seen.insert(id)))
+    })
+}
+
 fn valid_conflict(body: &Value, level: &str) -> bool {
     let Some(map) = body.as_object() else { return false };
+    let token = body["confirmation"].as_str().is_some_and(|s| !s.is_empty());
     match body["code"].as_str() {
         Some("STALE_REVISION" | "REQUEST_ID_REUSED") => map.len() == 1,
+        Some("STALE_CONFIRMATION") => matches!(level, "organization" | "server") && map.len() == 1,
         Some("LIMIT_CONFLICT") => map.len() == 3 && ["min","max"].iter()
             .all(|k| map.get(*k).is_some_and(|v| v.is_null() || v.is_number())),
-        Some("LIMIT_CONFIRMATION_REQUIRED") if level == "server" => map.len() == 3
-            && body["confirmation"].as_str().is_some_and(|s| !s.is_empty())
-            && body["organizations"].as_array().is_some_and(|a| {
-                let mut seen = std::collections::HashSet::new();
-                !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|id| !id.is_empty() && seen.insert(id)))
-            }),
+        Some("LIMIT_CONFIRMATION_REQUIRED") => level == "server" && map.len() == 3 && token
+            && affected_organizations(&body["organizations"]),
+        // An organization can review its own counts. Only a server administrator
+        // can also receive the list of overridden organizations.
+        Some("DELETION_CONFIRMATION_REQUIRED") => matches!(level, "organization" | "server") && token
+            && ["members","items","graceDays"].iter()
+                .all(|k| body[*k].as_u64().is_some_and(|n| n <= 9_007_199_254_740_991))
+            && body["graceDays"] != 0
+            && match map.get("organizations") {
+                Some(orgs) => level == "server" && map.len() == 6 && affected_organizations(orgs),
+                None => map.len() == 5,
+            },
         _ => false,
     }
 }
@@ -211,6 +232,8 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let peer = &workload.peer;
     let mut upstream = peer.client.request(target.access.method.clone(), peer.url(&target.access.path, None))
         .bearer_auth(proof);
+    let limit_change = input.as_ref().is_some_and(|body| includes_limit(body, &target.settings));
+    let confirming = input.as_ref().is_some_and(|body| body.get("confirmation").is_some());
     if let Some(body) = input {
         if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
         upstream = upstream.json(&body);
@@ -223,7 +246,9 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     match status {
         StatusCode::OK if valid_document(&body, &read.settings, false, &scope.level) =>
             Ok(reply(status, json!({"settings":read.settings,"snapshot":body}))),
-        StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level) => Ok(reply(status, body)),
+        StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level)
+            && (confirming || body["code"] != "STALE_CONFIRMATION")
+            && (limit_change || body.get("confirmation").is_none()) => Ok(reply(status, body)),
         _ => Err(UNAVAILABLE),
     }
 }
@@ -282,6 +307,34 @@ mod tests {
     }
 
     #[test]
+    fn deletion_reviews_accept_counts_only_and_never_name_other_tenants_at_the_organization_level() {
+        let impact = json!({"code":"DELETION_CONFIRMATION_REQUIRED","confirmation":"opaque",
+            "members":1,"items":0,"graceDays":7});
+        assert!(valid_conflict(&impact,"organization"));
+        assert!(valid_conflict(&impact,"server"));
+        assert!(!valid_conflict(&impact,"personal"));
+        let mut combined = impact.clone();
+        combined["organizations"] = json!(["elsewhere"]);
+        assert!(valid_conflict(&combined,"server"));
+        assert!(!valid_conflict(&combined,"organization"));
+        for (key, value) in [("confirmation",json!("")), ("members",json!(-1)), ("items",json!(true)),
+            ("items",json!(9_007_199_254_740_992_u64)), ("items",json!(1.5)), ("graceDays",json!(0)),
+            ("filename",json!("sensitive")), ("organizations",json!([])), ("organizations",json!(["same","same"]))] {
+            let mut invalid = impact.clone();
+            invalid[key] = value;
+            assert!(!valid_conflict(&invalid,"server"));
+            assert!(!valid_conflict(&invalid,"organization"));
+        }
+        let settings = [json!({"id":"org.example.days","rule":"limit","type":"number"})];
+        let mut write = json!({"requestId":Uuid::new_v4().to_string(),"revision":2,
+            "confirmation":"opaque","values":{"org.example.days":{"max":7}}});
+        assert!(valid_document(&write,&settings,true,"organization"));
+        write["values"]["org.example.days"] = Value::Null;
+        assert!(valid_document(&write,&settings,true,"organization"));
+        assert!(!valid_document(&write,&settings,true,"personal"));
+    }
+
+    #[test]
     fn conflict_responses_cannot_disclose_other_organizations_to_a_local_administrator() {
         let mut conflict = json!({"code":"LIMIT_CONFIRMATION_REQUIRED","organizations":["org"],"confirmation":"opaque"});
         assert!(valid_conflict(&conflict,"server"));
@@ -289,6 +342,11 @@ mod tests {
         conflict["organizations"] = json!(["org","org"]);
         assert!(!valid_conflict(&conflict,"server"));
         assert!(valid_conflict(&json!({"code":"LIMIT_CONFLICT","min":null,"max":0}),"organization"));
+        let expired = json!({"code":"STALE_CONFIRMATION"});
+        assert!(valid_conflict(&expired,"server"));
+        assert!(valid_conflict(&expired,"organization"));
+        assert!(!valid_conflict(&expired,"personal"));
+        assert!(!valid_conflict(&json!({"code":"STALE_CONFIRMATION","items":5}),"organization"));
         assert!(valid_conflict(&json!({"code":"STALE_REVISION"}),"server"));
         assert!(!valid_conflict(&json!({"code":"STALE_REVISION","private":"secret"}),"server"));
     }
