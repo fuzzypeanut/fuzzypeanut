@@ -2318,7 +2318,9 @@ try {
     const {path,settings,...other} = await response.json()
     assert.deepEqual(other,{})
     assert.equal(path, '/api/v1/plugins/'+plugin+'/summary/settings')
-    assert.equal(settings.length,24)
+    assert.equal(settings.length,25)
+    assert.deepEqual(settings.at(-1), {id:plugin+'.used',title:'Storage used in bytes',description:'Bytes in use by this member.',
+      type:'number',levels:['personal'],readOnly:true})
     assert.deepEqual(settings[0], {id:plugin+'.choice-0',title:'Choice 0',description:'Public declaration '+'a'.repeat(920),
       levels:['personal'],type:'boolean',private:true})
     assert.equal((await declarations('org-work')).status(),403)
@@ -2336,6 +2338,13 @@ try {
     const choose = key=>setting.selectOption(plugin+'.'+key)
     await editor.getByText('Manage this setting in Calendar.').waitFor()
     assert.equal(await editor.getByRole('button',{name:'Save personal setting'}).count(),0)
+    await choose('used')
+    await editor.getByText('Calculated for your account · 128',{exact:true}).waitFor()
+    assert.equal(await editor.getByText('Current value from Personal · 128',{exact:true}).count(),0)
+    assert.equal(await editor.locator('input, textarea, form:not([method=dialog])').count(),0)
+    assert.equal(await editor.getByRole('button',{name:/Clear personal setting|Use inherited setting/}).count(),0)
+    assert.equal(await editor.getByRole('button',{name:'Save personal setting'}).count(),0)
+    console.log('PASS the signed computed number is visible without a write or reset control')
     await choose('view')
     await editor.getByText('Locked by Organization. Your personal choice is preserved.').waitFor()
     const view = editor.getByRole('combobox',{name:'Start view',exact:true})
@@ -2353,6 +2362,13 @@ try {
     const headers = {'X-FP-Organization':'org-household'}
     const read = async ()=>(await context.request.get(personal,{headers})).json()
     const before = await read()
+    for (const value of [0,null]) {
+      const mixed = await context.request.put(personal,{headers:{...headers,Origin:origin},data:{
+        revision:before.revision,requestId:randomUUID(),values:{[plugin+'.tags']:['Should not stick'],[plugin+'.used']:value}}})
+      assert.equal(mixed.status(),400)
+      assert.deepEqual(await read(),before)
+    }
+    console.log('PASS the application refuses mixed writes and clears of its computed number atomically')
     await choose('tags')
     const list = editor.getByLabel('Hidden tags',{exact:true})
     assert.equal(await list.inputValue(),'Mine')

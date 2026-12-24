@@ -630,6 +630,7 @@
         "rule": { "enum": ["override", "merge", "limit"] },
         "referenceType": { "$ref": "#/$defs/id" },
         "perResource": { "$ref": "#/$defs/id" },
+        "readOnly": { "const": true },
         "private": { "type": "boolean" },
         "choices": {
           "type": "array",
@@ -639,6 +640,17 @@
         }
       },
       "allOf": [
+        {
+          "if": { "required": ["readOnly"] },
+          "then": {
+            "properties": {
+              "type": { "const": "number" },
+              "levels": { "const": ["personal"] },
+              "private": { "const": false }
+            },
+            "not": { "required": ["perResource"] }
+          }
+        },
         {
           "if": { "required": ["referenceType"] },
           "then": { "properties": { "type": { "enum": ["text", "list"] }, "levels": { "const": ["personal"] } } }

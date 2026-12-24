@@ -173,6 +173,21 @@ source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
 
+## Read-only values
+
+A signed `"readOnly": true` field describes a number the application computes for
+the selected member in the current organization. For example, a storage service
+can report the number of bytes used. Use only the personal level. A read-only
+field cannot be private, a record reference, a resource map or a combining rule.
+
+Return `{"value":128,"source":"personal"}` for that field in the member's
+effective response and in an authorized diagnosis. The source identifies whose
+usage is measured. Label the value as calculated and include any unit in the
+signed title, for example `Storage used in bytes`. A member makes no choice
+for this field. Do not include names, paths or item IDs. Omit the field from
+stored snapshots. Reject writes including clears and mixed patches atomically,
+without changing the revision. A declaration grants no access to another member.
+
 ## Personal resource values
 
 A signed `referenceType` identifies the kind of application record named by a

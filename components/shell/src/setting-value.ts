@@ -22,10 +22,17 @@ function matches(field: Declaration, value: unknown): value is Value {
 }
 
 export function editable(field: Declaration) {
-  return field.levels.includes('personal') && !field.private && !field.referenceType && !field.perResource
+  return field.levels.includes('personal') && !field.readOnly && !field.private && !field.referenceType && !field.perResource
 }
 
 export function checkedEffective(field: Declaration, result: pluginSettings.Resolved | undefined): Effective {
+  if (field.readOnly) {
+    if (field.type === 'number' && !field.private && !field.referenceType && !field.perResource && !field.rule &&
+      field.levels.length === 1 && field.levels[0] === 'personal' && result && typeof result === 'object' &&
+      'source' in result && result.source === 'personal' && Number.isFinite(result.value) &&
+      Object.keys(result).length === 2) return result
+    throw new Error('Invalid read-only value')
+  }
   if (result === null || result === undefined) {
     if (result === undefined && field.rule) throw new Error('Missing policy')
     return null
@@ -96,7 +103,7 @@ export function mayLock(field: Declaration, level: ManagedLevel) {
 
 export function managedDraft(field:Declaration, level:ManagedLevel,
   stored:pluginSettings.Layer|pluginSettings.ResourceValues|undefined):Draft {
-  if (!field.levels.includes(level) || field.referenceType) throw new Error('Not editable at this level')
+  if (field.readOnly || !field.levels.includes(level) || field.referenceType) throw new Error('Not editable at this level')
   const draft = {input:'', locked:false, min:'', max:''}
   if (stored === undefined) return draft
   if (field.rule==='limit') {
@@ -115,7 +122,7 @@ export function managedDraft(field:Declaration, level:ManagedLevel,
 }
 
 export function managedValue(field:Declaration, level:ManagedLevel, draft:Draft):pluginSettings.Layer {
-  if (!field.levels.includes(level) || field.referenceType || draft.locked && !mayLock(field,level)) {
+  if (field.readOnly || !field.levels.includes(level) || field.referenceType || draft.locked && !mayLock(field,level)) {
     throw new Error('Not editable at this level')
   }
   if (field.rule==='limit') {

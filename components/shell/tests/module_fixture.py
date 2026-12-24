@@ -169,6 +169,8 @@ export async function mount(container, context) {
             declaration("view","Start view","choice","override",choices=["Day","Week","Month"]),
             declaration("alerts","Notify me","boolean","override"),
             declaration("window","Days shown","number","limit"),
+            {"id":plugin+".used", "title":"Storage used in bytes", "description":"Bytes in use by this member.",
+             "type":"number", "levels":["personal"], "readOnly":True},
         ])
         route = manifest["registrations"]["routes"][0]
         route["prefix"] += "/summary"
@@ -391,6 +393,7 @@ export async function mount(container, context) {
                             view: {"value":"Week","source":"organization","locked":True},
                             alerts: dict(values[alerts],source="personal") if alerts in values else
                                     {"value":False,"source":"server","locked":False},
+                            plugin+".used": {"value":128,"source":"personal"},
                             window: {"value":min(14,values.get(window,7)),"min":1,"max":14,"minSource":"server","maxSource":"organization"}
                         }
                         self.settings_response(200,dict(values=result))
@@ -408,6 +411,9 @@ export async function mount(container, context) {
                             return
                         if command["revision"] != revision:
                             self.settings_response(409,{"code":"STALE_REVISION"})
+                            return
+                        if plugin+".used" in command["values"]:
+                            self.settings_response(400,{"code":"INVALID_REQUEST"})
                             return
                         ((setting,value),) = command["values"].items()
                         assert setting in (tags,alerts,window)
