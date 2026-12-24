@@ -2,10 +2,13 @@
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import {defaultTheme, fonts, ocean, themeFromJson, type Font, type Theme} from '../../design-system/src/theme'
-  let {selected, custom, typography, allowed, save}: {
-    selected: string; custom: Theme | null; typography: Font; allowed: boolean
+  import AppearancePolicy from './AppearancePolicy.svelte'
+  import type {EffectiveAppearance} from './appearance-policy'
+  let {selected, custom, typography, policy, save}: {
+    selected: string; custom: Theme | null; typography: Font; policy: EffectiveAppearance | null | undefined
     save: (selected: string, custom: Theme | null, typography: Font) => void
   } = $props()
+  const allowed = $derived(policy?.allowOverrides === true)
   let error = $state('')
   let draft = $state<Theme | null>(null)
   let preview = $state<'light' | 'dark'>('light')
@@ -37,14 +40,20 @@
   }
 </script>
 
+<AppearancePolicy {policy} />
 <label class="fp-field">Workspace palette
-  <select value={selected} onchange={event => save(event.currentTarget.value, null, typography)} disabled={!allowed}>
-    <option value="default">FuzzyPeanut</option><option value="ocean">Ocean</option>
-    {#if custom}<option value="custom">Custom · {custom.name}</option>{/if}
+  <select value={allowed ? selected : 'policy'} onchange={event => save(event.currentTarget.value, null, typography)} disabled={!allowed}>
+    {#if allowed}
+      <option value="default">{policy?.branding?.name ?? 'FuzzyPeanut'}</option>
+      <option value="ocean">Ocean</option>
+      {#if custom}<option value="custom">Custom · {custom.name}</option>{/if}
+    {:else}
+      <option value="policy">{policy?.branding?.name ?? 'FuzzyPeanut'}</option>
+    {/if}
   </select>
 </label>
 <label class="fp-field">Interface typography
-  <select value={typography} onchange={event => save(selected, custom, event.currentTarget.value as Font)} disabled={!allowed}>
+  <select value={allowed ? typography : policy?.branding?.font ?? 'system'} onchange={event => save(selected, custom, event.currentTarget.value as Font)} disabled={!allowed}>
     {#each fonts as font}<option value={font}>{font === 'system' ? 'System' : font === 'sans' ? 'Sans serif' : 'Serif'}</option>{/each}
   </select>
 </label>

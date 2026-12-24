@@ -40,6 +40,13 @@ pub(crate) fn valid_theme(theme: &Value) -> bool {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Organization {
     organization: String,
+    view: Option<AppearanceView>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AppearanceView {
+    Sources,
 }
 
 pub(crate) async fn current(State(app): State<Arc<App>>, headers: HeaderMap,
@@ -59,12 +66,24 @@ pub(crate) async fn current(State(app): State<Arc<App>>, headers: HeaderMap,
         WHERE p.organization_id=$1 AND p.snapshot->'members' ? $2 AND NOT pg_is_in_recovery()")
         .bind(&query.organization).bind(actor.to_string()).fetch_optional(&app.db).await {
         Ok(Some((server, organization))) if Utc::now().timestamp() < claims.exp => {
+            let mut source = if server.is_some() { "server" } else { "default" };
             let mut policy = server.unwrap_or_else(|| json!({"branding":null,"allowOverrides":true}));
-            if policy["allowOverrides"] == true {
-                if let Some(local) = organization {
-                    if !local["branding"].is_null() { policy["branding"] = local["branding"].clone(); }
-                    policy["allowOverrides"] = local["allowOverrides"].clone();
+            let mut locked_by = "none";
+            if policy["allowOverrides"] != true {
+                locked_by = "server";
+            } else if let Some(local) = organization {
+                if !local["branding"].is_null() {
+                    policy["branding"] = local["branding"].clone();
+                    source = "organization";
                 }
+                policy["allowOverrides"] = local["allowOverrides"].clone();
+                if policy["allowOverrides"] != true { locked_by = "organization"; }
+            }
+            // A local lock may retain the server palette. Return the two sources
+            // separately, never an overridden policy or any other tenant's values.
+            if let Some(AppearanceView::Sources) = query.view {
+                policy["brandingSource"] = json!(source);
+                policy["lockedBy"] = json!(locked_by);
             }
             response(StatusCode::OK, policy)
         }

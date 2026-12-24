@@ -86,9 +86,10 @@ export const defaultTheme: Theme = {schemaVersion: 1, name: 'FuzzyPeanut',
 export function resolveTheme(mode: 'light' | 'dark', selected: Theme | null, policy: ThemePolicy,
   custom: Theme | null, typography: Font) {
   const allowed = policy.allowOverrides
-  const effective = (allowed ? custom : null) ?? policy.branding ?? selected ?? defaultTheme
+  const selection = allowed ? selected : null
+  const effective = (allowed ? custom : null) ?? policy.branding ?? selection ?? defaultTheme
   const {accent, onAccent} = effective[mode]
   const font = (allowed && typography !== 'system' ? typography : undefined)
-    ?? (allowed ? custom?.font : undefined) ?? policy.branding?.font ?? selected?.font ?? 'system'
+    ?? (allowed ? custom?.font : undefined) ?? policy.branding?.font ?? selection?.font ?? 'system'
   return {accent, onAccent, font: stacks[font]}
 }

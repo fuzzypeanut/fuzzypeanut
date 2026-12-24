@@ -151,7 +151,7 @@ stage() {
     [[ ! -e "$out/site" ]] || fail "$out already holds a release"
     mounts+=(-v "$artifacts:$artifacts:ro" -v "$official:$official:ro" -v "$out:$out")
     load_keys
-    local revision name arch tag digest app suite_version
+    local revision name arch tag digest app suite_version repository source_revision
     revision=$(git rev-parse HEAD)
     suite_version=0.1.0-dev.$n
     mapfile -t names < <(awk '!/^#/ && NF { print $1 }' tools/distribution/images.tsv)
@@ -176,7 +176,14 @@ stage() {
     for name in "${names[@]}"; do
         tag=$(base_version "$name")-dev.$n
         [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || fail "$name has no base version in images.tsv"
-        digest=$(py tools/distribution/release-image.py merge "$name" "$tag" "$revision" \
+        # The artifact receipt binds the suite build. The OCI labels bind each component's own source.
+        repository=https://github.com/fuzzypeanut/fuzzypeanut
+        source_revision=$revision
+        if [[ "$name" == fp-auth || -n ${source_dir[$name]:-} ]]; then
+            repository=$(component_pin "$name" repository) || fail "Missing repository for $name"
+            source_revision=$(component_pin "$name" commit) || fail "Missing revision for $name"
+        fi
+        digest=$(py tools/distribution/release-image.py merge "$name" "$tag" "$repository" "$source_revision" \
             "$artifacts/amd64/$name.oci.tar" "$artifacts/arm64/$name.oci.tar" "$out/layouts/$name")
         oras cp --from-oci-layout "$out/layouts/$name:$tag" --to-plain-http "$staging/$name:$tag" >/dev/null
         for arch in amd64 arm64; do
@@ -197,16 +204,12 @@ stage() {
     local root="$out/publisher" incoming packagers=() pinned
     mkdir -p "$root/operator" "$root/sources" "$root/ca"
     cp "$out/trust.json" "$root/operator/publisher-trust.json"
-    # Each packager runs from the source its image was built from: an application that moved to its own repository
-    # from the commit compat/suite.json pins (PRD 0052 R-6), the others from components/.
+    # The packager and both artifacts must come from the same standalone revision.
+    mkdir "$root/pins"
     for app in "${apps[@]}"; do
-        if component_pin "$app" commit >/dev/null; then
-            unset "FP_COMPONENT_DIR_${app^^}"
-            pinned=$(component_source "$app")
-            packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
-        else
-            packagers+=(-v "$repo/components/${source_dir[$app]}:/components/${source_dir[$app]}:ro")
-        fi
+        unset "FP_COMPONENT_DIR_${app^^}"
+        pinned=$(XDG_CACHE_HOME="$root/pins" component_source "$app")
+        packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
     done
     for app in "${apps[@]}"; do
         digest=$(awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt")
