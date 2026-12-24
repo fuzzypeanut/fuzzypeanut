@@ -952,12 +952,29 @@ export type ReadOrganizationAuditResponse = {
   nextSequence: number | null
 }
 
+export type ReadApplicationSettingsResponse = {
+  path: string
+  settings: ({
+    id: string
+    title: string
+    description: string
+    levels: ('server' | 'organization' | 'personal')[]
+    type: 'boolean' | 'number' | 'text' | 'choice' | 'list'
+    rule?: 'override' | 'merge' | 'limit'
+    private?: boolean
+    referenceType?: string
+    perResource?: string
+    choices?: string[]
+  })[]
+}
+
 export type ListApplicationsResponse = {
   applications: ({
     pluginId: string
     label: string
     entryDigest: string | null
     navigationParent?: string
+    hasSettings?: boolean
     configurationPath?: string | null
     optionalCapabilities?: Record<string, string>
   })[]
@@ -1058,6 +1075,7 @@ export const OPERATIONS = [
   'inspectAuditAccess',
   'readOrganizationAudit',
   'exportOrganizationAudit',
+  'readApplicationSettings',
   'listApplications',
   'getApprovedModule',
 ] as const
@@ -1370,6 +1388,10 @@ export function readOrganizationAudit(params: {organization: string; after?: num
 /** URL of GET /api/v1/admin/audit/export, which the browser loads itself. */
 export function exportOrganizationAuditUrl(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}): string {
   return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
+}
+
+export function readApplicationSettings(params: {plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationSettingsResponse> {
+  return operation<ReadApplicationSettingsResponse>(`/api/v1/registry/settings/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
 export function listApplications(params: {organization: string}, options: OperationOptions = {}): Promise<ListApplicationsResponse> {
