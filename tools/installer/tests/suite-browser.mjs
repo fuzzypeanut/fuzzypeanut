@@ -1645,6 +1645,24 @@ try {
     await tab.getByRole('button',{name:'Save server theme'}).waitFor()
     assert.equal(await nav.getByRole('button',{name:'Organization settings',exact:true}).count(), 0)
     pass('the first administrator can edit the profile and theme together under Server settings')
+    const signInPath = '/api/v1/admin/server-authentication-policy'
+    assert.equal((await context.request.get(origin + signInPath, {headers:{...headers, Origin:origin}})).status(),404)
+    const signIn = tab.getByRole('region',{name:'Server sign-in',exact:true})
+    const restriction = signIn.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    for (const restricted of [true,false]) {
+      await restriction.setChecked(restricted)
+      await signIn.getByRole('button',{name:'Review server sign-in policy'}).click()
+      const saved = tab.waitForResponse(r=>r.url()===admin+signInPath && r.request().method()==='PUT')
+      await tab.getByRole('button',{name:'Confirm server sign-in policy'}).click()
+      assert.equal((await saved).status(),200)
+      const check = await context.request.get(admin+signInPath,{headers})
+      assert.equal(check.status(),200)
+      const current = await check.json()
+      assert.equal(current.restricted,restricted)
+      assert.equal(current.revision,restricted ? 1 : 2)
+      assert.deepEqual(current.providers.filter(p=>p.allowed).map(p=>p.id),restricted ? [current.currentProvider] : [])
+    }
+    pass('server sign-in is administration only and retains the active provider through restriction and clear')
 
     await tab.emulateMedia({colorScheme: 'light'})
     await tab.goto(origin)

@@ -49,6 +49,33 @@ def generate_input_key(directory):
 def generate_database_key(directory):
     (directory / "controller/database-key").write_bytes(secrets.token_bytes(32))
 
+def replace_config(path, config):
+    metadata = path.stat()
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("x") as output:
+        json.dump(config, output)
+    os.chown(temporary, metadata.st_uid, metadata.st_gid)
+    os.chmod(temporary, metadata.st_mode & 0o777)
+    temporary.replace(path)
+
+if sys.argv[1:] == ["upgrade-sign-in-policy"]:
+    # A one-time installer migration. Do not reinstate a withdrawn administration
+    # scope on restart or change the selected provider on customized deployments.
+    for role in ("app", "admin"):
+        path = root / role / "gateway.json"
+        config = json.loads(path.read_text())
+        if "localAuth" in config and "localProviderId" not in config:
+            config["localProviderId"] = local_provider_id
+            replace_config(path, config)
+    path = root / "identity/trust.json"
+    config = json.loads(path.read_text())
+    accounts = config.get("owner-accounts", {}).get("scopes", [])
+    if ({"identity:administer-accounts", "identity:administer-provider-policy"} <= set(accounts)
+            and server_policy_scope not in accounts):
+        accounts.append(server_policy_scope)
+        replace_config(path, config)
+    sys.exit()
+
 if sys.argv[1:] == ["upgrade-trust"]:
     # An installation created before the input key existed receives one, with the ownership and mode of the
     # controller's signing key, and its administrative Gateway the public half. Idempotent.
@@ -60,42 +87,21 @@ if sys.argv[1:] == ["upgrade-trust"]:
             metadata = signing.stat()
             os.chown(key, metadata.st_uid, metadata.st_gid)
             os.chmod(key, metadata.st_mode & 0o777)
-    for role in ("app","admin"):
-        path = root / role / "gateway.json"
-        config = json.loads(path.read_text())
-        updated = config.copy()
-        if "localAuth" in config:
-            updated.setdefault("localProviderId", local_provider_id)
-        if role == "admin":
-            updated["controllerInputKey"] = input_key_public(root)
-        if updated == config:
-            continue
-        metadata = path.stat()
-        temporary = path.with_name("gateway.input-key.tmp")
-        with temporary.open("x") as output:
-            json.dump(updated, output)
-        os.chown(temporary, metadata.st_uid, metadata.st_gid)
-        os.chmod(temporary, metadata.st_mode & 0o777)
-        temporary.replace(path)
+    path = root / "admin/gateway.json"
+    config = json.loads(path.read_text())
+    public = input_key_public(root)
+    if config.get("controllerInputKey") != public:
+        config["controllerInputKey"] = public
+        replace_config(path, config)
 if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"
     config = json.loads(path.read_text())
-    accounts = config.get("owner-accounts", {}).get("scopes", [])
-    if (sys.argv[1:] == ["upgrade-trust"] and "identity:administer-provider-policy" in accounts
-            and server_policy_scope not in accounts):
-        accounts.append(server_policy_scope)
     for principal, scopes in (*device_scopes.items(), *provider_scopes.items()):
         if principal not in config:
             continue  # FP_IDENTITY=oidc has no fp.local.provider
         config[principal]["scopes"] = list(dict.fromkeys(config[principal]["scopes"] + scopes))
-    metadata = path.stat()
-    temporary = path.with_name("trust.carddav.tmp")
-    with temporary.open("x") as output:
-        json.dump(config, output)
-    os.chown(temporary, metadata.st_uid, metadata.st_gid)
-    os.chmod(temporary, metadata.st_mode & 0o777)
-    temporary.replace(path)
+    replace_config(path, config)
     sys.exit()
 
 uid, gid = map(int, sys.argv[1:])

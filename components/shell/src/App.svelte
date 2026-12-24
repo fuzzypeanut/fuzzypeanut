@@ -176,6 +176,11 @@
   let recovery = $state(false)
   let methods = $state<AuthenticationMethods>()
   const signInProviders = $derived(methods?.providers ?? [])
+  let providerRevision = $state(0)
+
+  function refreshProviderChoices() {
+    void localSession.methods().then(result => { methods = result }).catch(() => {})
+  }
   let enrollment = $state(false)
   let notice = $state('')
   let organizations = $state<string[]>([])
@@ -301,6 +306,8 @@
     navigate(next)
   }
   function showAccount() {
+    // Provider policy can change in another session while this one stays open.
+    refreshProviderChoices()
     if (destination) navigate()
     view = 'account'
     closeMobileNavigation()
@@ -971,10 +978,16 @@
       {#key organization}
         {#if view === 'serverSettings'}
           <ServerSettings {organization} />
-          {#if methods.authenticationPolicyAdministration && methods.providerAdministration && organization}
-            <ProviderAdministration {organization} onchanged={() => {
-              void localSession.methods().then(result => { methods = result }).catch(() => {})
-            }} />
+          {#if methods.authenticationPolicyAdministration && organization}
+            {#key providerRevision}
+              <AuthenticationPolicy {organization} server onchanged={refreshProviderChoices} />
+            {/key}
+            {#if methods.providerAdministration}
+              <ProviderAdministration {organization} onchanged={() => {
+                providerRevision++
+                refreshProviderChoices()
+              }} />
+            {/if}
           {/if}
         {:else}
           <PageHeader title="Organization settings" description="Manage settings for the selected organization." />
