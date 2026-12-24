@@ -380,7 +380,7 @@ pub async fn set_server_appearance(State(app): State<Arc<App>>, headers: HeaderM
     }
 }
 
-fn valid_appearance(appearance: &Value) -> bool {
+pub(crate) fn valid_appearance(appearance: &Value) -> bool {
     appearance.as_object().is_some_and(|value| value.len() == 2
         && value.get("allowOverrides").is_some_and(Value::is_boolean)
         && value.get("branding").is_some_and(|theme| theme.is_null() || super::appearance::valid_theme(theme)))

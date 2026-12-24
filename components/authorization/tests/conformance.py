@@ -54,12 +54,16 @@ def main():
                        FP_WORKLOAD_TRUST_FILE=str(folder / "trust.json"),
                        FP_INSTALLATION_CEILING_FILE=str(folder / "ceiling.json"),
                        FP_GROUP_CHECK_POLICY_FILE=str(admission))
-        def install(expected, *, allowed=True, name=None, target=org, snapshot=None, binary=executable):
+        def install(expected, *, allowed=True, name=None, target=org, snapshot=None, binary=executable, preview=False):
             path = folder / "policy.json"
             path.write_text(json.dumps(policy if snapshot is None else snapshot))
-            rc = subprocess.run([binary,"install-policy","fixture-operator",target,str(expected),str(path),
-                                 *([name] if name is not None else [])], env=admin, capture_output=True).returncode
-            assert (rc == 0) == allowed, rc
+            result = subprocess.run([binary,"install-policy",*(["--preview"] if preview else []),
+                                     "fixture-operator",target,str(expected),str(path),
+                                     *([name] if name is not None else [])], env=admin, capture_output=True)
+            assert (result.returncode == 0) == allowed, result.returncode
+            if allowed and expected == 0 and binary == executable:
+                return json.loads(result.stdout)
+            assert not result.stdout
 
         def check(payload=body, *, endpoint="check", base="api", method="POST", **overrides):
             now = int(time.time())
@@ -367,14 +371,14 @@ def main():
         (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
             "scopes":["authorization:check","authorization:list-organizations"]}}))
 
-        def appearance_policy(tenant, revision=0, *, allow_server=True):
+        def appearance_policy(tenant, revision=0, *, allow_server=True, preview=False, allowed=True):
             permissions = [server_action, profile] if allow_server else [profile]
             target = {**organization, "organizationId":tenant, "id":tenant}
             snapshot = {"organization":{"allow":permissions}, "groups":{},
                         "members":{actor:{"groupIds":[], "scopes":{"allow":permissions}}},
                         "entitlements":[{"actorId":actor,"action":permission,"effect":"allow","resource":target}
                                         for permission in permissions]}
-            install(revision, target=tenant, snapshot=snapshot)
+            return install(revision, target=tenant, snapshot=snapshot, preview=preview, allowed=allowed)
 
         def appearance_api(payload=None, *, tenant=anchor, local=False, **overrides):
             path = "organization-appearance" if local else "server-appearance"
@@ -394,7 +398,11 @@ def main():
         def mutation(revision, appearance):
             return {"revision":revision, "appearance":appearance, "requestId":str(uuid4())}
 
-        appearance_policy(anchor)
+        empty = {"inheritedServerSettings":{"appearance":None}, "serverAppearanceRevision":0}
+        assert appearance_policy(anchor, preview=True) == empty
+        assert appearance_policy(anchor) == empty
+        appearance_policy(anchor, preview=True, allowed=False)
+        appearance_policy(anchor, 1, preview=True, allowed=False)
         unconfigured = runtime.copy()
         del unconfigured["FP_SETTINGS_ADMIN_ORGANIZATION"]
         with subprocess.Popen([executable], env=unconfigured) as service:
@@ -432,7 +440,14 @@ def main():
                     results = list(workers.map(appearance_api, [first, mutation(0, base_theme)]))
                 assert sorted(status for status, _ in results) == [200,409], results
                 assert effective(anchor) == (200, base_theme)
-                appearance_policy(later)
+                preview = appearance_policy(later, preview=True)
+                assert preview == {"inheritedServerSettings":{"appearance":base_theme}, "serverAppearanceRevision":1}
+                assert effective(later)[0] == 403
+                with psycopg.connect(urls["migration"]) as db:
+                    for table in ("organization_policy", "policy_operator_journal"):
+                        assert db.execute(f"SELECT count(*) FROM {table} WHERE organization_id=%s",
+                                          (later,)).fetchone() == (0,)
+                assert appearance_policy(later) == preview
                 assert effective(later) == (200, base_theme)
                 assert effective(later, foreign_actor)[0] == 403
                 assert effective(later, foreign_actor, sources=True)[0] == 403
@@ -450,8 +465,19 @@ def main():
                 assert effective(anchor) == (200, local_theme)
                 assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
                 assert effective(later) == (200, base_theme)
+                new_org = str(uuid4())
+                assert appearance_policy(new_org, preview=True) == preview
                 lock = mutation(1, locked)
                 assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
+                assert appearance_policy(new_org) == {
+                    "inheritedServerSettings":{"appearance":locked}, "serverAppearanceRevision":2}
+                assert effective(new_org) == (200, locked)
+                assert appearance_api(tenant=new_org, local=True) == (
+                    200, {"revision":1,"appearance":{"branding":None,"allowOverrides":True}})
+                with psycopg.connect(urls["migration"]) as db:
+                    assert db.execute("SELECT appearance FROM organization_policy WHERE organization_id=%s",
+                                      (new_org,)).fetchone() == (None,)
+                print("PASS organization preview is read-only and creation lists the current server defaults without copying them")
                 assert effective(anchor) == (200, locked)
                 assert effective(later) == (200, locked)
                 for tenant in (anchor, later, inherited):

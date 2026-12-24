@@ -14,6 +14,19 @@ Role-definition editing covers groups whose rules concern only application permi
 
 ## Server appearance
 
+Before creating an organization, run
+`fp-authorization install-policy --preview ACTOR ORG 0 FILE [DISPLAY_NAME]`
+at the same operator boundary. It validates the proposed policy and lists the
+inherited server appearance, including the theme, font and override lock.
+An unset default appears as `null`. The preview creates no membership, policy
+or journal entry. An existing organization or a nonzero revision is refused.
+
+Run the command without `--preview` to create the organization. Creation prints
+the current inheritance and server appearance revision before the write, even
+if the default changed since the preview. Check the command's exit status for
+success. The new organization inherits the live policy without storing a copy.
+Updates to existing organizations keep their previous output.
+
 Authorization stores an optional installation-wide appearance default. A new
 installation or upgrade starts at revision zero with no default. The internal
 `GET` and `PUT /internal/v1/authorization/server-appearance` operations require
