@@ -49,7 +49,9 @@ def main():
         signers = {name: Ed25519PrivateKey.generate()
                    for name in ("native", "oidc", "edge", "untrusted", readiness_workload)}
         trust = {}
+        signers["admin-edge"] = Ed25519PrivateKey.generate()
         for name, scopes in {
+            "admin-edge": ["identity:delegate"],
             "native": ["identity:establish"],
             "oidc": ["identity:establish"],
             "edge": ["identity:inspect", "identity:revoke", "identity:delegate"],
@@ -142,6 +144,7 @@ def main():
         authorization = stack.enter_context(subprocess.Popen([authz], env=dict(os.environ,
             FP_DATABASE_URL_FILE=str(authz_runtimefile), FP_WORKLOAD_TRUST_FILE=str(policy_trust),
             FP_SETTINGS_ADMIN_ORGANIZATION="org-"+suffix, FP_DELEGATION_ISSUER="identity-delegate",
+            FP_SETTINGS_GATEWAY_ISSUER="admin-edge",
             FP_INSTALLATION_CEILING_FILE=str(ceiling), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445")))
         stack.callback(authorization.terminate)
         for _ in range(80):
@@ -289,8 +292,9 @@ def main():
                 assert server_request()[2] == saved[2]
                 print("PASS Identity delegation binds server settings to the exact Authorization command")
 
-                def route_proof():
-                    return mint(native[2]["handle"], action=route_action, resourceOwner=route["owner"],
+                def route_proof(gateway="admin-edge"):
+                    return mint(native[2]["handle"], assertion(gateway, "identity:delegate"),
+                                action=route_action, resourceOwner=route["owner"],
                                 resourceType=route["type"], resourceId=route["id"])[2]["proof"]
 
                 def settings_check(token, permission="server"):
@@ -298,8 +302,12 @@ def main():
                                    {"check": {"organizationId": org, "action": route_action, "resource": route},
                                     "permission": permission}, base=authz_origin)
 
+                # Same authenticated account, application route, and organization.
+                # Only the issuer signed into the delegation differs.
+                assert settings_check(route_proof("edge"))[0] == 403
                 interactive = route_proof()
                 assert settings_check(interactive)[2]["decision"] == "allow"
+                print("PASS Identity binds the administration Gateway to the application settings check")
                 assert settings_check(interactive, "organization")[2]["decision"] == "deny"
                 assert settings_check(mint(native[2]["handle"])[2]["proof"])[0] == 403
                 print("PASS Identity session route checks one settings permission without granting another")
