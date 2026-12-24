@@ -2,6 +2,8 @@
 
 Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
+
 ## Decision
 
 The owner directed on 2026-12-10 that each first-party application and the native credential provider move out of this repository into a repository of its own, built from the plugin template. In scope:
