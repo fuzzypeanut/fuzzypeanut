@@ -24,6 +24,11 @@
     "description": "Open the navigation pane when entering this workspace.",
     "levels": ["personal"], "type": "boolean"
   },
+  "signIn": {
+    "id": "fp.identity.sign-in.providers", "title": "Allowed sign-in providers",
+    "description": "The server limits which enabled providers can be used for sign-in. Each organization can narrow this list further.",
+    "levels": ["server", "organization"], "type": "list", "rule": "limit"
+  },
   "organizationName": {
     "id": "fp.authorization.organization.name", "title": "Organization display name",
     "description": "Set the name members see in the workspace selector.",

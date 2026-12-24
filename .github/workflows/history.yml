@@ -33,6 +33,27 @@ jobs:
             echo "::error::Root commit $roots is not the public publication snapshot."
             exit 1
           fi
+      - name: Keep application and credential provider source in the standalone repositories
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the proposed merged tree to its base. Deleting a frozen
+          # copy is expected. A rename into one of these paths is an addition.
+          paths=(components/{calendar,contacts,contacts-starter,documents,files,fp-auth,mail,presentations,spreadsheets})
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git hash-object -t tree /dev/null)
+          fi
+          # Keep ownership links in existing component READMEs editable during extraction.
+          for path in "${paths[@]}"; do
+            if git cat-file -e "$BASE:$path/README.md" 2>/dev/null; then
+              paths+=(":(exclude)$path/README.md")
+            fi
+          done
+          if ! git diff --exit-code --name-status --no-renames --diff-filter=d "$BASE" HEAD -- "${paths[@]}"; then
+            echo "::error::Change the standalone repository instead of adding or editing an internal copy (PRD 0052)."
+            exit 1
+          fi
       - name: Check blocked commit addresses
         env:
           BLOCKED: ${{ secrets.BLOCKED_COMMIT_EMAILS }}
