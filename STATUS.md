@@ -288,7 +288,3 @@ The owner-approved visual release at `6bf6fcf` was integrated into local main at
 ### PRD 0052 R-6 provider build input (2026-12-23)
 
 The Compose and Helm suite builder and distribution image builder use the standalone fp-auth commit in `compat/suite.json`. The OIDC selection remains independent. Docker checks covered shell syntax, fetching the exact revision, source and migration parity and the local checkout override. The installer workflow checks source and revision labels on AMD64 and ARM64. Hosted results, verified bootstrap and retained-data qualification remain outstanding. The internal directory still exists.
-
-### PRD 0052 Contacts R-7 candidate (2026-12-23)
-
-Contacts is pinned to standalone dev.28 merge `b7e5032`, based on `a8718d7`, whose parent hosted CI, compatibility, dry-run release/install and public-history workflows passed. The frozen `components/contacts-starter` copy is removed in the candidate branch. Local AMD64 Docker frontend and manifest checks passed for Calendar and Contacts. Platform Compose, Helm, upgrade, release and both-architecture qualification remain pending; R-7 is not claimed complete until those checks pass.
