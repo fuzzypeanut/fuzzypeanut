@@ -41,7 +41,7 @@
     "/api/v1/authorization/settings/diagnosis/group-access": {
       "post": {
         "operationId": "checkDiagnosisGroupAccess",
-        "description": "Check one group-derived reference during a settings diagnosis. Requires an administrative delegation, current route access for both people, the diagnosis permission, and explicit diagnostic admission of every candidate group for the route. Allow means at least one of the supplied grants applies. No group membership list is returned. Repeat for each diagnosis.",
+        "description": "Check one group-derived reference during a settings diagnosis. Requires an administrative delegation, current route access for both people, the diagnosis permission, and explicit diagnostic admission of every candidate group for the route. Allow means at least one of the supplied grants applies. No group list is returned. A single-candidate allow discloses membership in that group. Authorized diagnostic callers can distinguish an unadmitted set (403) from an admitted check (200). Repeat for each diagnosis.",
         "security": [{"delegation": []}],
         "requestBody": {
           "required": true,
