@@ -575,14 +575,25 @@ publish_app() {
     mark "published/$app" "$(source_version "$app") $image"
 }
 
-# Publishes every application whose build is not yet in the source, then signs a new index when its entries changed.
+# Publish a local version once. Rebuilding the same source can change the image index digest. Replacing a
+# signed version with those bytes would make an unchanged consumer impossible to reinstall (VERSION_CONFLICT).
 # Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
 publish() {
     say 'Publishing the seven applications to the local source'
-    local app image digest serial=0 recorded='' signer='' key
+    local app version image digest serial=0 recorded='' signer='' key
     for app in "${apps[@]}"; do
-        image=$(image_reference "$app")
-        [[ "$(cat "$state/published/$app" 2>/dev/null)" == "$(source_version "$app") $image" ]] || publish_app "$app"
+        if [[ -f "$state/published/$app" ]]; then
+            read -r version image <"$state/published/$app"
+            if [[ "$version" == "$(source_version "$app")" ]]; then
+                jq -e --arg version "$version" --arg image "$image" '
+                    .version.version == $version and
+                    (.version.images[0] | (.repository + "@" + .index.digest) == $image)
+                ' "$FP_SECRETS_DIR/operator/source-entries/$app.json" >/dev/null ||
+                    fail "$app: missing or inconsistent signed source entry for $version."
+                continue
+            fi
+        fi
+        publish_app "$app"
     done
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
     key=$(cat "$state/index-fingerprint")
