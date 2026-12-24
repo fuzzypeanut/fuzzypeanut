@@ -140,6 +140,15 @@ export async function mount(container, context) {
     configuration_schema = {"type":"object","additionalProperties":False,"required":["limit","credential"],
                             "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
                                           "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
+    test_managed = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
+    if test_managed:
+        manifest["settings"] = [
+            {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
+             "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
+            {"id":plugin+".note", "title":"Note", "description":"Personal note.",
+             "type":"text", "levels":["personal"], "private":True}]
+        manifest["registrations"]["routes"][0]["methods"].append("PUT")
+        managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
     if test_configuration:
         # More than 16 KiB. The ordinary catalog must never carry these payloads.
         manifest["settings"] = [{"id": f"{plugin}.choice-{index}", "title": f"Choice {index}",
@@ -252,7 +261,12 @@ export async function mount(container, context) {
                     claims = json.loads(urlsafe_b64decode(payload+"==="))
                     assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
                     assert claims["organization_id"] == org and claims["resource_owner"] == plugin
-                    assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
+                    if test_managed:
+                        assert claims["action"] == plugin + ".read" and claims["resource_id"] == "calendar"
+                        assert claims["delegated_by"] == "fixture-shell-session"
+                        assert not any(name in self.headers for name in ("Origin","X-FP-Organization","If-Match","Idempotency-Key"))
+                    else:
+                        assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
                     assert claims["resource_type"] == "platform.route" and claims["nbf"] <= time.time() < claims["exp"]
                     return str(UUID(claims["sub"]))
                 except (AssertionError, AttributeError, KeyError, ValueError, InvalidSignature):
@@ -267,7 +281,27 @@ export async function mount(container, context) {
                 self.end_headers()
                 self.wfile.write(body)
 
+            def managed_settings(self):
+                if not self.settings_actor():
+                    return
+                level = self.path.removeprefix(configuration_path + "/")
+                current = managed[level]
+                if self.command == "PUT":
+                    data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if current["revision"] != data["revision"]:
+                        self.settings_response(409, {"code":"STALE_REVISION"})
+                        return
+                    current["revision"] += 1
+                    for key, value in data["values"].items():
+                        if value is None:
+                            current["values"].pop(key,None)
+                        else:
+                            current["values"][key] = value
+                self.settings_response(200,current)
+
             def do_PUT(self):
+                if test_managed:
+                    return self.managed_settings()
                 if not test_configuration or self.path != configuration_path:
                     self.send_error(404)
                     return
@@ -300,6 +334,8 @@ export async function mount(container, context) {
                 self.settings_response(status,payload)
 
             def do_GET(self):
+                if test_managed and self.path.startswith(configuration_path + "/"):
+                    return self.managed_settings()
                 if test_configuration and self.path == configuration_path:
                     if self.settings_actor():
                         with open_settings(folder/"settings.sqlite") as db:

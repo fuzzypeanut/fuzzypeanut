@@ -1,3 +1,4 @@
+pub(crate) mod settings;
 use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
@@ -403,10 +404,8 @@ fn assemble_catalog(checked: Vec<(CandidateRoute, RouteCheck)>, only_plugin: Opt
     Ok((visible_applications, degraded))
 }
 
-async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
-    only_plugin: Option<&str>) -> Result<Catalog>
-{
-    if timeout(CHECK_TIMEOUT, lookup(&app, handle, Some(organization)))
+async fn catalog_routes(app: &App, handle: &str, organization: &str) -> Result<(Vec<CandidateRoute>, serde_json::Value)> {
+    if timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization)))
         .await.map_err(|_| UNAVAILABLE)??.is_none() {
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -418,6 +417,13 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
         .json(&json!({"organization":organization})))).await.map_err(|_| UNAVAILABLE)??;
     let routes: Vec<CandidateRoute> = serde_json::from_value(catalog["routes"].clone()).map_err(|_| UNAVAILABLE)?;
     if routes.len() > 100 { return Err(UNAVAILABLE); }
+    Ok((routes, catalog))
+}
+
+async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
+    only_plugin: Option<&str>) -> Result<Catalog>
+{
+    let (routes, catalog) = catalog_routes(&app, handle, organization).await?;
     use futures_util::StreamExt;
     let checks = futures_util::stream::iter(routes.into_iter()
         .filter(|route| only_plugin.is_none_or(|plugin| plugin == route.plugin_id)).map(|route| {
@@ -522,6 +528,21 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
 }
 
+async fn declarations(app: &App, organization: &str, route: &CandidateRoute) -> Result<Vec<serde_json::Value>> {
+    let plugin = &route.plugin_id;
+    let registry = &app.registry;
+    let proof = app.registry_key.proof("fp.registry", "registry:list-applications",
+        json!({"org":organization,"request":plugin,"fence":route.candidate}))?;
+    let mut reply = timeout(CHECK_TIMEOUT, super::bounded_json_reply(registry.client
+        .post(registry.url("/internal/v1/registry/application-settings",None)).bearer_auth(proof)
+        .json(&json!({"organization":organization,"plugin":plugin,"candidate":route.candidate})),REQUEST_LIMIT))
+        .await.map_err(|_| UNAVAILABLE)??;
+    match reply["settings"].take() {
+        serde_json::Value::Array(items) if !items.is_empty() => Ok(items),
+        _ => Err(UNAVAILABLE),
+    }
+}
+
 /// Look up a signed declaration only when requested. Declarations are public metadata,
 /// but visibility of an installation and access to its settings are member-scoped.
 pub async fn application_settings(State(app): State<Arc<App>>,
@@ -545,14 +566,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
     if binding["route"]["pluginId"] != plugin || binding["destination"]["candidate"] != route.candidate {
         return Err(DENIED);
     }
-    let registry = &app.registry;
-    let proof = app.registry_key.proof("fp.registry", "registry:list-applications",
-        json!({"org":organization,"request":plugin,"fence":route.candidate}))?;
-    let reply = timeout(CHECK_TIMEOUT, super::bounded_json_reply(registry.client
-        .post(registry.url("/internal/v1/registry/application-settings",None)).bearer_auth(proof)
-        .json(&json!({"organization":organization,"plugin":plugin,"candidate":route.candidate})),REQUEST_LIMIT))
-        .await.map_err(|_| UNAVAILABLE)??;
-    let settings = reply["settings"].as_array().filter(|items| !items.is_empty()).ok_or(UNAVAILABLE)?;
+    let settings = declarations(&app, organization, &route).await?;
     // Recheck current eligibility, permission, workload and exact binding before disclosure.
     access.check(&binding).await?;
     Ok(([(header::CACHE_CONTROL,"no-store")],

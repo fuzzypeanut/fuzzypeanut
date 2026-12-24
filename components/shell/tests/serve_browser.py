@@ -250,6 +250,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     manage_members = "platform.groups.members.manage"
     test_server_settings = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
     manage_server = "platform.settings.server.manage"
+    manage_organization = "platform.settings.organization.manage"
     test_profile = os.environ.get("FP_TEST_ORGANIZATION_PROFILE") == "1"
     manage_profile = "platform.organizations.profile.manage"
     test_members = os.environ.get("FP_TEST_ORGANIZATION_MEMBERS") == "1"
@@ -290,7 +291,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     if test_source_install:
         actions.extend(install_actions)
     if test_server_settings:
-        actions.append(manage_server)
+        actions.extend([manage_server, manage_organization])
     if test_profile or test_server_settings:
         actions.append(manage_profile)
     if test_members:
@@ -409,10 +410,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             groups.update({"helpers":{}, "privileged":{"allow":["platform.audit.read"]},
                            "restricted":{"deny":["platform.audit.read"]}})
         if test_server_settings and organization == "org-household":
-            scopes.append(manage_server)
-            entitlements.append({"actorId":actor,"effect":"allow","action":manage_server,
-                "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
-                            "id":organization,"capabilityVersion":"1.0.0"}})
+            for action in (manage_server, manage_organization):
+                scopes.append(action)
+                entitlements.append({"actorId":actor,"effect":"allow","action":action,
+                    "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                                "id":organization,"capabilityVersion":"1.0.0"}})
         if (test_profile or test_server_settings) and organization == "org-household":
             scopes.append(manage_profile)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_profile,
@@ -443,6 +445,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for server in servers:
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
+    if test_server_settings:
+        enable()
     if test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
@@ -517,7 +521,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     authorization = stack.enter_context(subprocess.Popen(["/app/fp-authorization"], env=dict(os.environ,
         FP_AUTHORIZATION_LISTEN=f"{listen}:8445", FP_DATABASE_URL_FILE=database("authorization","second","runtime"),
         FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling),
-        **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household"} if test_server_settings else {}))))
+        **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household", "FP_DELEGATION_ISSUER":"fixture-delegate",
+            "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"} if test_server_settings else {}))))
     stack.callback(authorization.terminate)
     def resume_authorization():
         if authorization.poll() is None:
@@ -698,6 +703,17 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for _ in range(600):
         assert gateway.poll() is None
         if test_server_settings:
+            revoke = state / "revoke-managed-settings"
+            if revoke.exists():
+                revoke.unlink()
+                from psycopg import connect
+                with connect(Path(database("authorization","second","migration")).read_text()) as db:
+                    revision, current = db.execute(
+                        "SELECT revision,snapshot FROM organization_policy WHERE organization_id='org-household'"
+                    ).fetchone()
+                current["entitlements"] = [e for e in current["entitlements"] if e["action"] != manage_organization]
+                policy.write_text(json.dumps(current))
+                admin("authorization","second","install-policy","fixture","org-household",str(revision),str(policy))
             for tenant in ("org-unrelated", "org-work"):
                 trigger = state / ("create-" + tenant)
                 if trigger.exists():
