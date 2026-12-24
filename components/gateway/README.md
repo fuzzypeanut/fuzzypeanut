@@ -36,6 +36,8 @@ Gateway secret for Compose or Helm. Admit the public key in Identity for
 `identity:administer-accounts` and provision account administrators through
 the protected Identity operator path.
 
+For server sign-in limits, enable authentication policy administration, grant `platform.settings.server.manage` in Authorization's `FP_SETTINGS_ADMIN_ORGANIZATION` and admit the administrative signer for `identity:administer-server-provider-policy`. Identity also checks current installation account administration. Set `localProviderId` alongside `localAuth` on both Gateways to the local provider ID configured in Identity. Without this ID a legacy Gateway skips the local provider check before submitting credentials and refuses to configure a server restriction. Identity still enforces the policy when establishing a session. The complete-suite installer sets this on both deployment targets. Provider enrollment, activation and multi-factor requirements are unchanged.
+
 Enable native organization sign-in policy with `authenticationPolicyAdministration: true` on the administrative origin. Admit the dedicated administrative signer for `identity:administer-provider-policy` and provision the scoped `platform.organizations.authentication.manage` grant in Authorization. The Identity service requires current installation account administration for this workflow.
 
 Use the `__Host-fp_session` cookie and an explicit `X-FP-Organization`

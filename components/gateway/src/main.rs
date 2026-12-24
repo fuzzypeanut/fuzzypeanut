@@ -116,6 +116,7 @@ struct Config {
     /// DNS suffix of workload service names, such as `fp-workloads.svc.cluster.local` on Kubernetes.
     workload_domain: Option<String>,
     local_auth: Option<AuthorityConfig>,
+    local_provider_id: Option<String>,
     federation: Option<FederationConfig>,
     audit: Option<AuditConfig>,
     session_key: Option<KeyConfig>,
@@ -276,6 +277,7 @@ struct App {
     dynamic: Option<DynamicWorkloads>,
     slots: Arc<Semaphore>,
     local_auth: Option<Peer>,
+    local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
     federation: BTreeMap<String, (Peer, Url)>,
     federated_account_linking: bool,
@@ -355,6 +357,8 @@ impl App {
             Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?, Signer::load(config.key)?))
         }).transpose()?;
         let session_key = config.session_key.map(Signer::load).transpose()?;
+        if config.local_provider_id.as_ref().is_some_and(|id| local_auth.is_none() || session_key.is_none()
+            || !identifier(id) || federation.contains_key(id)) { return Err(INVALID); }
         let session_revocation_key = config.session_revocation_key.map(Signer::load).transpose()?;
         let membership_key = config.membership_key.map(Signer::load).transpose()?;
         if !config.administration_only && (config.account_administration_key.is_some() || config.registry_catalog_key.is_some()) {
@@ -376,6 +380,7 @@ impl App {
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
         Ok(Self { public_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+            local_provider_id:config.local_provider_id,
             account_administration_key, local_enrollment:config.local_enrollment,
             account_role_administration:config.account_role_administration,
             authentication_policy_administration:config.authentication_policy_administration,
@@ -768,6 +773,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/groups", axum::routing::get(browser::admin_policy).post(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/admin/group-permissions", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/application-access", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/server-authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-providers", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/authentication-providers/{provider}", axum::routing::put(browser::admin_policy))
