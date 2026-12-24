@@ -41,10 +41,15 @@
     "/settings/organization": {
       "get": {
         "operationId": "readOrganizationSettings",
+        "parameters": [{
+          "in": "header", "name": "X-FP-Include-Inherited", "required": false,
+          "description": "Request the server layers that affect this organization. Requires the same organization permission and grants no server access.",
+          "schema": {"type": "string", "enum": ["server"]}
+        }],
         "responses": {
           "200": {
-            "description": "Snapshot",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Snapshot"}}}
+            "description": "Organization snapshot. Only when requested, an application may also return inherited server values.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrganizationSnapshot"}}}
           },
           "403": {"description": "Access denied"}
         }
@@ -64,7 +69,7 @@
           "400": {"description": "Invalid value, level, lock or range"},
           "409": {
             "description": "Write conflict",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict", "not": {"required": ["organizations"]}}}}
           }
         }
       }
@@ -95,7 +100,7 @@
           "400": {"description": "Invalid value, level, lock or range"},
           "409": {
             "description": "Write conflict",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Conflict"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PersonalConflict"}}}
           }
         }
       }
@@ -186,7 +191,22 @@
         ]
       },
       "ResolvedItem": {
-        "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "source": {"enum": ["server", "organization", "personal"]}, "locked": {"type": "boolean"}}, "required": ["value", "source"]}, {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"value": {"type": "string"}, "source": {"enum": ["server", "organization", "personal"]}}, "required": ["value", "source"]}, "maxItems": 30000}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}, "minSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "maxSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "value": {"type": "number"}}, "required": ["min", "max", "minSource", "maxSource", "value"]}, {"type": "null"}]
+        "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "source": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "locked": {"type": "boolean"}}, "required": ["value", "source"], "not": {"required": ["locked"], "properties": {"source": {"type": "null"}, "locked": {"const": true}}}}, {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"value": {"type": "string"}, "source": {"enum": ["server", "organization", "personal"]}}, "required": ["value", "source"]}, "maxItems": 30000}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}, "minSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "maxSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "value": {"type": "number"}, "valueSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}}, "required": ["min", "max", "minSource", "maxSource", "value"]}, {"type": "null"}]
+      },
+      "ManagedValues": {
+        "type": "object",
+        "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
+        "additionalProperties": {"$ref": "#/components/schemas/Layer"}
+      },
+      "OrganizationSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+          "values": {"$ref": "#/components/schemas/ManagedValues"},
+          "inherited": {"$ref": "#/components/schemas/ManagedValues", "description": "Non-private server layers for settings declared at both levels. An empty map means none are set. Omission means the application did not supply them."}
+        },
+        "required": ["revision", "values"]
       },
       "Snapshot": {
         "type": "object",
@@ -247,8 +267,19 @@
         },
         "required": ["values"]
       },
+      "PersonalConflict": {
+        "oneOf": [
+          {"type": "object", "additionalProperties": false, "properties": {"code": {"enum": ["STALE_REVISION", "REQUEST_ID_REUSED"]}}, "required": ["code"]},
+          {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFLICT"}, "min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}, "required": ["code", "min", "max"]}
+        ]
+      },
       "Conflict": {
-        "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"code": {"enum": ["STALE_REVISION", "REQUEST_ID_REUSED"]}}, "required": ["code"]}, {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFLICT"}, "min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}, "required": ["code", "min", "max"]}, {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFIRMATION_REQUIRED"}, "confirmation": {"type": "string", "minLength": 1}, "organizations": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}}, "required": ["code", "confirmation", "organizations"]}]
+        "oneOf": [
+          {"$ref": "#/components/schemas/PersonalConflict"},
+          {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "STALE_CONFIRMATION"}}, "required": ["code"]},
+          {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "LIMIT_CONFIRMATION_REQUIRED"}, "confirmation": {"type": "string", "minLength": 1}, "organizations": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}}, "required": ["code", "confirmation", "organizations"]},
+          {"type": "object", "additionalProperties": false, "properties": {"code": {"const": "DELETION_CONFIRMATION_REQUIRED"}, "confirmation": {"type": "string", "minLength": 1}, "members": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}, "items": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}, "graceDays": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}, "organizations": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}}, "required": ["code", "confirmation", "members", "items", "graceDays"]}
+        ]
       }
     }
   }
