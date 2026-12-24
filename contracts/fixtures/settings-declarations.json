@@ -73,5 +73,13 @@
     "type": "number",
     "rule": "limit",
     "perResource": "org.fuzzypeanut.calendar.collection"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.used-bytes",
+    "title": "Storage used",
+    "description": "Storage used by this member in bytes.",
+    "levels": ["personal"],
+    "type": "number",
+    "readOnly": true
   }
 ]

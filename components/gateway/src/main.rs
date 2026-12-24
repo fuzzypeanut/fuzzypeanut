@@ -499,18 +499,22 @@ impl Access {
         Ok(delegated.to_owned())
     }
 
-    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
-        let (workload,principal) = self.peer(binding)?;
-        let identity = &self.app.identity;
+    fn route_check(&self, binding: &Value) -> Result<Value> {
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
         let id = route["routeId"].as_str().ok_or(UNAVAILABLE)?;
         let action = route["permission"].as_str().ok_or(UNAVAILABLE)?;
+        Ok(json!({"organizationId":self.org,"action":action,
+                "resource":{"organizationId":self.org,"owner":owner,"type":"platform.route",
+                    "id":id,"capabilityVersion":"1.0.0"}}))
+    }
+
+    async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
+        let (workload,principal) = self.peer(binding)?;
+        let identity = &self.app.identity;
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
-            .bearer_auth(delegated).json(&json!({"organizationId":self.org,"action":action,
-                "resource":{"organizationId":self.org,"owner":owner,"type":"platform.route",
-                    "id":id,"capabilityVersion":"1.0.0"}}))).await?;
+            .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
@@ -760,6 +764,11 @@ async fn serve() -> Result<()> {
         .route("/api/v1/ui/{organization}/{plugin}/{digest}", axum::routing::get(browser::module_asset))
         .route("/api/v1/registry/contributions", axum::routing::get(browser::applications))
         .route("/api/v1/registry/settings/{plugin}", axum::routing::get(browser::application_settings))
+        .route("/api/v1/admin/application-diagnosis/{member}", axum::routing::get(browser::settings::diagnostic_apps))
+        .route("/api/v1/admin/application-diagnosis/{member}/{plugin}", axum::routing::get(browser::settings::diagnose))
+        .route("/api/v1/admin/application-settings/{level}", axum::routing::get(browser::settings::list))
+        .route("/api/v1/admin/application-settings/{level}/{plugin}",
+            axum::routing::get(browser::settings::manage).put(browser::settings::manage))
         .route("/api/v1/session/organizations", axum::routing::get(browser::organizations))
         .route("/api/v1/session", axum::routing::get(browser::current))
         .route("/api/v1/session/appearance", axum::routing::get(browser::appearance).put(browser::appearance))

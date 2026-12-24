@@ -83,6 +83,16 @@ checks the application and its effective settings route against the same active
 candidate. Fetch the values separately. Discovery grants no access to an
 operation, and a missing declaration does not disable configuration v1.
 
+On the administrative origin, `GET /api/v1/admin/application-settings/{level}`
+lists applications with a signed declaration at `server` or `organization` and
+the corresponding grants. It reads no setting values. Append `/{plugin}` to
+read a single stored snapshot or PUT a settings v1 patch. Both return the
+level's declarations and `snapshot`. Supply `X-FP-Organization` even for the
+server level. Writes require the same origin. The Gateway derives the path
+and workload from the active candidate and checks the read permission, write
+permission for changes, and independent management grant. The application
+still checks the grant on every request, including retries.
+
 ## Settings v1 HTTP contract
 
 [OpenAPI 3.1](v1.openapi.json) defines the five routes for PRD 0066 S-3. Replace
@@ -109,6 +119,26 @@ belongs to that organization before retrieving values. Apply the same checks
 on replay. Return a generic refusal without distinguishing foreign members.
 Only diagnosis accepts a target member, and it has no write operation.
 
+### Inherited server values
+
+On `GET /settings/organization` the administrative Gateway requests
+`X-FP-Include-Inherited: server`. Check the organization permission as usual.
+Read the organization's snapshot and the server layers that apply to it in one
+consistent read. Return those layers in a separate `inherited` map beside
+`revision` and `values`. Include only settings declared at both levels.
+Omit private values, references and resource IDs. For a per-resource limit
+return only the shared bounds. Never include a server revision, affected
+organizations, member details or settings declared only at server level.
+
+The Gateway validates this map against the active signed declaration and
+exposes it beside the Shell's `snapshot`. An empty map means no server layers
+are set. Older applications may omit the map. Without the header, return
+the ordinary snapshot. Keep the map out of writes and receipts. Clients
+refresh it after saving. The application enforces current locks and limits
+even if the editor has an older view. This read grants no server access.
+
+### Writes and replay
+
 A snapshot holds the revision and explicitly stored values for one scope.
 PUT applies a nonempty map of changes atomically. Omitted keys are unchanged
 and null removes a local choice. Reject unknown IDs and undeclared levels,
@@ -129,6 +159,31 @@ only to an administrator entitled to see the affected organizations. Bind
 the opaque confirmation to that actor, scope, proposed values, revisions and
 impact. Repeat with a fresh request ID. Recheck permission and impact before
 commit. A lower-level conflict returns LIMIT_CONFLICT with the permitted range.
+
+When a limit would delete authoritative content sooner, or the application's
+retention policy requires the same safeguard for other stored data, return a
+409 with code `DELETION_CONFIRMATION_REQUIRED`, an opaque `confirmation`,
+nonnegative counts `members` and `items`, and a `graceDays` delay of **at least
+one full day**. Honor that delay after confirmation. Each application's PRD
+defines the delay and the treatment of data that can be fetched again from
+an authoritative source. Use whole numbers within the safe integer range.
+Return only counts for members and items, without names or IDs.
+A server change that also overrides saved organization bounds must list those
+`organizations` in the same challenge. An organization response must omit that
+field. Keep using `LIMIT_CONFIRMATION_REQUIRED` for server conflicts without a
+deletion warning. The administrator can cancel or explicitly confirm the same
+values with the same revision and a new request ID. Recheck authorization,
+the proposed change, the grace period and the affected population at commit.
+Bind to the affected organizations, their relevant revisions, the affected
+members and the items at risk. Matching counts alone do not establish that
+the same people and content are affected. A challenge expires if that set
+changes, including a replacement that leaves the count unchanged.
+
+A changed snapshot revision returns `STALE_REVISION`. If the revision still
+matches but a submitted confirmation has expired or no longer matches, return
+409 with only `{"code":"STALE_CONFIRMATION"}`. Discard the token, keep the
+draft and submit it again without confirmation and with a fresh request ID
+to obtain a current review. Neither conflict changes the stored settings.
 A confirmation never bypasses an application's warning or retention delay.
 
 Effective responses use the shared SDK outputs. A merged list can include up
@@ -137,6 +192,45 @@ to 30,000 distinct sourced entries. For a private diagnostic result return only
 source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
+
+## Built-in defaults
+
+For a plain value or an override, return a built-in default as
+`{"value":false,"source":null}` when no level supplied a choice. A default
+cannot be locked. The value still follows the signed type. An explicit
+choice of the same value has its own level. A null result for the entire
+setting means there is no effective value. Private diagnostic markers and
+computed measurements retain their separate rules below.
+
+## Source of a number within limits
+
+The source of the effective number can differ from the sources of its bounds.
+For example, a member can choose 14 days within an organization's maximum of
+14, or the maximum can reduce a saved choice of 25 to 14. Only the application
+knows which happened.
+
+In effective and diagnostic responses a numeric limit can include
+`valueSource`. Use the declared level that supplied the number. If a bound
+changed it, use the source of that bound. An explicit choice equal to a bound
+keeps its own source. Use `null` for an unchanged built-in default with no
+choice at any level. Omission means that the application did not supply this
+information. Never infer a choice from the displayed number alone. Keep
+`minSource` and `maxSource` unchanged. Writes cannot specify any source.
+
+## Read-only values
+
+A signed `"readOnly": true` field describes a number the application computes for
+the selected member in the current organization. For example, a storage service
+can report the number of bytes used. Use only the personal level. A read-only
+field cannot be private, a record reference, a resource map or a combining rule.
+
+Return `{"value":128,"source":"personal"}` for that field in the member's
+effective response and in an authorized diagnosis. The source identifies whose
+usage is measured. Label the value as calculated and include any unit in the
+signed title, for example `Storage used in bytes`. A member makes no choice
+for this field. Do not include names, paths or item IDs. Omit the field from
+stored snapshots. Reject writes including clears and mixed patches atomically,
+without changing the revision. A declaration grants no access to another member.
 
 ## Personal resource values
 
@@ -171,8 +265,9 @@ choice on another. Other collections keep their choices.
   retries. Check that a referenced record belongs to the selected resource.
   Refuse the whole request generically if any check fails. Use existing
   revision and replay rules for the complete change.
-- For a numeric limit, store server and organization bounds once. Apply the
-  existing limit helpers independently for each resource, including those
+- For a numeric limit, store server and organization bounds once. Each managed
+  level uses ordinary `min` and `max` bounds, never a `byResource` map. Apply
+  the existing limit helpers independently for each resource, including those
   without a personal choice. Effective results use the same `byResource`
   keys with each resolved value and its sources.
 - Diagnosis requires the target member's resource access and the caller's
