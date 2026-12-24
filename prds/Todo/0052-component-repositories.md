@@ -178,15 +178,9 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Files service and browser suites; this repository runs them on AMD64 only.
 - The weekly latest-platform run starts once files#1 is merged.
 
-**Interim, until releases exist.**
-- The fp-auth limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- `tests/signed/` and `tests/owner-dev.mjs` run only from `components/files` here. Mail's `files-interop.sh` also uses `components/files` here.
-- The standalone Files repository is authoritative; the internal copy is frozen pending removal under R-7.
+**Files R-7 candidate, 2026-12-23.** Files changes land only in [fuzzypeanut/files](https://github.com/fuzzypeanut/files). The suite pins `80ebbd6` with its standalone dev.8 version and retention race fix. The standalone repository contains counterparts for all 65 removed files. All seven migrations and the public OpenAPI files retain their Git blob IDs. The platform keeps its qualification jobs and runs the standalone tests. Signed interoperability uses the pinned Files packager and fixtures.
 
-**Remaining.**
-- R-5: Files signed releases, after the PRD 0040 owner setup.
-- R-6: Files in the official source index, and `suite.sh` installing it from there.
-- R-7: remove `components/files` and its `frontend`, `service`, `files-browser` and `unit` jobs and owner-dev paths once R-6 passes.
+The [standalone dry run](https://github.com/fuzzypeanut/files/actions/runs/51408482758) and [compatibility tests](https://github.com/fuzzypeanut/files/actions/runs/51408482608) passed. Require platform Compose and Helm qualification, retained-data upgrade checks and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
 **Pattern for the remaining applications (Contacts, Mail, Calendar).** Where Files differs from the fp-auth pilot:
 1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, to preserve existing history and layout during extraction; subsequent changes belong only in the standalone repository. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
