@@ -26,6 +26,16 @@ manifest="components/$component/Cargo.toml"
 if $standalone; then
     dir="$source"
     manifest=Cargo.toml
+    for file in LICENSE NOTICE; do
+        if [[ ! -f "$dir/$file" || ! -s "$dir/$file" || -L "$dir/$file" ]]; then
+            echo "$component: expected a nonempty $file in the standalone repository." >&2
+            exit 1
+        fi
+    done
+    if [[ -f "$dir/Cargo.toml" && ( ! -f "$dir/Cargo.lock" || ! -s "$dir/Cargo.lock" || -L "$dir/Cargo.lock" ) ]]; then
+        echo "$component: standalone Rust builds require Cargo.lock." >&2
+        exit 1
+    fi
 fi
 [[ "$component" =~ ^[a-z0-9-]+$ && -d "$dir" ]] || { echo "Unknown component $component" >&2; exit 2; }
 mkdir -p "$1"
