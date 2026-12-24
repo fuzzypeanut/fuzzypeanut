@@ -205,6 +205,8 @@ struct CandidateRoute {
     navigation: Option<Navigation>,
     #[serde(default)]
     configuration: bool,
+    #[serde(default)]
+    has_settings: bool,
     #[serde(skip)]
     configuration_path: Option<String>,
 }
@@ -506,11 +508,49 @@ pub async fn applications(State(app): State<Arc<App>>, request: Request) -> Resu
         let parent = parents.remove(&route.plugin_id);
         let mut item = json!({"pluginId":route.plugin_id,"label":route.label,"entryDigest":entry,
             "optionalCapabilities":capabilities,"configurationPath":route.configuration_path});
+        if route.has_settings && !route.configuration { item["hasSettings"] = json!(true); }
         if let Some(parent) = parent { item["navigationParent"] = json!(parent); }
         item
     }).collect();
     Ok(([(header::CACHE_CONTROL, "no-store")],
         axum::Json(json!({"applications":summary,"actions":actions,"points":points}))).into_response())
+}
+
+/// Look up a signed declaration only when requested. Declarations are public metadata,
+/// but visibility of an installation and access to its settings are member-scoped.
+pub async fn application_settings(State(app): State<Arc<App>>,
+    axum::extract::Path(plugin): axum::extract::Path<String>, request: Request) -> Result<Response>
+{
+    if app.administration_only { return Err(StatusCode::NOT_FOUND); }
+    if !super::identifier(&plugin) || request.uri().query().is_some() || request.uri().path().contains('%') {
+        return Err(INVALID);
+    }
+    let organization = unique_header(request.headers(), "x-fp-organization")
+        .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let mut catalog = authorized_catalog(app.clone(), &handle, organization, Some(&plugin)).await?;
+    let route = catalog.visible.remove(&plugin).filter(|r| r.has_settings && !r.configuration).ok_or(DENIED)?;
+    let path = format!("{}/settings",route.path);
+    // A nested effective route can have a different permission from the application root.
+    let access = super::Access { app:app.clone(), org:organization.to_owned(), handle,
+        path:format!("{path}/effective"), method:axum::http::Method::GET };
+    if !super::canonical_path(&access.path) { return Err(DENIED); }
+    let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
+    if binding["route"]["pluginId"] != plugin || binding["destination"]["candidate"] != route.candidate {
+        return Err(DENIED);
+    }
+    let registry = &app.registry;
+    let proof = app.registry_key.proof("fp.registry", "registry:list-applications",
+        json!({"org":organization,"request":plugin,"fence":route.candidate}))?;
+    let reply = timeout(CHECK_TIMEOUT, super::bounded_json_reply(registry.client
+        .post(registry.url("/internal/v1/registry/application-settings",None)).bearer_auth(proof)
+        .json(&json!({"organization":organization,"plugin":plugin,"candidate":route.candidate})),REQUEST_LIMIT))
+        .await.map_err(|_| UNAVAILABLE)??;
+    let settings = reply["settings"].as_array().filter(|items| !items.is_empty()).ok_or(UNAVAILABLE)?;
+    // Recheck current eligibility, permission, workload and exact binding before disclosure.
+    access.check(&binding).await?;
+    Ok(([(header::CACHE_CONTROL,"no-store")],
+        axum::Json(json!({"path":path,"settings":settings}))).into_response())
 }
 
 pub async fn module_asset(State(app): State<Arc<App>>,
@@ -1860,7 +1900,7 @@ mod catalog_tests {
     fn route(plugin: &str, configuration: bool) -> CandidateRoute {
         let path = if configuration { format!("/api/v1/plugins/{plugin}/configuration") } else { format!("/apps/{plugin}/") };
         CandidateRoute { plugin_id: plugin.into(), label: plugin.into(), path, candidate: format!("sha256:{plugin}"),
-            entry_digest: None, navigation: None, configuration, configuration_path: None }
+            entry_digest: None, navigation: None, configuration, has_settings: false, configuration_path: None }
     }
 
     fn plugins(applications: &Applications) -> Vec<&str> { applications.keys().map(String::as_str).collect() }
