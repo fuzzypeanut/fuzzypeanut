@@ -253,7 +253,17 @@ path.write_text(json.dumps({"egressProfiles": {"mail-destinations": {"composeNet
 os.chown(path, -1, 999); path.chmod(0o640)' "$mailnet" "$storagenet" "$externalnet" "$org"
 mail_configure inputs "${scope[mail]}" "$(id -u)"
 files_configure inputs "${scope[files]}" "$(id -u)"
-# Consumers activate with no providers, then discover them as they become eligible.
+# Each signed editor must fail before Files is available, without leaving an intent.
+for app in "${office_apps[@]}"; do
+    if operator registry registry catalog intent "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "$app-without-files" \
+        >"$state/$app-refusal.log" 2>&1 || ! grep -Fxq DEPENDENCY_MISSING "$state/$app-refusal.log"; then
+        echo "Expected DEPENDENCY_MISSING from $app before Files" >&2
+        exit 1
+    fi
+done
+pass "Registry refused each signed editor before Files was active"
+
+# Files has no reverse dependency on its contributors. Mail discovers all four resource providers.
 for app in mail files "${office_apps[@]}"; do
     operator registry registry catalog intent "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "$app-interop" >"$state/intent-$app.json"
     fence[$app]=$(operator registry registry catalog prepare-execution "$org" "$app-interop" /packages | jq -er .fence)
@@ -283,13 +293,16 @@ jq -e '(.workloadSecrets.api | sort) == ["files-external-storage-credential","fi
     and (.workloadEgress.api | sort) == ["files-external-storage","files-object-storage"]' "$state/intent-files.json" >/dev/null
 jq -e '.bindings == {}' "$state/intent-files.json" "$state/intent-mail.json" >/dev/null
 operator registry registry catalog optional-capabilities "$org" >"$evidence/bindings.json"
-for capability in documents spreadsheets presentations; do
-    jq -e --arg c "org.fuzzypeanut.$capability.resources" '.bindings | any(.consumer=="org.fuzzypeanut.files" and .capability==$c)' "$evidence/bindings.json" >/dev/null
+jq -e '.bindings | all(.consumer!="org.fuzzypeanut.files")' "$evidence/bindings.json" >/dev/null
+for app in "${office_apps[@]}"; do
+    jq -e --arg action "org.fuzzypeanut.$app/open-editor" '
+        .actions | any(.point=="org.fuzzypeanut.files.office-editors" and .action==$action and .status=="served")
+    ' "$evidence/bindings.json" >/dev/null
 done
 for capability in files documents spreadsheets presentations; do
     jq -e --arg c "org.fuzzypeanut.$capability.resources" '.bindings | any(.consumer=="org.fuzzypeanut.mail" and .capability==$c)' "$evidence/bindings.json" >/dev/null
 done
-pass "Mail and Files installed before their providers and gained compatible bindings without consumer reinstallation"
+pass "Files received all three editor contributions without reverse bindings and Mail gained all four optional capabilities"
 
 step "Enable the recipient directory for Files and the Office providers"
 office_configure directory "$org" office-team \
