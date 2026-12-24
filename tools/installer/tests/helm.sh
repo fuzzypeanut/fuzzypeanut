@@ -237,6 +237,35 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
+# Simulate kubelet image garbage collection while a workload is stopped.
+# Remove only this test's locally built Contacts tag and approved digest alias.
+contacts_image=$(sed -n '5p' "$FP_HOME/state/workload-contacts")
+[[ "$contacts_image" =~ ^docker[.]io/fuzzypeanut-contacts@sha256:[0-9a-f]{64}$ ]]
+contacts_reference=docker.io/library/${contacts_image#docker.io/}
+$FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$contacts_reference") ]]
+# Also check the window between submission and readiness. The rollout client
+# here reports a miss until the real node has the exact alias again.
+(
+    home=$FP_HOME
+    auth_services=()
+    check_shells() { :; }
+    source tools/installer/kubernetes.sh
+    fp_source=local
+    FP_SECRETS_DIR=$FP_HOME/runtime
+    FP_SUITE_TAG=$(cat "$FP_HOME/tag")
+    kubectl() {
+        [[ "$*" == *" rollout status deployment/$contacts_host "* ]] || exit 1
+        node_ctr images ls -q "name==$contacts_reference" | grep -Fx "$contacts_reference" >/dev/null
+    }
+    contacts_host=$(sed -n '2p' "$FP_HOME/state/workload-contacts")
+    workload_ready "$contacts_host" contacts "$contacts_image" "$FP_SUITE_TAG"
+)
+# Restart also needs the platform images, before application reconciliation.
+controller_image="docker.io/library/fuzzypeanut-deployment-controller:$(cat "$FP_HOME/tag")"
+$FP_CTR -n k8s.io images rm "$controller_image" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$controller_image") ]]
+$FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
 bash "$suite" start
 workloads_running 'after stop and start'
 forward

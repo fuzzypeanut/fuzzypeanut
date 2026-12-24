@@ -680,6 +680,9 @@ source_install() {
           active) break ;;
           refused|withdrawn) fail "$app was not installed ($outcome $(jq -r '.code // empty' <<<"$status")). See suite.sh status." ;;
         esac
+        # Source installs provision asynchronously. Recheck once while waiting
+        # in case the node collected the image before migration or rollout.
+        if (( attempt == 5 )); then prepare_image "$app"; fi
         sleep 2
     done
     [[ "$outcome" == active ]] || {
@@ -758,15 +761,15 @@ source_applications() {
 reconcile_applications() {
     local app fence request approved plugin entry
     local -A seen=()
-    local -a started=()
+    local -a started=() image=()
     follow_workloads
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
         { read -r fence; read -r _; read -r request; read -r _; read -r approved; } <"$state/workload-$app"
         seen[$request]=1
-        prepare_image "$app" "$approved"
+        prepare_image "$app" "$approved" "${1:-$FP_SUITE_TAG}"
         if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
-            started+=("$request $fence $app")
+            started+=("$request $fence $app $approved")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
         fi
@@ -781,9 +784,14 @@ reconcile_applications() {
     done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
     for entry in "${started[@]}"; do
-        read -r request fence plugin <<<"$entry"
-        observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" ||
+        read -r request fence plugin approved <<<"$entry"
+        image=()
+        if [[ -n "$approved" ]]; then image=("$plugin" "$approved" "${1:-$FP_SUITE_TAG}"); fi
+        if ! observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" "${image[@]}"; then
+            # During an update return to the backup instead of reporting success with an unavailable workload.
+            (( $# == 0 )) || fail "$plugin did not become ready during update."
             printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
+        fi
     done
 }
 
@@ -940,6 +948,11 @@ check_backup() {
     [[ "$tag" == "$revision" ]] || fail "This backup belongs to revision $tag. Restore it with that revision's own installer. Nothing was changed."
     if [[ "$fp_source" == release ]]; then
         tar xzOf "$source/installation.tar.gz" verified-plan/plan.json | require_release_images "$tag"
+        if [[ "$FP_TARGET" == helm ]]; then
+            tar xzOf "$source/installation.tar.gz" runtime/sources/official/index.json |
+                release_application_images "$(architecture)" "" >/dev/null ||
+                fail 'The backup lacks a usable application index. Nothing was changed.'
+        fi
     else
         # shellcheck disable=SC2046
         require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
@@ -965,7 +978,7 @@ restore() {
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
-    import_images
+    import_images restore
     restore_objects <"$source/storage.tar.gz"
     restore_cluster "$source"
     database_up
@@ -1039,17 +1052,25 @@ source_upgrade_app() {
     request=$(cat /proc/sys/kernel/random/uuid)
     registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
+    # Retiring a stateful workload can outlast the node's image cache. The
+    # migration Pod needs the replacement image before its Deployment exists.
+    prepare_image "$app"
     controller provision "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
         fail "$app $version could not be provisioned."
     controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
         fail "$app $version did not start."
+    # A newly submitted Deployment has no running observation yet. Use the
+    # replacement fence, never the retired workload's host, for the second pass.
+    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
+    observe_running "$host" "$request" "$fence" "$app" ||
+        fail "$app $version did not reach running state."
     for attempt in $(seq 1 60); do
         if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then break; fi
         outcome="FAILED $outcome"
         sleep 2
     done
     if [[ "$outcome" == FAILED* ]]; then
-        workload_logs "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")"
+        workload_logs "$host"
         fail "$app $version did not become ready: ${outcome#FAILED }"
     fi
     record_workload "$app" "$request" "$fence"
@@ -1130,7 +1151,8 @@ update() {
         registry migrate >/dev/null
         printf '%s\n' "$new" >"$home/tag"
         start_platform
-        reconcile_applications
+        # These fences still authorize the previous builds until their replacements are approved.
+        reconcile_applications "$old"
         say 'Upgrading applications whose signed release changed'
         changed=()
         for app in "${apps[@]}"; do
