@@ -38,6 +38,24 @@
         }
       }
     },
+    "/api/v1/authorization/settings/diagnosis/group-access": {
+      "post": {
+        "operationId": "checkDiagnosisGroupAccess",
+        "description": "Check one group-derived reference during a settings diagnosis. Requires an administrative delegation, current route access for both people, the diagnosis permission, and explicit diagnostic admission of every candidate group for the route. Allow means at least one of the supplied grants applies. No group membership list is returned. Repeat for each diagnosis.",
+        "security": [{"delegation": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DiagnosisGroupAccessCheck"}}}
+        },
+        "responses": {
+          "200": {"description": "A decision for this reference only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthorizationDecision"}}}},
+          "400": {"description": "Invalid target, route or candidate set"},
+          "401": {"description": "Missing, expired or invalid delegation"},
+          "403": {"description": "Delegation or diagnostic scope not authorized"},
+          "503": {"description": "Current policy unavailable"}
+        }
+      }
+    },
     "/api/v1/authorization/check": {
       "post": {
         "operationId": "checkAuthorization",
@@ -87,6 +105,14 @@
         "if": {"properties": {"permission": {"const": "diagnose"}}},
         "then": {"required": ["memberId"]},
         "else": {"not": {"required": ["memberId"]}}
+      },
+      "DiagnosisGroupAccessCheck": {
+        "type": "object", "additionalProperties": false, "required": ["check", "memberId", "groupIds"],
+        "properties": {
+          "check": {"$ref": "#/components/schemas/AuthorizationCheck"},
+          "memberId": {"type": "string", "format": "uuid"},
+          "groupIds": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128}}
+        }
       },
       "ResourceReference": {"$ref": "../foundation/v1.schema.json#/$defs/resource"},
       "AuthorizationCheck": {"$ref": "../foundation/v1.schema.json#/$defs/authCheck"},
