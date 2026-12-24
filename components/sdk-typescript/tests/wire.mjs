@@ -218,9 +218,11 @@ test('managed application settings use only the administrative path and the sele
     await assert.rejects(shell.readManagedSettings({...params,level:'..'}),TypeError)
     const member = '1cb8dfc7-bfba-45f3-8ec4-e705cfc156a0'
     const diagnostic = '/api/v1/admin/application-diagnosis/' + member
+    await shell.listDiagnosticApplications({organization:params.organization,member})
     await shell.listDiagnosticApplications({...params,member})
     await shell.readApplicationDiagnosis({...params,member})
-    assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
+    assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],
+      [diagnostic+'?plugin='+params.plugin,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
     await assert.rejects(shell.readApplicationDiagnosis({...params,member:'../other'}),TypeError)
     await assert.rejects(shell.readApplicationDiagnosis({...params,member,plugin:'../other'}),TypeError)
   } finally { globalThis.fetch = previous }

@@ -1461,8 +1461,8 @@ export function exportOrganizationAuditUrl(params: {organization: string; after?
   return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
 }
 
-export function listDiagnosticApplications(params: {member: string; organization: string}, options: OperationOptions = {}): Promise<ListDiagnosticApplicationsResponse> {
-  return operation<ListDiagnosticApplicationsResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function listDiagnosticApplications(params: {member: string; organization: string; plugin?: string}, options: OperationOptions = {}): Promise<ListDiagnosticApplicationsResponse> {
+  return operation<ListDiagnosticApplicationsResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}` + queryString({plugin: params.plugin}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
 export function readApplicationDiagnosis(params: {member: string; plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationDiagnosisResponse> {

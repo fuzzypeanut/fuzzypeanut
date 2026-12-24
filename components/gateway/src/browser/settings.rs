@@ -30,7 +30,7 @@ impl Scope {
             _ => false,
         };
         if !allowed
-            || request.uri().query().is_some() || request.uri().path().contains('%')
+            || (member.is_none() && request.uri().query().is_some()) || request.uri().path().contains('%')
         { return Err(INVALID); }
         let organization = unique_header(headers, "x-fp-organization").filter(|s| identifier(s)).ok_or(INVALID)?;
         let handle = session(headers).ok_or(StatusCode::UNAUTHORIZED)?;
@@ -95,16 +95,21 @@ impl Target {
 
 // Fetch declarations and check the exact GET permission, without reading any application's values.
 pub(crate) async fn list(State(app): State<Arc<App>>, Path(level): Path<String>, request: Request) -> Result<Response> {
-    available(Scope::new(app, level, None, &request)?).await
+    available(Scope::new(app, level, None, &request)?, None).await
 }
 
 pub(crate) async fn diagnostic_apps(State(app): State<Arc<App>>, Path(member): Path<String>, request: Request) -> Result<Response> {
-    available(Scope::diagnosis(app, &member, &request)?).await
+    let scope = Scope::diagnosis(app, &member, &request)?;
+    // An open report rechecks just its own permission. Reject duplicate or
+    // unrelated filters instead of silently widening the check.
+    let plugin = request.uri().query().map(|q|
+        q.strip_prefix("plugin=").filter(|id| identifier(id)).ok_or(INVALID)).transpose()?;
+    available(scope, plugin).await
 }
 
-async fn available(scope: Scope) -> Result<Response> {
+async fn available(scope: Scope, plugin: Option<&str>) -> Result<Response> {
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
-    let routes = scope.routes().await?;
+    let routes = scope.routes().await?.into_iter().filter(|r| plugin.is_none_or(|id| id == r.plugin_id));
     let checks = futures_util::stream::iter(routes).map(|route| {
         let scope = &scope;
         async move {
@@ -288,6 +293,7 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
     request: Request) -> Result<Response>
 {
     let scope = Scope::diagnosis(app, &member, &request)?;
+    if request.uri().query().is_some() { return Err(INVALID); }
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
     let routes = scope.routes().await?;
     let route = routes.iter().find(|r| r.plugin_id == plugin).ok_or(DENIED)?;
