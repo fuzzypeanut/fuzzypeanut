@@ -31,6 +31,11 @@ export function actionsFor(catalog: ActionCatalog, host: string, point: string):
     .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
+/** Identity only. A subscription never dispatches an action, supplies context or grants route access. */
+export function providersFor(catalog: ActionCatalog, host: string, point: string): readonly string[] {
+  return Object.freeze([...new Set(actionsFor(catalog, host, point).map(action => action.provider))])
+}
+
 function valid(value: string, constraint: PointFields['fields'][string]): boolean {
   if (value.length > constraint.maxLength || control.test(value)) return false
   if (constraint.format === 'uuid') return uuid.test(value)
