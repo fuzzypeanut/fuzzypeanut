@@ -7,6 +7,8 @@ on:
       - 'compat/suite.json'
       - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
+      - 'tools/distribution/qualification-images.sh'
+      - 'tools/distribution/tests/qualification-images.sh'
       - 'tools/distribution/check-namespace.sh'
       - 'tools/distribution/files-interop.*'
       - 'components/**'
@@ -88,6 +90,12 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/check-namespace.sh
+      - name: Check recovery of pinned qualification images offline
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 --user "$(id -u):$(id -g)" \
+            -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
+            bash tools/distribution/tests/qualification-images.sh
   # Selects the component suites below from the paths changed by the revision under test: the
   # pull request merge commit against its base parent. Renames count as both the old and new path.
   # Manual runs select all.
@@ -120,7 +128,7 @@ jobs:
           else
             echo .github/workflows/qualification.yml > "$RUNNER_TEMP/changed"
           fi
-          shared='^(compat/suite\.json|tools/installer/components\.sh|\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
+          shared='^(compat/suite\.json|tools/installer/components\.sh|\.github/workflows/qualification\.yml|tools/distribution/(qualify-ci|qualification-images)\.sh|contracts/.*|components/deploy/.*)$'
           choose() {
             if grep -Eq -e "$shared" -e "^components/($2)/" "$RUNNER_TEMP/changed"; then
               echo "$1=true" >> "$GITHUB_OUTPUT"

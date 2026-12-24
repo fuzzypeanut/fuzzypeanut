@@ -9,6 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 default_app=${2:-}
 # Use the installer pins and each repository's own test entry points.
 source tools/installer/components.sh
+source tools/distribution/qualification-images.sh
 export FP_PLATFORM_DIR="$PWD"
 app=
 case "${1:-}:$default_app" in
@@ -25,6 +26,7 @@ case "$default_app" in
 esac
 build() {
     local context=$1 dockerfile=$2 tag=$3
+    qualification_bases "$dockerfile"
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
     docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
@@ -38,6 +40,7 @@ build_provider() {
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
 build_frontend() {
     if [[ -n "$app" ]]; then
+        qualification_bases "$app_source/Web.Dockerfile"
         mkdir -p "$work/tree/app/dist"
         docker build -f "$app_source/Web.Dockerfile" -t fp-ci-web:local "$app_source"
         local cid
@@ -152,6 +155,7 @@ case "${1:-}" in
     # Rust unit tests of one component, in its pinned build image.
     case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter|identity|files) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
     if [[ -n "$app" ]]; then
+      qualification_bases "$app_source/Dockerfile"
       docker build --target test "$app_source"
       exit 0
     fi
