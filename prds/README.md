@@ -106,9 +106,11 @@ Steps 1 to 4 change the same Mail worker, so they are done one at a time, and be
 
 [0061](Todo/0061-foundation-release-qualification.md) Foundation release qualification collects the production gates for the suite. It does not wait for the optional work in sections E and F. Nothing is exposed publicly before it passes.
 
-### E. Native mail hosting (optional)
+### E. Mail hosting (optional)
 
 [0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
+
+[0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) Two hosting engines behind one interface comes first: Engine A, on the three pinned programs. The list below is the Engine B roadmap.
 
 1. [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) Baseline and parity contract
 2. [0073](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0073-mail-hosting-lifecycle-and-domain-provisioning.md) Hosting lifecycle and domain provisioning
