@@ -16,8 +16,8 @@
     {
       "id": "org.fuzzypeanut.files",
       "repository": "https://github.com/fuzzypeanut/files",
-      "version": "1.0.0-dev.8",
-      "commit": "80ebbd616bf0b95b21a50844b84bdf6e30296d4b"
+      "version": "1.0.0-dev.10",
+      "commit": "0239db606ced69afd68935dc3b5bd1fa9ccabae2"
     },
     {
       "id": "org.fuzzypeanut.mail",
