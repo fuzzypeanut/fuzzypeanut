@@ -286,9 +286,27 @@ try {
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()
-      const pending = page.waitForRequest(req=>req.method()==='PUT' && req.url()===uninstallPath)
-      await confirm.getByRole('button',{name:'Confirm uninstall'}).click()
-      const started = await pending
+      // Lose only the acknowledgement. The real Registry must already have accepted the command.
+      await page.route(uninstallPath, async route => {
+        assert.equal(route.request().method(),'PUT')
+        const result = await route.fetch()
+        assert.deepEqual(await result.json(),{state:'cleanupPending',data:'retained'})
+        await route.abort()
+      }, {times:1})
+      const send = async () => {
+        const pending = page.waitForRequest(req=>req.method()==='PUT' && req.url()===uninstallPath)
+        await confirm.getByRole('button',{name:'Confirm uninstall'}).click()
+        const sent = await pending
+        assert.equal(sent.headers()['x-fp-organization'],org)
+        assert.deepEqual(sent.postDataJSON(),{pluginId})
+        assert.ok(sent.headers()['if-match'] && sent.headers()['idempotency-key'])
+        return sent
+      }
+      const started = await send()
+      await confirm.getByText('Uninstall could not be confirmed. Retry to check the same request.',{exact:true}).waitFor()
+      const retried = await send()
+      for (const header of ['if-match','idempotency-key']) assert.equal(retried.headers()[header],started.headers()[header])
+      console.log('PASS an unconfirmed uninstall retried the original request and generation for the same organization')
       const originalHeaders = {...headers,Origin:origin,'If-Match':started.headers()['if-match'],
         'Idempotency-Key':started.headers()['idempotency-key']}
       await page.getByText('Uninstall requested. Workload cleanup is pending.',{exact:true}).waitFor()
