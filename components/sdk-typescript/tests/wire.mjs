@@ -182,7 +182,11 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 79, appearance: 7, pluginConfigurationContract: 2}
+  const counts = {
+    shell: 79,
+    appearance: 9,
+    pluginConfigurationContract: 2
+  }
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -192,6 +196,28 @@ test('generated clients cover every in-scope operation', async () => {
     `/api/v1/ui/org%20household/org.fuzzypeanut.files/${'a'.repeat(64)}`)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
+})
+
+test('personal appearance uses the organization on both methods and binds the write receipt', async () => {
+  const {appearance} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    seen.push([path, options.method, options.headers.get('X-FP-Organization'),
+      options.headers.get('Idempotency-Key'), options.body ? JSON.parse(options.body) : null])
+    return Response.json({revision:1,preferences:null})
+  }
+  try {
+    const organization = 'org-work'
+    const path = '/api/v1/session/personal-appearance'
+    const key = '0717846e-1eeb-4ac7-b2bb-bc2c8efa4459'
+    const body = {revision:0,preferences:{appearance:'dark',density:'standard',selected:'default',custom:null,
+      font:'system',navigation:{collapsed:false,expanded:['org.example.parent']}}}
+    await appearance.readPersonalAppearance({organization})
+    await appearance.writePersonalAppearance({organization,idempotencyKey:key,body})
+    assert.deepEqual(seen, [[path,'GET',organization,null,null],[path,'PUT',organization,key,body]])
+    assert.throws(()=>appearance.writePersonalAppearance({organization,body}),TypeError)
+  } finally { globalThis.fetch = previous }
 })
 
 test('facades keep their established wire requests', async () => {
