@@ -7,7 +7,7 @@ This evidence is scoped to removing the frozen Contacts source from the platform
 ## Preserved source
 
 - Authoritative repository: `https://github.com/fuzzypeanut/contacts`
-- Candidate commit: `3e5b469a5c0c27547f0b796ba5bf38a112e8e8e3`
+- Merged commit: `b7e50324355da4f0d7bbd98a6212ea035712c60b`
 - Parent main commit: `a8718d70b7df18c7d0a79372f950da651c73f53f`
 - Suite version: `1.0.0-dev.28`
 - The standalone tree contains a counterpart for every file in the former `components/contacts-starter` tree. Its expected independent-only files include CI, compatibility, release, license and installation harnesses.
@@ -30,4 +30,8 @@ The platform already selects Contacts with `component_source contacts` from `com
 
 ## Pending verification
 
-This executor has no Docker client, so no local container result is claimed. The removal remains a candidate until the platform pull request passes the existing Docker-only hosted workflows, including the complete-suite Compose and Helm lanes, retained-data upgrade, native qualification on both architectures where applicable, release dry run and container candidates. Failures block R-7 completion and must not be waived by this document.
+With the core Contacts tree absent, AMD64 Docker passed `bash tools/distribution/qualify-ci.sh frontend calendar` and `bash tools/distribution/qualify-ci.sh frontend contacts-starter`, including manifest and capability checks. The removal remains a candidate until the platform pull request passes the existing Docker-only hosted workflows, including the complete-suite Compose and Helm lanes, retained-data upgrade, native qualification on both architectures where applicable, release dry run and container candidates. Failures block R-7 completion and must not be waived by this document.
+
+## Calendar manifest qualification
+
+Calendar `7929ccf` (Calendar #9) obtains the lookup contract from its standalone Contacts pin. The dev.18 Calendar application, Dockerfiles and manifest template are unchanged. Contacts `71e5ab8` and the suite’s merged dev.28 `b7e5032` contain the identical `contact-suggestions.openapi.json` blob `9e3fb3298f4ec477563080121b1a30edb1c0e02a`. The Contacts #10 head and merge trees are identical.

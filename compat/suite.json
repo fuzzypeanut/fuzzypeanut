@@ -11,7 +11,7 @@
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
       "version": "1.0.0-dev.28",
-      "commit": "3e5b469a5c0c27547f0b796ba5bf38a112e8e8e3"
+      "commit": "b7e50324355da4f0d7bbd98a6212ea035712c60b"
     },
     {
       "id": "org.fuzzypeanut.files",
@@ -29,7 +29,7 @@
       "id": "org.fuzzypeanut.calendar",
       "repository": "https://github.com/fuzzypeanut/calendar",
       "version": "1.0.0-dev.18",
-      "commit": "3eb27999e69c2326006652491df34900a990113d"
+      "commit": "7929ccf8567456d7b29c8955ed2b080703de815a"
     }
   ]
 }

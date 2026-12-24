@@ -291,4 +291,4 @@ The Compose and Helm suite builder and distribution image builder use the standa
 
 ### PRD 0052 Contacts R-7 candidate (2026-12-23)
 
-Contacts is pinned to standalone dev.28 candidate `3e5b469`, based on `a8718d7`, whose parent hosted CI, compatibility, dry-run release/install and public-history workflows passed. The frozen `components/contacts-starter` copy is removed in the candidate branch. Contacts candidate checks and platform Compose, Helm, upgrade, release and both-architecture qualification remain pending; R-7 is not claimed complete until those checks pass.
+Contacts is pinned to standalone dev.28 merge `b7e5032`, based on `a8718d7`, whose parent hosted CI, compatibility, dry-run release/install and public-history workflows passed. The frozen `components/contacts-starter` copy is removed in the candidate branch. Local AMD64 Docker frontend and manifest checks passed for Calendar and Contacts. Platform Compose, Helm, upgrade, release and both-architecture qualification remain pending; R-7 is not claimed complete until those checks pass.
