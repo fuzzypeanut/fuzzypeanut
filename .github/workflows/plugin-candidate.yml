@@ -1,0 +1,112 @@
+name: Standalone plugin package
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      vite-configs:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # This tooling pin is independent of the plugin's own SDK and design-system compatibility pin.
+  TOOLS_COMMIT: ee7ead27d1c42d0141202af377e93126d8a8c72f
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'arm64' || 'amd64' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: fuzzypeanut/fuzzypeanut
+          ref: ${{ env.TOOLS_COMMIT }}
+          path: platform
+          sparse-checkout: tools/distribution
+          persist-credentials: false
+      - name: Build the committed native module and attested OCI image
+        working-directory: plugin
+        env:
+          CONFIGS: ${{ inputs.vite-configs }}
+        run: |
+          read -r -a vite_files <<<"$CONFIGS"
+          docker buildx create --name candidate --driver docker-container --use
+          bash ../platform/tools/distribution/build-plugin.sh "$GITHUB_REPOSITORY" "$ARCH" "$RUNNER_TEMP/native" "${vite_files[@]}"
+      - name: Scan and verify this platform's evidence
+        env:
+          FP_TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          name=${GITHUB_REPOSITORY#*/}
+          base="$RUNNER_TEMP/native/$name"
+          bash platform/tools/distribution/scan-image.sh "$base.oci.tar" "$base.vulnerabilities.json"
+          bash platform/tools/distribution/tests/plugin-evidence.sh "$name" "$ARCH" "$RUNNER_TEMP/native"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: plugin-${{ env.ARCH }}
+          path: ${{ runner.temp }}/native/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: plugin
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: fuzzypeanut/fuzzypeanut
+          ref: ${{ env.TOOLS_COMMIT }}
+          path: platform
+          persist-credentials: false
+          sparse-checkout: |
+            tools/distribution
+            components/registry
+            components/sdk-rust
+            components/sdk-typescript
+            components/sdk-python
+            contracts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: plugin-amd64
+          path: ${{ runner.temp }}/inputs/amd64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: plugin-arm64
+          path: ${{ runner.temp }}/inputs/arm64
+      - name: Test-sign the combined package and verify both platforms with the Registry
+        working-directory: plugin
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          bash ../platform/tools/distribution/check-plugin-package.sh "$GITHUB_REPOSITORY" "$PLUGIN" "$VERSION" \
+            "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/package"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: plugin-test-package
+          path: ${{ runner.temp }}/package/
+          if-no-files-found: error
+          retention-days: 7
