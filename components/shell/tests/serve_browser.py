@@ -291,7 +291,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.extend(install_actions)
     if test_server_settings:
         actions.append(manage_server)
-    if test_profile:
+    if test_profile or test_server_settings:
         actions.append(manage_profile)
     if test_members:
         actions.append(remove_member)
@@ -413,7 +413,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_server,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
-        if test_profile and organization == "org-household":
+        if (test_profile or test_server_settings) and organization == "org-household":
             scopes.append(manage_profile)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_profile,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",

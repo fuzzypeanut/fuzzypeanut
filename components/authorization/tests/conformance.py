@@ -386,8 +386,9 @@ def main():
             return check(payload, endpoint=path, base="internal", method="GET" if payload is None else "PUT",
                          **{**claims, **overrides})
 
-        def effective(tenant, member=actor):
-            return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}",
+        def effective(tenant, member=actor, *, sources=False):
+            view = "&view=sources" if sources else ""
+            return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}{view}",
                          method="GET", scope="authorization:list-organizations", sub=member)
 
         def mutation(revision, appearance):
@@ -413,6 +414,8 @@ def main():
                 wait_ready(service)
                 assert appearance_api() == (200, {"revision":0,"appearance":None})
                 assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})
+                assert effective(anchor, sources=True) == (200, {"branding":None, "allowOverrides":True,
+                                                                  "brandingSource":"default", "lockedBy":"none"})
                 if previous:
                     assert effective(legacy) == (200, theme)
                     assert appearance_api(tenant=legacy, local=True) == saved_result
@@ -432,15 +435,27 @@ def main():
                 appearance_policy(later)
                 assert effective(later) == (200, base_theme)
                 assert effective(later, foreign_actor)[0] == 403
+                assert effective(later, foreign_actor, sources=True)[0] == 403
+                assert effective(later, sources=True) == (200, dict(base_theme, brandingSource="server", lockedBy="none"))
+                # An organization can keep the server branding while locking individual overrides.
+                inherited = str(uuid4())
+                appearance_policy(inherited, allow_server=False)
+                local_lock = dict(mutation(1, {"branding":None,"allowOverrides":False}), organizationId=inherited)
+                assert appearance_api(local_lock, tenant=inherited, local=True)[0] == 200
+                assert effective(inherited, sources=True) == (
+                    200, dict(base_theme, allowOverrides=False, brandingSource="server", lockedBy="organization"))
                 assert appearance_api(tenant=later)[0] == 403
                 assert appearance_api(mutation(1,locked), tenant=later)[0] == 403
                 assert appearance_api(local_change,local=True) == (200, {"revision":2,"appearance":local_theme})
                 assert effective(anchor) == (200, local_theme)
+                assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
                 assert effective(later) == (200, base_theme)
                 lock = mutation(1, locked)
                 assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
                 assert effective(anchor) == (200, locked)
                 assert effective(later) == (200, locked)
+                for tenant in (anchor, later, inherited):
+                    assert effective(tenant, sources=True) == (200, dict(locked, brandingSource="server", lockedBy="server"))
                 if previous:
                     assert effective(legacy) == (200, locked)
                     assert appearance_api(saved, tenant=legacy, local=True) == saved_result
@@ -462,6 +477,10 @@ def main():
                 assert appearance_api(clear) == (200, {"revision":3,"appearance":None})
                 assert effective(anchor) == (200, local_theme)
                 assert effective(later) == (200, {"branding":None,"allowOverrides":True})
+                assert effective(inherited, sources=True) == (200, {"branding":None, "allowOverrides":False,
+                                                                     "brandingSource":"default", "lockedBy":"organization"})
+                assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
+                print("PASS appearance sources distinguish inherited branding and locks without leaking another policy")
                 if previous:
                     assert effective(legacy) == (200, theme)
                     assert retained_rows() == before
