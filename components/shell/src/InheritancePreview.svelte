@@ -70,7 +70,7 @@
 
 <Button onclick={()=>open = true}>Preview inherited settings</Button>
 <Dialog bind:open title="Defaults for a new organization">
-  <p>These saved server settings apply to new organizations. Each application’s defaults take effect when it is installed.</p>
+  <p>New organizations inherit these server settings. Some settings take effect only after you install and configure the application.</p>
   {#if failure}
     <Status kind="error">Server settings could not be verified. Close the preview and try again.</Status>
   {:else if preview}
