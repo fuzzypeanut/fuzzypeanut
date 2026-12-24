@@ -1034,7 +1034,7 @@
     {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
       {#key organization}
         {#if view === 'serverSettings'}
-          <ServerSettings {organization} />
+          {#key session.actorId}<ServerSettings {organization} signIn={!!methods.authenticationPolicyAdministration} />{/key}
           {#if methods.authenticationPolicyAdministration && organization}
             {#key providerRevision}
               <AuthenticationPolicy {organization} server onchanged={refreshProviderChoices} />
