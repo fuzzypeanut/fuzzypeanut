@@ -5,6 +5,7 @@
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import SettingInput from './SettingInput.svelte'
+  import EffectiveSetting from './EffectiveSetting.svelte'
   import {workspaceAddress} from './workspace-route'
   import {checkedEffective, editable, inputFor, levelName, personalValue, type Declaration} from './setting-value'
 
@@ -198,30 +199,7 @@
         {:else if readOnly}
           <p>Manage this setting in {application.label}.</p>
         {:else if effective}
-          {#if Array.isArray(current)}
-            {#each ['server','organization','personal'] as level}
-              {@const entries = current.filter(entry=>entry.source===level)}
-              {#if entries.length}
-                <details>
-                  <summary>{levelName[entries[0].source]} entries ({entries.length})</summary>
-                  <pre>{entries.map(entry=>entry.value).join('\n')}</pre>
-                </details>
-              {/if}
-            {/each}
-          {:else if current && 'source' in current}
-            <p>{current.source === null ? 'Built-in default' : 'Current value from ' + levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
-              current.value === true ? 'On' : current.value === false ? 'Off' : current.value}</p>
-          {:else if bounds}
-            {#if bounds.valueSource === null}
-              <p>Built-in default · {bounds.value}</p>
-            {:else if bounds.valueSource}
-              <p>Current value from {levelName[bounds.valueSource]} · {bounds.value}</p>
-            {:else}
-              <p>Current value · {bounds.value}</p>
-            {/if}
-            {#if bounds.minSource}<p>Minimum from {levelName[bounds.minSource]} · {bounds.min}</p>{/if}
-            {#if bounds.maxSource}<p>Maximum from {levelName[bounds.maxSource]} · {bounds.max}</p>{/if}
-          {/if}
+          <EffectiveSetting item={current} />
           {#if lock}<Status>Locked by {levelName[lock]}. Your personal choice is preserved.</Status>{/if}
           {@const disabled = saving || !!pending || stale || !!lock}
           <form class="fp-form" onsubmit={event=>{event.preventDefault();void save()}}>
@@ -243,7 +221,3 @@
     {/if}
   {/if}
 </Dialog>
-
-<style>
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 12rem; overflow: auto; }
-</style>

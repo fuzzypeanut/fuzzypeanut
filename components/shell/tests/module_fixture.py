@@ -146,7 +146,7 @@ export async function mount(container, context) {
             {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
              "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
             {"id":plugin+".days", "title":"History days", "description":"Days of event history.",
-             "type":"number", "rule":"limit", "levels":["server","organization","personal"]},
+             "type":"number", "rule":"limit", "levels":["server","organization","personal"], "perResource":plugin+".collection"},
             {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
              "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
             {"id":plugin+".used", "title":"Storage used in bytes", "description":"Bytes in use by this member.",
@@ -330,7 +330,9 @@ export async function mount(container, context) {
                         note["value"] = "hidden-body"
                     return self.settings_response(200,{"values":{
                         plugin+".note":note,
-                        plugin+".days":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None,"valueSource":"server"},
+                        plugin+".days":{"byResource":{
+                            "primary":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None,"valueSource":"server"},
+                            "second":None}},
                         plugin+".used":{"value":128,"source":"personal"},
                         plugin+".weekends":{"value":False,"source":None},
                         plugin+".digest":{"value":False,"source":"personal","locked":False},
