@@ -9,3 +9,7 @@
 **/node_modules
 **/dist
 components/shell/tests
+# npm test runs these in the web build stage.
+!components/shell/tests/catalog-refresh.mjs
+!components/shell/tests/contextual-actions.mjs
+!components/shell/tests/workspace-route.mjs

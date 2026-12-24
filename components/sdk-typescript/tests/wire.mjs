@@ -161,6 +161,17 @@ test('generated operations require and forward idempotency keys', async () => {
     }
     assert.deepEqual(await shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}),
       {accountId: '00000000-0000-4000-8000-000000000002'})
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/v1/admin/server-appearance')
+      assert.equal(options.method, 'PUT')
+      assert.equal(options.headers.get('X-FP-Organization'), 'admin-org')
+      assert.equal(options.headers.get('Idempotency-Key'), key)
+      assert.equal(options.headers.get('If-Match'), '"3"')
+      assert.equal(options.body, 'null')
+      return Response.json({revision: 4, appearance: null})
+    }
+    assert.deepEqual(await appearance.updateServerAppearance({organization: 'admin-org',
+      ifMatch: '"3"', idempotencyKey: key, body: null}), {revision: 4, appearance: null})
     globalThis.fetch = async () => respond(replayConflict.status, replayConflict.body)
     await assert.rejects(shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}), error =>
       error instanceof ApiError && error.status === 409 && error.code === 'IDEMPOTENCY_CONFLICT' && error.requestId === 'request-replay')
@@ -171,7 +182,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 79, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 79, appearance: 7, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -246,4 +257,22 @@ test('settings combining rules match the shared vectors', async () => {
   assert.throws(() => settings.resolveLimit({}, NaN), RangeError)
   assert.throws(() => settings.resolveLimit({server: {min: Infinity}}, 0), RangeError)
   assert.throws(() => settings.resolveLimit({server: {min: true}}, 0), RangeError)
+})
+
+test('settings limit writes and impact match the shared vectors', async () => {
+  const {settings} = await import('../dist/index.js')
+  const vectors = JSON.parse(readFileSync(new URL('../../../contracts/settings/limit-writes-v1.json', import.meta.url)))
+  for (const {inherited, proposal, expected, error} of vectors.conflict) {
+    const check = () => settings.limitConflict(inherited, proposal)
+    if (error) assert.throws(check, RangeError)
+    else assert.deepEqual(check(), expected)
+  }
+  for (const {server, organizations, expected, error} of vectors.impact) {
+    const check = () => settings.affectedOrganizations(server, new Map(Object.entries(organizations)))
+    if (error) assert.throws(check, RangeError)
+    else assert.deepEqual(check(), new Set(expected))
+  }
+  for (const proposal of [NaN, {max: Infinity}, true]) {
+    assert.throws(() => settings.limitConflict({}, proposal), RangeError)
+  }
 })

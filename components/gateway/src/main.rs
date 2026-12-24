@@ -742,6 +742,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/organization-members/addition", axum::routing::get(browser::admin_policy).post(browser::admin_policy))
         .route("/api/v1/admin/organization-members", axum::routing::get(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/session/organization-appearance", axum::routing::get(browser::organization_appearance))
+        .route("/api/v1/admin/server-appearance", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/organization-appearance", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/organization-profile", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/groups", axum::routing::get(browser::admin_policy).post(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))

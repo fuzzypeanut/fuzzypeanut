@@ -96,13 +96,13 @@ def main():
             data = encode(json.dumps(header).encode()) + b"." + encode(json.dumps(fields).encode())
             return (data + b"." + encode(signers[signer or workload].sign(data))).decode()
 
-        def request(path, proof=None, body=None, base=BASE):
+        def request(path, proof=None, body=None, base=BASE, method=None):
             headers = {"Authorization": f"Bearer {proof}"} if proof else {}
             data = None
             if body is not None:
                 headers["Content-Type"] = "application/json"
                 data = json.dumps(body).encode()
-            method = "POST" if path.startswith("/internal/") or body is not None else "GET"
+            method = method or ("POST" if path.startswith("/internal/") or body is not None else "GET")
             req = Request(base + path, data=data, headers=headers, method=method)
             try:
                 with urlopen(req, context=tls, timeout=5) as response:
@@ -121,13 +121,15 @@ def main():
         authz = "/app/fp-authorization"
         authz_origin = "https://localhost:8445"
         permission = "contacts.read"
+        server_action = "platform.settings.server.manage"
+        permissions = [permission, server_action]
         delegation_pub = folder / "delegate.pub"
         delegation_pub.write_bytes(delegation.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
         policy_trust = folder / "policy-trust.json"
         policy_trust.write_text(json.dumps({"identity-delegate": {
             "public_key_file": str(delegation_pub), "scopes": ["authorization:check"]}}))
         ceiling = folder / "ceiling.json"
-        ceiling.write_text(json.dumps({"allow": [permission]}))
+        ceiling.write_text(json.dumps({"allow": permissions}))
         authz_dbfile, authz_runtimefile = folder / "policy-migration", folder / "policy-runtime"
         authz_dbfile.write_text(database("migration", "first-migration", "authorization"))
         authz_runtimefile.write_text(database("runtime", "first-runtime", "authorization"))
@@ -138,6 +140,7 @@ def main():
         authorization_start = time.monotonic()
         authorization = stack.enter_context(subprocess.Popen([authz], env=dict(os.environ,
             FP_DATABASE_URL_FILE=str(authz_runtimefile), FP_WORKLOAD_TRUST_FILE=str(policy_trust),
+            FP_SETTINGS_ADMIN_ORGANIZATION="org-"+suffix,
             FP_INSTALLATION_CEILING_FILE=str(ceiling), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445")))
         stack.callback(authorization.terminate)
         for _ in range(80):
@@ -212,12 +215,27 @@ def main():
                 operator("restrict-organization", org)
                 operator("approve-provider", org, local)
 
-                def mint(handle, proof=None):
+                def mint(handle, proof=None, **fields):
                     return request("/internal/v1/identity/delegations",
                         proof or assertion("edge","identity:delegate"),
                         {"handle":handle,"organizationId":org,"action":"contacts.read",
                          "resourceOwner":"fp.contacts","resourceType":"contacts.entry",
-                         "resourceId":"object-id","capabilityVersion":"1.0.0"})
+                         "resourceId":"object-id","capabilityVersion":"1.0.0", **fields})
+
+                binding = urlsafe_b64encode(sha256(b'{"appearance":null}').digest()).decode().rstrip("=")
+                settings = dict(action=server_action, resourceOwner="fp.authorization",
+                                resourceType="platform.organization", resourceId=org, commandDigest=binding)
+                assert mint(external[2]["handle"], **settings)[0] == 401
+                for invalid in (dict(action="contacts.read"), dict(resourceOwner="fp.contacts"),
+                                dict(resourceType="contacts.entry"), dict(resourceId="another"),
+                                dict(capabilityVersion="2.0.0"), dict(commandDigest="!"*43),
+                                dict(commandDigest=binding[:-1])):
+                    assert mint(native[2]["handle"], **(settings | invalid))[0] == 400
+                signed = mint(native[2]["handle"], **settings)
+                assert signed[0] == 200, signed
+                jwt = signed[2]["proof"].split(".")
+                delegation.public_key().verify(urlsafe_b64decode(jwt[2]+"=="), ".".join(jwt[:2]).encode())
+                assert json.loads(urlsafe_b64decode(jwt[1]+"=="))["command_digest"] == binding
 
                 assert mint(external[2]["handle"])[0] == 401
                 assert mint(native[2]["handle"], issue())[0] == 401
@@ -233,13 +251,39 @@ def main():
                             "id": "object-id", "capabilityVersion": "1.0.0"}
                 policy_file = folder / "policy.json"
                 policy_file.write_text(json.dumps({
-                    "organization": {"allow": [permission]},
-                    "members": {actor: {"scopes": {"allow": [permission]}}},
+                    "organization": {"allow": permissions},
+                    "members": {actor: {"scopes": {"allow": permissions}}},
                     "groups": {},
-                    "entitlements": [{"actorId": actor, "action": permission, "resource": resource, "effect": "allow"}],
+                    "entitlements": [
+                        {"actorId": actor, "action": permission, "resource": resource, "effect": "allow"},
+                        {"actorId": actor, "action": server_action, "effect": "allow",
+                         "resource": {"organizationId": org, "owner": "fp.authorization",
+                                      "type": "platform.organization", "id": org, "capabilityVersion": "1.0.0"}},
+                    ],
                 }))
                 subprocess.run([authz, "install-policy", "fixture-operator", org, "0", str(policy_file)],
                                env=authz_admin, check=True)
+
+                def server_request(command=None, signed_body=None):
+                    fields = {k: v for k, v in settings.items() if k != "commandDigest"}
+                    if signed_body is not None:
+                        digest = sha256(json.dumps(signed_body).encode()).digest()
+                        fields["commandDigest"] = urlsafe_b64encode(digest).decode().rstrip("=")
+                    token = mint(native[2]["handle"], **fields)[2]["proof"]
+                    return request("/internal/v1/authorization/server-appearance", token, command,
+                                   base=authz_origin, method="GET" if command is None else "PUT")
+
+                current = server_request()
+                assert current[0] == 200, current
+                revision = current[2]["revision"]
+                clear = {"requestId": str(uuid4()), "revision": revision, "appearance": None}
+                assert server_request(clear)[0] == 403
+                assert server_request(dict(clear, requestId=str(uuid4())), clear)[0] == 403
+                saved = server_request(clear, clear)
+                assert saved[0] == 200 and saved[2] == {"revision": revision+1, "appearance": None}, saved
+                assert server_request(clear, clear)[2] == saved[2]
+                assert server_request()[2] == saved[2]
+                print("PASS Identity delegation binds server settings to the exact Authorization command")
 
                 def check(proof, resource=resource):
                     return request("/api/v1/authorization/check", proof,

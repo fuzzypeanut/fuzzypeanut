@@ -89,6 +89,8 @@ The value is days. The member chose 45, and "none" means that no limit is set.
 | Reverse order: the server's maximum of 7 is already set | at most 7 | at least 30 refused, `LIMIT_CONFLICT` | 7 or less | 7 |
 | Opposite bounds: the server sets a minimum of 60 over an organization maximum of 30, and confirms | at least 60 | at most 30 (stored) | 60 to 60 | 60 |
 
+The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. Enforcement in a transaction, authorized confirmation, notices and application-specific deletion safeguards remain open.
+
 ## Core settings
 
 | Setting | Level | Rule |
@@ -100,6 +102,8 @@ The value is days. The member chose 45, and "none" means that no limit is set.
 | Navigation expansion | Personal | |
 
 The server level of theme and sign-in policy is new. It starts unset, so an upgrade changes nothing. Existing appearance and sign-in values, routes and permissions keep working. They gain declarations and appear on the shared pages.
+
+[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. [Gateway](../../components/gateway/README.md) exposes administrative reads and writes for the server theme. Shell administration, source display and the remaining core settings are open.
 
 ## Not settings
 
@@ -118,6 +122,8 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 ## Implementation increments
 
 - [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. CI qualification, signed declaration, service-side write validation, permissions, storage, audit, Shell and application adoption remain distinct acceptance gates; this PRD stays in `Todo/`.
+
+- S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
 
 ## Order
 

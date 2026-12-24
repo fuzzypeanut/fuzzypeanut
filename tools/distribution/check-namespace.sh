@@ -19,9 +19,14 @@ scan() {
       *) echo "Cannot scan $*" >&2; exit 2 ;;
     esac
 }
-for app in contacts-starter calendar mail files documents spreadsheets presentations; do
+source tools/installer/components.sh
+for app in contacts calendar mail files documents spreadsheets presentations; do
+    case "$app" in
+      documents|spreadsheets|presentations) directory="components/$app" ;;
+      *) unset "FP_COMPONENT_DIR_${app^^}"; directory=$(component_source "$app") ;;
+    esac
     # Tests and qualification fixtures may use org.example; applied migrations are immutable; *.md records history.
-    scan "components/$app" --exclude-dir=tests --exclude-dir=qualification --exclude-dir=migrations \
+    scan "$directory" --exclude-dir=tests --exclude-dir=qualification --exclude-dir=migrations \
         --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=target --exclude='*.md'
 done
 scan contracts/capabilities tools/distribution/verify-packages.sh tools/installer/configure.py tools/installer/publish.py \

@@ -29,7 +29,7 @@
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
 #                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
-#   FP_COMPONENT_DIR_CONTACTS, _FILES, _MAIL, _CALENDAR  local only: build that application from this local checkout
+#   FP_COMPONENT_DIR_CONTACTS, _FILES, _MAIL, _CALENDAR, _FP_AUTH  local only: build that application from this local checkout
 #                    of its repository instead of the commit compat/suite.json pins (contributors; components.sh)
 #   FP_TARGET        compose (default) or helm: the complete suite on a Restricted Kubernetes cluster (INSTALL.md,
 #                    "Installing on Kubernetes with Helm"), with kubectl and helm on the PATH
@@ -300,29 +300,42 @@ build() {
     rm -f "$copy"
 }
 
+build_pinned_image() {
+    local app=$1 source override="FP_COMPONENT_DIR_${1^^}" labels=()
+    override=${override//-/_}
+    source=$(component_source "$app") || fail "The source of $app is not available."
+    if [[ -z "${!override:-}" ]]; then
+        printf '    %s from %s at %s (compat/suite.json)\n' "$app" "$(component_pin "$app" repository)" \
+            "$(component_pin "$app" commit)"
+        labels=(--label "org.opencontainers.image.source=$(component_pin "$app" repository)"
+            --label "org.opencontainers.image.revision=$(component_pin "$app" commit)")
+    fi
+    build "fuzzypeanut-$app:$FP_SUITE_TAG" "$source/Dockerfile" "$source" "${labels[@]}"
+    if [[ ${2:-} == web ]]; then
+        build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "$source/Web.Dockerfile" "$source"
+    fi
+}
+
 build_images() {
     say "Building images $FP_SUITE_TAG (Rust jobs: ${FP_CARGO_JOBS:-2}; the first build takes a while)"
     local component app
-    for component in identity "$auth_image" authorization audit gateway deployment-controller; do
+    if [[ "$auth_image" == oidc-wrapper ]]; then
+        build "fuzzypeanut-$auth_image:$FP_SUITE_TAG" "components/$auth_image/Dockerfile" "components/$auth_image"
+    else
+        build_pinned_image "$auth_image"
+    fi
+    for component in identity authorization audit gateway deployment-controller; do
         build "fuzzypeanut-$component:$FP_SUITE_TAG" "components/$component/Dockerfile" "components/$component"
     done
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
     build "fuzzypeanut-shell:$FP_SUITE_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fuzzypeanut-gateway:$FP_SUITE_TAG"
     for app in "${apps[@]}"; do
-        local dir=${source_dir[$app]} source override="FP_COMPONENT_DIR_${app^^}" labels=()
+        local dir=${source_dir[$app]}
         if component_pin "$app" commit >/dev/null; then
             # PRD 0052 R-6: from its own repository, with that repository's Dockerfiles, as its release workflow
             # builds them. The image records the repository and commit it was built from, unless a contributor's
             # local checkout replaces the pinned commit.
-            source=$(component_source "$app") || fail "The source of $app is not available."
-            if [[ -z "${!override:-}" ]]; then
-                printf '    %s from %s at %s (compat/suite.json)\n' "$app" "$(component_pin "$app" repository)" \
-                    "$(component_pin "$app" commit)"
-                labels=(--label "org.opencontainers.image.source=$(component_pin "$app" repository)"
-                    --label "org.opencontainers.image.revision=$(component_pin "$app" commit)")
-            fi
-            build "fuzzypeanut-$app:$FP_SUITE_TAG" "$source/Dockerfile" "$source" "${labels[@]}"
-            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "$source/Web.Dockerfile" "$source"
+            build_pinned_image "$app" web
             continue
         fi
         build "fuzzypeanut-$app:$FP_SUITE_TAG" "components/$dir/Dockerfile" .
@@ -415,6 +428,7 @@ databases() {
     provision identity "$auth_db" authorization audit registry
     provision_provisioner
     operator identity identity migrate >/dev/null
+    say "Identity database migrated" >&2
     operator "${auth_services[0]}" "$auth_db" migrate >/dev/null
     operator authorization authorization migrate >/dev/null
     operator audit audit migrate >/dev/null
@@ -641,6 +655,7 @@ source_install() {
     prepare_image "$app"
     registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
         "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
+    say "Submitted installation of $app to the Registry" >&2
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
         outcome=$(jq -r .state <<<"$status")

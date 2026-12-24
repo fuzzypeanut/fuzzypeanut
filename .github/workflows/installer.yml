@@ -34,6 +34,7 @@ jobs:
           for script in tools/installer/*.sh tools/installer/tests/*.sh; do bash -n "$script"; done
           # Issue #116: the WebDAV device password reaches rclone obscure intact when it begins with '-'.
           bash tools/installer/tests/webdav-sync.sh --check-obscure
+          bash tools/installer/test-settings-policy.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
@@ -44,6 +45,16 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
+            -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
+            bash tools/installer/tests/component-fetch.sh
+          # PRD 0052 local source staging and retry integrity.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /installer/test-publish.py
           # PRD 0041 IDP-3: the external identity provider preflight.
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
@@ -127,7 +138,7 @@ jobs:
         run: |
           set -o pipefail
           tag=$(git rev-parse --short=12 HEAD)
-          jq -r '.components[] | "\(.id | ltrimstr("org.fuzzypeanut.")) \(.repository) \(.commit)"' compat/suite.json |
+          jq -r '.components[] | "\(.image // (.id | ltrimstr("org.fuzzypeanut."))) \(.repository) \(.commit)"' compat/suite.json |
             while read -r app repository commit; do
               built=$(docker image inspect "fuzzypeanut-$app:$tag" --format \
                 '{{index .Config.Labels "org.opencontainers.image.source"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
@@ -135,7 +146,7 @@ jobs:
                 { echo "fuzzypeanut-$app:$tag was built from '$built', not $repository $commit" >&2; exit 1; }
               echo "PINNED fuzzypeanut-$app:$tag was built from $repository at $commit"
             done
-          [[ $(jq '.components | length' compat/suite.json) == 4 ]]
+          [[ $(jq '.components | length' compat/suite.json) == 5 ]]
       - name: Save the images and record the digests signing will use
         run: |
           set -o pipefail

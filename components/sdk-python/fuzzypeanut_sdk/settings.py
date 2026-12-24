@@ -65,11 +65,7 @@ def resolve_limit(layers: Mapping[Level, Mapping[str, float | None] | None],
         layer = layers.get(source)
         if layer is None:
             continue
-        lo, hi = layer.get("min"), layer.get("max")
-        lo = None if lo is None else _finite(lo)
-        hi = None if hi is None else _finite(hi)
-        if lo is not None and hi is not None and lo > hi:
-            raise ValueError("Inverted setting limit")
+        lo, hi = _validated(layer)
         prior_lower, prior_upper = lower, upper
         if lo is not None:
             bound = _clamp(lo, source, prior_lower, prior_upper)
@@ -84,3 +80,43 @@ def resolve_limit(layers: Mapping[Level, Mapping[str, float | None] | None],
             "minSource": None if lower is None else lower[1],
             "maxSource": None if upper is None else upper[1],
             "value": _clamp(chosen, "personal", lower, upper)[0]}
+
+
+Bounds = Mapping[str, float | None]
+
+
+def _endpoints(bounds: Bounds) -> tuple[float | None, float | None]:
+    lo, hi = bounds.get("min"), bounds.get("max")
+    return (None if lo is None else _finite(lo), None if hi is None else _finite(hi))
+
+
+def _validated(bounds: Bounds) -> tuple[float | None, float | None]:
+    lo, hi = _endpoints(bounds)
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError("Inverted setting limit")
+    return lo, hi
+
+
+def _overrides(lo: float | None, hi: float | None, lower: tuple[float | None, float | None]) -> bool:
+    return any((lo is not None and value < lo) or (hi is not None and value > hi)
+               for value in lower if value is not None)
+
+
+def limit_conflict(inherited: Bounds, proposal: Bounds | float | None) -> dict[str, Any] | None:
+    """Check a shape-validated proposal. None clears a local value."""
+    lo, hi = _validated(inherited)
+    if proposal is None:
+        return None
+    if isinstance(proposal, Mapping):
+        start, end = _endpoints(proposal)
+    else:
+        start = end = _finite(proposal)
+    if (start is not None and end is not None and start > end) or _overrides(lo, hi, (start, end)):
+        return {"code": "LIMIT_CONFLICT", "min": lo, "max": hi}
+    return None
+
+
+def affected_organizations(server: Bounds, organizations: Mapping[str, Bounds]) -> set[str]:
+    """Compute server-side impact. Authorize and confirm in the service."""
+    lo, hi = _validated(server)
+    return {org for org, bounds in organizations.items() if _overrides(lo, hi, _validated(bounds))}

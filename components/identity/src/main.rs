@@ -362,6 +362,7 @@ struct Delegation {
     resource_id: String,
     capability_version: String,
     membership: Option<MembershipTarget>,
+    command_digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -386,6 +387,14 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         || [&body.action,&body.resource_owner,&body.resource_type,&body.capability_version]
             .into_iter().any(|value| !bounded(value,128)) {
         return invalid();
+    }
+    if let Some(value) = &body.command_digest {
+        if body.action != "platform.settings.server.manage" || body.resource_owner != "fp.authorization"
+            || body.resource_type != "platform.organization" || body.resource_id != body.organization_id
+            || body.capability_version != "1.0.0" || value.len() != 43
+            || !URL_SAFE_NO_PAD.decode(value).is_ok_and(|bytes| bytes.len() == 32) {
+            return invalid();
+        }
     }
     let Some((issuer,key,key_id)) = &app.delegation else { return unavailable() };
     let (actor,expires,_) = match current_session(&app.db,digest,Some(&body.organization_id)).await {
@@ -417,7 +426,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         "iat":now,"nbf":now,"exp":expiry,"scope":"authorization:check",
         "organization_id":body.organization_id,"action":body.action,"resource_owner":body.resource_owner,
         "resource_type":body.resource_type,"resource_id":body.resource_id,"capability_version":body.capability_version,
-        "delegated_by":claims.iss,"membership":membership
+        "delegated_by":claims.iss,"membership":membership,"command_digest":body.command_digest
     }),key);
     match token {
         Ok(token) => response(StatusCode::OK,json!({"proof":token})),

@@ -79,6 +79,9 @@ with tempfile.TemporaryDirectory() as directory:
                              object_pairs_hook=unique_members)
     provider["providerDeclarations"] = [declaration]
     run("validate-local", put("provider", provider))
+    incompatible = copy.deepcopy(provider)
+    incompatible["providerDeclarations"][0]["contractRange"] = ">=2.0.0 <3.0.0"
+    run("validate-local", put("provider-wrong-range", incompatible), error="CONTRACT_MISMATCH")
     declaration["unsupportedFeatures"] = declaration["supportedFeatures"]
     run("validate-local", put("provider-conflict", provider), error="CONTRACT_MISMATCH")
     tool = copy.deepcopy(original)

@@ -81,9 +81,15 @@ bash tools/installer/tests/k3s-node.sh "$node" "$work/kubeconfig"
 export KUBECONFIG=$work/kubeconfig FP_TARGET=helm FP_CTR="docker exec -i $node ctr"
 kubectl version | tee -a "$results"
 
+source tools/installer/tests/interrupt-install.sh
+for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
+request=$(cat "$FP_HOME/state/request/spreadsheets")
+[[ -n "$request" ]]
 started=$(date +%s)
 bash "$suite" install | tee "$work/install.out"
-measure "Helm install on a clean K3s node: $(( $(date +%s) - started )) s"
+[[ "$(cat "$FP_HOME/state/request/spreadsheets")" == "$request" ]]
+pass "Helm resumed all ${#interruptions[@]} interrupted stages and reused the submitted Spreadsheets request"
+measure "Helm final resume after interrupted installs: $(( $(date +%s) - started )) s"
 grep -q 'installed with all seven applications' "$work/install.out"
 pass 'Helm install completed without manual steps and printed the enrollment invitation'
 bash tools/installer/tests/workload-ca-chain.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"

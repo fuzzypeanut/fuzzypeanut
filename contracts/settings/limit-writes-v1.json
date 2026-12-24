@@ -1,0 +1,25 @@
+{
+  "conflict": [
+    {"inherited": {}, "proposal": {"min": 30}, "expected": null},
+    {"inherited": {}, "proposal": {"min": 8, "max": 7}, "expected": {"code": "LIMIT_CONFLICT", "min": null, "max": null}},
+    {"inherited": {"max": 7}, "proposal": {"min": 30}, "expected": {"code": "LIMIT_CONFLICT", "min": null, "max": 7}},
+    {"inherited": {"min": 60}, "proposal": {"max": 30}, "expected": {"code": "LIMIT_CONFLICT", "min": 60, "max": null}},
+    {"inherited": {"min": 0, "max": 7}, "proposal": {"min": -1}, "expected": {"code": "LIMIT_CONFLICT", "min": 0, "max": 7}},
+    {"inherited": {"min": 0, "max": 7}, "proposal": {"max": 7.5}, "expected": {"code": "LIMIT_CONFLICT", "min": 0, "max": 7}},
+    {"inherited": {"min": 0, "max": 7}, "proposal": {"min": 7, "max": 7}, "expected": null},
+    {"inherited": {"min": 0, "max": 7}, "proposal": {"min": 6, "max": 1}, "expected": {"code": "LIMIT_CONFLICT", "min": 0, "max": 7}},
+    {"inherited": {"min": 0, "max": 7}, "proposal": 0, "expected": null},
+    {"inherited": {"min": 7, "max": 7}, "proposal": 45, "expected": {"code": "LIMIT_CONFLICT", "min": 7, "max": 7}},
+    {"inherited": {"min": 7, "max": 7}, "proposal": null, "expected": null},
+    {"inherited": {"min": 8, "max": 7}, "proposal": 7, "error": true}
+  ],
+  "impact": [
+    {"server": {"max": 7}, "organizations": {"a": {"min": 30}, "b": {"max": 7}, "c": {"max": 10}}, "expected": ["a", "c"]},
+    {"server": {"min": 60}, "organizations": {"a": {"max": 30}, "b": {"min": 60}, "c": {"min": 65}}, "expected": ["a"]},
+    {"server": {"max": 60}, "organizations": {"a": {"min": 30}}, "expected": []},
+    {"server": {}, "organizations": {"a": {"min": 30}}, "expected": []},
+    {"server": {"min": 0, "max": 0}, "organizations": {"a": {"min": -1, "max": 1}}, "expected": ["a"]},
+    {"server": {"min": 1, "max": 0}, "organizations": {}, "error": true},
+    {"server": {"max": 7}, "organizations": {"a": {"min": 8, "max": 7}}, "error": true}
+  ]
+}

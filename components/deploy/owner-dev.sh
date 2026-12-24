@@ -79,6 +79,19 @@ migrate() {
 # Builds from a disposable copy of the Dockerfile that limits Rust compiler jobs to FP_CARGO_JOBS (default 2) and,
 # when the buildx plugin provides BuildKit, shares the Cargo caches between components
 # (tools/installer/rust-build.awk); the checkout is unchanged.
+# Only a fresh, reviewed suite pin may supply a packager that runs with the development signing key.
+owner_package_source() {
+    local app=$1
+    source tools/installer/components.sh
+    unset "FP_COMPONENT_DIR_${app^^}"
+    package_cache=$(mktemp -d)
+    trap 'rm -rf -- "$package_cache"' EXIT
+    package_source=$(XDG_CACHE_HOME="$package_cache" component_source "$app") || return 1
+    package_revision=$(component_pin "$app" commit) || return 1
+    package_version=$(component_pin "$app" version) || return 1
+    [[ -f "$package_source/package.py" ]]
+}
+
 build_image() {
     local tag=$1 dockerfile=$2 context=$3 copy status=0 cache=0 buildkit=0
     shift 3
@@ -105,8 +118,24 @@ audit_writers() {
         operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
     done
 }
+# Both authentication endpoints share this exact provider revision. Keep
+# development overrides and the contributor cache out of credential handling.
+build_owner_provider() (
+    source tools/installer/components.sh
+    unset FP_COMPONENT_DIR_FP_AUTH
+    local cache provider revision repository
+    cache=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$cache"' EXIT
+    provider=$(XDG_CACHE_HOME="$cache" component_source fp-auth) || return 1
+    revision=$(component_pin fp-auth commit) || return 1
+    repository=$(component_pin fp-auth repository) || return 1
+    build_image fuzzypeanut-fp-auth:owner-dev "$provider/Dockerfile" "$provider" \
+        --label "org.opencontainers.image.source=$repository" \
+        --label "org.opencontainers.image.revision=$revision"
+)
 build_images() {
-    for component in identity fp-auth authorization audit gateway deployment-controller; do
+    build_owner_provider || return 1
+    for component in identity authorization audit gateway deployment-controller; do
         build_image "fuzzypeanut-$component:owner-dev" "components/$component/Dockerfile" "components/$component"
     done
     build_image fuzzypeanut-registry:owner-dev components/registry/Dockerfile .
@@ -339,10 +368,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     require_install_file bootstrap-complete 'Contacts requires a bootstrapped development platform.'
     require_install_file calendar-complete 'Contacts requires the development conformance fixture. See INSTALL.md section 8.'
     require_install_file app/client.pem 'Contacts requires the development Gateway workload client identity.'
-    if ! docker image inspect fuzzypeanut-contacts:starter fuzzypeanut-contacts-web:starter >/dev/null 2>&1; then
-        echo 'Build both Contacts images described in components/contacts-starter/README.md before installing.' >&2
-        exit 1
-    fi
+    owner_package_source contacts
     source components/deploy/owner-dev-contacts.sh
     install_contacts
     ;;
@@ -350,10 +376,13 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     require_fresh_application mail
     require_install_file bootstrap-complete 'Mail requires a bootstrapped development platform.'
     require_install_file app/client.pem 'Mail requires a Gateway workload client identity. The public preview does not provide the development conformance fixture that creates it.'
+    owner_package_source mail
+    : "${FP_MAIL_IMAGE:=fuzzypeanut-mail:owner-dev-$package_revision}"
+    : "${FP_MAIL_WEB_IMAGE:=fuzzypeanut-mail-web:owner-dev-$package_revision}"
     source components/deploy/owner-dev-mail.sh
-    docker image inspect "$mail_image" >/dev/null 2>&1 || build_image "$mail_image" components/mail/Dockerfile .
-    docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f components/mail/Web.Dockerfile -t "$mail_web_image" .
-    install_mail
+    docker image inspect "$mail_image" >/dev/null 2>&1 || build_image "$mail_image" "$package_source/Dockerfile" "$package_source"
+    docker image inspect "$mail_web_image" >/dev/null 2>&1 || docker build -f "$package_source/Web.Dockerfile" -t "$mail_web_image" "$package_source"
+    install_mail mail-native-dev2 "$package_version"
     ;;
   mail-test)
     source components/deploy/owner-dev-mail.sh
@@ -366,16 +395,19 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
   files)
     require_fresh_application files
     require_install_file bootstrap-complete 'Files requires a bootstrapped development platform.'
+    owner_package_source files
+    : "${FP_FILES_IMAGE:=fuzzypeanut-files:owner-dev-$package_revision}"
+    : "${FP_FILES_WEB_IMAGE:=fuzzypeanut-files-web:owner-dev-$package_revision}"
     source components/deploy/owner-dev-files.sh
     for entry in "${unified_apps[@]}"; do
         read -r plugin marker <<<"$entry"
         require_install_file "$marker" "Files requires an existing signed $plugin workload in the unified development workspace. See INSTALL.md section 8."
     done
     if ! docker image inspect "$files_image" "$files_web_image" >/dev/null 2>&1; then
-        build_image "$files_image" components/files/Dockerfile .
-        docker build -f components/files/Web.Dockerfile -t "$files_web_image" .
+        build_image "$files_image" "$package_source/Dockerfile" "$package_source"
+        docker build -f "$package_source/Web.Dockerfile" -t "$files_web_image" "$package_source"
     fi
-    install_files "${2:-1.0.0-dev.2}"
+    install_files "${2:-$package_version}"
     ;;
   files-resume)
     # Continue an interrupted rollout from its recorded state (backups/files-integration-STAMP).
@@ -392,6 +424,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     files_quota "$@"
     ;;
   contacts-refresh)
+    owner_package_source contacts
     source components/deploy/owner-dev-contacts.sh
     refresh_contacts "${2:?Supply the signed Contacts release version}"
     ;;

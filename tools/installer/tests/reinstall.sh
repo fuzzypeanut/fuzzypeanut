@@ -14,7 +14,7 @@
 # The data owner's Ed25519 receipt key, with Node's crypto in the browser image: SCRIPT runs with ARGS.
 data_owner() {
     docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work:/work" --entrypoint node "$browser_image" \
-        -e "$1" "${@:2}"
+        -e "$1" -- "${@:2}"
 }
 
 browser reinstall_retained

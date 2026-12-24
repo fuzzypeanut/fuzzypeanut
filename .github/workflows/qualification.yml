@@ -4,8 +4,11 @@ on:
   pull_request:
     paths:
       - '.github/workflows/qualification.yml'
+      - 'compat/suite.json'
+      - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
       - 'tools/distribution/check-namespace.sh'
+      - 'tools/distribution/files-interop.*'
       - 'components/**'
       - 'contracts/**'
 concurrency:
@@ -30,13 +33,14 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-${{ matrix.app }}-${{ hashFiles(format('components/{0}/package-lock.json', matrix.app)) }}
+          key: npm-${{ matrix.app }}-${{ hashFiles('compat/suite.json', format('components/{0}/package-lock.json', matrix.app)) }}
       - env:
           COMPONENT: ${{ matrix.app }}
         run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Mail runs the full replica and recovery suite. Match its standalone compatibility budget.
+    timeout-minutes: ${{ matrix.app == 'mail' && 60 || 30 }}
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -65,6 +69,16 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform authorization
+      - name: Upgrade populated Authorization policy from migration 0016
+        env:
+          FP_TEST_AUTHORIZATION_IMAGE: fp-ci-authorization:local
+          FP_TEST_AUTHORIZATION_UPGRADE_IMAGE: fp-ci-authorization:0016
+        run: |
+          set -o pipefail
+          base=8c82ea4058a0926a5377d0003d5c5f22ca35096e
+          git fetch --no-tags --depth=1 origin "$base"
+          git archive "$base:components/authorization" | docker build -t "$FP_TEST_AUTHORIZATION_UPGRADE_IMAGE" -
+          bash components/authorization/tests/run.sh
   namespace:
     # PRD 0040 R-12: first-party manifests, application sources and installer trust use org.fuzzypeanut.
     runs-on: ubuntu-24.04
@@ -106,7 +120,7 @@ jobs:
           else
             echo .github/workflows/qualification.yml > "$RUNNER_TEMP/changed"
           fi
-          shared='^(\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
+          shared='^(compat/suite\.json|tools/installer/components\.sh|\.github/workflows/qualification\.yml|tools/distribution/qualify-ci\.sh|contracts/.*|components/deploy/.*)$'
           choose() {
             if grep -Eq -e "$shared" -e "^components/($2)/" "$RUNNER_TEMP/changed"; then
               echo "$1=true" >> "$GITHUB_OUTPUT"
@@ -114,7 +128,7 @@ jobs:
               echo "$1=false" >> "$GITHUB_OUTPUT"
             fi
           }
-          choose sdk 'sdk-python|sdk-rust|sdk-typescript'
+          choose sdk 'sdk-python|sdk-rust|sdk-typescript|design-system'
           choose files 'files|design-system|authorization|sdk-rust'
           choose identity 'identity|authorization'
           choose oidc 'oidc-wrapper|identity'
@@ -152,7 +166,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-files-browser-${{ hashFiles('components/files/package-lock.json', 'components/shell/package-lock.json') }}
+          key: npm-files-browser-${{ hashFiles('compat/suite.json', 'components/shell/package-lock.json') }}
       - run: bash tools/distribution/qualify-ci.sh files-browser
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -277,7 +291,7 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/fp-npm
-          key: npm-mail-${{ hashFiles('components/mail/package-lock.json') }}
+          key: npm-mail-${{ hashFiles('compat/suite.json') }}
       - env:
           SUITE: ${{ matrix.suite }}
         run: bash tools/distribution/qualify-ci.sh "$SUITE"
