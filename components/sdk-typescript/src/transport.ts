@@ -104,6 +104,14 @@ export function routePath(path: string): string {
   return path
 }
 
+/** Only a discovered plugin settings collection can be the base of settings v1 requests. */
+export function applicationSettingsPath(path: string): string {
+  if (!/^\/api\/v1\/plugins\/[a-z0-9.-]+(?:\/[A-Za-z0-9._~-]+)*\/settings$/.test(routePath(path))) {
+    throw new TypeError('Expected an application settings path')
+  }
+  return path
+}
+
 export interface Page<T> { items: T[]; nextCursor?: string | null }
 
 /** Iterate every item, passing each opaque nextCursor back unchanged until it is absent or null. */

@@ -201,6 +201,7 @@ test('generated clients cover every in-scope operation', async () => {
   const counts = {
     shell: 80,
     appearance: 7,
+    pluginSettings: 8,
     pluginConfigurationContract: 2
   }
   for (const [name, count] of Object.entries(counts)) {
@@ -212,6 +213,35 @@ test('generated clients cover every in-scope operation', async () => {
     `/api/v1/ui/org%20household/org.fuzzypeanut.files/${'a'.repeat(64)}`)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
+})
+
+test('settings v1 uses the discovered path and the active organization for every operation', async () => {
+  const {pluginSettings} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers.get('X-FP-Organization'),'org-work')
+    seen.push([path,options.method,options.body ? JSON.parse(options.body) : null])
+    return Response.json({})
+  }
+  try {
+    const path='/api/v1/plugins/org.example.notes/editor/settings'
+    const params={path,organization:'org-work'}
+    const member='927464a1-9d44-4014-a964-ce97eb790ea4'
+    const body={revision:2,requestId:member,values:{'org.example.notes.topic':null}}
+    for (const level of ['Server','Organization','Personal']) {
+      await pluginSettings['read'+level+'Settings'](params)
+      await pluginSettings['write'+level+'Settings']({...params,body})
+      assert.deepEqual(seen.splice(0),[[path+'/'+level.toLowerCase(),'GET',null],[path+'/'+level.toLowerCase(),'PUT',body]])
+    }
+    await pluginSettings.readEffectiveSettings(params)
+    await pluginSettings.readDiagnosisSettings({...params,member})
+    assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null]])
+    for (const invalid of [path+'?actor=other',path+'/',path+'/../settings','/api/v1/admin/settings',
+      '/api/v1/plugins/org.example.notes/export','//other.invalid/settings']) {
+      assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
+    }
+  } finally { globalThis.fetch=previous }
 })
 
 test('facades keep their established wire requests', async () => {
