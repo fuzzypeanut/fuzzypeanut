@@ -19,6 +19,7 @@
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
   import ServerSettings from './ServerSettings.svelte'
+  import ManagedApplications from './ManagedApplications.svelte'
   import AppearanceSettings from './Appearance.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
   import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme } from '../../design-system/src/theme'
@@ -35,6 +36,7 @@
   import Sources from './Sources.svelte'
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
+  import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
   import FederatedInvitation from './FederatedInvitation.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
@@ -976,6 +978,19 @@
           {@render densitySelector()}
         </section>
       {/if}
+      {#if !methods?.administration && organization && catalogOrganization === organization && catalog.some(app=>app.hasSettings)}
+        <section class="fp-panel" aria-label="Application settings">
+          <h2>Application settings</h2>
+          <p>Administrators with diagnostic access can view effective settings. Private settings show only whether a value is set.</p>
+          <div class="fp-actions">
+            {#each catalog.filter(app=>app.hasSettings) as application (application.pluginId)}
+              {#key JSON.stringify([session.actorId,organization,application.entryDigest])}
+                <PersonalApplication {organization} {application} />
+              {/key}
+            {/each}
+          </div>
+        </section>
+      {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
       {#if methods?.local}
       <section class="fp-panel" aria-label="Sign-in options">
@@ -1056,6 +1071,16 @@
             {#key methods}
               <AuthenticationPolicy {organization} testProviders={signInProviders}
                 providerAdministration={methods.providerAdministration} />
+            {/key}
+          {/if}
+        {/if}
+        {#if organization}
+          {#if view === 'serverSettings'}
+            <ManagedApplications {organization} level="server" />
+          {/if}
+          {#if view === 'organization' || singleOrganization}
+            {#key singleOrganization}
+              <ManagedApplications {organization} level="organization" single={singleOrganization} />
             {/key}
           {/if}
         {/if}

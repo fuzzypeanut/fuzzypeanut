@@ -2448,6 +2448,86 @@ paths:
         '403': {description: Access denied or foreign origin}
         '404': {description: Unavailable on this origin}
         '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
+  /api/v1/admin/application-settings/{level}:
+    get:
+      operationId: listManagedApplications
+      description: Applications with signed declarations and current read and settings grants for this level on the administrative origin. No application values are read.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: level, required: true, schema: {type: string, enum: [server, organization]}}
+      responses:
+        '200':
+          description: Authorized applications and whether the list is incomplete
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [applications, unavailable]
+                properties:
+                  unavailable: {type: boolean}
+                  applications:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, label]
+                      properties:
+                        id: {type: string}
+                        label: {type: string}
+        '400': {description: Invalid organization or level}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable}
+  /api/v1/admin/application-settings/{level}/{plugin}:
+    parameters:
+      - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+      - {in: path, name: level, required: true, schema: {type: string, enum: [server, organization]}}
+      - {in: path, name: plugin, required: true, schema: {type: string}}
+    get:
+      operationId: readManagedSettings
+      description: Read only the selected management level, subject to the exact application route and the independent settings permission.
+      security: [{platformSession: []}]
+      responses:
+        '200':
+          description: Signed declarations for this level and its stored snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedSettings'}
+        '400': {description: Invalid organization, level or application}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable or invalid reply}
+    put:
+      operationId: writeManagedSettings
+      description: Apply a settings v1 patch on the administrative origin. Requires the read and write routes and the settings permission for this level.
+      security: [{platformSession: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '../settings/v1.openapi.json#/components/schemas/Write'}
+      responses:
+        '200':
+          description: Signed declarations and the application's returned snapshot
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedSettings'}
+        '400': {description: Invalid change}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied or foreign origin}
+        '404': {description: Administrative origin required}
+        '409':
+          description: Revision, retry or limit conflict
+          content:
+            application/json:
+              schema: {$ref: '../settings/v1.openapi.json#/components/schemas/Conflict'}
+        '413': {description: Request too large}
+        '415': {description: JSON required}
+        '503': {description: Service unavailable or invalid reply}
   /api/v1/registry/settings/{plugin}:
     get:
       operationId: readApplicationSettings
@@ -2472,31 +2552,7 @@ paths:
                   settings:
                     type: array
                     minItems: 1
-                    items:
-                      type: object
-                      description: Public setting declaration from the signed plugin manifest
-                      additionalProperties: false
-                      required: [id, title, description, levels, type]
-                      properties:
-                        id: {type: string}
-                        title: {type: string, maxLength: 100}
-                        description: {type: string, maxLength: 1000}
-                        levels:
-                          type: array
-                          minItems: 1
-                          maxItems: 3
-                          uniqueItems: true
-                          items: {type: string, enum: [server, organization, personal]}
-                        type: {type: string, enum: [boolean, number, text, choice, list]}
-                        rule: {type: string, enum: [override, merge, limit]}
-                        private: {type: boolean}
-                        referenceType: {type: string}
-                        perResource: {type: string}
-                        choices:
-                          type: array
-                          minItems: 1
-                          uniqueItems: true
-                          items: {type: string}
+                    items: {$ref: '#/components/schemas/SettingDeclaration'}
         '400': {description: Invalid plugin or organization}
         '401': {description: Sign-in required}
         '403': {description: Application or settings unavailable to this member}
@@ -2631,6 +2687,41 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    ManagedSettings:
+      type: object
+      additionalProperties: false
+      required: [settings, snapshot]
+      properties:
+        settings:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/SettingDeclaration'}
+        snapshot: {$ref: '../settings/v1.openapi.json#/components/schemas/Snapshot'}
+    SettingDeclaration:
+      type: object
+      description: Public setting declaration from the signed plugin manifest
+      additionalProperties: false
+      required: [id, title, description, levels, type]
+      properties:
+        id: {type: string}
+        title: {type: string, maxLength: 100}
+        description: {type: string, maxLength: 1000}
+        levels:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: {type: string, enum: [server, organization, personal]}
+        type: {type: string, enum: [boolean, number, text, choice, list]}
+        rule: {type: string, enum: [override, merge, limit]}
+        private: {type: boolean}
+        referenceType: {type: string}
+        perResource: {type: string}
+        choices:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {type: string}
     OrganizationProfile:
       type: object
       required: [displayName, revision]
