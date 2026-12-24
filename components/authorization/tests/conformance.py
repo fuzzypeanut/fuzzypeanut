@@ -152,12 +152,30 @@ def main():
         if previous:
             assert retained_rows() == before
 
+        (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
+            "scopes":["authorization:check","authorization:list-organizations"]}}))
+
+        def memberships(member):
+            return check(endpoint="organizations", base="internal", method="GET",
+                         scope="authorization:list-organizations", sub=member)
+
         with subprocess.Popen([executable], env=runtime) as server:
             try:
                 wait_ready(server)
                 assert check()[1]["decision"] == "deny"
+                if previous:
+                    assert memberships(actor) == (200, {"organizations":[legacy], "organizationLabels":{},
+                                                       "multipleOrganizations":False})
                 install(0)
                 assert check()[1]["decision"] == "allow"
+                visible = sorted([legacy, org]) if previous else [org]
+                expected = {"organizations":visible, "organizationLabels":{}}
+                assert memberships(actor) == (200, {**expected, "multipleOrganizations":bool(previous)})
+                install(0, target=str(uuid4()), name="Hidden", snapshot={
+                    "organization":{"allow":[action]}, "members":{}, "groups":{}, "entitlements":[]})
+                assert memberships(actor) == (200, {**expected, "multipleOrganizations":True})
+                assert memberships(foreign_actor) == (200, {"organizations":[], "organizationLabels":{}})
+                print("PASS installation settings level without disclosing other organizations")
                 group_check = {"check":body,"groupIds":["readers","unassigned"]}
                 group_api = "group-membership/check"
                 assert check(group_check, endpoint=group_api) == (
