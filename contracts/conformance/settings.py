@@ -24,7 +24,20 @@ def check_settings(api, vectors):
         return Draft202012Validator(schema, format_checker=Draft202012Validator.FORMAT_CHECKER)
 
     schemas = {name: validator(name) for name in api["components"]["schemas"]}
+    read_org = paths["/settings/organization"]["get"]
+    assert read_org["parameters"][0]["name"] == "X-FP-Include-Inherited"
+    assert not read_org["parameters"][0]["required"]
+    assert read_org["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/OrganizationSnapshot")
     setting = "org.example.editor.view"
+    snapshot = {"revision": 0, "values": {}}
+    schemas["OrganizationSnapshot"].validate(snapshot)
+    for fields in ({}, {setting: {"value": False, "locked": True}}, {setting: {"max": 0}}, {setting: ["one"]}):
+        result = {**snapshot, "inherited": fields}
+        schemas["OrganizationSnapshot"].validate(result)
+        assert not schemas["Snapshot"].is_valid(result)
+    for fields in (None, {"revision": 1}, {setting: {"byResource": {"item": 7}}}, {setting: None}):
+        assert not schemas["OrganizationSnapshot"].is_valid({**snapshot, "inherited": fields})
+    assert not schemas["OrganizationSnapshot"].is_valid({**snapshot, "organization": "another"})
     request = {"revision": 0, "requestId": "aa407862-651b-463d-8c20-99b6908e124a"}
     for value in (False, 0, "", None, {"value": False, "locked": True}, {"min": 1}, ["a"] * 10000):
         schemas["Write"].validate(dict(request, values={setting: value}))

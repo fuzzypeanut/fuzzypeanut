@@ -148,6 +148,28 @@ fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) ->
         && (write && value.is_null() || layer(s, value))))
 }
 
+// Only an organization read may carry the server layers that apply here.
+// A missing projection is distinct from an explicitly empty server policy.
+fn managed_reply(mut body: Value, settings: &[Value], level: &str, write: bool) -> Result<Value> {
+    let inherited = if !write && level == "organization" {
+        body.as_object_mut().and_then(|map| map.remove("inherited"))
+    } else { None };
+    if !valid_document(&body, settings, false, level) { return Err(UNAVAILABLE); }
+    let mut response = json!({"settings":settings, "snapshot":body});
+    if let Some(values) = inherited {
+        let allowed = values.as_object().is_some_and(|map| map.iter().all(|(id,value)| {
+            settings.iter().any(|field| field["id"] == id.as_str()
+                && field["levels"].as_array().is_some_and(|levels|
+                    levels.iter().any(|v| v == "organization") && levels.iter().any(|v| v == "server"))
+                && field["private"] != true && field.get("referenceType").is_none()
+                && layer(field, value))
+        }));
+        if !allowed { return Err(UNAVAILABLE); }
+        response["inherited"] = values;
+    }
+    Ok(response)
+}
+
 fn valid_conflict(body: &Value, level: &str) -> bool {
     let Some(map) = body.as_object() else { return false };
     match body["code"].as_str() {
@@ -214,6 +236,8 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     if let Some(body) = input {
         if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
         upstream = upstream.json(&body);
+    } else if scope.level == "organization" {
+        upstream = upstream.header("X-FP-Include-Inherited", "server");
     }
     let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
     // Do not disclose a snapshot or conflict after a grant, session or candidate changed.
@@ -221,8 +245,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     read.permission(&scope.level).await?;
     let (status, body) = result?;
     match status {
-        StatusCode::OK if valid_document(&body, &read.settings, false, &scope.level) =>
-            Ok(reply(status, json!({"settings":read.settings,"snapshot":body}))),
+        StatusCode::OK => Ok(reply(status, managed_reply(body, &read.settings, &scope.level, write)?)),
         StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level) => Ok(reply(status, body)),
         _ => Err(UNAVAILABLE),
     }
@@ -231,6 +254,43 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_server_values_are_bounded_to_shared_public_organization_reads() {
+        let levels = json!(["server","organization"]);
+        let fields = [
+            json!({"id":"a.limit","type":"number","rule":"limit","levels":levels,"perResource":"a.file"}),
+            json!({"id":"a.digest","type":"boolean","rule":"override","levels":levels}),
+            json!({"id":"a.tags","type":"list","rule":"merge","levels":levels}),
+            json!({"id":"a.private","type":"text","rule":"override","levels":levels,"private":true}),
+            json!({"id":"a.reference","type":"text","rule":"override","levels":levels,"referenceType":"a.id"}),
+            json!({"id":"a.server","type":"text","levels":["server"]}),
+            json!({"id":"a.organization","type":"text","levels":["organization"]}),
+        ];
+        let snapshot = json!({"revision":5,"values":{"a.limit":{"min":30}}});
+        let read = |values:Value| {
+            let mut body = snapshot.clone();
+            body["inherited"] = values;
+            body
+        };
+        let values = json!({"a.limit":{"max":0},"a.digest":{"value":false,"locked":true},"a.tags":["general"]});
+        let result = managed_reply(read(values.clone()),&fields,"organization",false).unwrap();
+        assert_eq!(result["snapshot"],snapshot);
+        assert_eq!(result["inherited"],values);
+        assert!(managed_reply(read(values.clone()),&fields,"organization",true).is_err());
+        assert!(managed_reply(read(values),&fields,"server",false).is_err());
+        assert!(managed_reply(snapshot.clone(),&fields,"organization",false).unwrap().get("inherited").is_none());
+        assert_eq!(managed_reply(read(json!({})),&fields,"organization",false).unwrap()["inherited"],json!({}));
+        for invalid in [
+            json!(null), json!([]), json!({"another.key":true}), json!({"a.server":"server only"}),
+            json!({"a.private":{"value":"secret"}}), json!({"a.organization":"another tenant"}),
+            json!({"a.reference":{"value":"foreign record"}}), json!({"a.digest":{"value":0}}),
+            json!({"a.limit":{"byResource":{"file":7}}}), json!({"a.tags":["one",null]}),
+            json!({"a.limit":{"max":7,"organizations":["another"]}}), json!({"a.tags":[],"revision":1})
+        ] {
+            assert_eq!(managed_reply(read(invalid),&fields,"organization",false),Err(UNAVAILABLE));
+        }
+    }
 
     #[test]
     fn managed_layers_match_the_signed_types() {

@@ -307,6 +307,17 @@ export async function mount(container, context) {
                     return
                 level = self.path.removeprefix(configuration_path + "/")
                 current = managed[level]
+                include = self.headers.get("X-FP-Include-Inherited")
+                if self.command == "GET" and level == "organization" and include == "server":
+                    if (Path("/fixture-ready")/"invalid-inheritance").exists():
+                        # Deliberately invalid workload response for the disclosure test.
+                        self.settings_response(200,{**current,"inherited":{plugin+".note":"foreign-organization"}})
+                    elif (Path("/fixture-ready")/"legacy-settings").exists():
+                        self.settings_response(200,current)
+                    else:
+                        self.settings_response(200,{**current,"inherited":managed["server"]["values"]})
+                    return
+                assert include is None
                 if self.command == "PUT":
                     data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                     if data["revision"] == 98:
@@ -327,7 +338,13 @@ export async function mount(container, context) {
                     if current["revision"] != data["revision"]:
                         self.settings_response(409, {"code":"STALE_REVISION"})
                         return
-                    # Two scoped responses from the synthetic settings v1 application.
+                    if level == "organization":
+                        server_values = managed["server"]["values"]
+                        if any(isinstance(server_values.get(k),dict) and server_values[k].get("locked")
+                               for k in data["values"]):
+                            self.settings_response(400,{})
+                            return
+                    # Scoped responses from the synthetic settings v1 application.
                     days = plugin+".days"
                     bounds = data["values"].get(days) or {}
                     if level == "organization" and bounds.get("min",0) > 365:

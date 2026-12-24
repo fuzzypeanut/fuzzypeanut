@@ -712,15 +712,23 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for _ in range(600):
         assert gateway.poll() is None
         if test_server_settings:
-            revoke = state / "revoke-managed-settings"
-            if revoke.exists():
-                revoke.unlink()
+            for marker, action in (("revoke-managed-settings",manage_organization),
+                                   ("revoke-managed-server",manage_server), ("restore-managed-server",None)):
+                trigger = state / marker
+                if not trigger.exists():
+                    continue
+                trigger.unlink()
                 from psycopg import connect
                 with connect(Path(database("authorization","second","migration")).read_text()) as db:
                     revision, current = db.execute(
                         "SELECT revision,snapshot FROM organization_policy WHERE organization_id='org-household'"
                     ).fetchone()
-                current["entitlements"] = [e for e in current["entitlements"] if e["action"] != manage_organization]
+                if action is None:
+                    current["entitlements"].append(server_grant)
+                else:
+                    if action == manage_server:
+                        server_grant, = (e for e in current["entitlements"] if e["action"] == action)
+                    current["entitlements"] = [e for e in current["entitlements"] if e["action"] != action]
                 policy.write_text(json.dumps(current))
                 admin("authorization","second","install-policy","fixture","org-household",str(revision),str(policy))
             for tenant in ("org-unrelated", "org-work"):
