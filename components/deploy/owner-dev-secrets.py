@@ -19,6 +19,9 @@ device_scopes = {
 # The native provider signs out its own sessions and, when an authenticator is replaced, the account's other sessions.
 # It also carries out an account administrator's authenticator reset of another account (PRD 0008).
 provider_scopes = {"fp.local.provider": ["identity:revoke", "identity:reset-account-authenticator"]}
+server_policy_scope = "identity:administer-server-provider-policy"
+# Same enrollment provider ID as the suite's Identity service on Compose and Helm.
+local_provider_id = "fp_auth"
 # PRD 0041: FP_IDENTITY=oidc replaces fp_auth with an external OIDC identity provider. Two instances of the generic
 # adapter (oidc-app, oidc-admin), one per Shell origin, share the provider ID, proof key and database; there is no
 # fp_auth directory, key, database or provider. The adapter establishes sessions, accepts invitations and confirms an
@@ -57,15 +60,20 @@ if sys.argv[1:] == ["upgrade-trust"]:
             metadata = signing.stat()
             os.chown(key, metadata.st_uid, metadata.st_gid)
             os.chmod(key, metadata.st_mode & 0o777)
-    path = root / "admin/gateway.json"
-    config = json.loads(path.read_text())
-    public = input_key_public(root)
-    if config.get("controllerInputKey") != public:
-        config["controllerInputKey"] = public
+    for role in ("app","admin"):
+        path = root / role / "gateway.json"
+        config = json.loads(path.read_text())
+        updated = config.copy()
+        if "localAuth" in config:
+            updated.setdefault("localProviderId", local_provider_id)
+        if role == "admin":
+            updated["controllerInputKey"] = input_key_public(root)
+        if updated == config:
+            continue
         metadata = path.stat()
         temporary = path.with_name("gateway.input-key.tmp")
         with temporary.open("x") as output:
-            json.dump(config, output)
+            json.dump(updated, output)
         os.chown(temporary, metadata.st_uid, metadata.st_gid)
         os.chmod(temporary, metadata.st_mode & 0o777)
         temporary.replace(path)
@@ -73,6 +81,10 @@ if sys.argv[1:] in (["enable-carddav"], ["upgrade-trust"]):
     # Adds the Identity scopes this release grants to an installation created by an earlier one; idempotent.
     path = root / "identity/trust.json"
     config = json.loads(path.read_text())
+    accounts = config.get("owner-accounts", {}).get("scopes", [])
+    if (sys.argv[1:] == ["upgrade-trust"] and "identity:administer-provider-policy" in accounts
+            and server_policy_scope not in accounts):
+        accounts.append(server_policy_scope)
     for principal, scopes in (*device_scopes.items(), *provider_scopes.items()):
         if principal not in config:
             continue  # FP_IDENTITY=oidc has no fp.local.provider
@@ -227,7 +239,7 @@ if oidc:
 else:
     provider_trust={"fp.local.provider":["identity:establish","identity:enroll-local","identity:manage-account-administrators"]+device_scopes["fp.local.provider"]+provider_scopes["fp.local.provider"]}
 trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-admin":session_scopes,
-    "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy"],
+    "owner-accounts":["identity:administer-accounts","identity:administer-provider-policy",server_policy_scope],
     **provider_trust,
     # The controller admits the readiness key of each workload it enrolls, and nothing else (PRD 0031 Q1).
     "owner-controller":["identity:workload-admission"]})
@@ -266,6 +278,7 @@ for role, port in ports.items():
                                                "authorizationOrigin": idp_origin}]}
     else:
         config["localAuth"] = peer("admin-auth" if role=="admin" else "fp-auth")
+        config["localProviderId"] = local_provider_id
     if role=="admin":
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
             audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),

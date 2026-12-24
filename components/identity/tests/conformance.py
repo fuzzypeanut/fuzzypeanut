@@ -47,12 +47,14 @@ def main():
         runtimefile.write_text(runtime)
         readiness_workload = "fp.workload." + sha256(suffix.encode()).hexdigest()
         signers = {name: Ed25519PrivateKey.generate()
-                   for name in ("native", "oidc", "edge", "untrusted", readiness_workload)}
+                   for name in ("native", "oidc", "edge", "server-admin", "org-admin", "untrusted", readiness_workload)}
         trust = {}
         for name, scopes in {
             "native": ["identity:establish"],
-            "oidc": ["identity:establish"],
-            "edge": ["identity:inspect", "identity:revoke", "identity:delegate"],
+            "oidc": ["identity:establish", "identity:issue-device"],
+            "edge": ["identity:inspect", "identity:revoke", "identity:delegate", "identity:device-access"],
+            "server-admin": ["identity:administer-server-provider-policy"],
+            "org-admin": ["identity:administer-provider-policy"],
             readiness_workload: ["identity:workload-readiness"],
         }.items():
             key = folder / f"{name}.pem"
@@ -212,6 +214,117 @@ def main():
                 for status, headers, session in (native, external):
                     assert status == 201 and headers["Cache-Control"] == "no-store"
                     assert session["actorId"] == actor and lookup(session["handle"])[2]["actorId"] == actor
+
+                # The server can narrow sign-in without activating providers or overwriting
+                # organization selections. Exercise ordinary sessions and every DAV protocol.
+                authority, tenant = "authority-"+suffix, "tenant-"+suffix
+                admin_handle, secondary = native[2]["handle"], external[2]["handle"]
+
+                def policy(level="server", change=None, organization=authority, handle=admin_handle,
+                           signing_level=None, alter=False):
+                    body = {"handle":handle,"organizationId":organization,"change":change}
+                    digest = encode(sha256(json.dumps(body).encode()).digest()).decode()
+                    if alter:
+                        body["organizationId"] = tenant
+                    scope = ("identity:administer-server-provider-policy" if (signing_level or level)=="server"
+                             else "identity:administer-provider-policy")
+                    signer = "server-admin" if scope=="identity:administer-server-provider-policy" else "org-admin"
+                    proof = assertion(signer,scope,sub=signer,account_command_digest=digest,exp=int(time.time())+5)
+                    status, _, result = request("/internal/v1/identity/"+level+"-authentication", proof, body)
+                    return status,result
+
+                def edit(revision, *providers):
+                    return {"requestId":str(uuid4()),"allowedProviders":list(providers),
+                            "restricted":bool(providers),"revision":revision}
+
+                def available():
+                    result = request("/internal/v1/identity/providers/enabled",assertion("edge","identity:inspect"))
+                    assert result[0] == 200
+                    return set(result[2]["providers"])
+
+                def issue_device(protocol):
+                    body = {"handle":secondary,"protocol":protocol,"organization":tenant,
+                            "name":"Policy test","books":["personal"]}
+                    digest = encode(sha256(json.dumps(body).encode()).digest()).decode()
+                    proof = assertion("oidc","identity:issue-device",provider_id=federation,upstream_issuer=upstream,
+                                      account_command_digest=digest)
+                    status, _, value = request("/internal/v1/identity/devices/issue",proof,body)
+                    assert status==201
+                    return {"protocol":protocol,**value}
+
+                def access(device):
+                    return request("/internal/v1/identity/devices/access",
+                                   assertion("edge","identity:device-access"),device)[0]
+
+                assert policy()[0]==403
+                operator("admit-account-administrator",actor)
+                assert policy(signing_level="organization")[0]==401
+                assert policy("organization",signing_level="server")[0]==401
+                assert policy(alter=True)[0]==401
+                status, initial = policy()
+                assert status==200 and initial["revision"]==0 and not initial["restricted"]
+                assert available()=={local,federation}
+                assert policy(change=edit(0,federation))[0]==409
+                assert policy(change=edit(0,local,"not-enabled"))[0]==409
+                assert policy(change=edit(0,local,local))[0]==400
+                # A change that strands a restricted organization must never be confirmed.
+                operator("restrict-organization",tenant)
+                operator("approve-provider",tenant,federation)
+                command = edit(0,local)
+                assert policy(change=command)==(409,{"code":"SIGN_IN_LOCKOUT"})
+                operator("approve-provider",tenant,local)
+                devices = [issue_device(name) for name in ("carddav","caldav","webdav")]
+                assert all(access(device)==200 for device in devices)
+                status, warning = policy(change=command)
+                assert status==409 and warning["code"]=="LIMIT_CONFIRMATION_REQUIRED"
+                assert warning["organizations"]==[tenant] and set(warning)=={"code","organizations","confirmation"}
+                assert policy()[1]["revision"]==0 and available()=={local,federation}
+                accepted = dict(command,confirmation=warning["confirmation"])
+                assert policy(change=dict(accepted,requestId=str(uuid4())))[0]==409
+                # Even a restored organization list invalidates the prior confirmation.
+                operator("disallow-provider",tenant,federation)
+                operator("approve-provider",tenant,federation)
+                status, updated = policy(change=accepted)
+                assert status==409 and updated["confirmation"]!=accepted["confirmation"]
+                accepted["confirmation"] = updated["confirmation"]
+                start = time.monotonic()
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    results = list(workers.map(lambda _:policy(change=accepted),range(2)))
+                assert results==[(200,{"revision":1})]*2, results
+                assert available()=={local} and lookup(secondary)[0]==401 and lookup(admin_handle)[0]==200
+                assert all(access(device)==401 for device in devices)
+                assert time.monotonic()-start < 5
+                blocked_proof = assertion("oidc","identity:establish",provider_id=federation,upstream_issuer=upstream)
+                assert request(SESSIONS,blocked_proof)[0]==403 and request(SESSIONS,blocked_proof)[0]==409
+                assert policy(handle=secondary)[0]==403
+                assert policy(change=command)[0]==409
+                assert policy(change=edit(0))[0]==409
+                status, inherited = policy("organization",organization=tenant)
+                assert status==200 and inherited["serverRestricted"] and inherited["restricted"]
+                assert {p["id"] for p in inherited["providers"] if p["allowed"]}=={local,federation}
+                assert {p["id"] for p in inherited["providers"] if p["serverAllowed"]}=={local}
+                assert tenant not in json.dumps(policy("organization")[1])
+                status, outside = policy("organization",edit(0,local,federation))
+                assert status==409 and outside["code"]=="LIMIT_CONFLICT", outside
+                assert policy("organization",edit(0,local))==(200,{"revision":1})
+                assert policy("organization",edit(1))==(200,{"revision":2})
+                assert lookup(secondary)[0]==401
+                operator("withdraw-account-administrator",actor)
+                assert policy(change=accepted)[0]==403
+                operator("admit-account-administrator",actor)
+                assert policy(change=edit(1))==(200,{"revision":2})
+                assert available()=={local,federation} and lookup(secondary)[0]==200
+                assert all(access(device)==200 for device in devices)
+                restored = policy("organization",organization=tenant)[1]
+                assert inherited["revision"]==restored["revision"] and not restored["serverRestricted"]
+                assert all(p["allowed"] and p["serverAllowed"] for p in restored["providers"])
+                with psycopg.connect(migration) as db:
+                    changes = db.execute("SELECT actor,request_revision,result_revision FROM identity_operator_journal "
+                                         "WHERE action='update-server-auth-policy' ORDER BY result_revision").fetchall()
+                    assert changes==[(actor,0,1),(actor,1,2)]
+                operator("withdraw-account-administrator",actor)
+                print("PASS server sign-in restriction, protected scope, lockout guard, fresh confirmation, replay,"
+                      " session enforcement, three DAV protocols, preserved organization choices and restoration")
                 org = "org-"+suffix
                 operator("restrict-organization", org)
                 operator("approve-provider", org, local)
@@ -487,7 +600,10 @@ def main():
                 with psycopg.connect(runtime, autocommit=True) as db:
                     for statement in ("UPDATE provider SET enabled=true", "TRUNCATE platform_session",
                                       "UPDATE platform_session SET expires_at=now()",
-                                      "DELETE FROM consumed_proof", "SELECT * FROM identity_operator_journal"):
+                                      "DELETE FROM consumed_proof", "SELECT * FROM identity_operator_journal",
+                                      "UPDATE server_auth_policy SET providers='{}'", "SELECT challenge FROM server_auth_policy",
+                                      "SELECT * FROM server_auth_receipt",
+                                      "SELECT * FROM store_organization_auth_policy(NULL,NULL,NULL,NULL,NULL,NULL,NULL)"):
                         try:
                             db.execute(statement)
                         except psycopg.errors.InsufficientPrivilege:

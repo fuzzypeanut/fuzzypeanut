@@ -216,6 +216,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
                 .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions))
                 .route("/internal/v1/authorization/appearance", get(appearance::current))
+                .route("/internal/v1/authorization/server-sign-in-access", post(admin::server_sign_in_access)
+                    .layer(axum::extract::DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/authorization/server-appearance", get(admin::server_appearance).put(admin::set_server_appearance))
                 .route("/internal/v1/authorization/organization-appearance", get(admin::appearance).put(admin::set_appearance))
                 .route("/internal/v1/authorization/organization-profile", get(admin::profile).put(admin::set_profile))

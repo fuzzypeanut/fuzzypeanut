@@ -333,6 +333,7 @@ try {
   } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {
     const org = 'org-household'
     const path = origin+'/api/v1/admin/authentication-policy'
+    const serverPath = origin+'/api/v1/admin/server-authentication-policy'
     const migration = process.env.FP_TEST_PROVIDER_MIGRATION === '1'
     const providersPath = origin+'/api/v1/admin/authentication-providers'
     const discoveryPath = providersPath+'/fixture-oidc/test-discovery'
@@ -412,6 +413,33 @@ try {
     assert.equal(policy.restricted,false)
     assert.equal(policy.revision,0)
     assert.ok(policy.providers.some(provider=>provider.id==='fixture-oidc' && provider.enabled))
+    const serverRead = await context.request.get(serverPath,{headers:header})
+    assert.equal(serverRead.status(),200)
+    const initialPolicy = await serverRead.json()
+    assert.equal(initialPolicy.revision,0)
+    assert.equal(initialPolicy.restricted,false)
+    const putServer = (headers,data)=>context.request.put(serverPath,{headers,data})
+    const restricted = {restricted:true,allowedProviders:[policy.currentProvider]}
+    const unrestricted = {restricted:false,allowedProviders:[]}
+    const changeHeaders = {...header,Origin:origin,'Idempotency-Key':randomUUID(),'If-Match':'"0"'}
+    const foreign = {...changeHeaders,'X-FP-Organization':'org-work'}
+    assert.equal((await context.request.get(serverPath,{headers:foreign})).status(),403)
+    assert.equal((await putServer(foreign,restricted)).status(),403)
+    assert.equal((await putServer({...changeHeaders,Origin:'https://outside.invalid'},restricted)).status(),403)
+    assert.equal((await putServer(changeHeaders,{...restricted,issuer:'https://other.invalid'})).status(),400)
+    assert.equal((await putServer(changeHeaders,restricted)).status(),200)
+    assert.deepEqual(await (await putServer(changeHeaders,restricted)).json(),{revision:1})
+    assert.equal((await putServer(changeHeaders,unrestricted)).status(),409)
+    const constrained = await (await context.request.get(path,{headers:header})).json()
+    assert.equal(constrained.revision,0)
+    assert.equal(constrained.serverRestricted,true)
+    assert.equal(constrained.providers.find(p=>p.id==='fixture-oidc').serverAllowed,false)
+    assert.deepEqual((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).providers,[])
+    assert.equal((await context.request.put(path,{headers:{...changeHeaders,'Idempotency-Key':randomUUID()},
+      data:{restricted:true,allowedProviders:[policy.currentProvider,'fixture-oidc']}})).status(),409)
+    assert.equal((await putServer({...changeHeaders,'Idempotency-Key':randomUUID(),'If-Match':'"1"'},unrestricted)).status(),200)
+    assert.ok((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).providers.includes('fixture-oidc'))
+    console.log('PASS server sign-in narrows organization choices, rejects other origins and organizations, replays once and restores provider discovery')
     const revisionHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
     assert.equal((await context.request.put(path,{headers:revisionHeaders,data:{
       restricted:true,allowedProviders:['fixture-oidc']
@@ -433,6 +461,8 @@ try {
         headers:{Origin:origin},data:{login,password,code:recovery}
       })).status(),200)
       assert.equal((await ordinary.request.get(path,{headers:header})).status(),403)
+      assert.equal((await ordinary.request.get(serverPath,{headers:header})).status(),403)
+      assert.equal((await ordinary.request.put(serverPath,{headers:changeHeaders,data:restricted})).status(),403)
       assert.equal((await ordinary.request.post(discoveryPath,{headers:{...header,Origin:origin}})).status(),403)
       assert.equal((await ordinary.request.post(providersPath+'/fixture-oidc/test-sign-in',{headers:{...header,Origin:origin}})).status(),403)
       if (process.env.FP_TEST_PROVIDER_LINK === '1') {
@@ -521,6 +551,37 @@ try {
     const externalSession = await external.request.get(origin+'/api/v1/session')
     assert.equal(externalSession.status(),200)
     assert.equal((await externalSession.json()).actorId,credentials.actor)
+    // The external session must be able to sign in after its own proposal. Work
+    // currently admits only the local provider, so a switch would strand it.
+    const externalHeaders = {...changeHeaders,'Idempotency-Key':randomUUID(),'If-Match':'"2"'}
+    const externalOnly = {restricted:true,allowedProviders:['fixture-oidc']}
+    const updateFromDex = data=>external.request.put(serverPath,{headers:externalHeaders,data})
+    const lockout = await updateFromDex(externalOnly)
+    assert.equal(lockout.status(),409)
+    assert.equal((await lockout.json()).code,'SIGN_IN_LOCKOUT')
+    await providerFixture('approve-provider')
+    const warning = await updateFromDex(externalOnly)
+    assert.equal(warning.status(),409)
+    const review = await warning.json()
+    assert.equal(review.code,'LIMIT_CONFIRMATION_REQUIRED')
+    assert.deepEqual(review.organizations,['org-work'])
+    assert.equal((await updateFromDex({...externalOnly,confirmation:review.confirmation})).status(),200)
+    assert.equal((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).local,false)
+    const recoveryClient = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,secondRecovery} = credentials.ordinary
+      const recover = ()=>recoveryClient.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login,password,code:secondRecovery}
+      })
+      assert.equal((await recover()).status(),403)
+      assert.equal((await external.request.put(serverPath,{headers:{...externalHeaders,
+        'Idempotency-Key':randomUUID(),'If-Match':'"3"'},data:unrestricted})).status(),200)
+      assert.equal((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).local,true)
+      // The migration scenario uses this same code later.
+      if (!migration) assert.equal((await recover()).status(),200)
+    } finally { await recoveryClient.close() }
+    await providerFixture('disallow-provider')
+    console.log('PASS a lockout is refused, affected organizations require confirmation and excluded sign-in never consumes a recovery code')
     async function checkPolicy(status) {
       assert.equal((await external.request.get(path,{headers:header})).status(),status)
     }
