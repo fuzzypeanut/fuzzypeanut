@@ -93,6 +93,21 @@ grep -q 'installed with all seven applications' "$work/install.out"
 pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
 bash "$suite" status | tee -a "$results"
+# Admin reaches application workloads for settings. Its HTTPS listener must stay
+# on ingress even though it now shares a private network with the workloads.
+docker run --rm -i --network "${project}_connected" "$python_image" python -I - <<'CHECK'
+import socket
+with socket.create_connection(("app", 8443), timeout=5):
+    pass
+address = socket.gethostbyname("admin")
+try:
+    socket.create_connection((address, 8443), timeout=5).close()
+except ConnectionRefusedError:
+    pass
+else:
+    raise SystemExit("Administrative HTTPS listener exposed on the workload network")
+CHECK
+pass 'the workload network reaches the workspace Gateway but cannot open an administrative connection'
 [[ $(stat -c %a "$FP_HOME") == 700 ]]
 exposed=$(sudo find "$FP_HOME" -perm /o=rwx -not -type l)
 [[ -z "$exposed" ]] || { printf '%s\n' "$exposed"; exit 1; }
