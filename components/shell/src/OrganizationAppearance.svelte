@@ -7,9 +7,10 @@
   import ThemeFields from './ThemeFields.svelte'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
-  let {organization, revision = $bindable(), onsaved}: {
-    organization:string; revision:number | null; onsaved:(previous:number, next:number)=>void
+  let {organization, label, revision = $bindable(), onsaved}: {
+    organization:string; label:string; revision:number | null; onsaved:(previous:number, next:number)=>void
   } = $props()
+  const subject = $derived(label.toLowerCase())
   let policy = $state<EffectiveAppearance | null>()
   const locked = $derived(!policy || policy.lockedBy === 'server')
   // Null inherits. Raw JSON and visual controls edit the same draft.
@@ -30,7 +31,7 @@
       draft = result.appearance.branding
       allowOverrides = result.appearance.allowOverrides
     } catch {
-      if (!signal.aborted) error = 'Organization appearance is unavailable.'
+      if (!signal.aborted) error = label+' appearance is unavailable.'
     }
   }
   $effect(() => {
@@ -85,19 +86,19 @@
       onsaved(attempt.revision, result.revision)
       revision = result.revision
       attempt = undefined
-      notice = 'Organization appearance saved.'
+      notice = label+' appearance saved.'
     } catch (failure) {
       if (signal.aborted) return
       if (failure instanceof ApiError && failure.status === 409) {
         attempt = undefined
         await load(org,signal)
-        if (!signal.aborted) error = 'The organization changed. Review the current appearance before saving.'
-      } else error = 'The organization appearance could not be saved.'
+        if (!signal.aborted) error = `The ${subject} changed. Review the current appearance before saving.`
+      } else error = `The ${subject} appearance could not be saved.`
     } finally { if (!signal.aborted) busy = false }
   }
 </script>
-<section class="fp-panel" aria-label="Organization appearance">
-  <h2>Organization appearance</h2>
+<section class="fp-panel" aria-label={label+' appearance'}>
+  <h2>{label} appearance</h2>
   {#if error}<Status kind="error">{error}</Status>{/if}
   {#if notice}<Status kind="success">{notice}</Status>{/if}
   {#if revision !== null}
@@ -124,7 +125,7 @@
         <Button disabled={locked || busy} onclick={() => {draft = null; error = ''; notice = ''}}>Use inherited theme and font</Button>
       {/if}
       <label><input type="checkbox" disabled={locked || busy} bind:checked={allowOverrides}> Allow individual palette and typography overrides</label>
-      <Button type="submit" primary disabled={locked || busy}>Save organization appearance</Button>
+      <Button type="submit" primary disabled={locked || busy}>Save {subject} appearance</Button>
     </form>
   {/if}
 </section>

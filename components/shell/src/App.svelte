@@ -1051,10 +1051,10 @@
     {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
       {#key organization}
         {#if view === 'serverSettings'}
-          {#key session.actorId}<ServerSettings {organization} signIn={!!methods.authenticationPolicyAdministration} />{/key}
+          {#key session.actorId}<ServerSettings {organization} single={singleOrganization} signIn={!!methods.authenticationPolicyAdministration} />{/key}
           {#if methods.authenticationPolicyAdministration && organization}
             {#key providerRevision}
-              <AuthenticationPolicy {organization} server onchanged={refreshProviderChoices} />
+              <AuthenticationPolicy {organization} server single={singleOrganization} onchanged={refreshProviderChoices} />
             {/key}
             {#if methods.providerAdministration}
               <ProviderAdministration {organization} onchanged={() => {
@@ -1067,10 +1067,10 @@
           <PageHeader title="Organization settings" description="Manage settings for the selected organization." />
         {/if}
         {#if view === 'organization' || singleOrganization}
-          <OrganizationProfile {organization} />
+          <OrganizationProfile {organization} single={singleOrganization} />
           {#if methods.authenticationPolicyAdministration}
             {#key methods}
-              <AuthenticationPolicy {organization} testProviders={signInProviders}
+              <AuthenticationPolicy {organization} single={singleOrganization} testProviders={signInProviders}
                 providerAdministration={methods.providerAdministration} />
             {/key}
           {/if}
