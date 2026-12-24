@@ -73,6 +73,13 @@ export type Conflict = {
   code: 'LIMIT_CONFIRMATION_REQUIRED'
   confirmation: string
   organizations: string[]
+} | {
+  code: 'DELETION_CONFIRMATION_REQUIRED'
+  confirmation: string
+  members: number
+  items: number
+  graceDays: number
+  organizations?: string[]
 }
 
 export type ReadServerSettingsResponse = Snapshot

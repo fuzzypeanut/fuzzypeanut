@@ -72,4 +72,12 @@ def check_settings(api, vectors):
     schemas["Conflict"].validate({"code": "LIMIT_CONFLICT", "min": None, "max": 7})
     schemas["Conflict"].validate({"code": "LIMIT_CONFIRMATION_REQUIRED", "confirmation": "test",
                                   "organizations": ["first"]})
-    print("PASS settings v1 route scopes, payload boundaries, diagnostic markers and SDK result shapes")
+    deletion = {"code": "DELETION_CONFIRMATION_REQUIRED", "confirmation": "token", "members": 2, "items": 0, "graceDays": 7}
+    schemas["Conflict"].validate(deletion)
+    schemas["Conflict"].validate({**deletion, "organizations": ["first"]})
+    for key in deletion:
+        assert not schemas["Conflict"].is_valid({k: v for k, v in deletion.items() if k != key})
+    for invalid in ({"confirmation": ""}, {"members": -1}, {"items": 0.5}, {"items": 2**53}, {"graceDays": 0},
+                    {"names": ["hidden"]}, {"organizations": []}, {"organizations": ["duplicate", "duplicate"]}):
+        assert not schemas["Conflict"].is_valid({**deletion, **invalid})
+    print("PASS settings v1 route scopes, payload boundaries, diagnostic markers, deletion counts and SDK result shapes")

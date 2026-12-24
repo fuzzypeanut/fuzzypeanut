@@ -139,6 +139,17 @@ only to an administrator entitled to see the affected organizations. Bind
 the opaque confirmation to that actor, scope, proposed values, revisions and
 impact. Repeat with a fresh request ID. Recheck permission and impact before
 commit. A lower-level conflict returns LIMIT_CONFLICT with the permitted range.
+A limit change that would delete content sooner returns a 409 with code
+`DELETION_CONFIRMATION_REQUIRED`, an opaque `confirmation`, nonnegative counts
+`members` and `items`, and a positive `graceDays` delay. Use whole numbers
+within the safe integer range. Return only counts, without names or IDs.
+A server change that also overrides saved organization bounds must list those
+`organizations` in the same challenge. An organization response must omit that
+field. Keep using `LIMIT_CONFIRMATION_REQUIRED` for server conflicts without a
+deletion warning. The administrator can cancel or explicitly confirm the same
+values with the same revision and a new request ID. Recheck authorization,
+the proposed change, the grace period and the affected population at commit.
+An outdated challenge cannot commit the change.
 A confirmation never bypasses an application's warning or retention delay.
 
 Effective responses use the shared SDK outputs. A merged list can include up

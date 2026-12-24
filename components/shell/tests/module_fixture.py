@@ -309,6 +309,13 @@ export async function mount(container, context) {
                 current = managed[level]
                 if self.command == "PUT":
                     data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if data["revision"] in (96,97):
+                        bad = {"code":"DELETION_CONFIRMATION_REQUIRED", "confirmation":"opaque",
+                               "members":1, "items":2, "graceDays":7}
+                        if data["revision"] == 97:
+                            bad["organizations"] = ["foreign-organization"]
+                        self.settings_response(409,bad)
+                        return
                     if data["revision"] == 98:
                         self.settings_response(200,{"revision":1,"values":{plugin+".note":"foreign-organization"}})
                         return
@@ -327,9 +334,17 @@ export async function mount(container, context) {
                     if current["revision"] != data["revision"]:
                         self.settings_response(409, {"code":"STALE_REVISION"})
                         return
-                    # Two scoped responses from the synthetic settings v1 application.
+                    # Scoped responses from the synthetic settings v1 application.
                     days = plugin+".days"
                     bounds = data["values"].get(days) or {}
+                    if level == "organization" and bounds.get("max") == 45 and data.get("confirmation") != "review-45":
+                        self.settings_response(409,{"code":"DELETION_CONFIRMATION_REQUIRED","confirmation":"review-45",
+                                                    "members":3,"items":12,"graceDays":7})
+                        return
+                    if level == "server" and bounds.get("max") == 6 and data.get("confirmation") != "review-six":
+                        self.settings_response(409,{"code":"DELETION_CONFIRMATION_REQUIRED","confirmation":"review-six",
+                                                    "members":1,"items":0,"graceDays":7,"organizations":[org]})
+                        return
                     if level == "organization" and bounds.get("min",0) > 365:
                         self.settings_response(409,{"code":"LIMIT_CONFLICT","min":0,"max":365})
                         return
