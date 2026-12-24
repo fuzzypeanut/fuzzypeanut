@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/qualification.yml'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'compat/suite.json'
       - 'tools/installer/components.sh'
       - 'tools/distribution/qualify-ci.sh'
@@ -139,7 +141,11 @@ jobs:
               echo "$1=false" >> "$GITHUB_OUTPUT"
             fi
           }
-          choose sdk 'sdk-python|sdk-rust|sdk-typescript|design-system'
+          if grep -qxE 'LICENSE|NOTICE' "$RUNNER_TEMP/changed"; then
+            echo "sdk=true" >> "$GITHUB_OUTPUT"
+          else
+            choose sdk 'sdk-python|sdk-rust|sdk-typescript|design-system'
+          fi
           choose files 'files|design-system|authorization|sdk-rust'
           choose identity 'identity|authorization'
           choose oidc 'oidc-wrapper|identity'
@@ -196,6 +202,17 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh platform identity
+      - name: Upgrade populated Identity preferences from migration 0024
+        env:
+          FP_TEST_IDENTITY_IMAGE: fp-ci-identity:local
+          FP_TEST_AUTHORIZATION_IMAGE: fp-ci-authorization:local
+          FP_TEST_IDENTITY_UPGRADE_IMAGE: fp-ci-identity:0024
+        run: |
+          set -o pipefail
+          base=11f555a430d7990427d4b23e98767442292298fc
+          git fetch --no-tags --depth=1 origin "$base"
+          git archive "$base:components/identity" | docker build -t "$FP_TEST_IDENTITY_UPGRADE_IMAGE" -
+          bash components/identity/tests/run.sh
   platform-oidc-wrapper:
     needs: changes
     if: needs.changes.outputs.oidc == 'true'

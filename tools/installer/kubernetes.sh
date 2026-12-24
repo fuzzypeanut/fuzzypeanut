@@ -105,10 +105,11 @@ preflight() {
 # A published release loads each from its verified blobs under its digest reference (release.sh); a checkout loads
 # its own builds.
 import_images() {
-    if [[ "$fp_source" == release ]]; then release_node_images; return; fi
-    local image missing=() component app
-    local images=()
-    for component in identity "$auth_image" authorization audit registry shell deployment-controller "${apps[@]}"; do
+    if [[ "$fp_source" == release ]]; then release_node_images "$@"; return; fi
+    local image missing=() component
+    local images=() components=(identity "$auth_image" authorization audit registry shell deployment-controller)
+    if [[ "${1:-}" != platform ]]; then components+=("${apps[@]}"); fi
+    for component in "${components[@]}"; do
         images+=("fuzzypeanut-$component:$FP_SUITE_TAG")
     done
     for image in "${images[@]}"; do
@@ -276,6 +277,7 @@ run_pod() {
 }
 # operator SERVICE DATABASE ARGS... as in suite.sh: the service's own Pod, its arguments replaced, with the operator
 # directory at /bootstrap and DATABASE's migration credentials.
+# End jq option parsing before passing any operator or PostgreSQL arguments, including dash-prefixed values.
 operator_pod() {
     local service=$1 database=$2 extra=$3
     shift 3
@@ -286,7 +288,7 @@ operator_pod() {
             | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")] + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/\($db)-url"}])
             | .volumeMounts += [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}] + $extra.mounts)
         | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}] + $extra.volumes
-        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args "$@"
+        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args -- "$@"
 }
 operator() {
     local service=$1 database=$2 spec
@@ -322,7 +324,7 @@ postgres_pod() {
                            {name: "tmp", mountPath: "/tmp"}]}],
         volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}},
                   {name: "config", secret: {secretName: "postgres-config-runtime", defaultMode: 288}},
-                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args "$@")
+                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args -- "$@")
     run_pod "$spec" >/dev/null
 }
 provision() {
@@ -383,6 +385,7 @@ database_up() {
 start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
+    upgrade_sign_in_policy
     approve_inputs
     # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
     # trust in them.
@@ -390,10 +393,14 @@ start_platform() {
     # As in suite.sh: Authorization's trust in the controller, which binds each workload it enrolls to its plugin for
     # the sharing directory (issue #125).
     configure authorization-controller
+    configure settings-gateway
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"
     sync_inputs
+    # The node may have collected stopped services during a restore or while
+    # the suite was offline. Each workload rechecks its own approved image.
+    import_images platform
     database_up
     if ! done_stage audit-writers-registry; then
         # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
@@ -418,11 +425,17 @@ start_platform() {
 }
 # Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
 platform_ready() {
-    local spec
+    local spec pull=IfNotPresent
     sync_runtime operator
-    spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg script "$ready_check" --argjson base "$pod_security" \
+    # Between checks the helper has no running Pod to protect its image.
+    if [[ "$fp_source" == release ]]; then
+        release_node_python "$(architecture)"
+        pull=Never
+    fi
+    spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg pull "$pull" \
+        --arg script "$ready_check" --argjson base "$pod_security" \
         --argjson security "$container_security" '$base + {
-        containers: [{name: "ready", image: $image, imagePullPolicy: "IfNotPresent", securityContext: $security,
+        containers: [{name: "ready", image: $image, imagePullPolicy: $pull, securityContext: $security,
             command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
         volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')
@@ -456,16 +469,28 @@ platform_stop() {
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
 # image index or one of that index's manifests, is ever named, so the node never runs an image under another's digest.
 prepare_image() {
-    # A published release's application images are already in the node under their digest references (import_images).
-    [[ "$fp_source" == local ]] || return 0
-    local app=$1 reference=${2:-} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
+    local app=$1 reference=${2:-} tag=${3:-$FP_SUITE_TAG} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
+    # A stopped Pod no longer protects its image from node garbage collection.
+    # On update its approved digest can belong to the previous release.
+    if [[ "$fp_source" == release ]]; then
+        if [[ -n "$reference" ]]; then
+            release_node_load "$(node_reference "$reference")" "${reference%@*}" "${reference#*@}" "$(architecture)"
+        else
+            release_node_applications "$(architecture)" "$FP_SECRETS_DIR/sources/official/index.json" "org.fuzzypeanut.$app"
+        fi
+        return
+    fi
     if [[ -z "$reference" ]]; then
         [[ -f "$entry" ]] || return 0
         reference=$(jq -er --arg arch "$(architecture)" '.version.images[0] | "\(.repository)@\(.platforms[$arch])"' "$entry")
     fi
-    built="docker.io/library/fuzzypeanut-$app:$FP_SUITE_TAG"
+    built="docker.io/library/fuzzypeanut-$app:$tag"
     target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
-    [[ -n "$target" ]] || return 0
+    if [[ -z "$target" ]]; then
+        docker save "fuzzypeanut-$app:$tag" | node_ctr images import - >/dev/null
+        target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
+        [[ -n "$target" ]] || fail "The node could not load $app from $tag."
+    fi
     if [[ "${reference##*@}" == "$target" ]] ||
         node_ctr content get "$target" | jq -e --arg digest "${reference##*@}" '[.manifests[]?.digest] | index($digest)' >/dev/null; then
         node_ctr images tag --force "$built" "$(node_reference "$reference")" >/dev/null
@@ -481,7 +506,7 @@ node_reference() {
 # The controller records a workload running only when its Pod is ready, which comes after reconcile creates it; once
 # it is, reconcile again so the Registry sees it running (activation and routing require that).
 observe_running() {
-    workload_ready "$1" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
+    workload_ready "$1" "${@:4}" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
 }
 # Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
 # controller enrolls each anew.
@@ -522,7 +547,17 @@ workload_logs() {
     kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true
     ns logs deployment/activator --tail 30 >&2 || true
 }
-workload_ready() { kubectl -n "$workloads" rollout status "deployment/$1" --timeout=120s >/dev/null; }
+workload_ready() {
+    local deployment=deployment/$1
+    shift
+    # A collection can happen between naming the image and the Pod taking it.
+    # Recheck the very same approval once, without submitting another request.
+    if (( $# )); then
+        kubectl -n "$workloads" rollout status "$deployment" --timeout=10s >/dev/null 2>&1 && return 0
+        prepare_image "$@" || return
+    fi
+    kubectl -n "$workloads" rollout status "$deployment" --timeout=120s >/dev/null
+}
 stop_workload() {
     local fence host request expected actual
     [[ -f "$state/workload-$1" ]] || return 0

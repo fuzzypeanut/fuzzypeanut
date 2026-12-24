@@ -1,8 +1,8 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import {administration, ApiError, type OrganizationProfile} from '../../sdk-typescript/src/index'
   import OrganizationAppearance from './OrganizationAppearance.svelte'
   import Button from '../../design-system/src/Button.svelte'
-  import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
   let {organization}: {organization: string} = $props()
@@ -76,13 +76,13 @@
   }
 </script>
 
-<PageHeader title="Organization profile" />
+<h2>Organization profile</h2>
 {#if error}<Status kind="error">{error}</Status>{/if}
 {#if saved}<Status kind="success">Organization profile saved.</Status>{/if}
 {#if profile}
   <section class="fp-panel">
     <form class="fp-form" onsubmit={save}>
-      <label>Organization display name <input bind:value={input} required maxlength="120"></label>
+      <label data-setting={core.organizationName.id}>{core.organizationName.title} <input bind:value={input} required maxlength="120"></label>
       <Button type="submit" primary disabled={busy || !input.trim()}>Save organization profile</Button>
     </form>
   </section>

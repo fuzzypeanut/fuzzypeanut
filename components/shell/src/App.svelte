@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   const applicationIcons = {
     'org.fuzzypeanut.contacts': 'contacts',
     'org.fuzzypeanut.calendar': 'calendar',
@@ -28,6 +29,7 @@
   import AuditTools from './AuditTools.svelte'
   import ApplicationAccess from './ApplicationAccess.svelte'
   import AuthenticationPolicy from './AuthenticationPolicy.svelte'
+  import ProviderAdministration from './ProviderAdministration.svelte'
   import Plugins from './Plugins.svelte'
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
@@ -47,14 +49,14 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
   import Menu from '../../design-system/src/Menu.svelte'
-  import { ApiError, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditFilter, type AuditPage, type ApplicationModule, type ApplicationSummary, type ContextualAction, type MountHandle, type Session } from '../../sdk-typescript/src/index'
+  import { ApiError, appearance, auditAccess, discovery, localSession, readAudit, request, type AuthenticationMethods, type AuditFilter, type AuditPage, type ApplicationModule, type ApplicationSummary, type ContextualAction, type MountHandle, type Session } from '../../sdk-typescript/src/index'
   import { enrollPasskey, signInWithPasskey, supportsPasskeys } from './passkeys'
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -64,8 +66,8 @@
   let phase = $state<'loading' | 'ready' | 'unavailable'>('loading')
   let view = $state<View>('workspace')
   let theme = $state<Theme>('system')
-  let density = $state('standard')
-  let selectedTheme = $state('default')
+  let density = $state<appearance.PersonalPreferences['density']>('standard')
+  let selectedTheme = $state<appearance.PersonalPreferences['selected']>('default')
   let customTheme = $state<PaletteTheme | null>(null)
   let typography = $state<Font>('system')
   let systemDark = $state(false)
@@ -74,25 +76,40 @@
   let appearanceRevision = $state<number | null>(null)
   let appearanceStatus = $state('')
   let appearanceWrites = Promise.resolve()
+  let appearanceScope: AbortController | undefined
+  let personalLoading = $state(false)
+  let expanded = $state<string[]>([])
+  let collapsed = $state(false)
 
   function persistAppearance() {
-    const actor = session?.actorId
-    if (!actor || appearanceRevision === null) return
-    const preferences = {appearance:theme, density, selected:selectedTheme, custom:customTheme, font:typography}
+    const org = organization
+    const signal = appearanceScope?.signal
+    if (!org || !session || !signal || signal.aborted || personalLoading) return
+    const preferences: appearance.PersonalPreferences = {
+      appearance:theme, density, selected:selectedTheme, custom:customTheme, font:typography,
+      navigation:{collapsed, expanded:[...expanded]},
+    }
+    try { localStorage.setItem('fp.personal.' + navigationPreferenceKey, JSON.stringify(preferences)) }
+    catch { /* Account storage works without a device cache. */ }
     appearanceWrites = appearanceWrites.then(async () => {
-      if (session?.actorId !== actor || appearanceRevision === null) return
+      if (signal.aborted || appearanceRevision === null) return
+      const command = {organization:org, idempotencyKey:crypto.randomUUID(), body:{revision:appearanceRevision, preferences}}
       try {
-        const result = await request<{revision:number}>('/api/v1/session/appearance', {method:'PUT',
-          body:JSON.stringify({revision:appearanceRevision, preferences})})
-        if (session?.actorId === actor) {
-          appearanceRevision = result.revision
-          appearanceStatus = ''
-        }
+        const result = await appearance.writePersonalAppearance(command, {signal}).catch(failure => {
+          if (signal.aborted || !(failure instanceof ApiError && failure.status === 0)) throw failure
+          return appearance.writePersonalAppearance(command, {signal})
+        })
+        if (signal.aborted) return
+        appearanceRevision = result.revision
+        appearanceStatus = ''
       } catch (failure) {
-        if (session?.actorId !== actor) return
+        if (signal.aborted) return
         if (failure instanceof ApiError && failure.status === 409) {
           appearanceRevision = null
           appearanceStatus = 'Appearance changed on another device. Reload to use the saved preferences.'
+        } else if (failure instanceof ApiError && failure.status === 403) {
+          appearanceRevision = null
+          appearanceStatus = 'Your permissions or appearance policy changed. Reload to review your settings.'
         } else {
           appearanceStatus = 'Appearance could not be saved to your account.'
         }
@@ -101,47 +118,71 @@
   }
 
   function saveAppearance(selected: string, custom: PaletteTheme | null, font: Font) {
-    selectedTheme = selected
+    selectedTheme = selected === 'custom' || selected === 'ocean' ? selected : 'default'
     customTheme = custom
     typography = font
-    if (!session) return
     persistAppearance()
-    try { localStorage.setItem('fp.appearance.' + session.actorId, JSON.stringify({selected, custom, font})) }
-    catch { /* Workspace appearance remains usable without browser storage. */ }
+  }
+
+  function restorePreferences(prefs: appearance.PersonalPreferences) {
+    const custom = prefs.custom ? parseTheme(prefs.custom) : null
+    selectTheme(themeFrom(prefs.appearance), false)
+    selectDensity(prefs.density, false)
+    selectedTheme = prefs.selected === 'ocean' || (prefs.selected === 'custom' && custom) ? prefs.selected : 'default'
+    customTheme = custom
+    typography = fonts.includes(prefs.font) ? prefs.font : 'system'
+    if (prefs.navigation) {
+      collapsed = prefs.navigation.collapsed === true
+      expanded = savedGroups(prefs.navigation.expanded)
+    }
+  }
+
+  function savedGroups(value: unknown): string[] {
+    if (!Array.isArray(value)) return []
+    return [...new Set(value.filter(id => typeof id === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(id)))].slice(0,100)
   }
 
   $effect(() => {
     const actor = session?.actorId
+    const org = organization
+    const key = navigationPreferenceKey
+    appearanceScope = undefined
+    appearanceRevision = null
+    appearanceStatus = ''
+    personalLoading = false
     selectedTheme = 'default'
     customTheme = null
     typography = 'system'
-    appearanceRevision = null
-    appearanceStatus = ''
-    if (!actor) return
+    collapsed = false
+    expanded = []
+    untrack(() => {
+      selectTheme('system', false)
+      selectDensity('standard', false)
+      try {
+        selectTheme(themeFrom(localStorage.getItem('fp.theme')), false)
+        selectDensity(localStorage.getItem('fp.density') ?? 'standard', false)
+      } catch { /* Device defaults are optional. */ }
+    })
+    if (!actor || !org || methods?.administration) return
     const controller = new AbortController()
-    if (!methods?.administration) void request<{revision:number; preferences:unknown}>('/api/v1/session/appearance', {signal:controller.signal}).then(result => {
-      if (controller.signal.aborted || session?.actorId !== actor) return
-      const prefs = result.preferences as {selected?:unknown; custom?:unknown; font?:Font; appearance?:string; density?:string} | null
-      if (prefs) {
-        const custom = prefs.custom ? parseTheme(prefs.custom) : null
-        selectTheme(themeFrom(prefs.appearance ?? null), false)
-        selectDensity(prefs.density ?? 'standard', false)
-        selectedTheme = prefs.selected === 'ocean' || (prefs.selected === 'custom' && custom) ? prefs.selected : 'default'
-        customTheme = custom
-        typography = prefs.font && fonts.includes(prefs.font) ? prefs.font : 'system'
-      }
+    appearanceScope = controller
+    personalLoading = true
+    try {
+      // Only the former expansion key was already scoped to both actor and organization.
+      expanded = savedGroups(JSON.parse(localStorage.getItem('fp.navigation.expansion.' + key) ?? '[]'))
+      collapsed = localStorage.getItem('fp.nav-collapsed') === 'true'
+      const cached = JSON.parse(localStorage.getItem('fp.personal.' + key) ?? 'null')
+      if (cached) untrack(() => restorePreferences(cached))
+    } catch { /* Ignore malformed device preferences. */ }
+    void appearance.readPersonalAppearance({organization:org}, {signal:controller.signal}).then(result => {
+      if (controller.signal.aborted) return
+      if (result.preferences) restorePreferences(result.preferences)
       appearanceRevision = result.revision
     }).catch(() => {
-      if (!controller.signal.aborted) appearanceStatus = 'Account appearance is unavailable. Changes apply on this device.'
+      if (!controller.signal.aborted) appearanceStatus = 'Personal settings are unavailable. Changes apply on this device.'
+    }).finally(() => {
+      if (!controller.signal.aborted) personalLoading = false
     })
-    try {
-      const value = JSON.parse(localStorage.getItem('fp.appearance.' + actor) ?? 'null')
-      if (!value) return () => controller.abort()
-      const custom = value.custom ? parseTheme(value.custom) : null
-      selectedTheme = value.selected === 'ocean' || (value.selected === 'custom' && custom) ? value.selected : 'default'
-      customTheme = custom
-      if (fonts.includes(value.font)) typography = value.font
-    } catch { /* Invalid cached values resolve to platform defaults. */ }
     return () => controller.abort()
   })
 
@@ -161,7 +202,6 @@
     }
   })
 
-  let collapsed = $state(false)
   let mobileOpen = $state(false)
   let mobileDisclosure = $state<HTMLButtonElement>()
   let busy = $state(false)
@@ -175,9 +215,15 @@
   let recovery = $state(false)
   let methods = $state<AuthenticationMethods>()
   const signInProviders = $derived(methods?.providers ?? [])
+  let providerRevision = $state(0)
+
+  function refreshProviderChoices() {
+    void localSession.methods().then(result => { methods = result }).catch(() => {})
+  }
   let enrollment = $state(false)
   let notice = $state('')
   let organizations = $state<string[]>([])
+  let singleOrganization = $state(false)
   let organizationLabels = $state<Record<string, string>>({})
   let organization = $state('')
   $effect(() => {
@@ -256,18 +302,18 @@
   function selectTheme(value: Theme, persist = true) {
     theme = value
     document.documentElement.dataset.theme = value
-    try { localStorage.setItem('fp.theme', value) } catch { /* preference is optional */ }
+    if (!session && persist) try { localStorage.setItem('fp.theme', value) } catch { /* preference is optional */ }
     if (persist) persistAppearance()
   }
   function selectDensity(value: string, persist = true) {
     density = value === 'compact' || value === 'comfortable' ? value : 'standard'
     document.documentElement.dataset.density = density
-    try { localStorage.setItem('fp.density', density) } catch { /* optional preference */ }
+    if (!session && persist) try { localStorage.setItem('fp.density', density) } catch { /* optional preference */ }
     if (persist) persistAppearance()
   }
   function toggleNavigation() {
     collapsed = !collapsed
-    try { localStorage.setItem('fp.nav-collapsed', String(collapsed)) } catch { /* optional preference */ }
+    persistAppearance()
   }
   function closeMobileNavigation() {
     if (!mobileOpen) return
@@ -299,6 +345,8 @@
     navigate(next)
   }
   function showAccount() {
+    // Provider policy can change in another session while this one stays open.
+    refreshProviderChoices()
     if (destination) navigate()
     view = 'account'
     closeMobileNavigation()
@@ -350,7 +398,6 @@
       }
       const preference = localStorage.getItem('fp.density')
       if (preference) selectDensity(preference)
-      collapsed = localStorage.getItem('fp.nav-collapsed') === 'true'
     } catch { /* optional preferences */ }
     syncDestination()
     window.addEventListener('popstate', syncDestination)
@@ -391,11 +438,14 @@
     let timer: ReturnType<typeof setTimeout>
     async function refreshMembership() {
       try {
-        const {organizations: allowed, organizationLabels: labels} =
+        const {organizations: allowed, organizationLabels: labels, multipleOrganizations} =
           await retryTransportOnce(signal => discovery.organizations(signal), refreshSignal(controller.signal))
         if (controller.signal.aborted) return
         organizations = allowed
         organizationLabels = labels ?? {}
+        // A single visible membership does not establish a single-organization installation.
+        singleOrganization = multipleOrganizations === false && allowed.length === 1
+        if (singleOrganization && view === 'organization') view = 'serverSettings'
         if (!methods?.administration && destination && allowed.includes(destination.organization)) {
           changeOrganization(destination.organization)
         } else if (!allowed.includes(organization)) {
@@ -408,6 +458,7 @@
         if (controller.signal.aborted) return
         organizations = []
         organizationLabels = {}
+        singleOrganization = false
         changeOrganization('')
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         membershipStatus = 'unavailable'
@@ -713,12 +764,33 @@
       session = undefined
       organizations = []
       organizationLabels = {}
+      singleOrganization = false
       organization = ''
       view = methods?.administration ? 'overview' : 'workspace'
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
     finally { busy = false }
   }
 </script>
+
+{#snippet colorMode(label: string)}
+  <label class="fp-inline-field" data-setting={core.mode.id}>{label}
+    <select disabled={personalLoading} value={theme} onchange={event => selectTheme(themeFrom(event.currentTarget.value))}>
+      {#each core.mode.choices as mode}
+        <option value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>
+      {/each}
+    </select>
+  </label>
+{/snippet}
+
+{#snippet densitySelector()}
+  <label class="fp-inline-field" data-setting={core.density.id}>{core.density.title}
+    <select disabled={personalLoading} value={density} onchange={event => selectDensity(event.currentTarget.value)}>
+      {#each core.density.choices as value}
+        <option {value}>{value[0].toUpperCase() + value.slice(1)}</option>
+      {/each}
+    </select>
+  </label>
+{/snippet}
 
 <svelte:window onkeydown={handleMobileNavigationKey} />
 
@@ -733,7 +805,7 @@
   <div class="fp-actions" role="group" aria-label="Workspace appearance">
   {#if session && !methods?.administration && organizationAppearance.allowOverrides}
     <label class="fp-inline-field">Palette
-      <select value={selectedTheme} onchange={event => {
+      <select disabled={personalLoading} value={selectedTheme} onchange={event => {
         const selected = event.currentTarget.value
         saveAppearance(selected, selected === 'custom' ? customTheme : null, typography)
       }}>
@@ -743,11 +815,7 @@
       </select>
     </label>
   {/if}
-  <label class="fp-inline-field">Theme
-    <select value={theme} onchange={(event) => selectTheme(themeFrom(event.currentTarget.value))}>
-      <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-    </select>
-  </label>
+  {@render colorMode('Theme')}
   </div>
 </header>
 <div class:fp-workspace={session} class:fp-nav-collapsed={collapsed && !methods?.administration}>
@@ -771,7 +839,7 @@
         {#if !methods?.administration}
           <button type="button" class="fp-nav-toggle" aria-controls="workspace-navigation"
             aria-expanded={!collapsed} aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-            onclick={toggleNavigation}>{collapsed ? '›' : '‹'}</button>
+            disabled={personalLoading} onclick={toggleNavigation}>{collapsed ? '›' : '‹'}</button>
         {/if}
         {#if organizations.length}
           <label class="fp-nav-context">Organization
@@ -788,14 +856,13 @@
             <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
           {/if}
           <NavItem label="Server settings" icon="applications" active={view === 'serverSettings'} onclick={() => view = 'serverSettings'} />
-          <NavItem label="Organization profile" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
+          {#if membershipStatus === 'ready' && !singleOrganization}
+            <NavItem label="Organization settings" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
+          {/if}
           <NavItem label="Membership" icon="groups" active={view === 'members'} onclick={() => view = 'members'} />
           <NavItem label="Groups" icon="groups" active={view === 'groups'} onclick={() => view = 'groups'} />
           <NavItem label="Group permissions" icon="groups" active={view === 'permissions'} onclick={() => view = 'permissions'} />
           <NavItem label="Application access" icon="groups" active={view === 'access'} onclick={() => view = 'access'} />
-          {#if methods.authenticationPolicyAdministration}
-            <NavItem label="Organization sign-in" icon="account" active={view === 'authentication'} onclick={() => view = 'authentication'} />
-          {/if}
           {#if methods.pluginAdministration}
             <NavItem label="Manage plugins" icon="applications" active={view === 'plugins'} onclick={() => view = 'plugins'} />
             {#if methods.pluginAdmission}
@@ -813,7 +880,7 @@
           {/snippet}
           {#key navigationPreferenceKey}
             <ApplicationNavigation applications={launchable}
-              preferenceKey={navigationPreferenceKey}
+              {expanded} loading={personalLoading} onchange={next => {expanded = next; persistAppearance()}}
               active={view === 'workspace' ? selectedModule?.pluginId : undefined} {applicationLink} />
           {/key}
           <NavItem label="Applications" icon="applications" active={view === 'workspace' && !destination}
@@ -893,15 +960,20 @@
       </details>
       </section>
       {#if !methods?.administration}
+        <h2>Personal settings</h2>
         <section class="fp-panel" aria-label="Appearance">
-          <h2>Appearance</h2>
+          <h3>Appearance</h3>
           {#if appearanceStatus}<Status>{appearanceStatus}</Status>{/if}
-          <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography} {policy} save={saveAppearance} />
-          <label class="fp-inline-field">Density
-            <select value={density} onchange={event => selectDensity(event.currentTarget.value)}>
-              <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
-            </select>
+          {#key navigationPreferenceKey}
+            <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography}
+              policy={personalLoading ? undefined : policy} save={saveAppearance} />
+          {/key}
+          {@render colorMode(core.mode.title)}
+          <label class="fp-inline-field" data-setting={core.navigation.id}>
+            <input type="checkbox" checked={!collapsed} disabled={personalLoading} onchange={toggleNavigation}>
+            {core.navigation.title}
           </label>
+          {@render densitySelector()}
         </section>
       {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
@@ -959,11 +1031,35 @@
       </details>
     {:else if view === 'overview'}
       <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
-        open={next => view = next as View} />
-    {:else if view === 'serverSettings' && methods?.administration}
-      {#key organization}<ServerSettings {organization} />{/key}
-    {:else if view === 'organization'}
-      {#key organization}<OrganizationProfile {organization} />{/key}
+        open={next => view = next === 'organization' && singleOrganization ? 'serverSettings' : next as View} />
+    {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
+      {#key organization}
+        {#if view === 'serverSettings'}
+          <ServerSettings {organization} />
+          {#if methods.authenticationPolicyAdministration && organization}
+            {#key providerRevision}
+              <AuthenticationPolicy {organization} server onchanged={refreshProviderChoices} />
+            {/key}
+            {#if methods.providerAdministration}
+              <ProviderAdministration {organization} onchanged={() => {
+                providerRevision++
+                refreshProviderChoices()
+              }} />
+            {/if}
+          {/if}
+        {:else}
+          <PageHeader title="Organization settings" description="Manage settings for the selected organization." />
+        {/if}
+        {#if view === 'organization' || singleOrganization}
+          <OrganizationProfile {organization} />
+          {#if methods.authenticationPolicyAdministration}
+            {#key methods}
+              <AuthenticationPolicy {organization} testProviders={signInProviders}
+                providerAdministration={methods.providerAdministration} />
+            {/key}
+          {/if}
+        {/if}
+      {/key}
     {:else if view === 'members'}
       {#key organization}<OrganizationMembers {organization}
         inviteAvailable={!!(methods?.accountAdministration && methods?.invitations)} />{/key}
@@ -973,10 +1069,6 @@
       {#key organization}<GroupPermissions {organization} />{/key}
     {:else if view === 'access'}
       {#key organization}<ApplicationAccess {organization} />{/key}
-    {:else if view === 'authentication' && methods?.authenticationPolicyAdministration}
-      {#key organization}<AuthenticationPolicy {organization} testProviders={signInProviders}
-        providerAdministration={methods.providerAdministration}
-        onproviderschanged={() => { void localSession.methods().then(result => { methods = result }).catch(() => {}) }} />{/key}
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
         uninstallAvailable={methods.pluginUninstall} />{/key}
@@ -1020,9 +1112,7 @@
       </PageHeader>
       <StylingReference />
       <Toolbar label="Catalog settings">
-        <label>Density <select value={density} onchange={event => selectDensity(event.currentTarget.value)}>
-          <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
-        </select></label>
+        {@render densitySelector()}
         <Button primary onclick={() => example = true}>Open example dialog</Button>
         <Button disabled>Disabled example</Button>
       </Toolbar>

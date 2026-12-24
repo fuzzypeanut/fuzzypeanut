@@ -1638,6 +1638,35 @@ try {
     await snapshot(await read(), 0, null)
     pass('only Administration exposes server appearance, and cross-origin, unconditional and malformed writes changed nothing')
 
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation',{name:'Workspace'})
+    await nav.getByRole('button',{name:'Server settings',exact:true}).click()
+    await tab.getByLabel('Organization display name').waitFor()
+    await tab.getByRole('button',{name:'Save server theme'}).waitFor()
+    assert.equal(await nav.getByRole('button',{name:'Organization settings',exact:true}).count(), 0)
+    pass('the first administrator can edit the profile and theme together under Server settings')
+    const signInPath = '/api/v1/admin/server-authentication-policy'
+    assert.equal((await context.request.get(origin + signInPath, {headers:{...headers, Origin:origin}})).status(),404)
+    const signIn = tab.getByRole('region',{name:'Server sign-in',exact:true})
+    const restriction = signIn.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    for (const restricted of [true,false]) {
+      await restriction.setChecked(restricted)
+      await signIn.getByRole('button',{name:'Review server sign-in policy'}).click()
+      const saved = tab.waitForResponse(r=>r.url()===admin+signInPath && r.request().method()==='PUT')
+      await tab.getByRole('button',{name:'Confirm server sign-in policy'}).click()
+      const response = await saved
+      assert.equal(response.status(),200)
+      assert.equal(response.request().postDataJSON().restricted,restricted)
+      assert.equal(response.request().headers()['if-match'],restricted ? '"0"' : '"1"')
+      const check = await context.request.get(admin+signInPath,{headers})
+      assert.equal(check.status(),200)
+      const current = await check.json()
+      assert.equal(current.restricted,restricted)
+      assert.equal(current.revision,restricted ? 1 : 2)
+      assert.deepEqual(current.providers.filter(p=>p.allowed).map(p=>p.id),restricted ? [current.currentProvider] : [])
+    }
+    pass('server sign-in is administration only and retains the active provider through restriction and clear')
+
     await tab.emulateMedia({colorScheme: 'light'})
     await tab.goto(origin)
     const selector = tab.getByRole('combobox', {name: 'Palette', exact: true})
@@ -1653,6 +1682,7 @@ try {
     assert.equal(await selector.count(), 0)
     assert.deepEqual(await (await effective()).json(), policy)
     await tab.getByRole('button', {name:'Account',exact:true}).first().click()
+    await tab.getByRole('heading', {name:'Personal settings',exact:true}).waitFor()
     const editor = tab.getByRole('region', {name:'Appearance'})
     const palette = editor.getByLabel('Workspace palette')
     const font = editor.getByLabel('Interface typography')
@@ -1662,6 +1692,21 @@ try {
     assert.equal(await font.isDisabled(), true)
     assert.equal(await palette.locator('option:checked').textContent(), 'Suite theme')
     assert.equal(await font.inputValue(), 'serif')
+    const personalPath = origin + '/api/v1/session/personal-appearance'
+    const memberHeaders = {...headers, Origin: origin}
+    const personal = async () => {
+      const reply = await context.request.get(personalPath, {headers: memberHeaders})
+      assert.equal(reply.status(), 200)
+      return reply.json()
+    }
+    const saved = await personal()
+    const preferences = saved.preferences ?? {appearance:'system', density:'standard', selected:'default', custom:null, font:'system'}
+    const changed = {...preferences, font:preferences.font === 'sans' ? 'serif' : 'sans'}
+    const refused = await context.request.put(personalPath, {
+      headers: {...memberHeaders, 'Idempotency-Key':randomUUID()}, data:{revision:saved.revision,preferences:changed}})
+    assert.equal(refused.status(), 403)
+    assert.deepEqual(await personal(), saved)
+    pass('the server lock refused a direct personal font write and preserved the saved revision and preferences')
     await snapshot(await write(policy, initial, id), 1, policy)
     assert.equal((await write(null, initial, id)).status(), 409)
     assert.equal((await write(null, initial)).status(), 409)

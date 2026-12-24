@@ -54,12 +54,16 @@ def main():
                        FP_WORKLOAD_TRUST_FILE=str(folder / "trust.json"),
                        FP_INSTALLATION_CEILING_FILE=str(folder / "ceiling.json"),
                        FP_GROUP_CHECK_POLICY_FILE=str(admission))
-        def install(expected, *, allowed=True, name=None, target=org, snapshot=None, binary=executable):
+        def install(expected, *, allowed=True, name=None, target=org, snapshot=None, binary=executable, preview=False):
             path = folder / "policy.json"
             path.write_text(json.dumps(policy if snapshot is None else snapshot))
-            rc = subprocess.run([binary,"install-policy","fixture-operator",target,str(expected),str(path),
-                                 *([name] if name is not None else [])], env=admin, capture_output=True).returncode
-            assert (rc == 0) == allowed, rc
+            result = subprocess.run([binary,"install-policy",*(["--preview"] if preview else []),
+                                     "fixture-operator",target,str(expected),str(path),
+                                     *([name] if name is not None else [])], env=admin, capture_output=True)
+            assert (result.returncode == 0) == allowed, result.returncode
+            if allowed and expected == 0 and binary == executable:
+                return json.loads(result.stdout)
+            assert not result.stdout
 
         def check(payload=body, *, endpoint="check", base="api", method="POST", **overrides):
             now = int(time.time())
@@ -148,12 +152,30 @@ def main():
         if previous:
             assert retained_rows() == before
 
+        (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
+            "scopes":["authorization:check","authorization:list-organizations"]}}))
+
+        def memberships(member):
+            return check(endpoint="organizations", base="internal", method="GET",
+                         scope="authorization:list-organizations", sub=member)
+
         with subprocess.Popen([executable], env=runtime) as server:
             try:
                 wait_ready(server)
                 assert check()[1]["decision"] == "deny"
+                if previous:
+                    assert memberships(actor) == (200, {"organizations":[legacy], "organizationLabels":{},
+                                                       "multipleOrganizations":False})
                 install(0)
                 assert check()[1]["decision"] == "allow"
+                visible = sorted([legacy, org]) if previous else [org]
+                expected = {"organizations":visible, "organizationLabels":{}}
+                assert memberships(actor) == (200, {**expected, "multipleOrganizations":bool(previous)})
+                install(0, target=str(uuid4()), name="Hidden", snapshot={
+                    "organization":{"allow":[action]}, "members":{}, "groups":{}, "entitlements":[]})
+                assert memberships(actor) == (200, {**expected, "multipleOrganizations":True})
+                assert memberships(foreign_actor) == (200, {"organizations":[], "organizationLabels":{}})
+                print("PASS installation settings level without disclosing other organizations")
                 group_check = {"check":body,"groupIds":["readers","unassigned"]}
                 group_api = "group-membership/check"
                 assert check(group_check, endpoint=group_api) == (
@@ -363,18 +385,20 @@ def main():
         server_action = "platform.settings.server.manage"
         profile = "platform.organizations.profile.manage"
         runtime["FP_SETTINGS_ADMIN_ORGANIZATION"] = anchor
+        runtime["FP_SETTINGS_GATEWAY_ISSUER"] = "admin-gateway"
+        runtime["FP_DELEGATION_ISSUER"] = "caller"
         (folder / "ceiling.json").write_text(json.dumps({"allow":[server_action, profile]}))
         (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
             "scopes":["authorization:check","authorization:list-organizations"]}}))
 
-        def appearance_policy(tenant, revision=0, *, allow_server=True):
+        def appearance_policy(tenant, revision=0, *, allow_server=True, preview=False, allowed=True):
             permissions = [server_action, profile] if allow_server else [profile]
             target = {**organization, "organizationId":tenant, "id":tenant}
             snapshot = {"organization":{"allow":permissions}, "groups":{},
                         "members":{actor:{"groupIds":[], "scopes":{"allow":permissions}}},
                         "entitlements":[{"actorId":actor,"action":permission,"effect":"allow","resource":target}
                                         for permission in permissions]}
-            install(revision, target=tenant, snapshot=snapshot)
+            return install(revision, target=tenant, snapshot=snapshot, preview=preview, allowed=allowed)
 
         def appearance_api(payload=None, *, tenant=anchor, local=False, **overrides):
             path = "organization-appearance" if local else "server-appearance"
@@ -386,6 +410,13 @@ def main():
             return check(payload, endpoint=path, base="internal", method="GET" if payload is None else "PUT",
                          **{**claims, **overrides})
 
+        def sign_in_access(tenant=anchor, **overrides):
+            command = {"restricted":True,"allowedProviders":["sign-in-provider"],"revision":0,"requestId":str(uuid4())}
+            digest = urlsafe_b64encode(hashlib.sha256(json.dumps(command).encode()).digest()).rstrip(b"=").decode()
+            claims = {**scope, "organization_id":tenant, "resource_id":tenant, "action":server_action,
+                      "command_digest":digest, "delegated_by":"admin-gateway", **overrides}
+            return check(command, endpoint="server-sign-in-access", base="internal", **claims)
+
         def effective(tenant, member=actor, *, sources=False):
             view = "&view=sources" if sources else ""
             return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}{view}",
@@ -394,7 +425,11 @@ def main():
         def mutation(revision, appearance):
             return {"revision":revision, "appearance":appearance, "requestId":str(uuid4())}
 
-        appearance_policy(anchor)
+        empty = {"inheritedServerSettings":{"appearance":None}, "serverAppearanceRevision":0}
+        assert appearance_policy(anchor, preview=True) == empty
+        assert appearance_policy(anchor) == empty
+        appearance_policy(anchor, preview=True, allowed=False)
+        appearance_policy(anchor, 1, preview=True, allowed=False)
         unconfigured = runtime.copy()
         del unconfigured["FP_SETTINGS_ADMIN_ORGANIZATION"]
         with subprocess.Popen([executable], env=unconfigured) as service:
@@ -402,6 +437,16 @@ def main():
                 wait_ready(service)
                 assert appearance_api()[0] == 403
                 assert appearance_api(mutation(0, None))[0] == 403
+                assert sign_in_access()[0] == 403
+            finally:
+                service.terminate()
+        unconfigured = runtime.copy()
+        del unconfigured["FP_SETTINGS_GATEWAY_ISSUER"]
+        with subprocess.Popen([executable], env=unconfigured) as service:
+            try:
+                wait_ready(service)
+                assert sign_in_access()[0] == 403
+                assert sign_in_access(delegated_by=None)[0] == 403
             finally:
                 service.terminate()
         base_theme = branding("Server", True)
@@ -413,6 +458,11 @@ def main():
             try:
                 wait_ready(service)
                 assert appearance_api() == (200, {"revision":0,"appearance":None})
+                assert sign_in_access() == (200, {"decision":"allow"})
+                for altered in (dict(sub=foreign_actor),dict(command_digest="wrong"),dict(delegated_by=None),
+                                dict(delegated_by="workspace-gateway"),dict(delegated_by="admin-gateway-extra"),
+                                dict(action=profile),dict(device_protocol="carddav"),dict(resource_id=later)):
+                    assert sign_in_access(**altered)[0] == 403, altered
                 assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})
                 assert effective(anchor, sources=True) == (200, {"branding":None, "allowOverrides":True,
                                                                   "brandingSource":"default", "lockedBy":"none"})
@@ -432,7 +482,16 @@ def main():
                     results = list(workers.map(appearance_api, [first, mutation(0, base_theme)]))
                 assert sorted(status for status, _ in results) == [200,409], results
                 assert effective(anchor) == (200, base_theme)
-                appearance_policy(later)
+                preview = appearance_policy(later, preview=True)
+                assert preview == {"inheritedServerSettings":{"appearance":base_theme}, "serverAppearanceRevision":1}
+                assert effective(later)[0] == 403
+                with psycopg.connect(urls["migration"]) as db:
+                    for table in ("organization_policy", "policy_operator_journal"):
+                        assert db.execute(f"SELECT count(*) FROM {table} WHERE organization_id=%s",
+                                          (later,)).fetchone() == (0,)
+                assert appearance_policy(later) == preview
+                assert sign_in_access(later)[0] == 403
+                print("PASS server sign-in access requires interactive, command-bound authority from the designated organization")
                 assert effective(later) == (200, base_theme)
                 assert effective(later, foreign_actor)[0] == 403
                 assert effective(later, foreign_actor, sources=True)[0] == 403
@@ -450,8 +509,19 @@ def main():
                 assert effective(anchor) == (200, local_theme)
                 assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
                 assert effective(later) == (200, base_theme)
+                new_org = str(uuid4())
+                assert appearance_policy(new_org, preview=True) == preview
                 lock = mutation(1, locked)
                 assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
+                assert appearance_policy(new_org) == {
+                    "inheritedServerSettings":{"appearance":locked}, "serverAppearanceRevision":2}
+                assert effective(new_org) == (200, locked)
+                assert appearance_api(tenant=new_org, local=True) == (
+                    200, {"revision":1,"appearance":{"branding":None,"allowOverrides":True}})
+                with psycopg.connect(urls["migration"]) as db:
+                    assert db.execute("SELECT appearance FROM organization_policy WHERE organization_id=%s",
+                                      (new_org,)).fetchone() == (None,)
+                print("PASS organization preview is read-only and creation lists the current server defaults without copying them")
                 assert effective(anchor) == (200, locked)
                 assert effective(later) == (200, locked)
                 for tenant in (anchor, later, inherited):
@@ -520,7 +590,8 @@ def main():
         permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
                        "diagnose": "platform.settings.diagnose"}
         actions = [use, *permissions.values()]
-        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller")
+        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller",
+                       FP_SETTINGS_GATEWAY_ISSUER="gateway")
         (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
         other_signer = "fp.workload." + "b" * 64
         (folder / "trust.json").write_text(json.dumps({
@@ -556,13 +627,15 @@ def main():
 
         store(home, 0, permissions)
         store(away, 0, permissions)
-        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
+        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_GATEWAY_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
             env = {k: v for k, v in runtime.items() if k != missing}
             with subprocess.Popen([executable], env=env) as service:
                 try:
                     wait_ready(service)
                     assert authorize("server")[0] == 403
-                    assert authorize("organization")[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                    for name in ("organization", "diagnose"):
+                        assert authorize(name)[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                    assert authorize("server", delegated_by=None)[0] == 403
                 finally:
                     service.terminate()
 
@@ -578,6 +651,10 @@ def main():
                         assert set(result) == {"decision", "policyRevision", "validUntil"}
                         assert result["decision"] == ("allow" if name in grants else "deny")
                 print("PASS interactive settings route with every subset of independently revocable permissions")
+                for name in permissions:
+                    assert authorize(name)[1]["decision"] == "allow"
+                    assert authorize(name, delegated_by="workspace-gateway")[0] == 403
+                print("PASS workspace delegations refused all three operations for the same fully authorized actor")
                 assert authorize("server", away)[0] == 403
                 assert authorize("organization", away)[1]["decision"] == "allow"
                 assert authorize("diagnose", away)[1]["decision"] == "deny"

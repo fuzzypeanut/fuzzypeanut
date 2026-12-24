@@ -85,18 +85,14 @@ Prioritize 0052 extraction and deletion of internal copies. Official publication
 
 | Step | PRD | Needs first |
 | --- | --- | --- |
-| 1 | [0062](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0062-mail-sent-copy-reconciliation.md) Mail: Sent-copy checks | Nothing |
-| 2 | [0063](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0063-mail-retry-preserves-drafts.md) Mail: retry keeps draft edits | 0062 |
-| 3 | [0064](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0064-mail-send-authority.md) Mail: send permission | 0063 |
-| 4 | [0065](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0065-mail-delivery-isolation.md) Mail: isolate slow deliveries | 0064 |
-| 5 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
-| 6 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
-| 7 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
-| 8 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
-| 9 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
-| 10 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
+| 1 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
+| 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
+| 3 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
+| 4 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
+| 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
+| 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
-Steps 1 to 4 change the same Mail worker, so they are done one at a time, and before Mail's first signed release (0052 R-5). All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. Former internal copies are frozen pending 0052 R-7. Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
+All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. Former internal copies are frozen pending 0052 R-7. Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
 ### C. Waiting for the owner to lift a feature freeze
 
@@ -142,7 +138,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 
 1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope comes before 0054, which uses it.
 2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
-3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration, [0056](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md) Calendar migration and [0057](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0057-calendar-resource-booking.md) Calendar resource booking. The two migrations reuse 0054.
+3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration and [0056](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md) Calendar migration. Both migrations reuse 0054.
 4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 
 ## Renumbering (2026-12-13)

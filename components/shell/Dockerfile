@@ -3,6 +3,7 @@ FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb4262
 WORKDIR /work/components/shell
 COPY components/shell/package.json components/shell/package-lock.json ./
 RUN npm ci && ln -s shell/node_modules ../node_modules
+COPY contracts/settings/core-appearance-v1.json /work/contracts/settings/
 COPY components/shell/ ./
 COPY components/design-system ../design-system/
 COPY components/sdk-typescript ../sdk-typescript/
