@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert catalog("stage", package, blobs, "amd64")["candidate"] == candidate
 
         # Every variant is signed and refers to the same verified OCI bytes.
-        for index, (language, sdk_range, expected) in enumerate((
+        for case, (language, sdk_range, expected) in enumerate((
             ("typescript", "=0.1.1", None),
             ("typescript", ">=0.1.0 <=0.1.1", None),
             ("typescript", ">0.1.1 <0.2.0", "SDK_INCOMPATIBLE"),
@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ("python", "=0.0.9", "SDK_INCOMPATIBLE"),
         )):
             variant = copy.deepcopy(manifest)
-            variant["version"] = f"12.0.{index}"
+            variant["version"] = f"12.0.{case}"
             variant["sdks"][language] = sdk_range
             del variant["integrity"]["signature"]
             payload = json.dumps(variant, separators=(",", ":"), sort_keys=True).encode("ascii")

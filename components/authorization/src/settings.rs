@@ -33,40 +33,67 @@ pub(super) fn administrative_gateway(app: &App, claims: &trust::Claims) -> bool 
         && claims.device_protocol.is_none() && claims.device_books.is_none() && claims.delegation_id.is_none()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct DiagnosisGroupAccessCheck {
+    check: Check,
+    member_id: Uuid,
+    group_ids: Vec<String>,
+}
+
+// A separate, read-only operation. Only the access decision leaves Authorization.
+pub(super) async fn group_access(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    supplied: Result<Json<DiagnosisGroupAccessCheck>, JsonRejection>,
+) -> Response {
+    decide(&app, &headers, supplied.map(|Json(request)| {
+        let diagnosis = SettingsCheck {
+            check: request.check, permission: Permission::Diagnose, member_id: Some(request.member_id),
+        };
+        (diagnosis, Some(request.group_ids))
+    })).await
+}
+
 pub(super) async fn check(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     supplied: Result<Json<SettingsCheck>, JsonRejection>,
 ) -> Response {
+    decide(&app, &headers, supplied.map(|Json(request)| (request, None))).await
+}
+
+async fn decide(
+    app: &App,
+    headers: &HeaderMap,
+    supplied: Result<(SettingsCheck, Option<Vec<String>>), JsonRejection>,
+) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
     let unauthorized = || failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     let denied = || failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
     let invalid = || failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
-    let claims = match app.trust.verify(&app.db, &headers, "authorization:check").await {
+    let claims = match app.trust.verify(&app.db, headers, "authorization:check").await {
         Ok(Some(claims)) => claims,
         Ok(None) => return unauthorized(),
         Err(_) => return unavailable(),
     };
     let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unauthorized() };
-    let Ok(Json(request)) = supplied else { return invalid() };
+    let Ok((request, group_ids)) = supplied else { return invalid() };
     let route = &request.check;
     if !route.valid() || !identifier(&route.organization_id)
         || matches!(request.permission, Permission::Diagnose) != request.member_id.is_some()
     {
         return invalid();
     }
-    if !administrative_gateway(&app, &claims)
+    if !administrative_gateway(app, &claims)
         || !claims.matches_route(route) || !route.action.starts_with(&format!("{}.", route.resource.owner))
     {
         return denied();
     }
     let org = &claims.organization_id;
-    let action = match request.permission {
-        Permission::Server if app.settings_admin_organization.as_ref() != Some(org) => return denied(),
-        Permission::Server => "platform.settings.server.manage",
-        Permission::Organization => "platform.settings.organization.manage",
-        Permission::Diagnose => "platform.settings.diagnose",
-    };
+    if matches!(request.permission, Permission::Server) && app.settings_admin_organization.as_ref() != Some(org) {
+        return denied();
+    }
     // One primary snapshot for the route, the independent grant and any diagnostic target.
     let snapshot = sqlx::query_as::<_, (i64, DbJson<Policy>)>(
         "SELECT revision,snapshot FROM organization_policy WHERE organization_id=$1 AND NOT pg_is_in_recovery()",
@@ -76,9 +103,27 @@ pub(super) async fn check(
         Ok(None) => return denied(),
         _ => return unavailable(),
     };
-    let allowed = policy.permits(actor, route, &app.ceiling)
-        && policy.permits(actor, &admin::organization_check(org, action), &app.ceiling)
-        && request.member_id.is_none_or(|member| policy.has_member(member));
+    let global = |action| policy.permits(actor, &admin::organization_check(org, action), &app.ceiling);
+    let authorized = policy.permits(actor, route, &app.ceiling) && match request.permission {
+        Permission::Server => global("platform.settings.server.manage"),
+        Permission::Organization => policy.permits_organization_settings(actor, route, &app.ceiling),
+        Permission::Diagnose => global("platform.settings.diagnose"),
+    };
+    // The route's private group admission is consulted only for an authorized diagnosis.
+    let allowed = if !authorized {
+        false
+    } else if let Some(ids) = group_ids {
+        let Some(member) = request.member_id else { return invalid() };
+        let Some(groups) = group_membership::requested(&ids) else { return invalid() };
+        let Some(file) = &app.group_check_policy else { return denied() };
+        match group_membership::admitted(file, route, &groups, group_membership::Purpose::SettingsDiagnosis) {
+            Ok(true) => policy.permits(member, route, &app.ceiling) && !policy.matching_groups(member, &groups).is_empty(),
+            Ok(false) => return denied(),
+            Err(_) => return unavailable(),
+        }
+    } else {
+        request.member_id.is_none_or(|member| policy.has_member(member))
+    };
     let now = Utc::now();
     if now.timestamp() >= claims.exp { return unauthorized() }
     response(StatusCode::OK, json!({"decision":if allowed {"allow"} else {"deny"},
