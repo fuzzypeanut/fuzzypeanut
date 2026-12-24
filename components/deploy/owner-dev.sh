@@ -118,8 +118,24 @@ audit_writers() {
         operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
     done
 }
+# Both authentication endpoints share this exact provider revision. Keep
+# development overrides and the contributor cache out of credential handling.
+build_owner_provider() (
+    source tools/installer/components.sh
+    unset FP_COMPONENT_DIR_FP_AUTH
+    local cache provider revision repository
+    cache=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$cache"' EXIT
+    provider=$(XDG_CACHE_HOME="$cache" component_source fp-auth) || return 1
+    revision=$(component_pin fp-auth commit) || return 1
+    repository=$(component_pin fp-auth repository) || return 1
+    build_image fuzzypeanut-fp-auth:owner-dev "$provider/Dockerfile" "$provider" \
+        --label "org.opencontainers.image.source=$repository" \
+        --label "org.opencontainers.image.revision=$revision"
+)
 build_images() {
-    for component in identity fp-auth authorization audit gateway deployment-controller; do
+    build_owner_provider || return 1
+    for component in identity authorization audit gateway deployment-controller; do
         build_image "fuzzypeanut-$component:owner-dev" "components/$component/Dockerfile" "components/$component"
     done
     build_image fuzzypeanut-registry:owner-dev components/registry/Dockerfile .
