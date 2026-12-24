@@ -511,6 +511,7 @@ start_platform() {
     # Authorization trusts the controller to bind each workload it enrolls to its plugin for the sharing directory
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
+    configure settings-gateway
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
