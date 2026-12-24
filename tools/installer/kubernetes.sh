@@ -391,6 +391,7 @@ start_platform() {
     # As in suite.sh: Authorization's trust in the controller, which binds each workload it enrolls to its plugin for
     # the sharing directory (issue #125).
     configure authorization-controller
+    configure settings-gateway
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"

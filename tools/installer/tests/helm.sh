@@ -118,6 +118,9 @@ jq -e --arg operator "fp-application-$(scope_hash org.fuzzypeanut.mail)" '[.spec
     (map(select(.name | startswith("fp-generated-")) | .keys) == [["secret.mail-credential-key"]])' <<<"$mail" >/dev/null
 pass 'Files runs with its operator Secret and approved egress label, and Mail with its generated sealing key projected beside its operator Secret'
 postgres_evidence 'after install'
+kubectl -n fuzzypeanut-system get deployment admin -o json |
+    jq -e '.spec.template.metadata.labels["fuzzypeanut.io/component"] == "gateway"' >/dev/null
+pass 'the administrative Gateway is a permitted client of enrolled workloads'
 agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i get secrets || true)" == no ]]
 [[ "$(kubectl --as="$agent" -n fuzzypeanut-system auth can-i get secrets || true)" == no ]]
