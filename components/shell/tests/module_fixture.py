@@ -149,6 +149,10 @@ export async function mount(container, context) {
              "type":"number", "rule":"limit", "levels":["server","organization","personal"]},
             {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
              "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
+            {"id":plugin+".used", "title":"Storage used in bytes", "description":"Bytes in use by this member.",
+             "type":"number", "levels":["personal"], "readOnly":True},
+            {"id":plugin+".weekends", "title":"Show weekends", "description":"Show weekends in the calendar.",
+             "type":"boolean", "levels":["personal"]},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
              "type":"text", "levels":["personal"], "private":True}]
         manifest["registrations"]["routes"][0]["methods"].append("PUT")
@@ -326,7 +330,9 @@ export async function mount(container, context) {
                         note["value"] = "hidden-body"
                     return self.settings_response(200,{"values":{
                         plugin+".note":note,
-                        plugin+".days":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None},
+                        plugin+".days":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None,"valueSource":"server"},
+                        plugin+".used":{"value":128,"source":"personal"},
+                        plugin+".weekends":{"value":False,"source":None},
                         plugin+".digest":{"value":False,"source":"personal","locked":False},
                         plugin+".tags":[{"value":"team","source":"organization"}]}})
                 current = managed[level]

@@ -204,6 +204,12 @@ fn managed_reply(mut body: Value, settings: &[Value], level: &str, write: bool) 
 // A diagnostic is an allowlist projection of the signed declarations. The
 // settings schema alone cannot tell which fields are private.
 fn resolved_item(field: &Value, item: &Value) -> bool {
+    if field["readOnly"] == true {
+        // A signed measurement is a number for this member. It cannot
+        // carry a lock, a built-in default or supplemental metadata.
+        return item.as_object().is_some_and(|m| m.len() == 2)
+            && item["source"] == "personal" && item["value"].is_number();
+    }
     if item.is_null() { return true; }
     let source = |v: &Value| field["levels"].as_array().is_some_and(|levels| levels.contains(v));
     match field["rule"].as_str() {
@@ -220,13 +226,16 @@ fn resolved_item(field: &Value, item: &Value) -> bool {
                     _ => false,
                 }
             };
-            item.as_object().is_some_and(|m| m.len() == 5)
+            let origin = item.get("valueSource");
+            item.as_object().is_some_and(|m| m.len() == 5 + usize::from(origin.is_some()))
+                && origin.is_none_or(|v| v.is_null() || source(v))
                 && valid_bound("min","minSource",true) && valid_bound("max","maxSource",false)
         }
         Some("override") | None => item.as_object().is_some_and(|m| {
             m.keys().all(|key| matches!(key.as_str(),"source"|"value"|"locked"))
                 && m.get("locked").is_none_or(Value::is_boolean)
-                && source(&item["source"]) && scalar(field,&item["value"])
+                && m.get("source").is_some_and(|v| if v.is_null() { item["locked"] != true } else { source(v) })
+                && scalar(field,&item["value"])
         }),
         _ => false,
     }
@@ -413,6 +422,26 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_keeps_defaults_and_measurements_distinct() {
+        let plain = json!({"levels":["personal"],"type":"boolean"});
+        for field in [plain.clone(),json!({"levels":["personal"],"type":"boolean","rule":"override"})] {
+            assert!(diagnostic_value(&field,&json!({"value":false,"source":null})));
+            assert!(diagnostic_value(&field,&json!({"value":false,"source":null,"locked":false})));
+            for bad in [json!({"value":false}),json!({"value":false,"source":null,"locked":true}),
+                json!({"value":"false","source":null}),json!({"value":false,"source":"organization"})] {
+                assert!(!diagnostic_value(&field,&bad));
+            }
+        }
+        let used = json!({"levels":["personal"],"type":"number","readOnly":true});
+        assert!(diagnostic_value(&used,&json!({"value":0,"source":"personal"})));
+        for bad in [json!(null),json!({"value":42,"source":"personal","locked":false}),
+            json!({"value":42,"source":null}),json!({"value":42,"source":"server"}),
+            json!({"value":"42","source":"personal"}),json!({"value":42,"source":"personal","path":"hidden"})] {
+            assert!(!diagnostic_value(&used,&bad));
+        }
+    }
+
+    #[test]
     fn diagnosis_checks_effective_types_sources_limits_and_resources() {
         let levels = json!(["server","personal"]);
         let choice = json!({"levels":levels,"type":"choice","choices":["yes"],"rule":"override"});
@@ -429,6 +458,15 @@ mod tests {
         let value = json!({"value":7,"min":null,"minSource":null,"max":7,"maxSource":"server"});
         assert!(diagnostic_value(&limit,&json!({"byResource":{"one":value,"two":null}})));
         assert!(!diagnostic_value(&limit,&value));
+        for origin in [json!(null),json!("personal"),json!("server"),json!("organization"),
+            json!(true),json!(1),json!({"debug":true})] {
+            let mut item = value.clone();
+            item["valueSource"] = origin.clone();
+            assert_eq!(diagnostic_value(&limit,&json!({"byResource":{"one":item}})),
+                origin.is_null() || origin == "personal" || origin == "server");
+            item["extra"] = json!(true);
+            assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":item}})));
+        }
         assert!(!diagnostic_value(&limit,&json!({"byResource":{"bad name":value}})));
         assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":value},"ids":[] })));
         for (key,bad) in [("minSource",json!("server")),("maxSource",json!(null)),("value",json!(8)),("extra",json!(true))] {
