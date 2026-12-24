@@ -579,7 +579,8 @@ def main():
         permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
                        "diagnose": "platform.settings.diagnose"}
         actions = [use, *permissions.values()]
-        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller")
+        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller",
+                       FP_SETTINGS_GATEWAY_ISSUER="gateway")
         (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
         other_signer = "fp.workload." + "b" * 64
         (folder / "trust.json").write_text(json.dumps({
@@ -615,13 +616,15 @@ def main():
 
         store(home, 0, permissions)
         store(away, 0, permissions)
-        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
+        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_GATEWAY_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
             env = {k: v for k, v in runtime.items() if k != missing}
             with subprocess.Popen([executable], env=env) as service:
                 try:
                     wait_ready(service)
                     assert authorize("server")[0] == 403
-                    assert authorize("organization")[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                    for name in ("organization", "diagnose"):
+                        assert authorize(name)[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                    assert authorize("server", delegated_by=None)[0] == 403
                 finally:
                     service.terminate()
 
@@ -637,6 +640,10 @@ def main():
                         assert set(result) == {"decision", "policyRevision", "validUntil"}
                         assert result["decision"] == ("allow" if name in grants else "deny")
                 print("PASS interactive settings route with every subset of independently revocable permissions")
+                for name in permissions:
+                    assert authorize(name)[1]["decision"] == "allow"
+                    assert authorize(name, delegated_by="workspace-gateway")[0] == 403
+                print("PASS workspace delegations refused all three operations for the same fully authorized actor")
                 assert authorize("server", away)[0] == 403
                 assert authorize("organization", away)[1]["decision"] == "allow"
                 assert authorize("diagnose", away)[1]["decision"] == "deny"
