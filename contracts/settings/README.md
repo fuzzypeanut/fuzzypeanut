@@ -232,6 +232,33 @@ for this field. Do not include names, paths or item IDs. Omit the field from
 stored snapshots. Reject writes including clears and mixed patches atomically,
 without changing the revision. A declaration grants no access to another member.
 
+## Organization records
+
+Use `"editor": "application"` for records that need the application's own
+editor and permissions. Declare `"levels": ["organization"]` and
+`"private": true` with exactly one of these shapes.
+
+| Record | Declaration |
+| --- | --- |
+| A number for each resource, such as a member's quota | `"type": "number"` and `perResource` naming the resource type |
+| A collection of records, such as external folders | `"type": "list"` and `referenceType` naming the record type |
+
+Both types belong to the plugin's namespace. The Shell lists the declaration
+under organization settings, or under server settings for a single workspace.
+The application checks its existing permission whenever it opens or changes
+a record. A settings grant alone gives no access to records.
+
+Omit these IDs from stored settings snapshots and inherited values. Reject
+any settings write or clear that targets one of them, even alongside a valid
+change. Keep each record in one place and use its existing API. Diagnosis
+returns only the private marker for each declaration. For a number per
+resource, `set` describes the override for the selected member. For a list,
+it describes whether the organization has any entries. Never return record
+IDs, counts, names or destinations here.
+
+Upgrade the Registry, Gateway and Shell before admitting manifests that
+use this field. Older validators reject the declaration.
+
 ## Personal resource values
 
 A signed `referenceType` identifies the kind of application record named by a

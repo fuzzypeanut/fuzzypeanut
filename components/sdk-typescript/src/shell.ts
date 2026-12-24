@@ -26,6 +26,7 @@ export type SettingDeclaration = {
   referenceType?: string
   perResource?: string
   readOnly?: boolean
+  editor?: 'application'
   choices?: string[]
 }
 

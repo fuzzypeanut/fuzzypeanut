@@ -107,7 +107,7 @@ export function mayLock(field: Declaration, level: ManagedLevel) {
 
 export function managedDraft(field:Declaration, level:ManagedLevel,
   stored:pluginSettings.Layer|pluginSettings.ResourceValues|undefined):Draft {
-  if (field.readOnly || !field.levels.includes(level) || field.referenceType) throw new Error('Not editable at this level')
+  if (field.readOnly || field.editor || !field.levels.includes(level) || field.referenceType) throw new Error('Not editable at this level')
   const draft = {input:'', locked:false, min:'', max:''}
   if (stored === undefined) return draft
   if (field.rule==='limit') {
@@ -126,7 +126,7 @@ export function managedDraft(field:Declaration, level:ManagedLevel,
 }
 
 export function managedValue(field:Declaration, level:ManagedLevel, draft:Draft):pluginSettings.Layer {
-  if (field.readOnly || !field.levels.includes(level) || field.referenceType || draft.locked && !mayLock(field,level)) {
+  if (field.readOnly || field.editor || !field.levels.includes(level) || field.referenceType || draft.locked && !mayLock(field,level)) {
     throw new Error('Not editable at this level')
   }
   if (field.rule==='limit') {
