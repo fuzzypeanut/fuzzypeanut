@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import { request, ApiError } from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -81,7 +82,7 @@
   {#if revision !== null}
     <AppearancePolicy {policy} administration />
     <form class="fp-form" onsubmit={save}>
-      <label class="fp-field">Branding theme JSON <textarea class="fp-input" disabled={locked || busy} bind:value={palette} rows="8" maxlength="4096"></textarea></label>
+      <label class="fp-field" data-setting={core.palette.id}>Branding theme JSON <textarea class="fp-input" disabled={locked || busy} bind:value={palette} rows="8" maxlength="4096"></textarea></label>
       <p class="fp-hint">Leave the palette empty to use the selected workspace theme.</p>
       <label><input type="checkbox" disabled={locked || busy} bind:checked={allowOverrides}> Allow individual palette and typography overrides</label>
       <Button type="submit" primary disabled={locked || busy}>Save organization appearance</Button>

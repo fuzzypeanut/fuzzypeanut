@@ -428,7 +428,27 @@ def main():
                 grant = json.loads(urlsafe_b64decode(jwt[1]+"=="))
                 assert grant["sub"] == actor and grant["aud"] == "fp.authorization"
                 assert grant["organization_id"] == org and grant["resource_id"] == "object-id"
-                assert grant["delegated_by"] == "edge" and 1 <= grant["exp"]-grant["iat"] <= 5
+                assert grant["delegated_by"] == "edge" and 1 <= grant["exp"]-grant["iat"] <= 4
+                # A session read can be queued while another request revokes it.
+                # Time spent waiting for PostgreSQL must consume the proof budget.
+                with ThreadPoolExecutor(max_workers=1) as pool, psycopg.connect(migration) as lock:
+                    lock.execute("LOCK TABLE platform_session IN ACCESS EXCLUSIVE MODE")
+                    pending = pool.submit(mint, native[2]["handle"])
+                    deadline = time.monotonic() + 1
+                    while not lock.execute("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE "
+                                           "relation='platform_session'::regclass AND NOT granted)").fetchone()[0]:
+                        assert time.monotonic() < deadline, "session lookup did not reach the lock"
+                        time.sleep(.01)
+                    blocked = int(time.time())
+                    # Cross one whole-second JWT tick before allowing the query to return.
+                    time.sleep(max(0, blocked + 1.01 - time.time()))
+                    lock.commit()
+                    delayed = pending.result()
+                    assert delayed[0] == 200, delayed[0]
+                    claims = json.loads(urlsafe_b64decode(delayed[2]["proof"].split(".")[1]+"=="))
+                    assert claims["iat"] <= blocked < int(time.time())
+                    assert claims["iat"] < claims["exp"] <= blocked + 4
+                print("PASS the delegation lifetime includes time waiting for the session lookup")
                 resource = {"organizationId": org, "owner": "fp.contacts", "type": "contacts.entry",
                             "id": "object-id", "capabilityVersion": "1.0.0"}
                 route = {"organizationId": org, "owner": "org.example.notes", "type": "platform.route",

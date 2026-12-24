@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import {appearance, ApiError} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
@@ -96,10 +97,10 @@
         <Button disabled={busy} onclick={() => draft = structuredClone(defaultTheme)}>Use FuzzyPeanut</Button>
         <Button disabled={busy} onclick={() => draft = structuredClone(ocean)}>Use Ocean</Button>
       </div>
-      <label class="fp-field">Theme name
+      <label class="fp-field" data-setting={core.palette.id}>Theme name
         <input class="fp-input" required maxlength="80" disabled={busy} bind:value={draft.name}>
       </label>
-      <label class="fp-field">Server font
+      <label class="fp-field" data-setting={core.font.id}>Server font
         <select disabled={busy} value={draft.font ?? 'system'} onchange={event => draft.font = event.currentTarget.value as Theme['font']}>
           {#each fonts as font}<option value={font}>{font === 'system' ? 'System' : font === 'sans' ? 'Sans serif' : 'Serif'}</option>{/each}
         </select>

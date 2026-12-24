@@ -1,4 +1,7 @@
 **
+!contracts/
+!contracts/settings/
+!contracts/settings/core-appearance-v1.json
 !components/
 !components/shell/
 !components/shell/**
