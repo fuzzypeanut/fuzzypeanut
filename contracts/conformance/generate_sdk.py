@@ -21,7 +21,7 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 # "replace" means the discovered route replaces the single documented path.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
-                      "base": "absolute", "operations": 3},
+                      "base": "absolute", "operations": 4},
     "office_resources": {"spec": "contracts/capabilities/office-resources.openapi.json", "sdks": ("rs", "py"),
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
@@ -404,6 +404,12 @@ impl Client {
         self.authorization_decision(PATH_SETTINGS, check, proof).await
     }
 
+    pub async fn check_diagnosis_group_access(&self, check: &DiagnosisGroupAccessCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_DIAGNOSIS_GROUPS, check, proof).await
+    }
+
     async fn authorization_decision(&self, path: &str, check: &impl Serialize, proof: &str)
         -> Result<AuthorizationDecision, Error>
     {
@@ -442,6 +448,9 @@ def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecisio
 def check_settings_permission(send, check: SettingsPermissionCheck) -> AuthorizationDecision:
     return _decision(send(PATH_SETTINGS, method="POST", body=check.to_wire()))
 
+def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
+
 
 def _decision(result) -> AuthorizationDecision:
     if (not isinstance(result, dict) or result.get("decision") not in ("allow", "deny")
@@ -476,6 +485,10 @@ export async function checkSettingsPermission(send: WorkloadTransport, check: Se
   return authorizationDecision(await send(PATH_SETTINGS, {method: "POST", body: JSON.stringify(check)}))
 }
 
+export async function checkDiagnosisGroupAccess(send: WorkloadTransport, check: DiagnosisGroupAccessCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_DIAGNOSIS_GROUPS, {method: "POST", body: JSON.stringify(check)}))
+}
+
 function authorizationDecision(result: unknown): AuthorizationDecision {
   if (!result || typeof result !== 'object') throw new TypeError('Invalid authorization decision')
   const {decision, policyRevision, validUntil} = result as Partial<AuthorizationDecision>
@@ -494,13 +507,16 @@ def authorization_paths(found, language):
     if language == "rs":
         return (f'pub const PATH_CHECK: &str = {json.dumps(paths["checkAuthorization"])};\n'
                 f'pub const PATH_SETTINGS: &str = {json.dumps(paths["checkSettingsPermission"])};\n'
+                f'pub const PATH_DIAGNOSIS_GROUPS: &str = {json.dumps(paths["checkDiagnosisGroupAccess"])};\n'
                 f'pub const PATH_GROUPS: &str = {json.dumps(paths["checkCurrentGroupMembership"])};')
     if language == "py":
         return (f'PATH_CHECK = {paths["checkAuthorization"]!r}\n'
                 f'PATH_SETTINGS = {paths["checkSettingsPermission"]!r}\n'
+                f'PATH_DIAGNOSIS_GROUPS = {paths["checkDiagnosisGroupAccess"]!r}\n'
                 f'PATH_GROUPS = {paths["checkCurrentGroupMembership"]!r}')
     return (f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}\n'
-            f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}')
+            f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}\n'
+            f'const PATH_DIAGNOSIS_GROUPS = {json.dumps(paths["checkDiagnosisGroupAccess"])}')
 
 
 def operation_list(language, ids):
