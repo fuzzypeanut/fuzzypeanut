@@ -332,11 +332,13 @@ pass "seeded a message with a 3 MB attachment over SMTPS"
 
 step "Chromium through the signed Shell"
 cp "$FP_SECRETS_DIR/credentials/enrollment-invitation" "$state/enrollment-invitation"
+# Keep Chromium off the host network while the controller adds and removes links.
+source tools/installer/tests/browser.sh
 browser() {
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    browser_app_port=48443 browser_admin_port=48444 browser_run \
         -e MAIL_APP_ORIGIN=https://fp-app.localhost:48443 -e MAIL_ADMIN_ORIGIN=https://fp-admin.localhost:48444 \
         -e MAIL_ORGANIZATION="$org" -v "$state:/state" -v "$evidence:/evidence" \
-        -v "$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
+        -v "$here/$1:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
 browser browser.mjs enroll
