@@ -140,13 +140,38 @@ export async function mount(container, context) {
     configuration_schema = {"type":"object","additionalProperties":False,"required":["limit","credential"],
                             "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
                                           "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
+    test_managed = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
+    if test_managed:
+        manifest["settings"] = [
+            {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
+             "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
+            {"id":plugin+".days", "title":"History days", "description":"Days of event history.",
+             "type":"number", "rule":"limit", "levels":["server","organization","personal"]},
+            {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
+             "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
+            {"id":plugin+".note", "title":"Note", "description":"Personal note.",
+             "type":"text", "levels":["personal"], "private":True}]
+        manifest["registrations"]["routes"][0]["methods"].append("PUT")
+        managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
+        managed_replies = {}
+    personal_path = f"/api/v1/plugins/{plugin}/summary/settings"
     if test_configuration:
         # More than 16 KiB. The ordinary catalog must never carry these payloads.
         manifest["settings"] = [{"id": f"{plugin}.choice-{index}", "title": f"Choice {index}",
             "description": "Public declaration " + "a" * 920, "levels": ["personal"],
             "type": "boolean", "private": index == 0} for index in range(20)]
+        def declaration(key, title, kind, rule, **extra):
+            return dict(id=plugin+"."+key, title=title, description="Synthetic preference", type=kind,
+                        levels=["server","organization","personal"], rule=rule, **extra)
+        manifest["settings"].extend([
+            declaration("tags","Hidden tags","list","merge"),
+            declaration("view","Start view","choice","override",choices=["Day","Week","Month"]),
+            declaration("alerts","Notify me","boolean","override"),
+            declaration("window","Days shown","number","limit"),
+        ])
         route = manifest["registrations"]["routes"][0]
         route["prefix"] += "/summary"
+        route["methods"] = ["GET","PUT"]
         contract = "/contracts/plugin-configuration/v1.openapi.yaml"
         contract_blob = stage(Path(contract).read_bytes())
         manifest["registrations"]["routes"].append({**route,"id":"settings","prefix":configuration_path,
@@ -155,6 +180,8 @@ export async function mount(container, context) {
         manifest["permissions"]["definitions"].append({"id":configuration_permission,"description":"Configure calendar"})
         manifest["permissions"]["requests"].append({"id":configuration_permission,"optional":False})
         with open_settings(folder / "settings.sqlite") as db:
+            db.execute("CREATE TABLE personal (organization text, actor text, revision integer, document text, PRIMARY KEY(organization,actor))")
+            db.execute("CREATE TABLE responses (organization text, actor text, request text, command text, result text, PRIMARY KEY(organization,actor,request))")
             db.execute("CREATE TABLE settings (organization text PRIMARY KEY, revision integer, document text)")
             db.execute("CREATE TABLE journal (organization text, request text, actor text, command text, revision integer, PRIMARY KEY(organization, request))")
             db.execute("INSERT INTO settings VALUES (?,0,?)",(org,json.dumps({"limit":10,"credential":"secret:fixture-calendar"})))
@@ -242,7 +269,7 @@ export async function mount(container, context) {
             def log_message(self, *_):
                 pass
 
-            def settings_actor(self):
+            def settings_actor(self, personal=False):
                 try:
                     scheme, proof = self.headers["Authorization"].split()
                     head, payload, signature = proof.split(".")
@@ -252,7 +279,14 @@ export async function mount(container, context) {
                     claims = json.loads(urlsafe_b64decode(payload+"==="))
                     assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
                     assert claims["organization_id"] == org and claims["resource_owner"] == plugin
-                    assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
+                    if test_managed:
+                        assert claims["action"] == plugin + ".read" and claims["resource_id"] == "calendar"
+                        assert claims["delegated_by"] == "fixture-shell-session"
+                        assert not any(name in self.headers for name in ("Origin","X-FP-Organization","If-Match","Idempotency-Key"))
+                    elif personal:
+                        assert claims["action"] == plugin+".read" and claims["resource_id"] == "calendar"
+                    else:
+                        assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
                     assert claims["resource_type"] == "platform.route" and claims["nbf"] <= time.time() < claims["exp"]
                     return str(UUID(claims["sub"]))
                 except (AssertionError, AttributeError, KeyError, ValueError, InvalidSignature):
@@ -267,7 +301,122 @@ export async function mount(container, context) {
                 self.end_headers()
                 self.wfile.write(body)
 
+            def managed_settings(self):
+                actor = self.settings_actor()
+                if not actor:
+                    return
+                level = self.path.removeprefix(configuration_path + "/")
+                current = managed[level]
+                include = self.headers.get("X-FP-Include-Inherited")
+                if self.command == "GET" and level == "organization" and include == "server":
+                    if (Path("/fixture-ready")/"invalid-inheritance").exists():
+                        # Deliberately invalid workload response for the disclosure test.
+                        self.settings_response(200,{**current,"inherited":{plugin+".note":"foreign-organization"}})
+                    elif (Path("/fixture-ready")/"legacy-settings").exists():
+                        self.settings_response(200,current)
+                    else:
+                        self.settings_response(200,{**current,"inherited":managed["server"]["values"]})
+                    return
+                assert include is None
+                if self.command == "PUT":
+                    data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if data["revision"] == 98:
+                        self.settings_response(200,{"revision":1,"values":{plugin+".note":"foreign-organization"}})
+                        return
+                    if data["revision"] == 99:
+                        self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
+                                                    "confirmation":"opaque","organizations":["foreign-organization"]})
+                        return
+                    replay = (actor, level, data["requestId"])
+                    if replay in managed_replies:
+                        command, reply = managed_replies[replay]
+                        if command == data:
+                            self.settings_response(200,reply)
+                        else:
+                            self.settings_response(409,{"code":"REQUEST_ID_REUSED"})
+                        return
+                    if current["revision"] != data["revision"]:
+                        self.settings_response(409, {"code":"STALE_REVISION"})
+                        return
+                    if level == "organization":
+                        server_values = managed["server"]["values"]
+                        if any(isinstance(server_values.get(k),dict) and server_values[k].get("locked")
+                               for k in data["values"]):
+                            self.settings_response(400,{})
+                            return
+                    # Scoped responses from the synthetic settings v1 application.
+                    days = plugin+".days"
+                    bounds = data["values"].get(days) or {}
+                    if level == "organization" and bounds.get("min",0) > 365:
+                        self.settings_response(409,{"code":"LIMIT_CONFLICT","min":0,"max":365})
+                        return
+                    if (level == "server" and bounds.get("max") == 7 and
+                            managed["organization"]["values"].get(days,{}).get("min",0) > 7 and
+                            data.get("confirmation") != "review-seven"):
+                        self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
+                                                    "confirmation":"review-seven","organizations":[org]})
+                        return
+                    current["revision"] += 1
+                    for key, value in data["values"].items():
+                        if value is None:
+                            current["values"].pop(key,None)
+                        else:
+                            current["values"][key] = value
+                    managed_replies[replay] = (data,json.loads(json.dumps(current)))
+                self.settings_response(200,current)
+
+            def personal_settings(self):
+                # Synthetic settings v1 application. No platform preference storage participates.
+                actor = self.settings_actor(personal=True)
+                if not actor:
+                    return
+                tags, view, alerts, window = (plugin+"."+key for key in ("tags","view","alerts","window"))
+                with open_settings(folder/"settings.sqlite") as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    row = db.execute("SELECT revision,document FROM personal WHERE organization=? AND actor=?",(org,actor)).fetchone()
+                    revision, values = (row[0],json.loads(row[1])) if row else (0,{tags:["Mine"],view:{"value":"Month"},window:25})
+                    if self.command == "GET" and self.path == personal_path+"/effective":
+                        result = {
+                            tags: [{"value":"Public","source":"server"},{"value":"Shared","source":"organization"}] +
+                                [{"value":v,"source":"personal"} for v in values.get(tags,[]) if v not in ("Public","Shared")],
+                            view: {"value":"Week","source":"organization","locked":True},
+                            alerts: dict(values[alerts],source="personal") if alerts in values else
+                                    {"value":False,"source":"server","locked":False},
+                            window: {"value":min(14,values.get(window,7)),"min":1,"max":14,"minSource":"server","maxSource":"organization"}
+                        }
+                        self.settings_response(200,dict(values=result))
+                        return
+                    if self.command == "PUT":
+                        command = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                        assert set(command)=={"revision","requestId","values"}
+                        request = str(UUID(command["requestId"]))
+                        key = org,actor,request
+                        serialized = json.dumps(command,sort_keys=True)
+                        prior = db.execute("SELECT command,result FROM responses WHERE organization=? AND actor=? AND request=?",key).fetchone()
+                        if prior:
+                            assert prior[0] == serialized
+                            self.settings_response(200,json.loads(prior[1]))
+                            return
+                        if command["revision"] != revision:
+                            self.settings_response(409,{"code":"STALE_REVISION"})
+                            return
+                        ((setting,value),) = command["values"].items()
+                        assert setting in (tags,alerts,window)
+                        if value is None:
+                            values.pop(setting,None)
+                        else:
+                            values[setting] = value
+                        revision += 1
+                        db.execute("INSERT OR REPLACE INTO personal VALUES (?,?,?,?)",(org,actor,revision,json.dumps(values)))
+                        db.execute("INSERT INTO responses VALUES (?,?,?,?,?)",(*key,serialized,json.dumps(dict(revision=revision,values=values))))
+                    db.commit()
+                self.settings_response(200,dict(revision=revision,values=values))
+
             def do_PUT(self):
+                if test_managed:
+                    return self.managed_settings()
+                if test_configuration and self.path == personal_path+"/personal":
+                    return self.personal_settings()
                 if not test_configuration or self.path != configuration_path:
                     self.send_error(404)
                     return
@@ -300,6 +449,10 @@ export async function mount(container, context) {
                 self.settings_response(status,payload)
 
             def do_GET(self):
+                if test_managed and self.path.startswith(configuration_path + "/"):
+                    return self.managed_settings()
+                if test_configuration and self.path in (personal_path+"/personal",personal_path+"/effective"):
+                    return self.personal_settings()
                 if test_configuration and self.path == configuration_path:
                     if self.settings_actor():
                         with open_settings(folder/"settings.sqlite") as db:

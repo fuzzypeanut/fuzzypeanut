@@ -83,6 +83,16 @@ checks the application and its effective settings route against the same active
 candidate. Fetch the values separately. Discovery grants no access to an
 operation, and a missing declaration does not disable configuration v1.
 
+On the administrative origin, `GET /api/v1/admin/application-settings/{level}`
+lists applications with a signed declaration at `server` or `organization` and
+the corresponding grants. It reads no setting values. Append `/{plugin}` to
+read a single stored snapshot or PUT a settings v1 patch. Both return the
+level's declarations and `snapshot`. Supply `X-FP-Organization` even for the
+server level. Writes require the same origin. The Gateway derives the path
+and workload from the active candidate and checks the read permission, write
+permission for changes, and independent management grant. The application
+still checks the grant on every request, including retries.
+
 ## Settings v1 HTTP contract
 
 [OpenAPI 3.1](v1.openapi.json) defines the five routes for PRD 0066 S-3. Replace
@@ -108,6 +118,26 @@ accept a tenant or actor override in a request body. Verify the diagnostic targe
 belongs to that organization before retrieving values. Apply the same checks
 on replay. Return a generic refusal without distinguishing foreign members.
 Only diagnosis accepts a target member, and it has no write operation.
+
+### Inherited server values
+
+On `GET /settings/organization` the administrative Gateway requests
+`X-FP-Include-Inherited: server`. Check the organization permission as usual.
+Read the organization's snapshot and the server layers that apply to it in one
+consistent read. Return those layers in a separate `inherited` map beside
+`revision` and `values`. Include only settings declared at both levels.
+Omit private values, references and resource IDs. For a per-resource limit
+return only the shared bounds. Never include a server revision, affected
+organizations, member details or settings declared only at server level.
+
+The Gateway validates this map against the active signed declaration and
+exposes it beside the Shell's `snapshot`. An empty map means no server layers
+are set. Older applications may omit the map. Without the header, return
+the ordinary snapshot. Keep the map out of writes and receipts. Clients
+refresh it after saving. The application enforces current locks and limits
+even if the editor has an older view. This read grants no server access.
+
+### Writes and replay
 
 A snapshot holds the revision and explicitly stored values for one scope.
 PUT applies a nonempty map of changes atomically. Omitted keys are unchanged
@@ -171,8 +201,9 @@ choice on another. Other collections keep their choices.
   retries. Check that a referenced record belongs to the selected resource.
   Refuse the whole request generically if any check fails. Use existing
   revision and replay rules for the complete change.
-- For a numeric limit, store server and organization bounds once. Apply the
-  existing limit helpers independently for each resource, including those
+- For a numeric limit, store server and organization bounds once. Each managed
+  level uses ordinary `min` and `max` bounds, never a `byResource` map. Apply
+  the existing limit helpers independently for each resource, including those
   without a personal choice. Effective results use the same `byResource`
   keys with each resolved value and its sources.
 - Diagnosis requires the target member's resource access and the caller's

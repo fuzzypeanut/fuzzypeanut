@@ -384,6 +384,7 @@ database_up() {
 start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
+    upgrade_sign_in_policy
     approve_inputs
     # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
     # trust in them.

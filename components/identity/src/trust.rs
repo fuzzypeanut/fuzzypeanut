@@ -87,7 +87,7 @@ impl Trust {
                         "identity:establish" | "identity:inspect" | "identity:appearance" | "identity:revoke" | "identity:delegate"
                         | "identity:workload-readiness" | "identity:administer-accounts" | "identity:enroll-local"
                         | "identity:manage-account-administrators" | "identity:reset-account-authenticator"
-                        | "identity:administer-provider-policy"
+                        | "identity:administer-provider-policy" | "identity:administer-server-provider-policy"
                         | "identity:issue-device" | "identity:manage-devices" | "identity:device-access"
                         | "identity:workload-admission"
                         | "identity:record-provider-test" | "identity:activate-provider"

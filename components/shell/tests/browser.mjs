@@ -333,6 +333,7 @@ try {
   } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {
     const org = 'org-household'
     const path = origin+'/api/v1/admin/authentication-policy'
+    const serverPath = origin+'/api/v1/admin/server-authentication-policy'
     const migration = process.env.FP_TEST_PROVIDER_MIGRATION === '1'
     const providersPath = origin+'/api/v1/admin/authentication-providers'
     const discoveryPath = providersPath+'/fixture-oidc/test-discovery'
@@ -414,6 +415,80 @@ try {
     assert.equal(policy.restricted,false)
     assert.equal(policy.revision,0)
     assert.ok(policy.providers.some(provider=>provider.id==='fixture-oidc' && provider.enabled))
+    const serverRead = await context.request.get(serverPath,{headers:header})
+    assert.equal(serverRead.status(),200)
+    const initialPolicy = await serverRead.json()
+    assert.equal(initialPolicy.revision,0)
+    assert.equal(initialPolicy.restricted,false)
+    const putServer = (headers,data)=>context.request.put(serverPath,{headers,data})
+    const restricted = {restricted:true,allowedProviders:[policy.currentProvider]}
+    const unrestricted = {restricted:false,allowedProviders:[]}
+    const changeHeaders = {...header,Origin:origin,'Idempotency-Key':randomUUID(),'If-Match':'"0"'}
+    const foreign = {...changeHeaders,'X-FP-Organization':'org-work'}
+    assert.equal((await context.request.get(serverPath,{headers:foreign})).status(),403)
+    assert.equal((await putServer(foreign,restricted)).status(),403)
+    assert.equal((await putServer({...changeHeaders,Origin:'https://outside.invalid'},restricted)).status(),403)
+    assert.equal((await putServer(changeHeaders,{...restricted,issuer:'https://other.invalid'})).status(),400)
+    const openServerPolicy = async current=>{
+      await showNavigation(current)
+      await current.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Server settings',exact:true}).click()
+      return current.getByRole('region',{name:'Server sign-in',exact:true})
+    }
+    const startReview = async current=>{
+      const panel = await openServerPolicy(current)
+      await panel.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'}).check()
+      assert.equal(await panel.getByRole('checkbox',{name:/your current provider/}).isDisabled(),true)
+      await panel.getByRole('button',{name:'Review server sign-in policy'}).click()
+      const sent = current.waitForRequest(r=>r.method()==='PUT' && r.url()===serverPath)
+      await current.getByRole('button',{name:'Confirm server sign-in policy'}).click()
+      return sent
+    }
+    // Hold only the read after the first successful write. A quick next edit would
+    // otherwise be accepted briefly and then erased by the arriving policy.
+    const reload = Promise.withResolvers()
+    let submittedPolicy = false
+    const delayReload = async route=>{
+      if (route.request().method()==='PUT') submittedPolicy = true
+      else if (submittedPolicy && route.request().method()==='GET') await reload.promise
+      await route.continue()
+    }
+    await page.route(serverPath,delayReload)
+    const submitted = await startReview(page)
+    assert.deepEqual(submitted.postDataJSON(),restricted)
+    const serverPanel = page.getByRole('region',{name:'Server sign-in',exact:true})
+    const restrictServer = serverPanel.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    const otherProvider = serverPanel.getByRole('checkbox',{name:'fixture-oidc',exact:true})
+    try {
+      await page.getByText('Server sign-in policy updated.',{exact:true}).waitFor()
+      assert.equal(await restrictServer.isDisabled(),true,'do not lose a change while reloading the saved limit')
+      assert.equal(await otherProvider.isDisabled(),true,'do not lose a provider edit while reloading')
+    } finally {
+      reload.resolve()
+    }
+    await restrictServer.and(page.locator(':enabled')).waitFor()
+    await page.unroute(serverPath,delayReload)
+    assert.equal(await restrictServer.isChecked(),true)
+    assert.equal(await otherProvider.isEnabled(),true)
+    console.log('PASS server sign-in controls stayed read-only until the saved policy arrived')
+    const replay = {...changeHeaders,'Idempotency-Key':submitted.headers()['idempotency-key']}
+    assert.deepEqual(await (await putServer(replay,restricted)).json(),{revision:1})
+    assert.equal((await putServer(replay,unrestricted)).status(),409)
+    await showNavigation(page)
+    await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
+    const inherited = page.getByRole('region',{name:'Organization sign-in',exact:true})
+    await inherited.getByText('Server limit · '+policy.currentProvider,{exact:true}).waitFor()
+    await inherited.getByRole('checkbox',{name:'Restrict sign-in to selected providers'}).check()
+    assert.equal(await inherited.getByRole('checkbox',{name:'fixture-oidc (excluded by server)'}).isDisabled(),true)
+    const constrained = await (await context.request.get(path,{headers:header})).json()
+    assert.equal(constrained.revision,0)
+    assert.equal(constrained.serverRestricted,true)
+    assert.equal(constrained.providers.find(p=>p.id==='fixture-oidc').serverAllowed,false)
+    assert.deepEqual((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).providers,[])
+    assert.equal((await context.request.put(path,{headers:{...changeHeaders,'Idempotency-Key':randomUUID()},
+      data:{restricted:true,allowedProviders:[policy.currentProvider,'fixture-oidc']}})).status(),409)
+    assert.equal((await putServer({...changeHeaders,'Idempotency-Key':randomUUID(),'If-Match':'"1"'},unrestricted)).status(),200)
+    assert.ok((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).providers.includes('fixture-oidc'))
+    console.log('PASS server sign-in narrows organization choices, rejects other origins and organizations, replays once and restores provider discovery')
     const revisionHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
     assert.equal((await context.request.put(path,{headers:revisionHeaders,data:{
       restricted:true,allowedProviders:['fixture-oidc']
@@ -435,6 +510,8 @@ try {
         headers:{Origin:origin},data:{login,password,code:recovery}
       })).status(),200)
       assert.equal((await ordinary.request.get(path,{headers:header})).status(),403)
+      assert.equal((await ordinary.request.get(serverPath,{headers:header})).status(),403)
+      assert.equal((await ordinary.request.put(serverPath,{headers:changeHeaders,data:restricted})).status(),403)
       assert.equal((await ordinary.request.post(discoveryPath,{headers:{...header,Origin:origin}})).status(),403)
       assert.equal((await ordinary.request.post(providersPath+'/fixture-oidc/test-sign-in',{headers:{...header,Origin:origin}})).status(),403)
       if (process.env.FP_TEST_PROVIDER_LINK === '1') {
@@ -523,6 +600,45 @@ try {
     const externalSession = await external.request.get(origin+'/api/v1/session')
     assert.equal(externalSession.status(),200)
     assert.equal((await externalSession.json()).actorId,credentials.actor)
+    // The external session must be able to sign in after its own proposal. Work
+    // currently admits only the local provider, so a switch would strand it.
+    const externalHeaders = {...changeHeaders,'Idempotency-Key':randomUUID(),'If-Match':'"2"'}
+    const externalOnly = {restricted:true,allowedProviders:['fixture-oidc']}
+    const updateFromDex = data=>external.request.put(serverPath,{headers:externalHeaders,data})
+    const lockout = await updateFromDex(externalOnly)
+    assert.equal(lockout.status(),409)
+    assert.equal((await lockout.json()).code,'SIGN_IN_LOCKOUT')
+    await providerFixture('approve-provider')
+    const warned = await startReview(externalPage)
+    const review = await (await warned.response()).json()
+    assert.equal(review.code,'LIMIT_CONFIRMATION_REQUIRED')
+    assert.deepEqual(review.organizations,['org-work'])
+    const confirm = externalPage.getByRole('dialog',{name:'Confirm server sign-in policy'})
+    await confirm.getByText(/Anyone who relies on an excluded provider will lose access/).waitFor()
+    await confirm.getByText('org-work',{exact:true}).waitFor()
+    assert.equal((await (await context.request.get(serverPath,{headers:header})).json()).revision,2)
+    const confirming = externalPage.waitForRequest(r=>r.method()==='PUT' && r.url()===serverPath)
+    await confirm.getByRole('button',{name:'Apply to these organizations'}).click()
+    const accepted = await confirming
+    assert.deepEqual(accepted.postDataJSON(),{...externalOnly,confirmation:review.confirmation})
+    assert.equal(accepted.headers()['idempotency-key'],warned.headers()['idempotency-key'])
+    assert.equal((await accepted.response()).status(),200)
+    assert.equal((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).local,false)
+    const recoveryClient = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,secondRecovery} = credentials.ordinary
+      const recover = ()=>recoveryClient.request.post(origin+'/api/v1/auth/local/recover',{
+        headers:{Origin:origin},data:{login,password,code:secondRecovery}
+      })
+      assert.equal((await recover()).status(),403)
+      assert.equal((await external.request.put(serverPath,{headers:{...externalHeaders,
+        'Idempotency-Key':randomUUID(),'If-Match':'"3"'},data:unrestricted})).status(),200)
+      assert.equal((await (await context.request.get(origin+'/api/v1/auth/methods')).json()).local,true)
+      // The migration scenario uses this same code later.
+      if (!migration) assert.equal((await recover()).status(),200)
+    } finally { await recoveryClient.close() }
+    await providerFixture('disallow-provider')
+    console.log('PASS a lockout is refused, affected organizations require confirmation and excluded sign-in never consumes a recovery code')
     async function checkPolicy(status) {
       assert.equal((await external.request.get(path,{headers:header})).status(),status)
     }
@@ -1395,6 +1511,62 @@ try {
   } else if (process.env.FP_TEST_SERVER_SETTINGS === '1') {
     const path = '/api/v1/admin/server-appearance'
     const headers = {Origin:origin, 'X-FP-Organization':'org-household'}
+    const appSettings = origin + '/api/v1/admin/application-settings/'
+    const appId = 'org.fuzzypeanut.calendar'
+    const digest = appId + '.digest'
+    const server = appSettings + 'server/' + appId
+    const local = appSettings + 'organization/' + appId
+    const managed = async (url, status = 200, extra = {}) => {
+      const result = await context.request.get(url,{headers:{...headers,...extra}})
+      assert.equal(result.status(), status, url)
+      if (status === 200) {
+        assert.equal(result.headers()['cache-control'],'no-store')
+        return result.json()
+      }
+    }
+    const change = {requestId:randomUUID(),revision:0,values:{[digest]:{value:true,locked:false}}}
+    const update = (data,extra = {}) => context.request.put(local,{headers:{...headers,...extra},data})
+    assert.deepEqual((await managed(appSettings+'server')).applications,[{id:appId,label:'Calendar'}])
+    const empty = await managed(server)
+    assert.deepEqual(empty.settings.map(s=>s.id).sort(),[digest,appId+'.days',appId+'.tags'].sort())
+    assert.deepEqual(empty.snapshot,{revision:0,values:{}})
+    assert.ok(!Object.hasOwn(empty,'inherited'))
+    assert.deepEqual((await managed(local)).inherited,{})
+    await writeFile('/fixture-ready/legacy-settings','')
+    assert.ok(!Object.hasOwn(await managed(local),'inherited'))
+    await rm('/fixture-ready/legacy-settings')
+    await writeFile('/fixture-ready/invalid-inheritance','')
+    const leaked = await context.request.get(local,{headers})
+    assert.equal(leaked.status(),503)
+    assert.doesNotMatch(await leaked.text(),/foreign-organization/)
+    await rm('/fixture-ready/invalid-inheritance')
+    await managed(server+'?organization=org-work',400)
+    await managed(appSettings+'personal/'+appId,400)
+    await managed(server,403,{Origin:'https://applications.invalid'})
+    assert.equal((await context.request.get(origin+'/api/v1/plugins/'+appId+'/settings/server',{headers})).status(),404)
+    assert.equal((await update(change,{Origin:'https://applications.invalid'})).status(),403)
+    for (const invalid of [{actor:credentials.actor},{organization:'org-work'},
+      {values:{[appId+'.note']:'not managed'}},{values:{[digest]:false}}]) {
+      assert.equal((await update({...change,...invalid})).status(),400)
+    }
+    // A faulty workload must not send details of unrelated tenants to this origin.
+    for (const revision of [98,99]) {
+      const invalid = await update({...change,revision,requestId:randomUUID()})
+      assert.equal(invalid.status(),503)
+      assert.doesNotMatch(await invalid.text(),/foreign-organization/)
+    }
+    assert.equal((await update({...change,inherited:{}})).status(),400)
+    const saved = await update(change,{'Idempotency-Key':randomUUID()})
+    assert.equal(saved.status(),200)
+    const receipt = await saved.json()
+    assert.ok(!Object.hasOwn(receipt,'inherited'))
+    assert.deepEqual(receipt.snapshot,{revision:1,values:change.values})
+    assert.deepEqual((await managed(local)).snapshot.values,change.values)
+    assert.deepEqual(await managed(server),empty)
+    const conflict = await update({...change,requestId:randomUUID()})
+    assert.equal(conflict.status(),409)
+    assert.deepEqual(await conflict.json(),{code:'STALE_REVISION'})
+    console.log('PASS scoped settings use the signed application and exact level, without exposing application routes')
     const get = async () => {
       const response = await context.request.get(origin + path, {headers})
       assert.equal(response.status(), 200)
@@ -1403,6 +1575,43 @@ try {
     await showNavigation(page)
     await nav.getByRole('button', {name:'Server settings', exact:true}).click()
     await page.getByText('No server theme is set.').waitFor()
+    const days = appId+'.days'
+    const tags = appId+'.tags'
+    const settingsPanel = (tab,title='Application settings')=>tab.getByRole('region',{name:title,exact:true})
+    const dialogFor = (tab,title='Calendar settings')=>tab.getByRole('dialog',{name:title,exact:true})
+    const submit = dialog=>dialog.getByRole('button',{name:'Save application setting',exact:true})
+    const fieldIn = dialog=>dialog.getByRole('combobox',{name:'Setting',exact:true})
+    const closeSettings = async dialog=>{
+      await dialog.getByRole('button',{name:'Close',exact:true}).click()
+      await dialog.waitFor({state:'hidden'})
+    }
+    const saveSetting = async (tab,dialog,url,button=submit(dialog))=>{
+      const received = tab.waitForResponse(r=>r.url()===url && r.request().method()==='PUT')
+      await button.click()
+      const result = await received
+      assert.equal(result.status(),200)
+      await dialog.getByText('Application setting saved.',{exact:true}).waitFor()
+      return result.request().postDataJSON()
+    }
+    const workspaceDefaults = settingsPanel(page,'Workspace application defaults')
+    await workspaceDefaults.getByRole('button',{name:'Calendar defaults'}).press('Enter')
+    const defaults = dialogFor(page,'Calendar defaults')
+    const choice = defaults.getByRole('combobox',{name:'Email digest'})
+    await choice.waitFor()
+    assert.equal(await choice.inputValue(),'true')
+    assert.equal(await fieldIn(defaults).locator('option').count(),3)
+    await fieldIn(defaults).selectOption(days)
+    await defaults.getByLabel('Minimum').fill('366')
+    await submit(defaults).click()
+    await defaults.getByRole('alert').filter({hasText:'Allowed minimum: 0. Maximum: 365.'}).waitFor()
+    await defaults.getByLabel('Minimum').fill('30')
+    const updated = await saveSetting(page,defaults,local)
+    assert.equal(updated.revision,1)
+    assert.deepEqual(updated.values,{[days]:{min:30}})
+    await closeSettings(defaults)
+    assert.deepEqual((await managed(local)).snapshot.values,{...change.values,[days]:{min:30}})
+    assert.deepEqual(await managed(server),empty)
+    console.log('PASS a single workspace edits its own application values from Server settings, preserving zero and unrelated keys')
     const policyPath = origin + '/api/v1/session/organization-appearance'
     const sources = async (view = '?view=sources') => context.request.get(policyPath + view, {headers})
     assert.equal((await sources('?view=sources&organization=org-work')).status(), 400)
@@ -1431,10 +1640,134 @@ try {
     await writeFile('/fixture-ready/create-org-work','')
     await organization.locator('option[value="org-work"]').waitFor({state:'attached'})
     console.log('PASS single-organization settings split without disclosing another organization or changing stored or effective values')
+    await workspaceDefaults.waitFor({state:'detached'})
+    const serverEditor = dialogFor(page)
+    await settingsPanel(page).getByRole('button',{name:'Calendar settings'}).click()
+    await fieldIn(serverEditor).selectOption(days)
+    await serverEditor.getByLabel('Maximum').fill('7')
+    const firstLimit = page.waitForResponse(r=>r.url()===server && r.request().method()==='PUT')
+    await submit(serverEditor).click()
+    const asked = await firstLimit
+    assert.equal(asked.status(),409)
+    const confirmLimit = serverEditor.getByRole('button',{name:'Confirm limit',exact:true})
+    await confirmLimit.waitFor()
+    assert.equal(await serverEditor.getByText('org-household',{exact:true}).count(),1)
+    assert.equal(await serverEditor.getByLabel('Maximum').isDisabled(),true)
+    assert.deepEqual(await managed(server),empty)
+    const appliedLimit = await saveSetting(page,serverEditor,server,confirmLimit)
+    assert.notEqual(appliedLimit.requestId,asked.request().postDataJSON().requestId)
+    assert.equal(appliedLimit.confirmation,'review-seven')
+    assert.deepEqual(appliedLimit.values,{[days]:{max:7}})
+    assert.equal((await managed(local)).snapshot.values[days].min,30)
+    const clear = serverEditor.getByRole('button',{name:'Clear application setting'})
+    assert.deepEqual((await saveSetting(page,serverEditor,server,clear)).values,{[days]:null})
+    await fieldIn(serverEditor).selectOption(digest)
+    await serverEditor.getByRole('combobox',{name:'Email digest',exact:true}).selectOption('false')
+    await serverEditor.getByLabel('Lock this setting for lower levels').check()
+    assert.deepEqual((await saveSetting(page,serverEditor,server)).values,{[digest]:{value:false,locked:true}})
+    assert.deepEqual((await saveSetting(page,serverEditor,server,clear)).values,{[digest]:null})
+    await closeSettings(serverEditor)
+    let afterChanges = await managed(server)
+    assert.deepEqual(afterChanges.snapshot,{revision:4,values:{}})
+    console.log('PASS an explicit, fresh server confirmation applies a conflicting limit and clearing preserves the workspace policy')
     const profile = await context.newPage()
     await profile.goto(origin)
     await showNavigation(profile)
     await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization settings',exact:true}).click()
+    const localEditor = dialogFor(profile)
+    const localButton = settingsPanel(profile).getByRole('button',{name:'Calendar settings'})
+    await localButton.click()
+    await fieldIn(localEditor).selectOption(days)
+    assert.equal(await localEditor.getByLabel('Minimum').inputValue(),'30')
+    await fieldIn(localEditor).selectOption(tags)
+    await localEditor.getByRole('textbox',{name:'Hidden tags',exact:true}).fill('first\nsecond')
+    let lost
+    await profile.route(local,async route=>{
+      if (route.request().method()!=='PUT') return route.continue()
+      lost = route.request().postDataJSON()
+      assert.equal((await route.fetch()).status(),200)
+      await route.abort()
+    },{times:1})
+    await submit(localEditor).click()
+    await localEditor.getByRole('alert').filter({hasText:'could not be confirmed'}).waitFor()
+    assert.equal(await localEditor.getByRole('textbox',{name:'Hidden tags',exact:true}).isDisabled(),true)
+    const retried = await saveSetting(profile,localEditor,local,localEditor.getByRole('button',{name:'Retry the same change'}))
+    assert.deepEqual(retried,lost)
+    assert.deepEqual((await managed(local)).snapshot,{revision:3,values:{...change.values,[days]:{min:30},[tags]:['first','second']}})
+    await fieldIn(localEditor).selectOption(digest)
+    await localEditor.getByRole('combobox',{name:'Email digest',exact:true}).selectOption('false')
+    assert.equal((await update({revision:3,requestId:randomUUID(),values:{[tags]:['elsewhere']}})).status(),200)
+    await submit(localEditor).click()
+    await localEditor.getByRole('alert').filter({hasText:'Reload before saving'}).waitFor()
+    assert.equal(await submit(localEditor).isDisabled(),true)
+    await localEditor.getByRole('button',{name:'Reload settings'}).click()
+    await localEditor.getByRole('combobox',{name:'Email digest',exact:true}).waitFor()
+    assert.equal(await localEditor.getByRole('combobox',{name:'Email digest',exact:true}).inputValue(),'true')
+    assert.deepEqual((await managed(local)).snapshot.values[tags],['elsewhere'])
+    await closeSettings(localEditor)
+    console.log('PASS lost application responses replay the same command while stale edits require an explicit reload')
+
+    // Independently withdraw the server permission on this account. Organization
+    // access must not imply a server read or expose any other tenant's limits.
+    const shared = {[days]:{max:7},[digest]:{value:false,locked:true},[tags]:['Company','Shared']}
+    const setServer = data => context.request.put(server,{headers,data:{...data,requestId:randomUUID()}})
+    const setAll = {revision:4,values:shared}
+    const challenge = await setServer(setAll)
+    assert.equal(challenge.status(),409)
+    assert.equal((await setServer({...setAll,confirmation:(await challenge.json()).confirmation})).status(),200)
+    const serverAccess = async (marker,status)=>{
+      await writeFile('/fixture-ready/'+marker,'')
+      for (let i=0;i<50;i++) {
+        if ((await context.request.get(server,{headers})).status()===status) return
+        await page.waitForTimeout(100)
+      }
+      assert.fail('Server grant did not change')
+    }
+    await serverAccess('revoke-managed-server',403)
+    assert.deepEqual((await managed(appSettings+'server')).applications,[])
+    assert.equal((await setServer({revision:5,values:{[tags]:null}})).status(),403)
+    const projected = await managed(local)
+    assert.deepEqual(projected.inherited,shared)
+    assert.deepEqual(Object.keys(projected).sort(),['inherited','settings','snapshot'])
+    assert.doesNotMatch(JSON.stringify(projected),/org-household|org-work|org-unrelated|foreign-organization/)
+    assert.equal((await update({revision:projected.snapshot.revision,requestId:randomUUID(),values:{[digest]:null}})).status(),400)
+    await localButton.click()
+    await fieldIn(localEditor).selectOption(digest)
+    const toggle = localEditor.getByRole('combobox',{name:'Email digest',exact:true})
+    await localEditor.getByText('Locked by Server. Your workspace choice is preserved.').waitFor()
+    await localEditor.getByText('Server default · Off').waitFor()
+    assert.equal(await toggle.isDisabled(),true)
+    assert.equal(await toggle.inputValue(),'false')
+    assert.equal(await submit(localEditor).isDisabled(),true)
+    assert.equal(await localEditor.getByRole('button',{name:'Clear application setting'}).isDisabled(),true)
+    await fieldIn(localEditor).selectOption(days)
+    await localEditor.getByText('Maximum from Server · 7').waitFor()
+    await localEditor.getByText(/The server limit overrides the saved range/).waitFor()
+    assert.equal(await localEditor.getByLabel('Minimum').inputValue(),'30')
+    assert.equal(await localEditor.getByLabel('Minimum').getAttribute('max'),'7')
+    await fieldIn(localEditor).selectOption(tags)
+    await localEditor.getByText('Server entries (2)').press('Enter')
+    await localEditor.getByText('Company Shared').waitFor()
+    const localTags = localEditor.getByRole('textbox',{name:'Hidden tags',exact:true})
+    assert.equal(await localTags.inputValue(),'elsewhere')
+    await localTags.fill('Shared')
+    const onlyLocal = await saveSetting(profile,localEditor,local)
+    assert.deepEqual(onlyLocal.values,{[tags]:['Shared']})
+    await localEditor.getByText('Server entries (2)').waitFor()
+    await closeSettings(localEditor)
+    await serverAccess('restore-managed-server',200)
+    assert.equal((await setServer({revision:5,values:{[digest]:null,[days]:null,[tags]:null}})).status(),200)
+    afterChanges = await managed(server)
+    assert.deepEqual(afterChanges.snapshot,{revision:6,values:{}})
+    await localButton.click()
+    await fieldIn(localEditor).selectOption(digest)
+    assert.equal(await toggle.inputValue(),'true')
+    assert.equal(await toggle.isEnabled(),true)
+    await fieldIn(localEditor).selectOption(days)
+    assert.equal(await localEditor.getByLabel('Minimum').inputValue(),'30')
+    assert.equal(await localEditor.getByLabel('Minimum').getAttribute('max'),null)
+    await closeSettings(localEditor)
+    console.log('PASS an organization-only grant sees shared server values, lock and limit notices without access to the server snapshot')
     const orgInput = profile.getByLabel('Branding theme JSON')
     const orgSave = profile.getByRole('button', {name:'Save organization appearance'})
     await orgInput.fill('{"draft":true}')
@@ -1492,6 +1825,25 @@ try {
     assert.equal(await orgInput.isEnabled(), true)
     assert.equal(await orgSave.isEnabled(), true)
     assert.equal(await orgInput.inputValue(), '{"draft":true}')
+    await managed(local,403,{'X-FP-Organization':'org-work'})
+    await localButton.click()
+    await fieldIn(localEditor).selectOption(digest)
+    await localEditor.getByRole('combobox',{name:'Email digest',exact:true}).selectOption('false')
+    await writeFile('/fixture-ready/revoke-managed-settings','')
+    for (let i=0;i<50;i++) {
+      if ((await context.request.get(local,{headers})).status()===403) break
+      await page.waitForTimeout(100)
+    }
+    await managed(local,403)
+    assert.deepEqual((await managed(appSettings+'organization')).applications,[])
+    assert.equal((await update(change)).status(),403)
+    await submit(localEditor).click()
+    await localEditor.getByRole('alert').filter({hasText:'access changed'}).waitFor()
+    assert.equal(await fieldIn(localEditor).count(),0)
+    await closeSettings(localEditor)
+    await localButton.waitFor({state:'detached'})
+    assert.deepEqual(await managed(server),afterChanges)
+    console.log('PASS withdrawing only the organization grant hides the application and denies reads, writes and retries')
     await profile.close()
     console.log('PASS server lock and unlock reached the organization editor without replacing its draft')
 
@@ -1871,6 +2223,10 @@ try {
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
   if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+    const management = origin + '/api/v1/admin/application-settings/server'
+    for (const path of [management,management + '/org.fuzzypeanut.calendar']) {
+      assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-household'}})).status(),404)
+    }
     const configure = page.getByRole('button',{name:'Configure Calendar',exact:true})
     await configure.click()
     const dialog = page.getByRole('dialog',{name:'Configure Calendar'})
@@ -1993,7 +2349,7 @@ try {
     const {path,settings,...other} = await response.json()
     assert.deepEqual(other,{})
     assert.equal(path, '/api/v1/plugins/'+plugin+'/summary/settings')
-    assert.equal(settings.length,20)
+    assert.equal(settings.length,24)
     assert.deepEqual(settings[0], {id:plugin+'.choice-0',title:'Choice 0',description:'Public declaration '+'a'.repeat(920),
       levels:['personal'],type:'boolean',private:true})
     assert.equal((await declarations('org-work')).status(),403)
@@ -2001,6 +2357,103 @@ try {
     assert.equal((await declarations('org-household',declarationPath+'?actor=other')).status(),400)
     assert.equal((await context.request.get(declarationPath)).status(),400)
     console.log('PASS signed settings declarations load separately, retain private markers, coexist with configuration and reject foreign or unknown applications')
+    await showNavigation(page)
+    await page.getByRole('button',{name:'Account',exact:true}).first().click()
+    const launch = page.getByRole('region',{name:'Application settings'}).getByRole('button',{name:'Calendar settings'})
+    await launch.focus()
+    await page.keyboard.press('Enter')
+    const editor = page.getByRole('dialog',{name:'Calendar settings'})
+    const setting = editor.getByRole('combobox',{name:'Setting',exact:true})
+    const choose = key=>setting.selectOption(plugin+'.'+key)
+    await editor.getByText('Manage this setting in Calendar.').waitFor()
+    assert.equal(await editor.getByRole('button',{name:'Save personal setting'}).count(),0)
+    await choose('view')
+    await editor.getByText('Locked by Organization. Your personal choice is preserved.').waitFor()
+    const view = editor.getByRole('combobox',{name:'Start view',exact:true})
+    assert.equal(await view.isDisabled(),true)
+    assert.equal(await view.inputValue(),'Week')
+    await choose('window')
+    await editor.getByText('Maximum from Organization · 14').waitFor()
+    await editor.getByText('Minimum from Server · 1').waitFor()
+    await editor.getByText('Current value · 14').waitFor()
+    const number = editor.getByLabel('Days shown',{exact:true})
+    assert.equal(await number.inputValue(),'25')
+    assert.equal(await number.getAttribute('max'),'14')
+    assert.equal(await number.evaluate(input=>input.validity.rangeOverflow),true)
+    const personal = origin+path+'/personal'
+    const headers = {'X-FP-Organization':'org-household'}
+    const read = async ()=>(await context.request.get(personal,{headers})).json()
+    const before = await read()
+    await choose('tags')
+    const list = editor.getByLabel('Hidden tags',{exact:true})
+    assert.equal(await list.inputValue(),'Mine')
+    await editor.getByText('Server entries (1)').click()
+    await editor.getByText('Public',{exact:true}).waitFor()
+    await editor.getByText('Organization entries (1)').click()
+    await editor.getByText('Shared',{exact:true}).waitFor()
+    await list.fill('Mine\nNew')
+    const save = editor.getByRole('button',{name:'Save personal setting'})
+    let lost
+    await page.route(personal,async route=>{
+      const result = await route.fetch()
+      assert.equal(result.status(),200)
+      lost = route.request().postDataJSON()
+      await route.abort()
+    },{times:1})
+    await save.click()
+    const retry = editor.getByRole('button',{name:'Retry the same change'})
+    await retry.waitFor()
+    const repeated = page.waitForRequest(r=>r.url()===personal && r.method()==='PUT')
+    await retry.click()
+    assert.deepEqual((await repeated).postDataJSON(),lost)
+    assert.deepEqual(lost.values,{[plugin+'.tags']:['Mine','New']})
+    await editor.getByText('Personal setting saved.').waitFor()
+    const after = await read()
+    assert.deepEqual(after,{revision:before.revision+1,values:{...before.values,[plugin+'.tags']:['Mine','New']}})
+    await choose('alerts')
+    const notify = editor.getByRole('combobox',{name:'Notify me',exact:true})
+    assert.equal(await notify.inputValue(),'false')
+    await editor.getByText('Current value from Server · Off').waitFor()
+    // Inject one policy change into the signed fixture's next real response.
+    // Check the open editor reacts to both the lock and its removal.
+    await page.route(origin+path+'/effective',async route=>{
+      const response = await route.fetch()
+      const json = await response.json()
+      json.values[plugin+'.alerts'] = {value:true,source:'organization',locked:true}
+      await route.fulfill({response,json})
+    },{times:1})
+    await editor.getByText('Locked by Organization. Your personal choice is preserved.').waitFor({timeout:5000})
+    assert.equal(await notify.inputValue(),'true')
+    assert.equal(await notify.isDisabled(),true)
+    assert.equal(await save.isDisabled(),true)
+    await editor.getByText('Current value from Server · Off').waitFor({timeout:5000})
+    assert.equal(await notify.inputValue(),'false')
+    assert.equal(await notify.isEnabled(),true)
+    await notify.selectOption('true')
+    await save.click()
+    await editor.getByText('Current value from Personal · On').waitFor()
+    await editor.getByRole('button',{name:'Use inherited setting'}).click()
+    await editor.getByText('Current value from Server · Off').waitFor()
+    const restored = await read()
+    assert.deepEqual(restored.values,after.values)
+    const competingWrite = await context.request.put(personal,{headers:{...headers,Origin:origin},data:{
+      revision:restored.revision,requestId:randomUUID(),values:{[plugin+'.tags']:['Other device']}}})
+    assert.equal(competingWrite.status(),200)
+    await choose('tags')
+    await list.fill('Stale draft')
+    await save.click()
+    await editor.getByText('The setting or your access may have changed. Reload before saving.').waitFor()
+    assert.equal(await save.isDisabled(),true)
+    await editor.getByRole('button',{name:'Reload settings'}).click()
+    await list.waitFor()
+    assert.equal(await list.inputValue(),'Other device')
+    await page.keyboard.press('Escape')
+    await editor.waitFor({state:'hidden'})
+    assert.equal(await launch.evaluate(element=>element===document.activeElement),true)
+    await showNavigation(page)
+    await calendar.click()
+    await page.getByText('Signed fixture module in org-household').waitFor()
+    console.log('PASS personal settings show locked and bounded values, keep merged sources separate, retry a lost save once, clear to inheritance and reject stale changes')
   } else {
     assert.equal(app.hasSettings,undefined)
     assert.equal((await declarations('org-household')).status(),403)

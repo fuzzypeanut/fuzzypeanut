@@ -495,7 +495,15 @@ bootstrap() {
     fi
 }
 
+upgrade_sign_in_policy() {
+    done_stage server-sign-in-policy && return 0
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-sign-in-policy
+    mark server-sign-in-policy
+}
+
 start_platform() {
+    upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
     configure audit-writers

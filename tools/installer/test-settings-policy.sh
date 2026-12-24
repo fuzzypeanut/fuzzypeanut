@@ -27,5 +27,32 @@ for rule in rules:
     assert rule["resource"] == dict(organizationId="home", owner="fp.authorization",
                                     type="platform.organization", id="home", capabilityVersion="1.0.0")
 print("PASS", os.environ["FP_TARGET"], "initial settings grants")
+
+# Restore the previous shape and verify both upgrade paths without a live credential.
+files = [Path("/owner",role,"gateway.json") for role in ("app","admin")]
+trust = Path("/owner/identity/trust.json")
+server = "identity:administer-server-provider-policy"
+save = {f:json.loads(f.read_text()) for f in [*files,trust]}
+def upgrade():
+    subprocess.run(["python","/generate.py","upgrade-sign-in-policy"],check=True)
+for path in files:
+    prior = json.loads(path.read_text())
+    assert prior.pop("localProviderId") == "fp_auth"
+    path.write_text(json.dumps(prior))
+prior = json.loads(trust.read_text())
+assert [who for who,entry in prior.items() if server in entry["scopes"]] == ["owner-accounts"]
+prior["owner-accounts"]["scopes"].remove(server)
+trust.write_text(json.dumps(prior))
+attrs = {f:(f.stat().st_uid,f.stat().st_gid,f.stat().st_mode) for f in save}
+upgrade()
+upgrade()
+for f,expected in save.items():
+    assert json.loads(f.read_text())==expected
+    assert (f.stat().st_uid,f.stat().st_gid,f.stat().st_mode)==attrs[f]
+prior["owner-accounts"]["scopes"].remove("identity:administer-provider-policy")
+trust.write_text(json.dumps(prior))
+upgrade()
+assert json.loads(trust.read_text())==prior
+print("PASS",os.environ["FP_TARGET"],"sign-in upgrade preserves the provider configuration, file permissions and withdrawn authority")
 CHECK
 done
