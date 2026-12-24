@@ -29,6 +29,7 @@ struct App {
     trust: Trust,
     ceiling: Scope,
     settings_admin_organization: Option<String>,
+    settings_gateway_issuer: Option<String>,
     delegation_issuer: Option<String>,
     group_check_policy: Option<std::path::PathBuf>,
     capacity: tokio::sync::Semaphore,
@@ -98,17 +99,25 @@ async fn organizations(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
     let Ok(actor) = Uuid::parse_str(&claims.sub) else {
         return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     };
-    let result = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT organization_id,display_name FROM organization_policy WHERE snapshot->'members' ? $1
+    // The settings layout depends on the installation, even for administrators who
+    // belong to just one organization. Read both facts in the same snapshot.
+    let result = sqlx::query_as::<_, (String, Option<String>, bool)>(
+        "SELECT organization_id,display_name,EXISTS (SELECT FROM organization_policy OFFSET 1)
+           FROM organization_policy WHERE snapshot->'members' ? $1
            AND NOT pg_is_in_recovery() ORDER BY organization_id LIMIT 101")
         .bind(actor.to_string()).fetch_all(&app.db).await;
     match result {
-        Ok(organizations) if organizations.len() <= 100 && claims.exp > Utc::now().timestamp() =>
-            response(StatusCode::OK, json!({
-                "organizations":organizations.iter().map(|(id,_)| id).collect::<Vec<_>>(),
-                "organizationLabels":organizations.iter().filter_map(|(id,label)| label.as_ref().map(|label|(id,label)))
+        Ok(organizations) if organizations.len() <= 100 && claims.exp > Utc::now().timestamp() => {
+            let mut result = json!({
+                "organizations":organizations.iter().map(|(id,_,_)| id).collect::<Vec<_>>(),
+                "organizationLabels":organizations.iter().filter_map(|(id,label,_)| label.as_ref().map(|label|(id,label)))
                     .collect::<std::collections::BTreeMap<_,_>>()
-            })),
+            });
+            if let Some((_,_,multiple)) = organizations.first() {
+                result["multipleOrganizations"] = json!(multiple);
+            }
+            response(StatusCode::OK, result)
+        },
         _ => unavailable(),
     }
 }
@@ -201,6 +210,10 @@ async fn main() -> Result<()> {
             let delegation_issuer = env::var("FP_DELEGATION_ISSUER").ok();
             ensure!(delegation_issuer.as_deref().is_none_or(|id| identifier(id) && !trust::workload_issuer(id)),
                 "invalid Identity delegation issuer");
+            let settings_gateway_issuer = env::var("FP_SETTINGS_GATEWAY_ISSUER").ok();
+            ensure!(settings_gateway_issuer.as_deref().is_none_or(|id| identifier(id)
+                && !trust::workload_issuer(id) && Some(id) != delegation_issuer.as_deref()),
+                "invalid settings Gateway issuer");
             let settings_admin_organization = env::var("FP_SETTINGS_ADMIN_ORGANIZATION").ok();
             ensure!(settings_admin_organization.as_deref().is_none_or(identifier), "invalid settings organization");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
@@ -225,7 +238,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/organizations", get(organizations))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
+                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }

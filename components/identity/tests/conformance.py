@@ -49,10 +49,12 @@ def main():
         signers = {name: Ed25519PrivateKey.generate()
                    for name in ("native", "oidc", "edge", "untrusted", readiness_workload)}
         trust = {}
+        signers["admin-edge"] = Ed25519PrivateKey.generate()
         for name, scopes in {
+            "admin-edge": ["identity:delegate"],
             "native": ["identity:establish"],
             "oidc": ["identity:establish"],
-            "edge": ["identity:inspect", "identity:revoke", "identity:delegate"],
+            "edge": ["identity:inspect", "identity:revoke", "identity:delegate", "identity:appearance"],
             readiness_workload: ["identity:workload-readiness"],
         }.items():
             key = folder / f"{name}.pem"
@@ -65,6 +67,18 @@ def main():
         admin_env = dict(os.environ, FP_DATABASE_URL_FILE=str(dbfile))
         env = dict(os.environ, FP_DATABASE_URL_FILE=str(runtimefile), FP_WORKLOAD_TRUST_FILE=str(trustfile),
                    FP_DELEGATION_ISSUER="identity-delegate", FP_DELEGATION_KEY_FILE=str(keyfile))
+        previous = Path("/app/fp-identity-base")
+        upgraded_actor = None
+        original = {"appearance":"dark", "density":"compact", "font":"serif", "selected":"ocean", "custom":None}
+        if previous.exists():
+            subprocess.run([previous, "migrate"], env=admin_env, check=True)
+            upgraded_actor = subprocess.run([previous,"operator","fixture-operator","create-user","Fixture User"],
+                env=admin_env, check=True, capture_output=True, text=True).stdout.strip()
+            with psycopg.connect(migration) as db:
+                assert db.execute("SELECT max(version),to_regclass('member_appearance') FROM _sqlx_migrations "
+                                  "WHERE success").fetchone() == (24,None)
+                db.execute("INSERT INTO account_appearance(account,revision,preferences) VALUES(%s,7,%s::jsonb)",
+                           (upgraded_actor,json.dumps(original)))
         for _ in range(2):
             subprocess.run([executable, "migrate"], env=admin_env, check=True)
 
@@ -80,7 +94,7 @@ def main():
             return subprocess.run([executable, "operator", "fixture-operator", *args],
                                   env=environment, check=True, capture_output=True, text=True).stdout.strip()
 
-        actor = operator("create-user", "Fixture User")
+        actor = upgraded_actor or operator("create-user", "Fixture User")
         for provider, issuer, workload in ((local, native_issuer, "native"), (federation, upstream, "oidc")):
             operator("add-provider", provider, issuer, workload)
             operator("link", provider, "verified-subject", actor)
@@ -142,6 +156,7 @@ def main():
         authorization = stack.enter_context(subprocess.Popen([authz], env=dict(os.environ,
             FP_DATABASE_URL_FILE=str(authz_runtimefile), FP_WORKLOAD_TRUST_FILE=str(policy_trust),
             FP_SETTINGS_ADMIN_ORGANIZATION="org-"+suffix, FP_DELEGATION_ISSUER="identity-delegate",
+            FP_SETTINGS_GATEWAY_ISSUER="admin-edge",
             FP_INSTALLATION_CEILING_FILE=str(ceiling), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445")))
         stack.callback(authorization.terminate)
         for _ in range(80):
@@ -216,6 +231,59 @@ def main():
                 operator("restrict-organization", org)
                 operator("approve-provider", org, local)
 
+                def preferences(tenant, change=None, key=None, *, allow=True, handle=native[2]["handle"],
+                                signed=None, server=BASE):
+                    command = {"handle":handle,"change":change}
+                    if tenant is not None:
+                        command["member"] = {"organization":tenant,"requestId":key,"allowOverrides":allow}
+                    digest = urlsafe_b64encode(sha256(json.dumps(command).encode()).digest()).decode().rstrip("=")
+                    proof = assertion("edge","identity:appearance",account_command_digest=signed or digest)
+                    status, _, payload = request("/internal/v1/identity/appearance", proof, command, base=server)
+                    return status, payload
+
+                other = "other-" + suffix
+                inherited = original if upgraded_actor else None
+                initial = {"revision":0,"preferences":inherited}
+                assert preferences(org) == (200,initial)
+                assert preferences(other) == (200,initial)
+                assert preferences(None) == (200,{"revision":7 if upgraded_actor else 0,"preferences":inherited})
+                assert preferences("", signed="unbound")[0] == 401
+                assert preferences("")[0] == 400
+                assert preferences(org, handle=external[2]["handle"])[0] == 401
+                assert preferences(org, signed="unbound")[0] == 401
+                nav = {"collapsed":True,"expanded":["org.fuzzypeanut.files"]}
+                personal = dict(original,appearance="light",font="sans",navigation=nav)
+                change = {"revision":0,"preferences":personal}
+                key = str(uuid4())
+                assert preferences(org, change)[0] == 400
+                assert preferences(org, change, key, allow=False)[0] == 403
+                for bad in (None, dict(nav,extra=True), dict(nav,expanded=["a","a"]),
+                            dict(nav,expanded=["not an identifier"]),dict(nav,expanded=list(map(str,range(101))))):
+                    assert preferences(org,dict(change,preferences=dict(personal,navigation=bad)),key)[0] == 400
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    writes = list(pool.map(lambda _: preferences(org,change,key), range(3)))
+                saved = {"revision":1,"preferences":personal}
+                assert writes == [(200,saved)]*3, writes
+                assert preferences(org) == (200,saved)
+                assert preferences(other) == (200,initial)
+                assert preferences(org,change,str(uuid4()))[0] == 409
+                assert preferences(org,dict(change,preferences=original),key)[0] == 409
+                assert preferences(other,change,key) == (200,saved)
+                density = dict(personal,density="comfortable")
+                assert preferences(org,{"revision":1,"preferences":density},str(uuid4()),allow=False) == (
+                    200,{"revision":2,"preferences":density})
+                assert preferences(org,change,key,allow=False) == (200,saved)
+                assert preferences(org) == (200,{"revision":2,"preferences":density})
+                assert preferences(other) == (200,saved)
+                old = {"revision":7 if upgraded_actor else 0,"preferences":dict(original,appearance="system")}
+                assert preferences(None,old)[0] == 200
+                assert preferences("third-"+suffix) == (200,initial)
+                with psycopg.connect(migration) as db:
+                    assert db.execute("SELECT count(*) FROM member_appearance_receipt WHERE account=%s",(actor,)).fetchone() == (3,)
+                print("PASS personal preferences bind account, organization, sign-in policy, lock, revision and request ID")
+                if upgraded_actor:
+                    print("PASS populated 0024 upgrade preserves original preferences without inheriting later account writes")
+
                 def mint(handle, proof=None, **fields):
                     return request("/internal/v1/identity/delegations",
                         proof or assertion("edge","identity:delegate"),
@@ -289,8 +357,9 @@ def main():
                 assert server_request()[2] == saved[2]
                 print("PASS Identity delegation binds server settings to the exact Authorization command")
 
-                def route_proof():
-                    return mint(native[2]["handle"], action=route_action, resourceOwner=route["owner"],
+                def route_proof(gateway="admin-edge"):
+                    return mint(native[2]["handle"], assertion(gateway, "identity:delegate"),
+                                action=route_action, resourceOwner=route["owner"],
                                 resourceType=route["type"], resourceId=route["id"])[2]["proof"]
 
                 def settings_check(token, permission="server"):
@@ -298,8 +367,12 @@ def main():
                                    {"check": {"organizationId": org, "action": route_action, "resource": route},
                                     "permission": permission}, base=authz_origin)
 
+                # Same authenticated account, application route, and organization.
+                # Only the issuer signed into the delegation differs.
+                assert settings_check(route_proof("edge"))[0] == 403
                 interactive = route_proof()
                 assert settings_check(interactive)[2]["decision"] == "allow"
+                print("PASS Identity binds the administration Gateway to the application settings check")
                 assert settings_check(interactive, "organization")[2]["decision"] == "deny"
                 assert settings_check(mint(native[2]["handle"])[2]["proof"])[0] == 403
                 print("PASS Identity session route checks one settings permission without granting another")

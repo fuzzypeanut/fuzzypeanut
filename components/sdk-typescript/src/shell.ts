@@ -214,6 +214,7 @@ export type LocalLogoutResponse = {
 
 export type ListOrganizationsResponse = {
   organizations: string[]
+  multipleOrganizations?: boolean
   organizationLabels?: Record<string, string>
 }
 

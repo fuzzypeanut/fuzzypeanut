@@ -33,6 +33,47 @@ paths:
         '401': {description: Active session required}
         '403': {description: Cross-origin write denied}
         '409': {description: Revision conflict}
+  /api/v1/session/personal-appearance:
+    parameters: [{$ref: '#/components/parameters/Organization'}]
+    description: >-
+      Personal settings of the signed-in member in exactly one organization. Requires a current
+      membership and a sign-in method allowed there. Revision zero can contain the preferences
+      saved before upgrade. Later account-wide changes do not change this snapshot.
+    get:
+      operationId: readPersonalAppearance
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Current personal preferences for this membership
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonalAppearance'}
+        '400': {description: Invalid organization}
+        '401': {description: Active session required}
+        '403': {description: Membership or sign-in required}
+    put:
+      operationId: writePersonalAppearance
+      security: [{session: []}]
+      description: >-
+        Requires the workspace origin. A locked theme and font may be retained but cannot be
+        changed. Exact replay returns the original result without overwriting a later change.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PersonalAppearanceWrite'}
+      responses:
+        '200':
+          description: Committed revision and preferences
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonalAppearance'}
+        '400': {description: Invalid organization, request ID or preferences}
+        '401': {description: Active session required}
+        '403': {description: Wrong origin, denied membership or locked preferences}
+        '409': {description: Revision or request conflict}
   /api/v1/session/organization-appearance:
     parameters: [{$ref: '#/components/parameters/Organization'}]
     get:
@@ -172,6 +213,43 @@ components:
       properties:
         revision: {type: integer, minimum: 0, maximum: 9007199254740990}
         preferences: {$ref: '#/components/schemas/Preferences'}
+    PersonalPreferences:
+      type: object
+      additionalProperties: false
+      required: [appearance, density, selected, custom, font]
+      properties:
+        appearance: {enum: [system, light, dark]}
+        density: {enum: [standard, compact, comfortable]}
+        selected: {enum: [default, ocean, custom]}
+        custom:
+          anyOf: [{$ref: '#/components/schemas/Theme'}, {type: 'null'}]
+        font: {enum: [system, sans, serif]}
+        navigation:
+          type: object
+          additionalProperties: false
+          required: [collapsed, expanded]
+          properties:
+            collapsed: {type: boolean}
+            expanded:
+              type: array
+              maxItems: 100
+              uniqueItems: true
+              items: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+    PersonalAppearance:
+      type: object
+      additionalProperties: false
+      required: [revision, preferences]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        preferences:
+          anyOf: [{$ref: '#/components/schemas/PersonalPreferences'}, {type: 'null'}]
+    PersonalAppearanceWrite:
+      type: object
+      additionalProperties: false
+      required: [revision, preferences]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740990}
+        preferences: {$ref: '#/components/schemas/PersonalPreferences'}
     ServerAppearance:
       type: object
       required: [revision, appearance]

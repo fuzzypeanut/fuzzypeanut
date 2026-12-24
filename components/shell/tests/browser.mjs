@@ -243,6 +243,21 @@ try {
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
     await disable.click()
+    let lostDisabledRead = false
+    let disableRequests = 0
+    page.on('request', request => {
+      if (request.method()==='PUT' && request.url()===path) disableRequests++
+    })
+    if (process.env.FP_TEST_PLUGIN_UNINSTALL === '1') {
+      await page.route(path+'/uninstall', async route => {
+        assert.equal(route.request().method(),'GET')
+        const result = await route.fetch()
+        assert.equal(result.status(),200)
+        assert.ok((await result.json()).plugins.some(p=>p.pluginId===pluginId && p.state==='disabled'))
+        lostDisabledRead = true
+        await route.abort()
+      }, {times:1})
+    }
     const original = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
     await dialog.getByRole('button',{name:'Confirm plugin disablement'}).click()
     const sent = await original
@@ -265,6 +280,9 @@ try {
       const uninstall = page.getByRole('button',{name:`Uninstall ${pluginId}`,exact:true})
       const confirm = page.getByRole('dialog',{name:'Uninstall plugin and keep its data'})
       await uninstall.click()
+      assert.ok(lostDisabledRead)
+      assert.equal(disableRequests,1)
+      console.log('PASS recovered the disabled plugin list after a lost response without repeating disablement')
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()
@@ -282,6 +300,14 @@ try {
       assert.equal((await context.request.put(uninstallPath,{
         headers:{...originalHeaders,'Idempotency-Key':randomUUID()},data:{pluginId}
       })).status(),409)
+      const check = page.getByRole('button',{name:`Check uninstall for ${pluginId}`})
+      await check.focus()
+      const refresh = page.waitForResponse(response=>response.url()===uninstallPath && response.request().method()==='GET')
+      await check.press('Enter')
+      assert.equal((await refresh).status(),200)
+      await page.waitForFunction(() => document.querySelector('button[aria-label^="Check uninstall for "]:not(:disabled):not([aria-disabled="true"])'))
+      assert.ok(await check.evaluate(button=>document.activeElement===button))
+      console.log('PASS keyboard focus stays on Check cleanup while the same uninstall is pending')
       await writeFile('/fixture-ready/cleanup-uninstall','')
       for (let attempt=0;attempt<50;attempt++) {
         try { await readFile('/fixture-ready/cleanup-uninstall-observed'); break }
@@ -290,8 +316,15 @@ try {
       }
       await page.reload()
       await showNavigation(page)
+      await page.route(uninstallPath, async route => {
+        assert.equal(route.request().method(),'GET')
+        await route.fulfill({status:503})
+      }, {times:1})
       await nav.getByRole('button',{name:'Manage plugins'}).click()
+      await page.getByText('Disabled plugins could not be loaded.',{exact:true}).waitFor()
+      await page.getByRole('button',{name:'Reload disabled plugins'}).click()
       await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
+      assert.equal(await page.getByText('Disabled plugins could not be loaded.',{exact:true}).count(),0)
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
       const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
       assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
@@ -304,7 +337,9 @@ try {
     const providersPath = origin+'/api/v1/admin/authentication-providers'
     const discoveryPath = providersPath+'/fixture-oidc/test-discovery'
     const header = {'X-FP-Organization':org}
-    if (process.env.FP_TEST_PROVIDER_ACTIVATION === '1') {
+    const deploymentProviders = process.env.FP_TEST_PROVIDER_ACTIVATION === '1'
+    const providerPage = deploymentProviders ? 'Server settings' : 'Organization settings'
+    if (deploymentProviders) {
       const profilePath = providersPath+'/fixture-oidc'
       const activationPath = profilePath+'/activate'
       const setupHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
@@ -327,7 +362,7 @@ try {
       assert.equal((await context.request.put(providersPath+'/unknown-provider',{headers:setupHeaders})).status(),404)
       assert.equal((await context.request.put(providersPath+'/unknown-provider/activate',{headers:setupHeaders})).status(),404)
       await showNavigation(page)
-      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await nav.getByRole('button',{name:'Server settings',exact:true}).click()
       await page.getByRole('button',{name:'Review fixture-oidc configuration'}).click()
       if (process.env.FP_TEST_OIDC_PROFILE_CATALOG === '1') {
         const review = page.getByRole('dialog',{name:'Stage provider configuration'})
@@ -357,7 +392,7 @@ try {
         headers:{...setupHeaders,'If-Match':'"1"'}
       })).status(),409)
       await showNavigation(page)
-      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await nav.getByRole('button',{name:'Server settings',exact:true}).click()
       await page.getByRole('button',{name:'Review fixture-oidc activation'}).click()
       const submitted = page.waitForRequest(req=>req.url()===activationPath && req.method()==='PUT')
       const activated = page.waitForResponse(response=>response.url()===activationPath && response.request().method()==='PUT')
@@ -465,7 +500,7 @@ try {
     await context.clearCookies({domain:'fp-client'})
     const beforeTest = (await context.cookies(origin)).find(cookie=>cookie.name==='__Host-fp_session')
     await showNavigation(page)
-    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await nav.getByRole('button',{name:providerPage,exact:true}).click()
     await page.getByRole('button',{name:'Test fixture-oidc sign-in',exact:true}).click()
     const callback = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/auth/oidc/callback?'))
     await authenticateDex(page)
@@ -492,9 +527,13 @@ try {
       assert.equal((await external.request.get(path,{headers:header})).status(),status)
     }
     await showNavigation(page)
-    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await nav.getByRole('button',{name:providerPage,exact:true}).click()
     await page.getByRole('button',{name:'Test fixture-oidc discovery'}).click()
     await page.getByText('Provider discovery passed.',{exact:true}).waitFor()
+    if (deploymentProviders) {
+      await showNavigation(page)
+      await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
+    }
     const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
     await restriction.check()
     await page.getByRole('button',{name:'Review sign-in policy'}).click()
@@ -1368,10 +1407,34 @@ try {
     const sources = async (view = '?view=sources') => context.request.get(policyPath + view, {headers})
     assert.equal((await sources('?view=sources&organization=org-work')).status(), 400)
     assert.equal((await sources('?view=sources&view=sources')).status(), 400)
+    const membership = async () => (await context.request.get(origin + '/api/v1/session/organizations')).json()
+    const orgPage = nav.getByRole('button', {name:'Organization settings', exact:true})
+    const name = page.getByLabel('Organization display name')
+    await name.fill('Household Workspace')
+    await page.getByRole('button', {name:'Save organization profile'}).click()
+    await page.getByText('Organization profile saved.', {exact:true}).waitFor()
+    assert.equal(await orgPage.count(), 0)
+    const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
+    assert.deepEqual(await membership(), {...own, multipleOrganizations:false})
+    const snapshot = async () => ({
+      server:await get(),
+      effective:await (await sources()).json(),
+      profile:await (await context.request.get(origin + '/api/v1/admin/organization-profile', {headers})).json()
+    })
+    const before = await snapshot()
+    // Install a second organization without granting this administrator membership in it.
+    await writeFile('/fixture-ready/create-org-unrelated','')
+    await orgPage.waitFor({state:'attached'})
+    assert.equal(await name.count(), 0)
+    assert.deepEqual(await membership(), {...own, multipleOrganizations:true})
+    assert.deepEqual(await snapshot(), before)
+    await writeFile('/fixture-ready/create-org-work','')
+    await organization.locator('option[value="org-work"]').waitFor({state:'attached'})
+    console.log('PASS single-organization settings split without disclosing another organization or changing stored or effective values')
     const profile = await context.newPage()
     await profile.goto(origin)
     await showNavigation(profile)
-    await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization profile',exact:true}).click()
+    await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization settings',exact:true}).click()
     const orgInput = profile.getByLabel('Branding theme JSON')
     const orgSave = profile.getByRole('button', {name:'Save organization appearance'})
     await orgInput.fill('{"draft":true}')
@@ -1440,7 +1503,7 @@ try {
     console.log('PASS server theme contrast, lost response replay, concurrent edit, clearing and permission checks on organization change')
   } else if (process.env.FP_TEST_ORGANIZATION_PROFILE === '1') {
     await showNavigation(page)
-    await nav.getByRole('button', {name:'Organization profile', exact:true}).click()
+    await nav.getByRole('button', {name:'Organization settings', exact:true}).click()
     const input = page.getByLabel('Organization display name')
     await input.fill('Household Workspace')
     const path = '/api/v1/admin/organization-profile'
@@ -1801,8 +1864,9 @@ try {
   })).status), 404)
   await organization.selectOption('org-work')
   await page.getByText('No applications are available in this organization.').waitFor()
-  const listed = await page.evaluate(async () => (await (await fetch('/api/v1/session/organizations')).json()).organizations)
-  assert.deepEqual(listed, ['org-household','org-work'])
+  const membership = await page.evaluate(async () => (await fetch('/api/v1/session/organizations')).json())
+  assert.deepEqual(membership.organizations, ['org-household','org-work'])
+  assert.equal('multipleOrganizations' in membership, false)
   await showNavigation(page)
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
@@ -1868,10 +1932,16 @@ try {
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
   // Collapsing the sidebar is a desktop control; the narrow layout uses the menu disclosure instead.
   await page.setViewportSize({width:1280,height:820})
+  const collapsed = page.waitForResponse(response=>response.url().endsWith('/api/v1/session/personal-appearance') &&
+    response.request().method()==='PUT' && response.request().postDataJSON()?.preferences?.navigation?.collapsed===true)
   await page.getByRole('button',{name:'Collapse navigation'}).click()
+  assert.equal((await collapsed).status(),200)
   assert.equal(await calendar.getAttribute('aria-current'),'page')
   await page.reload()
+  const expandedWrite = page.waitForResponse(response=>response.url().endsWith('/api/v1/session/personal-appearance') &&
+    response.request().method()==='PUT' && response.request().postDataJSON()?.preferences?.navigation?.collapsed===false)
   await page.getByRole('button',{name:'Expand navigation'}).click()
+  assert.equal((await expandedWrite).status(),200)
   await page.getByRole('heading',{name:'Fixture agenda'}).waitFor()
   await page.goto(origin + '/apps/org-work/org.fuzzypeanut.calendar/agenda?day=today')
   await page.getByText('This application is unavailable.').waitFor()
@@ -2080,28 +2150,88 @@ try {
   await page.getByText('Account details',{exact:true}).click()
   await page.getByText(credentials.actor, {exact:true}).waitFor()
   if (process.env.FP_TEST_APPEARANCE === '1') {
+    const path = origin + '/api/v1/session/personal-appearance'
+    const tenant = id => ({'X-FP-Organization':id})
+    const read = id => context.request.get(path,{headers:tenant(id)})
+    const account = async () => (await context.request.get(origin+'/api/v1/session/appearance')).json()
+    const legacy = await account()
+    assert.equal((await context.request.get(path)).status(),400)
+    assert.equal((await read('org-unrelated')).status(),403)
+    const otherBefore = await (await read('org-work')).json()
+    const before = await (await read('org-household')).json()
+    let lost
+    await page.route(path, async route => {
+      assert.equal(route.request().method(),'PUT')
+      lost = route.request()
+      assert.equal((await route.fetch()).status(),200)
+      await route.abort()
+    },{times:1})
+    const saved = page.waitForResponse(r => r.url()===path && r.request().method()==='PUT')
+    await page.getByRole('heading', {name:'Personal settings',exact:true}).waitFor()
     await page.getByLabel('Workspace palette').selectOption('ocean')
-    await page.waitForFunction(async () => {
-      const response = await fetch('/api/v1/session/appearance')
-      return response.ok && (await response.json()).preferences?.selected === 'ocean'
-    })
+    const replay = await saved
+    assert.equal(replay.status(),200)
+    assert.deepEqual(replay.request().postDataJSON(),lost.postDataJSON())
+    const key = lost.headers()['idempotency-key']
+    assert.ok(key)
+    assert.equal(replay.request().headers()['idempotency-key'],key)
+    assert.equal(lost.headers()['x-fp-organization'],'org-household')
+    const current = await (await read('org-household')).json()
+    assert.equal(current.revision,before.revision+1)
+    assert.equal(current.preferences.selected,'ocean')
+    const data = lost.postDataJSON()
+    const write = (org, extra={}, fields=data) => context.request.put(path, {
+      headers:{...tenant(org),Origin:origin,'Idempotency-Key':key,...extra},data:fields})
+    assert.equal((await write('org-unrelated')).status(),403)
+    assert.equal((await write('org-household',{Origin:'https://other.invalid'})).status(),403)
+    assert.equal((await write('org-household',{}, {...data,organization:'org-work'})).status(),400)
+    assert.equal((await write('org-household',{'Idempotency-Key':randomUUID()})).status(),409)
+    assert.equal((await write('org-household',{}, {...data,preferences:{...data.preferences,font:'serif'}})).status(),409)
+    assert.deepEqual(await (await read('org-work')).json(),otherBefore)
+    assert.deepEqual(await account(),legacy)
+    const expanded = page.getByRole('checkbox',{name:'Expand workspace navigation'})
+    const changed = page.waitForResponse(r => r.url()===path && r.request().method()==='PUT')
+    await expanded.uncheck()
+    assert.equal((await changed).status(),200)
+    console.log('PASS personal settings survive a lost response once and reject unauthorized, stale or altered writes')
     const device = await browser.newContext({ignoreHTTPSErrors:true})
     await device.addCookies((await page.context().cookies()).filter(cookie => cookie.name === '__Host-fp_session'))
     const other = await device.newPage()
     await other.goto(origin)
     await other.getByRole('button',{name:'Account',exact:true}).click()
     await other.waitForFunction(() => [...document.querySelectorAll('select')].some(control => control.value === 'ocean'))
+    const otherExpanded = other.getByRole('checkbox',{name:'Expand workspace navigation'})
+    assert.equal(await otherExpanded.isChecked(),false)
+    // A collapsed sidebar hides the organization selector. Follow a work deep link
+    // without changing the saved navigation preference for the household.
+    await other.goto(origin + '/apps/org-work/org.fuzzypeanut.calendar/agenda?day=today')
+    await other.getByText('This application is unavailable.').waitFor()
+    await other.getByRole('button',{name:'Account',exact:true}).click()
+    // The select is visible with the temporary policy option until the
+    // organization's appearance policy arrives. Wait for an editable palette.
+    const otherPalette = other.getByLabel('Workspace palette').and(other.locator('select:enabled'))
+    await otherPalette.waitFor()
+    assert.equal(await otherExpanded.isChecked(),true)
+    assert.equal(await otherPalette.inputValue(),'default')
     await device.close()
+    const restored = page.waitForResponse(r => r.url()===path && r.request().method()==='PUT')
+    await expanded.check()
+    assert.equal((await restored).status(),200)
+    const cleared = page.waitForResponse(r => r.url()===path && r.request().method()==='PUT')
     await page.getByRole('button',{name:'Reset theme and typography'}).click()
-    await page.waitForFunction(async () => {
-      const response = await fetch('/api/v1/session/appearance')
-      return response.ok && (await response.json()).preferences?.selected === 'default'
-    })
-    console.log('PASS persisted palette across fresh browser contexts with no shared local storage and safe reset')
+    assert.equal((await cleared).status(),200)
+    assert.equal((await (await read('org-household')).json()).preferences.selected,'default')
+    assert.deepEqual(await (await write('org-household')).json(),current)
+    assert.equal((await (await read('org-household')).json()).preferences.selected,'default')
+    assert.deepEqual(await (await read('org-work')).json(),otherBefore)
+    console.log('PASS personal palette and navigation persist on another device, stay isolated by organization and reset safely')
   }
+  const densityWrite = page.waitForResponse(response=>response.url().endsWith('/api/v1/session/personal-appearance') &&
+    response.request().method()==='PUT' && response.request().postDataJSON()?.preferences?.density==='compact')
   await page.getByLabel('Density').selectOption('compact')
+  assert.equal((await densityWrite).status(),200)
   await page.reload()
-  assert.equal(await page.locator('html').getAttribute('data-density'),'compact')
+  await page.waitForFunction(() => document.documentElement.dataset.density==='compact')
   await page.getByRole('button', {name:'Account'}).click()
   await page.getByLabel('Density').selectOption('standard')
   await page.getByText('Developer tools', {exact:true}).click()
