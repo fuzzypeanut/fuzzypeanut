@@ -1,8 +1,9 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
+//   settings  fresh-install server appearance through the administrative and workspace origins
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
 //           application and appears in each sharing directory (Mail's when FP_TEST_MAIL_PASSWORD names a mailbox on
@@ -1602,6 +1603,62 @@ try {
         'an Audit event carries more than metadata')
       pass('Audit holds attributed, metadata-only events for the recovery request, containment, session revocation, credential retirement, re-enrollment and completion')
     }
+  } else if (phase === 'settings') {
+    // A fresh installation grants this permission to its first administrator. Do not assume
+    // an installation upgraded from an older policy has granted it to an existing account.
+    const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const login = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+      data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+    assert.equal(login.status(), 200, await login.text())
+    const path = '/api/v1/admin/server-appearance'
+    const headers = {'X-FP-Organization': organization, Origin: admin}
+    const read = () => context.request.get(admin + path, {headers})
+    const effective = () => context.request.get(origin + '/api/v1/session/organization-appearance',
+      {headers: {...headers, Origin: origin}})
+    const policy = {allowOverrides: false, branding: {schemaVersion: 1, name: 'Suite theme', font: 'serif',
+      light: {accent: '#234e70', onAccent: '#ffffff'}, dark: {accent: '#a8c9ef', onAccent: '#132c46'}}}
+    const write = (value, tag, id = randomUUID(), from = admin) => context.request.put(admin + path, {
+      headers: {...headers, Origin: from, 'Content-Type': 'application/json', 'Idempotency-Key': id,
+        ...(tag ? {'If-Match': tag} : {})}, data: JSON.stringify(value)})
+    const snapshot = async (response, revision, appearance) => {
+      assert.equal(response.status(), 200, await response.text())
+      assert.equal(response.headers()['cache-control'], 'no-store')
+      assert.equal(response.headers().etag, '"' + revision + '"')
+      assert.deepEqual(await response.json(), {revision, appearance})
+      return response.headers().etag
+    }
+    assert.equal((await context.request.get(origin + path, {headers: {...headers, Origin: origin}})).status(), 404)
+    const initial = await snapshot(await read(), 0, null)
+    assert.equal((await write(policy, initial, randomUUID(), origin)).status(), 403)
+    assert.equal((await write(policy, null)).status(), 428)
+    assert.equal((await write({...policy, branding: null}, initial)).status(), 400)
+    await snapshot(await read(), 0, null)
+    pass('only Administration exposes server appearance, and cross-origin, unconditional and malformed writes changed nothing')
+
+    await tab.emulateMedia({colorScheme: 'light'})
+    await tab.goto(origin)
+    const selector = tab.getByRole('combobox', {name: 'Palette', exact: true})
+    await selector.waitFor()
+    const original = await effective()
+    assert.equal(original.status(), 200)
+    const before = await original.json()
+    const id = randomUUID()
+    const current = await snapshot(await write(policy, initial, id), 1, policy)
+    // Observe the open workspace without reloading it or using the administrative session.
+    await tab.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#234e70',
+      undefined, {timeout: 5000})
+    assert.equal(await selector.count(), 0)
+    assert.deepEqual(await (await effective()).json(), policy)
+    await snapshot(await write(policy, initial, id), 1, policy)
+    assert.equal((await write(null, initial, id)).status(), 409)
+    assert.equal((await write(null, initial)).status(), 409)
+    await snapshot(await read(), 1, policy)
+    pass('a signed server policy reached the open workspace within five seconds, exact retries replayed and conflicting writes failed')
+
+    await snapshot(await write(null, current), 2, null)
+    await selector.waitFor({timeout: 5000})
+    assert.deepEqual(await (await effective()).json(), before)
+    pass('clearing the server lock restored the prior effective policy and palette control')
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {
