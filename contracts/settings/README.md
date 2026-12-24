@@ -89,7 +89,9 @@ no permissions. Existing configuration v1 clients continue to work during adopti
 | diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
 
 Use the [application settings permission check](../../components/authorization/README.md#settings-permissions)
-for server, organization and diagnostic requests. Verify the result on every
+for server, organization and diagnostic requests. These require an interactive
+route proof issued through the administration Gateway. A workspace proof for
+the same member and application is insufficient. Verify the result on every
 request before reading values, replaying a response or making a change.
 Resolve organization and acting member from the verified delegation. Never
 accept a tenant or actor override in a request body. Verify the diagnostic target

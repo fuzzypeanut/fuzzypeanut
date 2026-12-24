@@ -63,6 +63,7 @@
       "FP_AUDIT_ISSUER" "owner-auth") $audit $auth))
   (dict "name" "authorization" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
       "FP_DELEGATION_ISSUER" "owner-delegate"
+      "FP_SETTINGS_GATEWAY_ISSUER" "owner-admin"
       "FP_SETTINGS_ADMIN_ORGANIZATION" .Values.organization
       "FP_INSTALLATION_CEILING_FILE" "/run/fp/ceiling.json" "FP_GROUP_CHECK_POLICY_FILE" "/run/fp/group-admission.json"
       "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"

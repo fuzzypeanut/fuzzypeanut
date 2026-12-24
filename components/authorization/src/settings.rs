@@ -46,10 +46,11 @@ pub(super) async fn check(
     {
         return invalid();
     }
-    // A workload's own check proof and a device's protocol-specific delegation are never
-    // interactive authority, even when they name the same account and route.
+    // Identity signs the Gateway principal in delegated_by. The workspace can
+    // forward the same actor and route but never confer administrative access.
+    // Do not equate two absent issuers.
     if app.delegation_issuer.as_deref() != Some(claims.iss.as_str())
-        || !claims.delegated_by.as_deref().is_some_and(|id| identifier(id) && !trust::workload_issuer(id))
+        || !app.settings_gateway_issuer.as_ref().is_some_and(|id| claims.delegated_by.as_ref() == Some(id))
         || claims.device_protocol.is_some() || claims.device_books.is_some() || claims.delegation_id.is_some()
         || !claims.matches_route(route) || !route.action.starts_with(&format!("{}.", route.resource.owner))
     {
