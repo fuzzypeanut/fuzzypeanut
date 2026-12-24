@@ -104,6 +104,7 @@ bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$python_image" | tee
 
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
+browser settings
 browser apps
 # PRD 0031 acceptance 1 (IN-8): a second local source offers a plugin that needs a database and an administrator
 # secret; the administrator adds and installs it in the Shells only.

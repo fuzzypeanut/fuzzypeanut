@@ -248,6 +248,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     manage_access = "platform.application-access.manage"
     manage_provider_policy = "platform.organizations.authentication.manage"
     manage_members = "platform.groups.members.manage"
+    test_server_settings = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
+    manage_server = "platform.settings.server.manage"
     test_profile = os.environ.get("FP_TEST_ORGANIZATION_PROFILE") == "1"
     manage_profile = "platform.organizations.profile.manage"
     test_members = os.environ.get("FP_TEST_ORGANIZATION_MEMBERS") == "1"
@@ -287,6 +289,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append(manage_sources)
     if test_source_install:
         actions.extend(install_actions)
+    if test_server_settings:
+        actions.append(manage_server)
     if test_profile:
         actions.append(manage_profile)
     if test_members:
@@ -404,6 +408,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                             "id":organization,"capabilityVersion":"1.0.0"}})
             groups.update({"helpers":{}, "privileged":{"allow":["platform.audit.read"]},
                            "restricted":{"deny":["platform.audit.read"]}})
+        if test_server_settings and organization == "org-household":
+            scopes.append(manage_server)
+            entitlements.append({"actorId":actor,"effect":"allow","action":manage_server,
+                "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                            "id":organization,"capabilityVersion":"1.0.0"}})
         if test_profile and organization == "org-household":
             scopes.append(manage_profile)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_profile,
@@ -504,7 +513,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             assert response.status == 201
     authorization = stack.enter_context(subprocess.Popen(["/app/fp-authorization"], env=dict(os.environ,
         FP_AUTHORIZATION_LISTEN=f"{listen}:8445", FP_DATABASE_URL_FILE=database("authorization","second","runtime"),
-        FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling))))
+        FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling),
+        **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household"} if test_server_settings else {}))))
     stack.callback(authorization.terminate)
     def resume_authorization():
         if authorization.poll() is None:
