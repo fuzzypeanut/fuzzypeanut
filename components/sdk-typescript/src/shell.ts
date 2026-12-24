@@ -4,6 +4,7 @@ import {operation, type OperationOptions, idempotencyKey, integerParameter, path
 export type ManagedSettings = {
   settings: SettingDeclaration[]
   snapshot: import('./plugin-settings.js').Snapshot
+  inherited?: import('./plugin-settings.js').ManagedValues
 }
 
 export type SettingDeclaration = {

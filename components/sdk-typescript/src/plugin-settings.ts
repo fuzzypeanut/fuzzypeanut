@@ -40,6 +40,14 @@ export type ResolvedItem = {
   value: number
 } | null
 
+export type ManagedValues = Record<string, Layer>
+
+export type OrganizationSnapshot = {
+  revision: number
+  values: ManagedValues
+  inherited?: ManagedValues
+}
+
 export type Snapshot = {
   revision: number
   values: Record<string, Layer | ResourceValues>
@@ -81,7 +89,7 @@ export type WriteServerSettingsRequest = Write
 
 export type WriteServerSettingsResponse = Snapshot
 
-export type ReadOrganizationSettingsResponse = Snapshot
+export type ReadOrganizationSettingsResponse = OrganizationSnapshot
 
 export type WriteOrganizationSettingsRequest = Write
 
@@ -116,8 +124,8 @@ export function writeServerSettings(params: {path: string; organization: string;
   return operation<WriteServerSettingsResponse>(`${applicationSettingsPath(params.path)}/server`, {method: 'PUT', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }
 
-export function readOrganizationSettings(params: {path: string; organization: string}, options: OperationOptions = {}): Promise<ReadOrganizationSettingsResponse> {
-  return operation<ReadOrganizationSettingsResponse>(`${applicationSettingsPath(params.path)}/organization`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function readOrganizationSettings(params: {path: string; organization: string; includeInherited?: 'server'}, options: OperationOptions = {}): Promise<ReadOrganizationSettingsResponse> {
+  return operation<ReadOrganizationSettingsResponse>(`${applicationSettingsPath(params.path)}/organization`, {method: 'GET', headers: {'X-FP-Organization': params.organization, 'X-FP-Include-Inherited': params.includeInherited}}, options)
 }
 
 export function writeOrganizationSettings(params: {path: string; organization: string; body: WriteOrganizationSettingsRequest}, options: OperationOptions = {}): Promise<WriteOrganizationSettingsResponse> {

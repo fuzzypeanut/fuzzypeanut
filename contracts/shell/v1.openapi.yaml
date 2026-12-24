@@ -2488,7 +2488,7 @@ paths:
       - {in: path, name: plugin, required: true, schema: {type: string}}
     get:
       operationId: readManagedSettings
-      description: Read only the selected management level, subject to the exact application route and the independent settings permission.
+      description: Read the selected level with its route and settings permission. Organization reads can include the server layers that apply to that organization.
       security: [{platformSession: []}]
       responses:
         '200':
@@ -2697,6 +2697,9 @@ components:
           minItems: 1
           items: {$ref: '#/components/schemas/SettingDeclaration'}
         snapshot: {$ref: '../settings/v1.openapi.json#/components/schemas/Snapshot'}
+        inherited:
+          $ref: '../settings/v1.openapi.json#/components/schemas/ManagedValues'
+          description: Only on organization reads when the application returns inherited server values.
     SettingDeclaration:
       type: object
       description: Public setting declaration from the signed plugin manifest

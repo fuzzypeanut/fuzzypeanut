@@ -242,7 +242,9 @@ test('settings v1 uses the discovered path and the active organization for every
   const {pluginSettings} = await import('../dist/index.js')
   const previous = globalThis.fetch
   const seen = []
+  const inherited = []
   globalThis.fetch = async (path, options) => {
+    inherited.push(options.headers.get('X-FP-Include-Inherited'))
     assert.equal(options.headers.get('X-FP-Organization'),'org-work')
     seen.push([path,options.method,options.body ? JSON.parse(options.body) : null])
     return Response.json({})
@@ -257,6 +259,10 @@ test('settings v1 uses the discovered path and the active organization for every
       await pluginSettings['write'+level+'Settings']({...params,body})
       assert.deepEqual(seen.splice(0),[[path+'/'+level.toLowerCase(),'GET',null],[path+'/'+level.toLowerCase(),'PUT',body]])
     }
+    assert.deepEqual(inherited.splice(0),Array(6).fill(null))
+    await pluginSettings.readOrganizationSettings({...params,includeInherited:'server'})
+    assert.deepEqual(inherited,['server'])
+    assert.deepEqual(seen.splice(0),[[path+'/organization','GET',null]])
     await pluginSettings.readEffectiveSettings(params)
     await pluginSettings.readDiagnosisSettings({...params,member})
     assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null]])

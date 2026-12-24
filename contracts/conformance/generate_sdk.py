@@ -626,7 +626,8 @@ def ts_type(field, indent="  "):
 
 
 def ts_parameter(name):
-    return {"X-FP-Organization": "organization", "If-Match": "ifMatch"}.get(name, camel(snake(name)))
+    return {"X-FP-Organization": "organization", "If-Match": "ifMatch",
+            "X-FP-Include-Inherited": "includeInherited"}.get(name, camel(snake(name)))
 
 
 def ts_operation(operation, contract):
@@ -641,7 +642,9 @@ def ts_operation(operation, contract):
         fields.append(f"{parameter['name']}: {ts_type(schema) if 'enum' in schema else 'string'}")
     for parameter in operation.headers:
         name = ts_parameter(parameter["name"])
-        fields.append(f"{name}{'' if parameter.get('required') else '?'}: string")
+        schema = parameter["schema"]
+        kind = ts_type(schema) if "enum" in schema else "string"
+        fields.append(f"{name}{'' if parameter.get('required') else '?'}: {kind}")
         headers.append(f"'{parameter['name']}': params.{name}")
     for parameter in operation.query:
         name, schema = parameter["name"], parameter["schema"]

@@ -1,6 +1,6 @@
 <script lang="ts">
   import {onDestroy, onMount} from 'svelte'
-  import {ApiError, OUTCOME_UNKNOWN, shell, type pluginSettings} from '../../sdk-typescript/src/index'
+  import {ApiError, OUTCOME_UNKNOWN, settings, shell, type pluginSettings} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -26,7 +26,17 @@
   let error = $state('')
   let message = $state('')
   const field = $derived(snapshot?.settings.find(item=>item.id===selected))
-  const disabled = $derived(saving || stale || !!pending)
+  const inherited = $derived(level==='organization' && field?.levels.includes('server') &&
+    !field.private && !field.referenceType ? snapshot?.inherited?.[selected] : undefined)
+  const locked = $derived(!!(inherited && typeof inherited==='object' && 'locked' in inherited && inherited.locked))
+  const bounds = $derived(inherited && typeof inherited==='object' && ('min' in inherited || 'max' in inherited) ? inherited : undefined)
+  const overridden = $derived.by(()=>{
+    const stored = snapshot?.snapshot.values[selected]
+    return !!(bounds && stored && typeof stored==='object' && ('min' in stored || 'max' in stored) &&
+      settings.limitConflict(bounds,stored))
+  })
+  const busyEditor = $derived(saving || stale || !!pending)
+  const disabled = $derived(busyEditor || locked)
   const lifetime = new AbortController()
   let editor:AbortController|undefined
   onDestroy(()=>{ lifetime.abort(); editor?.abort() })
@@ -55,7 +65,7 @@
     draft = undefined
     const item = snapshot?.settings.find(f=>f.id===id)
     if (!item || !snapshot) return
-    try { draft = managedDraft(item,level,snapshot.snapshot.values[item.id]) }
+    try { draft = managedDraft(item,level,locked ? inherited : snapshot.snapshot.values[item.id]) }
     catch { error = 'Use the application to manage this setting.' }
   }
 
@@ -90,7 +100,7 @@
 
   async function save(clear = false, confirm = false) {
     const signal = editor?.signal
-    if (!open || !signal || signal.aborted || !field || !draft || !snapshot || !application || saving || stale) return
+    if (!open || !signal || signal.aborted || !field || !draft || !snapshot || !application || saving || stale || locked) return
     error = message = ''
     if (confirm) {
       if (!pending || !review || level!=='server') return
@@ -113,8 +123,27 @@
       const result = await shell.writeManagedSettings({organization,level,plugin:application.id,body},{signal})
       if (signal.aborted) return
       if (result.snapshot.revision!==body.revision+1) throw new ApiError(0,OUTCOME_UNKNOWN)
+      const refresh = level==='organization' && snapshot.inherited!==undefined
       show(result)
       pending = undefined
+      if (refresh) {
+        // A saved receipt never carries server data. Read it again under the current grant.
+        try {
+          const current = await shell.readManagedSettings({organization,level,plugin:application.id},{signal})
+          if (signal.aborted) return
+          show(current)
+          if (current.snapshot.revision!==result.snapshot.revision) {
+            message = 'Application setting saved. A newer change is also shown.'
+            return
+          }
+        } catch {
+          if (signal.aborted) return
+          snapshot = draft = undefined
+          error = 'Application setting saved. Reload to see the current settings.'
+          void list()
+          return
+        }
+      }
       if (!error) message = 'Application setting saved.'
     } catch (failure) {
       if (signal.aborted) return
@@ -163,21 +192,37 @@
   {#if snapshot && field}
     <p>{level==='server' ? 'These settings apply across the server.' : 'These settings apply only to this workspace.'}</p>
     <label>Setting
-      <select value={selected} {disabled} onchange={event=>select(event.currentTarget.value)}>
+      <select value={selected} disabled={busyEditor} onchange={event=>select(event.currentTarget.value)}>
         {#each snapshot.settings as option (option.id)}<option value={option.id}>{option.title}</option>{/each}
       </select>
     </label>
     <p>{field.description}</p>
+    {#if Array.isArray(inherited)}
+      <details>
+        <summary>Server entries ({inherited.length})</summary>
+        <pre>{inherited.join('\n')}</pre>
+      </details>
+    {:else if bounds}
+      {#if bounds.min!==undefined}<p>Minimum from Server · {bounds.min}</p>{/if}
+      {#if bounds.max!==undefined}<p>Maximum from Server · {bounds.max}</p>{/if}
+      {#if overridden}<Status>The server limit overrides the saved range. Your workspace keeps its original values.</Status>{/if}
+    {:else if inherited && typeof inherited==='object' && 'value' in inherited}
+      <p>Server default · {Array.isArray(inherited.value) ? inherited.value.join(', ') :
+        inherited.value===true ? 'On' : inherited.value===false ? 'Off' : inherited.value}</p>
+      {#if locked}<Status>Locked by Server. Your workspace choice is preserved.</Status>{/if}
+    {:else if level==='organization' && field.levels.includes('server') && !field.private && !field.referenceType && !snapshot.inherited}
+      <p>This application does not report inherited server settings.</p>
+    {/if}
     {#if draft}
       <form class="fp-form" onsubmit={event=>{event.preventDefault(); if (!disabled) void save()}}>
         {#if field.rule==='limit'}
-          <label>Minimum <input type="number" step="any" value={draft.min} {disabled}
+          <label>Minimum <input type="number" step="any" value={draft.min} min={bounds?.min} max={bounds?.max} {disabled}
             oninput={event=>{if (draft) draft.min=event.currentTarget.value}}></label>
-          <label>Maximum <input type="number" step="any" value={draft.max} {disabled}
+          <label>Maximum <input type="number" step="any" value={draft.max} min={bounds?.min} max={bounds?.max} {disabled}
             oninput={event=>{if (draft) draft.max=event.currentTarget.value}}></label>
         {:else}
           <SettingInput {field} {disabled} bind:draft={draft.input} />
-          {#if mayLock(field,level)}
+          {#if mayLock(field,level) && !locked}
             <label><input type="checkbox" bind:checked={draft.locked} {disabled}> Lock this setting for lower levels</label>
           {/if}
         {/if}
@@ -200,3 +245,7 @@
     <Button onclick={()=>{if (application) void load(application)}}>Reload settings</Button>
   {/if}
 </Dialog>
+
+<style>
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 12rem; overflow: auto; }
+</style>
