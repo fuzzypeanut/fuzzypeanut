@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import {defaultTheme, fonts, ocean, themeFromJson, type Font, type Theme} from '../../design-system/src/theme'
@@ -41,7 +42,7 @@
 </script>
 
 <AppearancePolicy {policy} />
-<label class="fp-field">Workspace palette
+<label class="fp-field" data-setting={core.palette.id}>{core.palette.title}
   <select value={allowed ? selected : 'policy'} onchange={event => save(event.currentTarget.value, null, typography)} disabled={!allowed}>
     {#if allowed}
       <option value="default">{policy?.branding?.name ?? 'FuzzyPeanut'}</option>
@@ -52,7 +53,7 @@
     {/if}
   </select>
 </label>
-<label class="fp-field">Interface typography
+<label class="fp-field" data-setting={core.font.id}>{core.font.title}
   <select value={allowed ? typography : policy?.branding?.font ?? 'system'} onchange={event => save(selected, custom, event.currentTarget.value as Font)} disabled={!allowed}>
     {#each fonts as font}<option value={font}>{font === 'system' ? 'System' : font === 'sans' ? 'Sans serif' : 'Serif'}</option>{/each}
   </select>
