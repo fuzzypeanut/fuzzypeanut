@@ -146,7 +146,7 @@ export async function mount(container, context) {
             {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
              "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
             {"id":plugin+".days", "title":"History days", "description":"Days of event history.",
-             "type":"number", "rule":"limit", "levels":["server","organization","personal"]},
+             "type":"number", "rule":"limit", "levels":["server","organization","personal"], "perResource":plugin+".collection"},
             {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
              "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
@@ -323,7 +323,9 @@ export async function mount(container, context) {
                         note["value"] = "hidden-body"
                     return self.settings_response(200,{"values":{
                         plugin+".note":note,
-                        plugin+".days":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None},
+                        plugin+".days":{"byResource":{
+                            "primary":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None},
+                            "second":None}},
                         plugin+".digest":{"value":False,"source":"personal","locked":False},
                         plugin+".tags":[{"value":"team","source":"organization"}]}})
                 current = managed[level]
