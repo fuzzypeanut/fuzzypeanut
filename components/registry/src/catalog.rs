@@ -477,6 +477,7 @@ async fn uninstall(db: &PgPool, org: &str, plugin: &str, request: &str, target: 
         "OPERATION_CONFLICT" => Err("OPERATION_CONFLICT"),
         "OPERATION_UNKNOWN" => Err("OPERATION_UNKNOWN"),
         "DISABLE_REQUIRED" => Err("DISABLE_REQUIRED"),
+        "DEPENDENCY_IN_USE" => Err("DEPENDENCY_IN_USE"),
         _ => Err("CATALOG_UNAVAILABLE"),
     }
 }

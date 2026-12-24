@@ -51,9 +51,10 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, secrets=(), key=None):
+def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=()):
     def mutate(manifest):
         manifest["integrity"]["keyId"] = KEY_ID
+        manifest["dependencies"] = list(dependencies)
         for service in manifest["services"]:
             service["storage"]["database"] = database
             if not database:
@@ -100,8 +101,12 @@ def proof(body, kind="source-install", organization=ORG):
 
 
 def call(change=None, *, kind="source-install", organization=ORG):
-    body = json.dumps({"organization": organization, "actor": ACTOR, "change": change}).encode()
-    request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/sources/install", body, {
+    return post("sources/install", {"change": change}, kind, organization)
+
+
+def post(path, command, kind, organization):
+    body = json.dumps({"organization": organization, "actor": ACTOR, **command}).encode()
+    request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/{path}", body, {
         "Authorization": "Bearer " + proof(body, kind, organization), "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, context=client, timeout=5) as response:
@@ -439,8 +444,10 @@ try:
     # Concurrent installs of two plugins: each confirmation is continued against the generation the other advanced,
     # and every untouched intent ends at the final generation.
     alpha = package("org.example.alpha", "1.0.0")
-    beta = package("org.example.beta", "1.0.0")
-    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta], serial=3,
+    dependency = {"id": alpha.manifest["id"], "range": ">=1.0.0 <2.0.0"}
+    beta = package("org.example.beta", "1.0.0", dependencies=[dict(dependency, optional=True)])
+    reader = package("org.example.reader", "1.0.0", dependencies=[dict(dependency, optional=False)])
+    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta, reader], serial=3,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
     assert refresh()
@@ -552,6 +559,34 @@ try:
     assert fresh != retained and executable(fresh) and current(fresh)
     print("PASS after a purge, the plugin is refused until the data owner's receipt is verified, then installed "
           "afresh from the Available view")
+
+    # A required dependency outlives disablement. An optional consumer and a completed
+    # uninstall must not pin it. Use the real signed source and both uninstall interfaces.
+    activate(pair[0]["requestId"])
+    status, reviewed = review(reader)
+    assert status == 200, reviewed
+    command = confirm("install", reader, reviewed)
+    request = command["requestId"]
+    assert call(command) == (200, {"requestId": request, "accepted": True})
+    state = until(lambda: (request_state(request) or {}).get("state") in ("pending", "refused")
+                  and request_state(request), "the dependent installation")
+    assert state["state"] == "pending", state
+    activate(request)
+    target = alpha.manifest["id"]
+    dependent = reader.manifest["id"]
+    generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    generation = s.catalog("revoke-approval", ORG, target, generation)["generation"]
+    removal = {"plugin": target, "requestId": str(uuid.uuid4()), "generation": generation}
+    assert post("catalog/administration", {"uninstall": {"target": "compose", "change": removal}},
+                "catalog-admin", ORG) == (409, {"code": "DEPENDENCY_IN_USE"})
+    generation = s.catalog("revoke-approval", ORG, dependent, generation)["generation"]
+    s.catalog("uninstall-retain", ORG, target, "remove-provider", "compose", generation, error="DEPENDENCY_IN_USE")
+    assert not sql("SELECT 1 FROM registry_uninstall WHERE organization=%s AND plugin=%s", (ORG, target))
+    uninstall(dependent, "remove-consumer")
+    uninstall(target, "remove-provider")
+    assert current(pair[1]["requestId"])
+    print("PASS required dependencies block uninstall until the disabled consumer is uninstalled; "
+          "optional dependencies and retained history do not")
 
     # A refused refresh keeps the last verified index and shows its code.
     (s.SOURCES / SOURCE / "index.json").write_bytes(b"{}")
