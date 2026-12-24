@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import {administration, ApiError, type AuthenticationPolicy} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -21,6 +22,14 @@
   let message = $state('')
   const scope = new AbortController()
   onDestroy(() => scope.abort())
+
+  // This summary describes the last saved policy, never an unconfirmed edit.
+  function permitted(policy: AuthenticationPolicy) {
+    if (!server && (policy.serverRestricted === undefined ||
+        (policy.serverRestricted && policy.providers.some(p=>p.serverAllowed === undefined)))) return 'Server policy unavailable'
+    return policy.providers.filter(p=>p.enabled && (!policy.restricted || p.allowed)
+      && (server || !policy.serverRestricted || p.serverAllowed)).map(p=>p.id).join(', ') || 'None'
+  }
 
   async function load(org: string) {
     try {
@@ -97,22 +106,24 @@
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if current}
-  <section class="fp-panel" aria-label={title}>
-    {#if server}
-      <p>Limit the sign-in providers available to all organizations. Each organization can narrow this list further.</p>
-    {:else if current.serverRestricted}
+  <section class="fp-panel" aria-label={title} data-setting={core.signIn.id}>
+    <p>{core.signIn.description}</p>
+    {#if !server && current.serverRestricted}
       <p>Server limit · {current.providers.filter(p=>p.enabled && p.serverAllowed).map(p=>p.id).join(', ')}</p>
       {#each current.providers.filter(p=>p.allowed && !p.serverAllowed) as provider (provider.id)}
         <p>{provider.id} is still selected here but excluded by the server.</p>
       {/each}
+    {:else if !server && current.serverRestricted === false}
+      <p>Server limit · All enabled providers</p>
     {/if}
+    <p>Allowed by the saved policy · {permitted(current)}</p>
     <form class="fp-form" onsubmit={prepare}>
       <!-- Keep edits frozen until the write and its authoritative reload both finish. -->
       <label><input type="checkbox" bind:checked={restricted} disabled={busy}>
         {server ? 'Restrict server sign-in to selected providers' : 'Restrict sign-in to selected providers'}</label>
       {#if restricted}
         <fieldset disabled={busy}>
-          <legend>Allowed sign-in providers</legend>
+          <legend>{core.signIn.title}</legend>
           {#each current.providers as provider (provider.id)}
             <label>
               <input type="checkbox" value={provider.id} bind:group={selected}
