@@ -80,8 +80,24 @@ Applications call `POST /api/v1/authorization/settings/check` with the Gateway's
 | Selector | Additional entitlement | Target |
 | --- | --- | --- |
 | `server` | `platform.settings.server.manage` | Installation, from the configured administrative organization only |
-| `organization` | `platform.settings.organization.manage` | Delegated organization |
+| `organization` | `platform.settings.organization.manage` or a bound application administration permission | Delegated organization, limited to the bound application for the latter |
 | `diagnose` | `platform.settings.diagnose` | Required `memberId` in the delegated organization |
+
+An operator can preserve an application's existing administration grants when moving to settings v1. In that organization's policy, name the exact settings and administration routes from the approved manifest. This example binds an existing Notes grant.
+
+```json
+{
+  "organization_settings_grants": [{
+    "plugin": "org.example.notes",
+    "settings": {"routeId": "notes", "action": "org.example.notes.use"},
+    "administration": {"routeId": "manage", "action": "org.example.notes.administer"}
+  }]
+}
+```
+
+Use `install-policy` with the current revision and the full policy. The installation and organization ceilings must permit the organization settings action and both routes. Preserve the existing route entitlements. The binding grants no platform action. It requires both live route permissions in this organization and the administrative Gateway. An explicit denial of the organization settings permission still wins. The binding never applies to another application, server administration or diagnosis.
+
+Enable a binding only after all Authorization replicas support it. Before rolling back to an older binary, remove the field through the same policy command. Older binaries reject unknown policy fields. Removing a binding or withdrawing the administration route immediately ends access through that binding. A separate organization-wide grant remains independent.
 
 Set Authorization's `FP_DELEGATION_ISSUER` to Identity's admitted delegation issuer and `FP_SETTINGS_GATEWAY_ISSUER` to the administrative Gateway's Identity signer. The two must be distinct. Compose and Helm use `owner-delegate` and `owner-admin` respectively. Without both, server sign-in policy access, application settings administration and diagnosis are refused. A workspace delegation for the same actor and route cannot exercise these grants. Ordinary application and personal requests continue to use their existing route checks. Only server checks also require `FP_SETTINGS_ADMIN_ORGANIZATION`. Workload and device proofs cannot authorize these operations.
 
