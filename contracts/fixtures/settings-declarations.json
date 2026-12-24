@@ -38,5 +38,40 @@
     "description": "Enable reminders.",
     "levels": ["server"],
     "type": "boolean"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.default-collection",
+    "title": "Default collection",
+    "description": "Choose where to save new items.",
+    "levels": ["personal"],
+    "type": "text",
+    "referenceType": "org.fuzzypeanut.calendar.collection"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.templates",
+    "title": "Templates",
+    "description": "Reusable templates for new items.",
+    "levels": ["personal"],
+    "type": "list",
+    "referenceType": "org.fuzzypeanut.calendar.template",
+    "private": true
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.filters",
+    "title": "Filters",
+    "description": "Filters in evaluation order for each collection.",
+    "levels": ["personal"],
+    "type": "list",
+    "referenceType": "org.fuzzypeanut.calendar.filter",
+    "perResource": "org.fuzzypeanut.calendar.collection"
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.history",
+    "title": "History",
+    "description": "Days of local history to keep for each collection.",
+    "levels": ["server", "organization", "personal"],
+    "type": "number",
+    "rule": "limit",
+    "perResource": "org.fuzzypeanut.calendar.collection"
   }
 ]
