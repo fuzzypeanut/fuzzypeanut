@@ -419,6 +419,10 @@ impl Policy {
         Some(grant)
     }
 
+    pub fn has_member(&self, id: Uuid) -> bool {
+        self.members.contains_key(&id)
+    }
+
     pub fn permits(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> bool {
         let Some(member) = self.members.get(&actor) else { return false };
         let action = &check.action;

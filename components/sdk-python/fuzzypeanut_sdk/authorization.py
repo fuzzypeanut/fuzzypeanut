@@ -175,13 +175,36 @@ class GroupMembershipDecision:
         )
 
 
+@dataclass(frozen=True)
+class SettingsPermissionCheck:
+    check: AuthorizationCheck
+    permission: Literal["server", "organization", "diagnose"]
+    memberId: str | None = None
+
+    _optional: ClassVar[frozenset[str]] = frozenset(['memberId'])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "SettingsPermissionCheck":
+        value = _wire.mapping(value)
+        return cls(
+            AuthorizationCheck.from_wire(_wire.field(value, 'check')),
+            _wire.literal(('server', 'organization', 'diagnose'))(_wire.field(value, 'permission')),
+            _wire.optional(value, 'memberId', _wire.string),
+        )
+
+
 OPERATIONS = (
     'checkCurrentGroupMembership',
+    'checkSettingsPermission',
     'checkAuthorization',
 )
 
 
 PATH_CHECK = '/api/v1/authorization/check'
+PATH_SETTINGS = '/api/v1/authorization/settings/check'
 PATH_GROUPS = '/api/v1/authorization/group-membership/check'
 
 
@@ -192,7 +215,14 @@ def _revision(result):
 
 
 def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecision:
-    result = send(PATH_CHECK, method="POST", body=check.to_wire())
+    return _decision(send(PATH_CHECK, method="POST", body=check.to_wire()))
+
+
+def check_settings_permission(send, check: SettingsPermissionCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_SETTINGS, method="POST", body=check.to_wire()))
+
+
+def _decision(result) -> AuthorizationDecision:
     if (not isinstance(result, dict) or result.get("decision") not in ("allow", "deny")
             or not isinstance(result.get("validUntil"), str)):
         raise ValueError("Invalid authorization decision")

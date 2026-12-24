@@ -51,10 +51,17 @@ export interface GroupMembershipDecision {
   policyRevision: number
 }
 
+export interface SettingsPermissionCheck {
+  check: AuthorizationCheck
+  permission: "server" | "organization" | "diagnose"
+  memberId?: string
+}
+
 export const OPERATIONS = [
   'checkAuthorization',
 ] as const
 const PATH_CHECK = "/api/v1/authorization/check"
+const PATH_SETTINGS = "/api/v1/authorization/settings/check"
 
 /** The transport supplies a scoped proof using the caller's workload identity. */
 export interface WorkloadTransport {
@@ -62,7 +69,14 @@ export interface WorkloadTransport {
 }
 
 export async function checkAuthorization(send: WorkloadTransport, check: AuthorizationCheck): Promise<AuthorizationDecision> {
-  const result = await send(PATH_CHECK, {method: "POST", body: JSON.stringify(check)})
+  return authorizationDecision(await send(PATH_CHECK, {method: "POST", body: JSON.stringify(check)}))
+}
+
+export async function checkSettingsPermission(send: WorkloadTransport, check: SettingsPermissionCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_SETTINGS, {method: "POST", body: JSON.stringify(check)}))
+}
+
+function authorizationDecision(result: unknown): AuthorizationDecision {
   if (!result || typeof result !== 'object') throw new TypeError('Invalid authorization decision')
   const {decision, policyRevision, validUntil} = result as Partial<AuthorizationDecision>
   if ((decision !== 'allow' && decision !== 'deny') || typeof policyRevision !== 'number' ||

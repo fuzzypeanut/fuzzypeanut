@@ -58,11 +58,7 @@ pub(super) async fn check(
     {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
-    if claims.organization_id != check.organization_id || check.resource.organization_id != check.organization_id
-        || claims.action != check.action || claims.resource_owner != check.resource.owner
-        || claims.resource_type != "platform.route" || claims.resource_type != check.resource.r#type
-        || claims.resource_id != check.resource.id || claims.capability_version != check.resource.capability_version
-    {
+    if !claims.matches_route(check) {
         return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
     }
     let Some(path) = &app.group_check_policy else {

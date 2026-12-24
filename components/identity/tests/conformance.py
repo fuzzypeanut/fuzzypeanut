@@ -122,7 +122,8 @@ def main():
         authz_origin = "https://localhost:8445"
         permission = "contacts.read"
         server_action = "platform.settings.server.manage"
-        permissions = [permission, server_action]
+        route_action = "org.example.notes.use"
+        permissions = [permission, server_action, route_action]
         delegation_pub = folder / "delegate.pub"
         delegation_pub.write_bytes(delegation.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
         policy_trust = folder / "policy-trust.json"
@@ -140,7 +141,7 @@ def main():
         authorization_start = time.monotonic()
         authorization = stack.enter_context(subprocess.Popen([authz], env=dict(os.environ,
             FP_DATABASE_URL_FILE=str(authz_runtimefile), FP_WORKLOAD_TRUST_FILE=str(policy_trust),
-            FP_SETTINGS_ADMIN_ORGANIZATION="org-"+suffix,
+            FP_SETTINGS_ADMIN_ORGANIZATION="org-"+suffix, FP_DELEGATION_ISSUER="identity-delegate",
             FP_INSTALLATION_CEILING_FILE=str(ceiling), FP_AUTHORIZATION_LISTEN="127.0.0.1:8445")))
         stack.callback(authorization.terminate)
         for _ in range(80):
@@ -249,6 +250,8 @@ def main():
                 assert grant["delegated_by"] == "edge" and 1 <= grant["exp"]-grant["iat"] <= 5
                 resource = {"organizationId": org, "owner": "fp.contacts", "type": "contacts.entry",
                             "id": "object-id", "capabilityVersion": "1.0.0"}
+                route = {"organizationId": org, "owner": "org.example.notes", "type": "platform.route",
+                         "id": "notes", "capabilityVersion": "1.0.0"}
                 policy_file = folder / "policy.json"
                 policy_file.write_text(json.dumps({
                     "organization": {"allow": permissions},
@@ -256,6 +259,7 @@ def main():
                     "groups": {},
                     "entitlements": [
                         {"actorId": actor, "action": permission, "resource": resource, "effect": "allow"},
+                        {"actorId": actor, "action": route_action, "resource": route, "effect": "allow"},
                         {"actorId": actor, "action": server_action, "effect": "allow",
                          "resource": {"organizationId": org, "owner": "fp.authorization",
                                       "type": "platform.organization", "id": org, "capabilityVersion": "1.0.0"}},
@@ -285,6 +289,21 @@ def main():
                 assert server_request()[2] == saved[2]
                 print("PASS Identity delegation binds server settings to the exact Authorization command")
 
+                def route_proof():
+                    return mint(native[2]["handle"], action=route_action, resourceOwner=route["owner"],
+                                resourceType=route["type"], resourceId=route["id"])[2]["proof"]
+
+                def settings_check(token, permission="server"):
+                    return request("/api/v1/authorization/settings/check", token,
+                                   {"check": {"organizationId": org, "action": route_action, "resource": route},
+                                    "permission": permission}, base=authz_origin)
+
+                interactive = route_proof()
+                assert settings_check(interactive)[2]["decision"] == "allow"
+                assert settings_check(interactive, "organization")[2]["decision"] == "deny"
+                assert settings_check(mint(native[2]["handle"])[2]["proof"])[0] == 403
+                print("PASS Identity session route checks one settings permission without granting another")
+
                 def check(proof, resource=resource):
                     return request("/api/v1/authorization/check", proof,
                                    {"organizationId": org, "action": permission, "resource": resource},
@@ -308,16 +327,21 @@ def main():
                 assert check(proof)[2]["decision"] == "allow"
                 policy = json.loads(policy_file.read_text())
                 policy["entitlements"][0]["effect"] = "deny"
+                policy["entitlements"][1]["effect"] = "deny"
+                interactive = route_proof()
                 policy_file.write_text(json.dumps(policy))
                 policy_start = time.monotonic()
                 subprocess.run([authz, "install-policy", "fixture-operator", org, "1", str(policy_file)],
                                env=authz_admin, check=True)
                 denied = check(proof)
                 assert denied[0] == 200 and denied[2]["decision"] == "deny", denied
+                assert settings_check(interactive)[2]["decision"] == "deny"
+                print("PASS the same Identity delegation loses settings access on route revocation")
                 assert time.monotonic() - policy_start < 5
                 print(f"PASS previously issued proof denied by committed resource grant revocation in "
                       f"{time.monotonic()-policy_start:.3f}s from policy operation start")
                 policy["entitlements"][0]["effect"] = "allow"
+                policy["entitlements"][1]["effect"] = "allow"
                 policy_file.write_text(json.dumps(policy))
                 subprocess.run([authz, "install-policy", "fixture-operator", org, "2", str(policy_file)],
                                env=authz_admin, check=True)
