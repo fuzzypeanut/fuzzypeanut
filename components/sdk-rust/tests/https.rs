@@ -43,6 +43,20 @@ fn live_wire_conformance() {
             assert_eq!(request_id.as_deref(), expected["requestId"].as_str(), "{case}");
         }
         let check = AuthorizationCheck { action: source["request"]["action"].as_str().unwrap().into(), ..check };
+        use fuzzypeanut_sdk::{SettingsPermission, SettingsPermissionCheck};
+        let mut settings = SettingsPermissionCheck {
+            check: check.clone(), permission: SettingsPermission::Server, member_id: None,
+        };
+        let result = client.check_settings_permission(&settings, proof).await.unwrap();
+        assert_eq!((result.decision, result.policy_revision), (Decision::Deny, 7));
+        settings.permission = SettingsPermission::Organization;
+        assert!(matches!(client.check_settings_permission(&settings, proof).await, Err(Error::InvalidDecision)));
+        settings.permission = SettingsPermission::Diagnose;
+        settings.member_id = Some("ad15e5ce-660e-46d2-904b-2cc520acbde3".into());
+        let result = client.check_settings_permission(&settings, proof).await.unwrap();
+        assert_eq!((result.decision, result.policy_revision), (Decision::Allow, 7));
+        assert!(matches!(client.check_settings_permission(&settings, "invalid-proof").await,
+            Err(Error::Api {status:403, ..})));
         let membership = client.check_current_group_membership(&GroupMembershipCheck {
             check: check.clone(), group_ids: vec!["family".into(), "guests".into()] }, proof).await.unwrap();
         assert_eq!((membership.matched_group_ids, membership.policy_revision), (vec!["family".to_owned()], 7));

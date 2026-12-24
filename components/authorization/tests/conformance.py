@@ -513,6 +513,106 @@ def main():
             finally:
                 service.terminate()
 
+        # A plugin receives only the interactive Identity route proof. It cannot choose an
+        # actor, obtain a general platform grant or select a different organization.
+        home, away, target = str(uuid4()), str(uuid4()), str(uuid4())
+        use = "org.example.notes.use"
+        permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
+                       "diagnose": "platform.settings.diagnose"}
+        actions = [use, *permissions.values()]
+        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller")
+        (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
+        other_signer = "fp.workload." + "b" * 64
+        (folder / "trust.json").write_text(json.dumps({
+            name: {"public_key_file": str(public), "scopes": ["authorization:check"]}
+            for name in ("caller", other_signer)}))
+        subprocess.run([executable, "workload-key", "admit", "fixture", other_signer, str(public)],
+                       env=admin, check=True)
+
+        def route(tenant):
+            return {"organizationId": tenant, "owner": "org.example.notes", "type": "platform.route",
+                    "id": "notes", "capabilityVersion": "1.0.0"}
+
+        def store(tenant, revision, grants, *, usable=True):
+            org_resource = {**organization, "organizationId": tenant, "id": tenant}
+            resources = [(permissions[name], org_resource) for name in grants]
+            if usable:
+                resources.append((use, route(tenant)))
+            members = {actor: {"groupIds": [], "scopes": {"allow": actions}},
+                       target if tenant == home else foreign_actor: {"groupIds": [], "scopes": {}}}
+            snapshot = {"organization": {"allow": actions}, "groups": {}, "members": members,
+                        "entitlements": [{"actorId": actor, "effect": "allow", "action": name, "resource": ref}
+                                         for name, ref in resources]}
+            install(revision, target=tenant, snapshot=snapshot)
+
+        def authorize(name, tenant=home, *, extra=None, **changes):
+            request = {"check": {"organizationId": tenant, "action": use, "resource": route(tenant)},
+                       "permission": name}
+            if name == "diagnose":
+                request["memberId"] = target
+            signed = dict(organization_id=tenant, action=use, resource_owner="org.example.notes",
+                          resource_type="platform.route", resource_id="notes", delegated_by="gateway")
+            return check({**request, **(extra or {})}, endpoint="settings/check", **{**signed, **changes})
+
+        store(home, 0, permissions)
+        store(away, 0, permissions)
+        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
+            env = {k: v for k, v in runtime.items() if k != missing}
+            with subprocess.Popen([executable], env=env) as service:
+                try:
+                    wait_ready(service)
+                    assert authorize("server")[0] == 403
+                    assert authorize("organization")[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                finally:
+                    service.terminate()
+
+        with subprocess.Popen([executable], env=runtime) as service:
+            try:
+                wait_ready(service)
+                for mask in range(8):
+                    grants = [name for i, name in enumerate(permissions) if mask & (1 << i)]
+                    store(home, mask + 1, grants)
+                    for name in permissions:
+                        status, result = authorize(name)
+                        assert status == 200 and result["policyRevision"] == mask + 2, (status, result)
+                        assert set(result) == {"decision", "policyRevision", "validUntil"}
+                        assert result["decision"] == ("allow" if name in grants else "deny")
+                print("PASS interactive settings route with every subset of independently revocable permissions")
+                assert authorize("server", away)[0] == 403
+                assert authorize("organization", away)[1]["decision"] == "allow"
+                assert authorize("diagnose", away)[1]["decision"] == "deny"
+                assert authorize("diagnose", away, extra={"memberId": foreign_actor})[1]["decision"] == "allow"
+                for member in (foreign_actor, str(uuid4())):
+                    assert authorize("diagnose", extra={"memberId": member})[1]["decision"] == "deny"
+                assert authorize("diagnose", extra={"memberId": None})[0] == 400
+                assert authorize("diagnose", extra={"memberId": "bad"})[0] == 400
+                for extra in ({"actorId": actor}, {"organizationId": away}, {"memberId": target},
+                              {"memberId": None}, {"permission": "platform.plugins.install"}):
+                    assert authorize("server", extra=extra)[0] == 400
+                print("PASS server anchor, organization isolation, diagnostic membership and actor override refusal")
+                for invalid in (dict(organization_id=away), dict(action=server_action), dict(resource_owner="org.other"),
+                                dict(resource_type="platform.organization"), dict(resource_id="other"),
+                                dict(capability_version="2.0.0"), dict(delegated_by=None), dict(delegated_by=other_signer),
+                                dict(iss=other_signer), dict(device_protocol="carddav"), dict(device_books=[]),
+                                dict(delegation_id=str(uuid4()))):
+                    assert authorize("server", **invalid)[0] == 403, invalid
+                assert authorize("server", sub=foreign_actor)[1]["decision"] == "deny"
+                assert authorize("server", exp=int(time.time()) - 1)[0] == 401
+                assert authorize("server", iss="unknown")[0] == 401
+                store(home, 9, permissions, usable=False)
+                assert all(authorize(name)[1]["decision"] == "deny" for name in permissions)
+                store(home, 10, permissions)
+                with psycopg.connect(urls["migration"]) as db:
+                    db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE")
+                    assert authorize("server")[0] == 503
+                assert authorize("server")[1]["decision"] == "allow"
+                subprocess.run([executable, "workload-key", "withdraw", "fixture", "caller", str(public)],
+                               env=admin, check=True)
+                assert authorize("server")[0] == 401
+                print("PASS settings checks reject device, workload and mismatched proofs, revoked access and outages")
+            finally:
+                service.terminate()
+
 
 if __name__ == "__main__":
     main()
