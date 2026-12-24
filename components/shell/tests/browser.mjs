@@ -2202,7 +2202,9 @@ try {
     await other.goto(origin + '/apps/org-work/org.fuzzypeanut.calendar/agenda?day=today')
     await other.getByText('This application is unavailable.').waitFor()
     await other.getByRole('button',{name:'Account',exact:true}).click()
-    const otherPalette = other.getByLabel('Workspace palette')
+    // The select is visible with the temporary policy option until the
+    // organization's appearance policy arrives. Wait for an editable palette.
+    const otherPalette = other.getByLabel('Workspace palette').and(other.locator('select:enabled'))
     await otherPalette.waitFor()
     assert.equal(await otherExpanded.isChecked(),true)
     assert.equal(await otherPalette.inputValue(),'default')
