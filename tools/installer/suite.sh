@@ -485,12 +485,13 @@ bootstrap() {
     fi
     if ! done_stage registry-keys; then
         for key in owner-app owner-admin; do
-            registry controller-key admit-gateway "$key" "$FP_ORGANIZATION" default "/bootstrap/$key.pub" >/dev/null
+            registry controller-key admit-gateway "$key" "$FP_ORGANIZATION" default "/bootstrap/$key.pub" --resume >/dev/null
         done
-        registry controller-key admit-admin owner-registry "$FP_ORGANIZATION" default /bootstrap/owner-registry.pub >/dev/null
-        registry controller-key admit owner-controller "$FP_ORGANIZATION" default /bootstrap/owner-controller.pub >/dev/null
-        registry controller-key admit-activator owner-activator "$FP_ORGANIZATION" default /bootstrap/owner-activator.pub >/dev/null
-        registry trust 0 /bootstrap/publisher-trust.json >/dev/null
+        say "Gateway keys admitted to the Registry" >&2
+        registry controller-key admit-admin owner-registry "$FP_ORGANIZATION" default /bootstrap/owner-registry.pub --resume >/dev/null
+        registry controller-key admit owner-controller "$FP_ORGANIZATION" default /bootstrap/owner-controller.pub --resume >/dev/null
+        registry controller-key admit-activator owner-activator "$FP_ORGANIZATION" default /bootstrap/owner-activator.pub --resume >/dev/null
+        registry trust 0 /bootstrap/publisher-trust.json --resume >/dev/null
         mark registry-keys
     fi
 }

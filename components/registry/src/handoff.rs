@@ -439,7 +439,8 @@ pub async fn serve() -> Result<(), &'static str> {
 
 pub async fn manage(db: &PgPool, args: &[&str]) -> Result<Value, &'static str> {
     match args {
-        [action @ ("admit" | "admit-activator" | "admit-gateway" | "admit-admin"), issuer, org, kid, path] => {
+        [action @ ("admit" | "admit-activator" | "admit-gateway" | "admit-admin"), issuer, org, kid, path, options @ ..]
+            if matches!(options, [] | ["--resume"]) => {
             id(issuer)?;
             id(org)?;
             id(kid)?;
@@ -452,11 +453,28 @@ pub async fn manage(db: &PgPool, args: &[&str]) -> Result<Value, &'static str> {
                 .and_then(|s| s.strip_suffix("-----ENDPUBLICKEY-----"))
                 .filter(|s| s.len() == 60).ok_or("INVALID_CONTROLLER_KEY")?;
             let pem = format!("-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n");
-            sqlx::query("INSERT INTO registry_controller_key (issuer,organization,key_id,public_key,allow_activation,allow_route_lookup,allow_catalog_admin)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)")
-                .bind(issuer).bind(org).bind(kid).bind(pem).bind(*action == "admit-activator")
-                .bind(*action == "admit-gateway").bind(*action == "admit-admin")
+            let activate = *action == "admit-activator";
+            let lookup = *action == "admit-gateway";
+            let admin = *action == "admit-admin";
+            let inserted = sqlx::query("INSERT INTO registry_controller_key (issuer,organization,key_id,public_key,allow_activation,allow_route_lookup,allow_catalog_admin)
+                VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (issuer,organization,key_id) DO NOTHING")
+                .bind(issuer).bind(org).bind(kid).bind(&pem).bind(activate).bind(lookup).bind(admin)
                 .execute(db).await.map_err(|_| "CONTROLLER_KEY_CONFLICT")?;
+            if inserted.rows_affected() == 0 {
+                // An interrupted bootstrap may have already admitted this exact active key.
+                // Never update the existing row, change its role or undo a withdrawal.
+                if options.is_empty() {
+                    return Err("CONTROLLER_KEY_CONFLICT");
+                }
+                let same: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM registry_controller_key
+                    WHERE issuer=$1 AND organization=$2 AND key_id=$3 AND public_key=$4 AND NOT withdrawn
+                    AND allow_activation=$5 AND allow_route_lookup=$6 AND allow_catalog_admin=$7)")
+                    .bind(issuer).bind(org).bind(kid).bind(&pem).bind(activate).bind(lookup).bind(admin)
+                    .fetch_one(db).await.map_err(|_| "CATALOG_UNAVAILABLE")?;
+                if !same {
+                    return Err("CONTROLLER_KEY_CONFLICT");
+                }
+            }
         }
         ["withdraw", issuer, org, kid] => {
             id(issuer)?;
