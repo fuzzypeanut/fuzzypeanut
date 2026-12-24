@@ -247,20 +247,29 @@ with tempfile.TemporaryDirectory() as work:
         receipt = json.loads(Path("/live/browser/install.json").read_text())
         catalog("pending-native-installs",org,error="CATALOG_UNAVAILABLE",role="runtime")
         installations = catalog("pending-native-installs",org)["installations"]
-        # An enrolling controller needs no harness step before activation, so it may already have activated the
-        # install, which takes it off the queue (PRD 0031 increment 3). Its fence is then read from the Registry.
-        activated = not installations and os.environ.get("FP_TEST_LIVE_ENROLLMENT") == "1"
-        if activated:
+        target = sys.argv[2]
+        enrolling = os.environ.get("FP_TEST_LIVE_ENROLLMENT") == "1"
+
+        def activated_installation():
+            # Match the queue's exclusion of eligible activations. A fence alone
+            # does not prove this installation is running on the expected target.
             with connect(url) as db:
-                nonce, = db.execute("""SELECT nonce::text FROM registry_execution_fence
-                    WHERE organization=%s AND request_id=%s""", (org,receipt["requestId"])).fetchone()
-            pending = {"requestId":receipt["requestId"],"fence":nonce}
-        else:
+                rows = db.execute("""SELECT f.nonce::text FROM registry_runtime_activation a
+                    JOIN registry_eligible_activation e USING (organization,plugin)
+                    JOIN registry_execution_fence f USING (organization,request_id)
+                    WHERE a.organization=%s AND a.request_id=%s AND a.target=%s""",
+                    (org,receipt["requestId"],target)).fetchall()
+            assert len(rows) == 1, "installation missing without an eligible activation on the assigned target"
+            return {"requestId":receipt["requestId"],"fence":rows[0][0]}
+
+        if installations:
             pending, = installations
+        else:
+            assert enrolling
+            pending = activated_installation()
         assert pending["requestId"] == receipt["requestId"]
         if os.environ.get("FP_TEST_LIVE_NATIVE_WATCH") == "1":
             from cryptography.hazmat.primitives.serialization import load_der_private_key
-            target = sys.argv[2]
             other_target = "compose" if target == "kubernetes" else "kubernetes"
             def queue(selected,issuer,key,key_id="key-1"):
                 now = int(time.time())
@@ -281,7 +290,11 @@ with tempfile.TemporaryDirectory() as work:
             controller_key = load_der_private_key((state/"controller.key").read_bytes(),None)
             status, current_queue = queue(target,"controller",controller_key)
             assert status == 200 and current_queue["organization"] == org and current_queue["target"] == target
-            assert activated or pending in current_queue["installations"]
+            # The unattended controller can activate between the catalog and HTTPS reads.
+            if enrolling and not current_queue["installations"]:
+                assert activated_installation() == pending, "the activated fence changed"
+            else:
+                assert installations and pending in current_queue["installations"]
             assert queue(other_target,"controller",controller_key) == (200,
                 {"organization":org,"target":other_target,"installations":[]})
             route_key = Ed25519PrivateKey.from_private_bytes((state/"gateway.key").read_bytes())
@@ -297,7 +310,7 @@ with tempfile.TemporaryDirectory() as work:
                 FROM registry_install_receipt r JOIN registry_journal j ON j.subject=r.request_id::text
                 WHERE r.organization=%s AND r.request_id::text=%s ORDER BY j.id""",
                 (org,pending["requestId"])).fetchall()
-        assert journal[:2] == [("intent",True),("prepare-execution",True)] and (activated or len(journal) == 2), journal
+        assert journal == [("intent",True),("prepare-execution",True)], journal
         (state/"fence.json").write_text(json.dumps(fence))
         print("PASS the Shell-created intent and fence matched the protected controller input")
     elif step == "native-install-workspace":

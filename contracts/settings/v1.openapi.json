@@ -146,7 +146,46 @@
       "Layer": {
         "oneOf": [{"$ref": "#/components/schemas/Value"}, {"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "locked": {"type": "boolean"}}, "required": ["value"]}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "number"}, "max": {"type": "number"}}, "required": [], "minProperties": 1}]
       },
+      "ResourceId": {
+        "type": "string", "minLength": 1, "maxLength": 256,
+        "pattern": "^[^\\s\\u0000-\\u001f\\u007f]+(?![\\s\\S])"
+      },
+      "ResourceValues": {
+        "type": "object", "additionalProperties": false, "required": ["byResource"],
+        "properties": {
+          "byResource": {
+            "type": "object", "minProperties": 1, "maxProperties": 10000,
+            "propertyNames": {"$ref": "#/components/schemas/ResourceId"},
+            "additionalProperties": {"$ref": "#/components/schemas/Value"}
+          }
+        }
+      },
+      "ResourceChanges": {
+        "type": "object", "additionalProperties": false, "required": ["byResource"],
+        "properties": {
+          "byResource": {
+            "type": "object", "minProperties": 1, "maxProperties": 10000,
+            "propertyNames": {"$ref": "#/components/schemas/ResourceId"},
+            "additionalProperties": {"oneOf": [{"$ref": "#/components/schemas/Value"}, {"type": "null"}]}
+          }
+        }
+      },
       "Resolved": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/ResolvedItem"},
+          {
+            "type": "object", "additionalProperties": false, "required": ["byResource"],
+            "properties": {
+              "byResource": {
+                "type": "object", "maxProperties": 10000,
+                "propertyNames": {"$ref": "#/components/schemas/ResourceId"},
+                "additionalProperties": {"$ref": "#/components/schemas/ResolvedItem"}
+              }
+            }
+          }
+        ]
+      },
+      "ResolvedItem": {
         "oneOf": [{"type": "object", "additionalProperties": false, "properties": {"value": {"$ref": "#/components/schemas/Value"}, "source": {"enum": ["server", "organization", "personal"]}, "locked": {"type": "boolean"}}, "required": ["value", "source"]}, {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"value": {"type": "string"}, "source": {"enum": ["server", "organization", "personal"]}}, "required": ["value", "source"]}, "maxItems": 30000}, {"type": "object", "additionalProperties": false, "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}, "minSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "maxSource": {"oneOf": [{"enum": ["server", "organization", "personal"]}, {"type": "null"}]}, "value": {"type": "number"}}, "required": ["min", "max", "minSource", "maxSource", "value"]}, {"type": "null"}]
       },
       "Snapshot": {
@@ -157,7 +196,7 @@
           "values": {
             "type": "object",
             "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
-            "additionalProperties": {"$ref": "#/components/schemas/Layer"}
+            "additionalProperties": {"oneOf": [{"$ref": "#/components/schemas/Layer"}, {"$ref": "#/components/schemas/ResourceValues"}]}
           }
         },
         "required": ["revision", "values"]
@@ -175,7 +214,7 @@
           "values": {
             "type": "object",
             "propertyNames": {"pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])", "maxLength": 128},
-            "additionalProperties": {"oneOf": [{"$ref": "#/components/schemas/Layer"}, {"type": "null"}]},
+            "additionalProperties": {"oneOf": [{"$ref": "#/components/schemas/Layer"}, {"$ref": "#/components/schemas/ResourceChanges"}, {"type": "null"}]},
             "minProperties": 1
           },
           "confirmation": {"type": "string", "minLength": 1}

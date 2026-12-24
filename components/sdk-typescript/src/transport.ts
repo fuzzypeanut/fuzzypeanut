@@ -4,11 +4,14 @@ export class ApiError extends Error {
   readonly code?: string
   readonly requestId?: string
 
-  constructor(status: number, code?: string, requestId?: string) {
+  readonly limitConfirmation?: {confirmation: string; organizations: string[]}
+
+  constructor(status: number, code?: string, requestId?: string, confirmation?: ApiError['limitConfirmation']) {
     super(code ?? `HTTP ${status}`)
     this.status = status
     this.code = code
     this.requestId = requestId
+    this.limitConfirmation = confirmation
   }
 }
 
@@ -39,8 +42,13 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     catch { error = null }
     const fields = error && typeof error === 'object' ? error as Record<string, unknown> : {}
     const code = typeof fields.code === 'string' ? fields.code : undefined
+    const {confirmation, organizations} = fields
+    const review = response.status === 409 && code === 'LIMIT_CONFIRMATION_REQUIRED' &&
+      typeof confirmation === 'string' && confirmation.length && Array.isArray(organizations) && organizations.length &&
+      organizations.every(org=>typeof org === 'string' && org) && new Set(organizations).size === organizations.length
+      ? {confirmation, organizations} : undefined
     throw new ApiError(response.status, code ?? (mutation && response.status >= 500 ? 'OPERATION_OUTCOME_UNKNOWN' : undefined),
-                       typeof fields.requestId === 'string' ? fields.requestId : undefined)
+                       typeof fields.requestId === 'string' ? fields.requestId : undefined, review)
   }
   try {
     return await response.json() as T
@@ -100,6 +108,14 @@ export function queryString(parameters: Record<string, string | number | undefin
 export function routePath(path: string): string {
   if (typeof path !== 'string' || path.includes('?') || path.endsWith('/') || !isCanonicalApiPath(path)) {
     throw new TypeError('Expected a canonical route path')
+  }
+  return path
+}
+
+/** Only a discovered plugin settings collection can be the base of settings v1 requests. */
+export function applicationSettingsPath(path: string): string {
+  if (!/^\/api\/v1\/plugins\/[a-z0-9.-]+(?:\/[A-Za-z0-9._~-]+)*\/settings$/.test(routePath(path))) {
+    throw new TypeError('Expected an application settings path')
   }
   return path
 }

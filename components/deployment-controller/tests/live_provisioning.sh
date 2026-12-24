@@ -15,22 +15,34 @@ set -euo pipefail
 : "${FP_TEST_CONTROLLER_IMAGE:?Set FP_TEST_CONTROLLER_IMAGE to the deployment controller image under test}"
 : "${FP_TEST_REGISTRY_IMAGE:?Set FP_TEST_REGISTRY_IMAGE to the Registry image under test}"
 root=$(mktemp -d /tmp/fp-provisioning.XXXXXXXX)
-chmod 755 "$root"
+# Keep fixture credentials private on the host. The containers mount only
+# the subdirectories and files they need, often under a different UID.
+umask 022
 project="fp-provisioning-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
 export FP_SECRETS_DIR="$root"
 postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-fixture_repository=registry.fixture.test/fp/provisioning-fixture
+fixture_repository="registry.fixture.test/fp/$project"
+network='' node=''
+# A second test or a live deployment may be migrating on the same daemon.
+# Filter by this fixture's private Docker network as well as the controller label.
+migrations() {
+    [[ -n "${network:-}" ]] || return 0
+    docker ps --filter label=fuzzypeanut.io/migration --filter "network=$network" "$@"
+}
 compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
 cleanup() {
     status=$?
     if ((status)); then
+        if [[ -n "${node:-}" ]]; then
+            docker inspect --format 'K3s status={{.State.Status}} exit={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}' "$node" >&2 || true
+        fi
         compose logs postgres 2>&1 | tail -n 40 || true
-        docker ps -a --filter label=fuzzypeanut.io/migration --format '{{.Names}} {{.Status}}' || true
+        migrations -a --format '{{.Names}} {{.Status}}' || true
     fi
-    docker rm -f "$project-controller" "$project-k3s" >/dev/null 2>&1 || true
+    docker rm -fv "$project-controller" "$project-k3s" >/dev/null 2>&1 || true
     docker network rm "$project-k3s" >/dev/null 2>&1 || true
-    docker ps -aq --filter label=fuzzypeanut.io/migration | xargs -r docker rm -f >/dev/null 2>&1 || true
+    migrations -aq | xargs -r docker rm -f >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     for mode in fast slow fail; do docker image rm "$fixture_repository:$mode" >/dev/null 2>&1 || true; done
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
@@ -144,8 +156,8 @@ printf '{"egressProfiles":{"fixture-out":{"description":"Fixture destinations","
 # PLUGIN REQUEST FENCE IMAGE [ORGANIZATION]: an adapter-scoped handoff snapshot for provision-snapshot.
 snapshot() {
     local identity
-    identity="fp.workload.$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-64)"
-    jq -n --arg plugin "$1" --arg request "$2" --arg fence "$3" --arg image "$4" --arg identity "$identity" \
+    identity="fp.workload.$(printf '%s' "$1/$2/$project-$3" | sha256sum | cut -c1-64)"
+    jq -n --arg plugin "$1" --arg request "$2" --arg fence "$project-$3" --arg image "$4" --arg identity "$identity" \
         --arg organization "${5:-org-live}" '{fence:$fence,snapshot:{
         organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
         executionPlans:{api:{cpuMillis:250,memoryMiB:128}},workloadIdentities:{api:$identity},
@@ -170,7 +182,7 @@ names() {
 }
 runtime_url() {
     local identity
-    identity="fp.workload.$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-64)"
+    identity="fp.workload.$(printf '%s' "$1/$2/$project-$3" | sha256sum | cut -c1-64)"
     docker run --rm --network none -v "$root/credentials:/credentials:ro" --user 999:999 --entrypoint sh "$postgres" \
         -c 'cat "/credentials/$1/application.json"' sh "$identity" | jq -er .databaseUrl
 }
@@ -179,7 +191,7 @@ inputs() {
     docker run --rm --network none -v "$root/inputs:/inputs:ro" --user 999:999 --entrypoint ls "$postgres" -A /inputs
 }
 leftovers() {
-    [[ -z "$(docker ps -aq --filter label=fuzzypeanut.io/migration)" ]] || fail 'a migration container remains'
+    [[ -z "$(migrations -aq)" ]] || fail 'a migration container remains'
     if inputs | grep -q '^fp-migrate-'; then fail 'a migration credential directory remains'; fi
 }
 # FILE STEP STATE: the controller reported STEP in STATE. Its JSON objects have sorted keys; other lines are skipped.
@@ -255,9 +267,9 @@ admin_plugin=$(jq -r .plugin "$vectors") admin_org=$(jq -r .organization "$vecto
 # [CIPHERTEXT] [REQUEST]: a snapshot of the vector's plugin with its api-token bound as an administrator secret.
 administrator_snapshot() {
     jq -n --arg plugin "$admin_plugin" --arg organization "$admin_org" --arg request "${2:-$admin_request}" \
-        --arg identity "fp.workload.$(printf '%s' "$admin_plugin/${2:-$admin_request}/fence-admin" | sha256sum | cut -c1-64)" \
-        --arg image "$fast" --arg encapsulated "$(standard encapsulated)" --arg ciphertext "${1:-$(standard ciphertext)}" \
-        '{fence:"fence-admin",snapshot:{organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
+        --arg identity "fp.workload.$(printf '%s' "$admin_plugin/${2:-$admin_request}/$project-admin" | sha256sum | cut -c1-64)" \
+        --arg fence "$project-admin" --arg image "$fast" --arg encapsulated "$(standard encapsulated)" --arg ciphertext "${1:-$(standard ciphertext)}" \
+        '{fence:$fence,snapshot:{organization:$organization,requestId:$request,plugin:$plugin,workloads:{api:$image},
         executionPlans:{api:{cpuMillis:250,memoryMiB:128}},workloadIdentities:{api:$identity},
         provisioning:{api:{database:true,migration:{targetRevision:"1",mode:"expand"},generatedSecrets:[]}},
         inputs:{egress:{},secrets:{"api-token":"administrator"}}},
@@ -332,7 +344,7 @@ controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/wor
 killed=$!
 # Kill only once the migration runs and the controller has reported it.
 mid_migration() {
-    [[ -n "$(docker ps -q --filter label=fuzzypeanut.io/migration --filter status=running)" ]] &&
+    [[ -n "$(migrations -q --filter status=running)" ]] &&
         reported "$root/work/killed.log" migration:api running
 }
 for _ in $(seq 1 60); do
@@ -560,6 +572,7 @@ docker run -d --privileged --name "$node" --network "$node" \
     --disable traefik --disable servicelb --disable metrics-server >/dev/null
 for _ in $(seq 1 90); do
     kube get node -o name 2>/dev/null | grep -q '^node/' && break
+    [[ "$(docker inspect --format '{{.State.Running}}' "$node")" == true ]] || fail 'K3s stopped during startup'
     sleep 1
 done
 kube wait --for=condition=Ready nodes --all --timeout=120s >/dev/null

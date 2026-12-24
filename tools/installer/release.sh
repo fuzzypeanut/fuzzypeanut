@@ -102,16 +102,53 @@ release_image() {
     done
 }
 
+# Compose runs local aliases of the signed plan's images, including the provider used
+# before enrollment. Re-read the current plan after update or restore. No tag fallback.
+release_compose_images() {
+    jq -e --arg tag "${1:-}" '
+        if $tag != "" and .suite != $tag then error("Wrong release in verified plan") else . end |
+        .images as $images |
+        {identity:"identity", "fp-auth":"fp-auth", "admin-auth":"fp-auth",
+         authorization:"authorization", audit:"audit", registry:"registry", fetcher:"registry",
+         app:"shell", admin:"shell", controller:"deployment-controller", activator:"deployment-controller"}
+        | map_values(. as $name | $images[$name] |
+            if type == "string" and startswith("ghcr.io/fuzzypeanut/\($name)@") and
+                test("^[^@]+@sha256:[0-9a-f]{64}\\z") then
+                {image: sub("^ghcr.io/fuzzypeanut/"; "fuzzypeanut-"), pull_policy:"never"}
+            else error("Invalid verified image for \($name)") end)
+        | {services: .}'
+}
+
+# Before stopping the installation, check the actual images of the requested
+# revision. For rollback and restore the plan comes from the checked backup.
+require_release_images() {
+    local tag=$1 references reference
+    references=$(release_compose_images "$tag" | jq -er '[.services[].image] | unique[]') ||
+        fail "The verified plan of $tag is missing or invalid. Nothing was changed."
+    while read -r reference; do
+        [[ "$(docker image inspect "${reference%@*}:$tag" --format '{{.Id}}' 2>/dev/null)" == "${reference#*@}" ]] ||
+            fail "The verified image of ${reference%@*} for $tag is not available. Nothing was changed."
+    done <<<"$references"
+}
+
 # Loads REPOSITORY@TOP for ARCH from the store into the image store as NAME (a full repository:tag), unless it is
 # already there. The engine checks every blob against its digest while loading; NAME must then resolve to TOP.
 release_load() {
     local name=$1 repository=$2 top=$3 arch=$4
-    if docker image inspect "${name%:*}@$top" >/dev/null 2>&1 && docker image inspect "$name" >/dev/null 2>&1; then
-        return
+    local reference="${name%:*}@$top"
+    if docker image inspect "$reference" >/dev/null 2>&1; then
+        # A different tag can keep the expected digest in the store after NAME was reassigned.
+        if [[ "$(docker image inspect "$name" --format '{{.Id}}' 2>/dev/null)" != "$top" ]]; then
+            docker image tag "$reference" "$name" || fail "Restoring $name failed."
+        fi
+    else
+        release_image "$repository" "$top" "$arch"
+        release_archive "$name" "$top" | docker load -q >/dev/null || fail "Loading $name failed."
     fi
-    release_image "$repository" "$top" "$arch"
-    release_archive "$name" "$top" | docker load -q >/dev/null || fail "Loading $name failed."
-    docker image inspect "${name%:*}@$top" >/dev/null 2>&1 || fail "$name was not loaded as $top."
+    if [[ "$(docker image inspect "$name" --format '{{.Id}}')" != "$top" ]] ||
+        ! docker image inspect "$reference" >/dev/null 2>&1; then
+        fail "$name was not loaded as $top."
+    fi
 }
 
 # Writes an OCI layout archive of TOP, which release_image just fetched (with release_manifest, its platform
@@ -155,6 +192,10 @@ release_node_load() {
     [[ "$(node_target "$reference")" == "$top" ]] || fail "The cluster node did not name $reference."
 }
 
+release_node_python() {
+    release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$1"
+}
+
 # FP_TARGET=helm: every image the installation runs, from this release's verified blobs, into the cluster node: the
 # platform and infrastructure images suite.json pins, the installer's helper image (its operator Pods), and each
 # application's image at the platform manifest the verified source index names for this architecture.
@@ -166,11 +207,30 @@ release_node_images() {
         reference=$(jq -er --arg name "$name" '.images[$name]' "$verified")
         release_node_load "$reference" "${reference%@*}" "${reference#*@}" "$arch"
     done
-    release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$arch"
-    # node_ctr may be `docker exec -i`, which would consume the list on standard input, so it is read from fd 3.
+    release_node_python "$arch"
+    [[ "${1:-}" != platform ]] || return 0
+    # The fetch cache can contain a newer release. Restore uses the verified
+    # directory source already preserved in the installation's backup.
+    local index=$store/index.json
+    if [[ "${1:-}" == restore ]]; then index=$FP_SECRETS_DIR/sources/official/index.json; fi
+    release_node_applications "$arch" "$index"
+}
+
+release_application_images() {
+    jq -er --arg arch "$1" --arg plugin "$2" '
+        .plugins[] | select($plugin == "" or .id == $plugin) | .versions[] | select(.revoked == false) |
+        .images[] | .platforms[$arch] as $digest |
+        if (.repository | type == "string" and length > 0) and ($digest | test("^sha256:[0-9a-f]{64}$"))
+        then "\(.repository) \($digest)" else error("invalid application image") end'
+}
+
+release_node_applications() {
+    local arch=$1 index=$2 plugin=${3:-} applications name reference
+    applications=$(release_application_images "$arch" "$plugin" <"$index") ||
+        fail 'The verified application index is missing or invalid.'
     while read -r -u 3 name reference; do
         release_node_load "$(node_reference "$name@$reference")" "$name" "$reference" "$arch"
-    done 3< <(jq -r --arg arch "$arch" '.plugins[].versions[].images[] | "\(.repository) \(.platforms[$arch])"' "$store/index.json")
+    done 3<<<"$applications"
 }
 
 # The image store name of an infrastructure or helper image REPOSITORY@DIGEST, as the controller names loaded images.
@@ -231,7 +291,7 @@ release_fetch() {
     fingerprint=$(jq -er .source.indexKeyFingerprint "$official")
     verify_index() {
         docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" \
+            --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry@${reference#*@}" \
             verify-index /index.json "$fingerprint" "$@" 2>"$store/index.refusal"
     }
     # The refusal names the Registry's code: INDEX_KEY_MISMATCH for an index signed by another key than this
@@ -396,9 +456,6 @@ release_unpack() {
 # installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
 release_update() {
     local installed offered work name target key verified
-    # On Kubernetes, replacing an application during an update is denied at activation (PRD 0040 increment 7).
-    [[ "$FP_TARGET" == compose ]] ||
-        fail 'Updating a release installation on Kubernetes is not available yet (PRD 0040). Nothing was changed.'
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }

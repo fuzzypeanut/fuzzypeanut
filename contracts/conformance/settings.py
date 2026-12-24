@@ -33,6 +33,27 @@ def check_settings(api, vectors):
                     dict(write, revision=-1), dict(write, requestId="bad"), dict(write, values={}),
                     dict(write, values={setting: ["a"] * 10001}), dict(write, values={setting: {"locked": True}})):
         assert not schemas["Write"].is_valid(invalid)
+    # Personal numeric choices under shared bounds, and an ordered list of application record IDs.
+    values = {"byResource": {"a": 0, "b": 30}}
+    schemas["Snapshot"].validate({"revision": 2, "values": {setting: values}})
+    schemas["Write"].validate(dict(request, values={setting: {"byResource": {"a": None, "b": 20}}}))
+    records = {"byResource": {"a": ["rule2", "rule1"], "b": []}}
+    schemas["Write"].validate(dict(request, values={setting: records}))
+    resolved = {"byResource": {"a": {"min": None, "max": 7, "minSource": None,
+                                      "maxSource": "server", "value": 7}}}
+    schemas["Effective"].validate({"values": {setting: resolved}})
+    schemas["Diagnosis"].validate({"values": {setting: resolved}})
+    assert not schemas["Snapshot"].is_valid({"revision": 2, "values": {setting: {"byResource": {"a": None}}}})
+    for case, entries in enumerate(({}, {"": 0}, {" ": 0}, {"a\n": 0}, {"a" * 257: 0},
+                    {"a": {"byResource": {"b": 1}}}, {"a": {"min": 1}}, {"a": {"value": 1, "locked": True}},
+                    {"a": [{"name": "inline content"}]}, {"a": ["id"] * 10001},
+                    {str(n): 0 for n in range(10001)})):
+        assert not schemas["Write"].is_valid(dict(request, values={setting: {"byResource": entries}})), case
+    for key in ("actor", "organization", "owner", "resourceType"):
+        assert not schemas["Write"].is_valid(dict(request, values={setting: {**values, key: "foreign"}}))
+    for nested in (resolved, {"private": True, "set": True}):
+        assert not schemas["Diagnosis"].is_valid({"values": {setting: {"byResource": {"a": nested}}}})
+    print("PASS resource choices, record references, individual clears, inherited limits and scope boundaries")
     for cases in vectors.values():
         for case in cases:
             if case.get("error"):
@@ -45,7 +66,8 @@ def check_settings(api, vectors):
     for present in (True, False):
         marker = {"private": True, "set": present}
         schemas["Diagnosis"].validate({"values": {setting: marker}})
-        for key in ("value", "source", "entries", "count"):
+        assert not schemas["Diagnosis"].is_valid({"values": {setting: {**marker, **records}}})
+        for key in ("value", "source", "entries", "count", "byResource"):
             assert not schemas["Diagnosis"].is_valid({"values": {setting: dict(marker, **{key: "hidden"})}})
     schemas["Conflict"].validate({"code": "LIMIT_CONFLICT", "min": None, "max": 7})
     schemas["Conflict"].validate({"code": "LIMIT_CONFIRMATION_REQUIRED", "confirmation": "test",

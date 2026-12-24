@@ -45,11 +45,13 @@ docker run -d --name "$project-keycloak" --network "${project}_postgres" --netwo
     "$keycloak" start-dev --import-realm --http-enabled=false --https-port=8443 \
     --https-certificate-file=/fixture/tls.crt --https-certificate-key-file=/fixture/tls.key \
     --hostname=https://fp-keycloak:8443 >/dev/null
-for _ in $(seq 1 120); do
-    docker logs "$project-keycloak" 2>&1 | grep -q 'started in' && break
+# Read the entire log. With pipefail, grep -q can close the pipe on the
+# startup message and make docker logs fail while writing the next line.
+for attempt in $(seq 0 120); do
+    if docker logs "$project-keycloak" 2>&1 | grep -F 'started in' >/dev/null; then break; fi
+    if (( attempt == 120 )); then docker logs "$project-keycloak"; exit 1; fi
     sleep 2
 done
-docker logs "$project-keycloak" 2>&1 | grep -q 'started in' || { docker logs "$project-keycloak"; exit 1; }
 keycloak_address=$(docker inspect --format "{{(index .NetworkSettings.Networks \"${project}_postgres\").IPAddress}}" "$project-keycloak")
 mkdir "$root/bin" "$root/deps"
 for pair in "$FP_TEST_IDENTITY_IMAGE:identity" "$FP_TEST_OIDC_IMAGE:oidc-wrapper"; do

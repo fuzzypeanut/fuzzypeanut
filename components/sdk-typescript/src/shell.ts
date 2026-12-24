@@ -214,6 +214,7 @@ export type LocalLogoutResponse = {
 
 export type ListOrganizationsResponse = {
   organizations: string[]
+  multipleOrganizations?: boolean
   organizationLabels?: Record<string, string>
 }
 
@@ -842,11 +843,13 @@ export type TestConfiguredProviderDiscoveryResponse = {
 export type ReadOrganizationAuthenticationPolicyResponse = {
   revision: number
   restricted: boolean
+  serverRestricted?: boolean
   currentProvider: string
   providers: {
     id: string
     enabled: boolean
     allowed: boolean
+    serverAllowed?: boolean
   }[]
 }
 
@@ -856,6 +859,29 @@ export type UpdateOrganizationAuthenticationPolicyRequest = {
 }
 
 export type UpdateOrganizationAuthenticationPolicyResponse = {
+  revision: number
+}
+
+export type ReadServerAuthenticationPolicyResponse = {
+  revision: number
+  restricted: boolean
+  serverRestricted?: boolean
+  currentProvider: string
+  providers: {
+    id: string
+    enabled: boolean
+    allowed: boolean
+    serverAllowed?: boolean
+  }[]
+}
+
+export type UpdateServerAuthenticationPolicyRequest = {
+  restricted: boolean
+  allowedProviders: string[]
+  confirmation?: string
+}
+
+export type UpdateServerAuthenticationPolicyResponse = {
   revision: number
 }
 
@@ -951,12 +977,29 @@ export type ReadOrganizationAuditResponse = {
   nextSequence: number | null
 }
 
+export type ReadApplicationSettingsResponse = {
+  path: string
+  settings: ({
+    id: string
+    title: string
+    description: string
+    levels: ('server' | 'organization' | 'personal')[]
+    type: 'boolean' | 'number' | 'text' | 'choice' | 'list'
+    rule?: 'override' | 'merge' | 'limit'
+    private?: boolean
+    referenceType?: string
+    perResource?: string
+    choices?: string[]
+  })[]
+}
+
 export type ListApplicationsResponse = {
   applications: ({
     pluginId: string
     label: string
     entryDigest: string | null
     navigationParent?: string
+    hasSettings?: boolean
     configurationPath?: string | null
     optionalCapabilities?: Record<string, string>
   })[]
@@ -1047,6 +1090,8 @@ export const OPERATIONS = [
   'testConfiguredProviderDiscovery',
   'readOrganizationAuthenticationPolicy',
   'updateOrganizationAuthenticationPolicy',
+  'readServerAuthenticationPolicy',
+  'updateServerAuthenticationPolicy',
   'readApplicationAccess',
   'changeApplicationAccess',
   'reviewGroupPermissions',
@@ -1057,6 +1102,7 @@ export const OPERATIONS = [
   'inspectAuditAccess',
   'readOrganizationAudit',
   'exportOrganizationAudit',
+  'readApplicationSettings',
   'listApplications',
   'getApprovedModule',
 ] as const
@@ -1330,6 +1376,14 @@ export function updateOrganizationAuthenticationPolicy(params: {organization: st
   return operation<UpdateOrganizationAuthenticationPolicyResponse>('/api/v1/admin/authentication-policy', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
+export function readServerAuthenticationPolicy(params: {organization: string}, options: OperationOptions = {}): Promise<ReadServerAuthenticationPolicyResponse> {
+  return operation<ReadServerAuthenticationPolicyResponse>('/api/v1/admin/server-authentication-policy', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function updateServerAuthenticationPolicy(params: {organization: string; ifMatch: string; idempotencyKey: string; body: UpdateServerAuthenticationPolicyRequest}, options: OperationOptions = {}): Promise<UpdateServerAuthenticationPolicyResponse> {
+  return operation<UpdateServerAuthenticationPolicyResponse>('/api/v1/admin/server-authentication-policy', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
 export function readApplicationAccess(params: {organization: string}, options: OperationOptions = {}): Promise<ReadApplicationAccessResponse> {
   return operation<ReadApplicationAccessResponse>('/api/v1/admin/application-access', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
@@ -1369,6 +1423,10 @@ export function readOrganizationAudit(params: {organization: string; after?: num
 /** URL of GET /api/v1/admin/audit/export, which the browser loads itself. */
 export function exportOrganizationAuditUrl(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}): string {
   return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
+}
+
+export function readApplicationSettings(params: {plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationSettingsResponse> {
+  return operation<ReadApplicationSettingsResponse>(`/api/v1/registry/settings/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
 export function listApplications(params: {organization: string}, options: OperationOptions = {}): Promise<ListApplicationsResponse> {
