@@ -242,6 +242,8 @@ try {
     const disable = page.getByRole('button',{name:'Disable Calendar',exact:true})
     const dialog = page.getByRole('dialog',{name:'Disable plugin'})
     await disable.click()
+    await dialog.waitFor()
+    assert.equal(await dialog.getByRole('list',{name:'Affected plugins'}).count(), 0)
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
     await disable.click()

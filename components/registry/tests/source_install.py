@@ -584,6 +584,16 @@ try:
     indirect = install_dependent(report)
     chain = {target, dependent, indirect}
 
+    # The confirmation uses the same organization catalog and generation as the disable command.
+    status, catalog = post("catalog/administration", {}, "catalog-admin", ORG)
+    assert status == 200, catalog
+    affected = {p["pluginId"]: p["requiredBy"] for p in catalog["plugins"]}
+    assert affected[target] == sorted([dependent, indirect]), affected
+    assert affected[dependent] == [indirect]
+    assert affected[indirect] == affected[optional] == []
+    assert post("catalog/administration", {}, "catalog-admin", "another-org")[0] == 403
+    print("PASS disablement shows required dependents in this organization and omits optional users")
+
     def visible(db):
         return {row[0] for row in db.execute("SELECT plugin FROM registry_browser_applications WHERE organization=%s",
                                              (ORG,))}
@@ -597,6 +607,7 @@ try:
         db.rollback()
         assert chain | {optional} <= visible(db)
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    assert catalog["generation"] == generation
     generation = s.catalog("revoke-approval", ORG, target, generation)["generation"]
     with connect(s.urls["runtime"]) as db:
         assert not chain.intersection(visible(db)) and optional in visible(db)
