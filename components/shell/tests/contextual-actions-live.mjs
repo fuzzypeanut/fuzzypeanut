@@ -91,6 +91,7 @@ try {
   const unmountsBefore = await unmounts()
   assert.deepEqual(await catalog(administrator).then(body => [body.actions, body.points]), [[], {}])
   assert.equal(await tab.locator('.fixture-actions *').count(), 0)
+  assert.deepEqual(await tab.evaluate(() => window.fixtureProviders), [[]])
   pass('without the provider the host has no action menu and the catalog serves no action')
 
   // CA-2: the provider's activation shows the action in the open host within 5 s, without a reload.
@@ -103,6 +104,8 @@ try {
   assert.ok(appeared - activated <= 5000, `shown after ${appeared - activated} ms`)
   assert.equal(await tab.evaluate(() => window.fixtureMounted), true, 'the host tab reloaded')
   assert.equal(await unmounts(), unmountsBefore, 'the host module was remounted')
+  assert.deepEqual(await tab.evaluate(() => window.fixtureProviders), [[], [provider]])
+  assert.equal(await tab.evaluate(() => window.fixtureStopped), 1)
   pass('activating the provider showed its action in the open host within 5 s, with no reload or remount')
 
   // The served action and point constraints.
@@ -180,6 +183,9 @@ try {
   assert.equal(await tab.evaluate(() => window.fixtureMounted), true, 'the host tab reloaded')
   await tab.getByRole('heading', {name: 'Calendar fixture'}).waitFor()
   assert.deepEqual((await catalog(administrator)).actions, [])
+  assert.deepEqual(await tab.evaluate(() => window.fixtureProviders.at(-1)), [])
+  assert.deepEqual(await memberTab.evaluate(() => window.fixtureProviders), [[]])
+  pass('provider subscriptions follow activation and withdrawal, exclude unauthorized members and stop on unsubscribe')
   pass('revoking the provider entitlement withdrew the action from the open host within 5 s; the host stayed mounted')
 
   await menu(staleTab).click()

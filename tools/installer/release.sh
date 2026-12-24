@@ -363,20 +363,29 @@ for number, key in enumerate([document["publisher"], *document.get("overlapPubli
         output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")'
 }
 
-# suite.sh mirror DIRECTORY [ARCH...]: this installer's release, complete for each ARCH (default both), in DIRECTORY.
+# suite.sh mirror DIRECTORY [ARCH...]: this installer's release, complete for each ARCH (default all signed platforms), in DIRECTORY.
 release_mirror() {
     local target=${1:-} arch name reference
     [[ -n "$target" ]] || fail 'Usage: suite.sh mirror DIRECTORY [amd64|arm64 ...]'
     shift
     local arches=("$@")
-    (( ${#arches[@]} )) || arches=(amd64 arm64)
     for arch in "${arches[@]}"; do [[ "$arch" =~ ^(amd64|arm64)$ ]] || fail "Unsupported architecture: $arch"; done
     [[ ! -e "$target" || -z "$(ls -A "$target")" ]] || fail "$target exists and is not empty."
     mkdir -p "$target/blobs/sha256"
     store=$(cd "$target" && pwd -P)
     say "Mirroring FuzzyPeanut $release_version from $tree into $store"
     [[ -z "${FP_MIRROR:-}" ]] || release_helper
-    for arch in "${arches[@]}"; do release_verify "$arch"; done
+    if (( ${#arches[@]} )); then
+        for arch in "${arches[@]}"; do release_verify "$arch"; done
+    else
+        # Resolve defaults only from the publisher-verified suite manifest.
+        release_verify amd64
+        arches=(amd64)
+        if jq -e '.platforms | has("arm64")' "$store/suite.json" >/dev/null; then
+            release_verify arm64
+            arches+=(arm64)
+        fi
+    fi
     rm -f "$store"/plan-*.json
     for name in index.json install.sh install.sh.sig fuzzypeanut-installer.tar.gz fuzzypeanut-installer.tar.gz.sig; do
         tree_get "$name" "$store/$name" || fail "Could not fetch $name from $tree."
