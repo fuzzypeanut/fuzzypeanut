@@ -24,6 +24,15 @@ fn member_id<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Uuid>,
     Uuid::deserialize(value).map(Some)
 }
 
+// Identity signs the acting Gateway in delegated_by. Administrative routes
+// require the configured Gateway even when the workspace has the same actor,
+// route and grant. An omitted issuer must never match an omitted claim.
+pub(super) fn administrative_gateway(app: &App, claims: &trust::Claims) -> bool {
+    app.delegation_issuer.as_deref() == Some(claims.iss.as_str())
+        && app.settings_gateway_issuer.as_ref().is_some_and(|id| claims.delegated_by.as_ref() == Some(id))
+        && claims.device_protocol.is_none() && claims.device_books.is_none() && claims.delegation_id.is_none()
+}
+
 pub(super) async fn check(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -46,12 +55,7 @@ pub(super) async fn check(
     {
         return invalid();
     }
-    // Identity signs the Gateway principal in delegated_by. The workspace can
-    // forward the same actor and route but never confer administrative access.
-    // Do not equate two absent issuers.
-    if app.delegation_issuer.as_deref() != Some(claims.iss.as_str())
-        || !app.settings_gateway_issuer.as_ref().is_some_and(|id| claims.delegated_by.as_ref() == Some(id))
-        || claims.device_protocol.is_some() || claims.device_books.is_some() || claims.delegation_id.is_some()
+    if !administrative_gateway(&app, &claims)
         || !claims.matches_route(route) || !route.action.starts_with(&format!("{}.", route.resource.owner))
     {
         return denied();

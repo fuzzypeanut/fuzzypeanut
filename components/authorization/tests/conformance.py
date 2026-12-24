@@ -385,6 +385,7 @@ def main():
         server_action = "platform.settings.server.manage"
         profile = "platform.organizations.profile.manage"
         runtime["FP_SETTINGS_ADMIN_ORGANIZATION"] = anchor
+        runtime["FP_SETTINGS_GATEWAY_ISSUER"] = "admin-gateway"
         runtime["FP_DELEGATION_ISSUER"] = "caller"
         (folder / "ceiling.json").write_text(json.dumps({"allow":[server_action, profile]}))
         (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
@@ -439,6 +440,15 @@ def main():
                 assert sign_in_access()[0] == 403
             finally:
                 service.terminate()
+        unconfigured = runtime.copy()
+        del unconfigured["FP_SETTINGS_GATEWAY_ISSUER"]
+        with subprocess.Popen([executable], env=unconfigured) as service:
+            try:
+                wait_ready(service)
+                assert sign_in_access()[0] == 403
+                assert sign_in_access(delegated_by=None)[0] == 403
+            finally:
+                service.terminate()
         base_theme = branding("Server", True)
         local_theme = branding("Local", True)
         locked = branding("Locked", False)
@@ -450,6 +460,7 @@ def main():
                 assert appearance_api() == (200, {"revision":0,"appearance":None})
                 assert sign_in_access() == (200, {"decision":"allow"})
                 for altered in (dict(sub=foreign_actor),dict(command_digest="wrong"),dict(delegated_by=None),
+                                dict(delegated_by="workspace-gateway"),dict(delegated_by="admin-gateway-extra"),
                                 dict(action=profile),dict(device_protocol="carddav"),dict(resource_id=later)):
                     assert sign_in_access(**altered)[0] == 403, altered
                 assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})

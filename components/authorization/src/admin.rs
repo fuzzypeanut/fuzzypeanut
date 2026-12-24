@@ -340,9 +340,7 @@ pub async fn server_sign_in_access(State(app): State<Arc<App>>, headers: HeaderM
         Ok(value) => value, Err(error) => return error,
     };
     let digest = (!bytes.is_empty()).then(|| URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)));
-    if app.delegation_issuer.as_deref() != Some(claims.iss.as_str())
-        || !claims.delegated_by.as_deref().is_some_and(|id| identifier(id) && !trust::workload_issuer(id))
-        || claims.device_protocol.is_some() || claims.device_books.is_some() || claims.delegation_id.is_some()
+    if !settings::administrative_gateway(&app, &claims)
         || claims.command_digest != digest || Utc::now().timestamp() >= claims.exp {
         return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
     }

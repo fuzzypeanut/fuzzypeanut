@@ -529,8 +529,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     authorization = stack.enter_context(subprocess.Popen(["/app/fp-authorization"], env=dict(os.environ,
         FP_AUTHORIZATION_LISTEN=f"{listen}:8445", FP_DATABASE_URL_FILE=database("authorization","second","runtime"),
         FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling),
-        **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household", "FP_DELEGATION_ISSUER":"fixture-delegate",
-            "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"} if test_server_settings or test_provider_policy else {}))))
+        FP_DELEGATION_ISSUER="fixture-delegate",
+        **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household", "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"}
+           if test_server_settings or test_provider_policy else {}))))
     stack.callback(authorization.terminate)
     def resume_authorization():
         if authorization.poll() is None:
