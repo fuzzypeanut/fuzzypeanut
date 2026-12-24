@@ -1672,12 +1672,30 @@ pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result
     if app.administration_only || request.uri().query().is_some() { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let scoped = parts.uri.path() == "/api/v1/session/personal-appearance";
+    let limit = if scoped { 20*1024 } else { 4096 };
     let change = if parts.method == axum::http::Method::PUT {
         if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) { return Err(DENIED); }
-        let data = timeout(CHECK_TIMEOUT, to_bytes(body, 4096)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
-        Some(serde_json::from_slice::<serde_json::Value>(&data).map_err(|_| INVALID)?)
+        let data = timeout(CHECK_TIMEOUT, to_bytes(body, limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+        let value = serde_json::from_slice::<serde_json::Value>(&data).map_err(|_| INVALID)?;
+        if !value.is_object() { return Err(INVALID); }
+        Some(value)
     } else { None };
-    let command = serde_json::to_vec(&json!({"handle":handle,"change":change})).map_err(|_| INVALID)?;
+    let mut command = json!({"handle":handle,"change":change});
+    if scoped {
+        let organization = unique_header(&parts.headers, "x-fp-organization")
+            .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+        let request_id = if change.is_some() {
+            Some(unique_header(&parts.headers, "idempotency-key")
+                .and_then(|key| Uuid::parse_str(key).ok()).ok_or(INVALID)?.to_string())
+        } else { None };
+        // Authorization confirms current membership. Only the effective policy may
+        // supply the lock. Bind it and the exact organization into the signed command.
+        let policy = effective_appearance(&app, &handle, organization, false).await?;
+        let allowed = policy["allowOverrides"].as_bool().ok_or(UNAVAILABLE)?;
+        command["member"] = json!({"organization":organization,"allowOverrides":allowed,"requestId":request_id});
+    }
+    let command = serde_json::to_vec(&command).map_err(|_| INVALID)?;
     let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&command));
     let proof = app.session_key.as_ref().ok_or(UNAVAILABLE)?.proof("fp.identity","identity:appearance",
         json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
@@ -1687,10 +1705,10 @@ pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result
         .await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
     let status = match reply.status().as_u16() {
         200 => StatusCode::OK, 400 => INVALID, 401 => StatusCode::UNAUTHORIZED,
-        409 => StatusCode::CONFLICT, _ => return Err(UNAVAILABLE),
+        403 => DENIED, 409 => StatusCode::CONFLICT, _ => return Err(UNAVAILABLE),
     };
     let body = timeout(CHECK_TIMEOUT, reply.bytes()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
-    if body.len() > 4096 { return Err(UNAVAILABLE); }
+    if body.len() > limit { return Err(UNAVAILABLE); }
     Ok((status, [(header::CACHE_CONTROL, "no-store"), (header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1703,9 +1721,14 @@ pub async fn organization_appearance(State(app): State<Arc<App>>, request: Reque
     };
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let output = effective_appearance(&app, &handle, organization, sources).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+}
+
+async fn effective_appearance(app: &App, handle: &str, organization: &str, sources: bool) -> Result<serde_json::Value> {
     let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
-    let output = timeout(CHECK_TIMEOUT, async {
-        let current = lookup(&app, &handle, Some(organization)).await?.ok_or(DENIED)?;
+    timeout(CHECK_TIMEOUT, async {
+        let current = lookup(app, handle, Some(organization)).await?.ok_or(DENIED)?;
         let actor = current["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
         let proof = signer.proof("fp.authorization", "authorization:list-organizations",
             json!({"sub":actor,"jti":Uuid::new_v4().to_string()}))?;
@@ -1714,8 +1737,7 @@ pub async fn organization_appearance(State(app): State<Arc<App>>, request: Reque
             .bearer_auth(proof).query(&[("organization",organization)]);
         if sources { read = read.query(&[("view", "sources")]); }
         super::json_reply(read).await
-    }).await.map_err(|_| UNAVAILABLE)??;
-    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+    }).await.map_err(|_| UNAVAILABLE)?
 }
 
 #[cfg(test)]

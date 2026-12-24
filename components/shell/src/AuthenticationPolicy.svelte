@@ -139,6 +139,10 @@
     {#if pending.restricted}
       <p>{server ? 'Limit sign-in on this server to these providers.' : 'Allow sign-in through these providers for this organization.'}</p>
       <ul>{#each pending.allowedProviders as provider (provider)}<li>{provider}</li>{/each}</ul>
+      {#if server}
+        <p>Anyone who relies on an excluded provider will lose access, even in organizations
+          without a sign-in restriction. Only organizations with explicit choices appear in the review.</p>
+      {/if}
     {:else}<p>{server ? 'Remove the server limit. Organization restrictions stay in place.' :
         'Use all enabled providers permitted by the server.'}</p>{/if}
     {#if pending.review}
