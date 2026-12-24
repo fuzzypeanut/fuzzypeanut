@@ -72,6 +72,12 @@ def main():
         manifest.validate(mutate(examples[case["base"]], case["patch"]))
     print(f"PASS structural eligibility of {len(vectors)} registry vectors")
 
+    core = list(read("settings/core-appearance-v1.json").values())
+    manifest.validate(dict(examples["application"], settings=core))
+    if len({entry["id"] for entry in core}) != len(core):
+        raise ValueError("duplicate core setting ID")
+    print(f"PASS {len(core)} core appearance and profile declarations")
+
     settings = read("fixtures/settings-declarations.json")
     application = dict(examples["application"], settings=settings)
     manifest.validate(application)
