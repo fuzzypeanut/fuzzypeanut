@@ -1,6 +1,8 @@
 # PRD — Reproducible installation of the complete native suite
 
-Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm, AMD64 and ARM64, through the local source of PRD 0031. I-4 still requires verification of published packages under [PRD 0040](0040-official-container-distribution.md) (R-8, A-8).
+Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm through the local source of PRD 0031. I-4 still requires verification of published packages under [PRD 0040](0040-official-container-distribution.md) (R-8, A-8).
+
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Run complete installation, upgrade, recovery and removal on both Compose and Helm on Linux AMD64. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
 ## Problem
 

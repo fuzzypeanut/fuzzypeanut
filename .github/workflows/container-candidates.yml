@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
         image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90

@@ -43,10 +43,12 @@ bash tools/installer/suite.sh install
 
 ## 1. Qualified environments
 
+[The pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246) limits new builds and qualification to Linux AMD64. Earlier ARM64 measurements describe earlier runs. Wait for native qualification to resume after stable 1.0 before deploying a new release on ARM64.
+
 | Environment | Status |
 | --- | --- |
-| Linux AMD64 and ARM64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted Ubuntu runners for both architectures |
-| K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64 and ARM64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
+| Linux AMD64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted AMD64 Ubuntu runners |
+| K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
 | Public exposure, public DNS, real certificates | Not supported in this preview |
 
@@ -93,7 +95,7 @@ The rest of the installation is the same as from source, below. Run later comman
 openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.sig -in install.sh
 ```
 
-**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (default both), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that. To update an air-gapped installation, make a mirror of the newer release with that release's installer (`bash install.sh mirror DIRECTORY` on a connected host), then run `FP_MIRROR=DIRECTORY suite.sh update` with the installed one.
+**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (by default all platforms in the signed suite), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that. To update an air-gapped installation, make a mirror of the newer release with that release's installer (`bash install.sh mirror DIRECTORY` on a connected host), then run `FP_MIRROR=DIRECTORY suite.sh update` with the installed one.
 
 | Variable | Meaning |
 | --- | --- |
