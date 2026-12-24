@@ -11,7 +11,7 @@ This repository owns the platform. Use the [application and provider repositorie
 | `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| [Standalone applications](https://github.com/fuzzypeanut) | Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. See `compat/suite.json` for the standalone revisions used in this checkout. |
+| [Standalone applications](../compat/suite.json) | Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. The suite manifest selects the revisions used by the installer. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -99,7 +99,7 @@ Other entry points include:
 - [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)
 - `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
 - `bash tools/distribution/qualify-ci.sh service calendar`
-- `components/documents/tests/run-backend.sh`
+- `bash tools/distribution/qualify-ci.sh service documents` invokes the tests from the selected Documents revision.
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`
 
