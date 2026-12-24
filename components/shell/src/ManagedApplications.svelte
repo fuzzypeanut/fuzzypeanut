@@ -127,7 +127,9 @@
         review = failure.limitConfirmation
       } else {
         pending = undefined
-        if (failure.limitRange) {
+        if (failure.status===409 && failure.code==='STALE_CONFIRMATION' && body.confirmation) {
+          error = 'The confirmation expired or the impact changed. Nothing was saved. Submit the change again for a fresh review.'
+        } else if (failure.limitRange) {
           const {min,max} = failure.limitRange
           error = 'The limit was refused. Allowed minimum: '+(min ?? 'none')+'. Maximum: '+(max ?? 'none')+'.'
         } else if (failure.status===400) error = 'The application refused this value.'

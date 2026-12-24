@@ -1540,8 +1540,8 @@ try {
       assert.equal((await update({...change,...invalid})).status(),400)
     }
     // A faulty workload must not send details of unrelated tenants to this origin.
-    for (const revision of [96,97,98,99]) {
-      const values = revision===97 ? {[appId+'.days']:{max:45}} : change.values
+    for (const revision of [95,96,97,98,99]) {
+      const values = revision===95 || revision===97 ? {[appId+'.days']:{max:45}} : change.values
       const invalid = await update({values,revision,requestId:randomUUID()})
       assert.equal(invalid.status(),503)
       assert.doesNotMatch(await invalid.text(),/foreign-organization/)
@@ -1707,8 +1707,24 @@ try {
     const approveDeletion = localEditor.getByRole('button',{name:'Confirm earlier deletion'})
     const beforeDeletion = profile.waitForResponse(r=>r.url()===local && r.request().method()==='PUT')
     await submit(localEditor).click()
-    const preview = await beforeDeletion
+    const initialReview = await beforeDeletion
+    assert.equal(initialReview.status(),409)
+    await localEditor.getByRole('alert').filter({hasText:'3 members. It affects 11 items.'}).waitFor()
+    await approveDeletion.click()
+    await localEditor.getByRole('alert').filter({hasText:'confirmation expired or the impact changed'}).waitFor()
+    assert.equal(await approveDeletion.count(),0)
+    assert.equal(await localEditor.getByLabel('Maximum').inputValue(),'45')
+    assert.ok(await submit(localEditor).isEnabled())
+    assert.deepEqual(await managed(local),unchanged)
+    const freshReview = profile.waitForResponse(r=>r.url()===local && r.request().method()==='PUT')
+    await submit(localEditor).click()
+    const preview = await freshReview
     assert.equal(preview.status(),409)
+    const newDraft = preview.request().postDataJSON()
+    const oldDraft = initialReview.request().postDataJSON()
+    assert.notEqual(newDraft.requestId,oldDraft.requestId)
+    assert.deepEqual(newDraft,{...oldDraft,requestId:newDraft.requestId})
+    console.log('PASS an expired confirmation preserved the draft and obtained fresh counts without resending the old token')
     await approveDeletion.waitFor()
     await localEditor.getByRole('alert').filter({hasText:'3 members. It affects 12 items.'}).waitFor()
     assert.ok(await localEditor.getByLabel('Maximum').isDisabled())
