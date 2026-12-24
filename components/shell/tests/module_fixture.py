@@ -153,6 +153,10 @@ export async function mount(container, context) {
              "type":"number", "levels":["personal"], "readOnly":True},
             {"id":plugin+".weekends", "title":"Show weekends", "description":"Show weekends in the calendar.",
              "type":"boolean", "levels":["personal"]},
+            {"id":plugin+".limits", "title":"Member limits", "description":"Manage member limits in Calendar.",
+             "levels":["organization"], "type":"number", "perResource":plugin+".member", "editor":"application", "private":True},
+            {"id":plugin+".collections", "title":"Shared collections", "description":"Manage shared collections in Calendar.",
+             "levels":["organization"], "type":"list", "referenceType":plugin+".collection", "editor":"application", "private":True},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
              "type":"text", "levels":["personal"], "private":True}]
         manifest["registrations"]["routes"][0]["methods"].append("PUT")
@@ -330,6 +334,8 @@ export async function mount(container, context) {
                         note["value"] = "hidden-body"
                     return self.settings_response(200,{"values":{
                         plugin+".note":note,
+                        plugin+".limits":{"private":True,"set":False},
+                        plugin+".collections":{"private":True,"set":True},
                         plugin+".days":{"byResource":{
                             "primary":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None,"valueSource":"server"},
                             "second":None}},

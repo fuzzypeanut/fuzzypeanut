@@ -64,7 +64,7 @@
     selected = id
     draft = undefined
     const item = snapshot?.settings.find(f=>f.id===id)
-    if (!item || !snapshot) return
+    if (!item || !snapshot || item.editor) return
     try { draft = managedDraft(item,level,locked ? inherited : snapshot.snapshot.values[item.id]) }
     catch { error = 'Use the application to manage this setting.' }
   }
@@ -202,7 +202,9 @@
       </select>
     </label>
     <p>{field.description}</p>
-    {#if Array.isArray(inherited)}
+    {#if field.editor==='application'}
+      <p>Open {application?.label} to manage these records. The application checks your access separately.</p>
+    {:else if Array.isArray(inherited)}
       <details>
         <summary>Server entries ({inherited.length})</summary>
         <pre>{inherited.join('\n')}</pre>

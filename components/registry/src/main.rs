@@ -221,6 +221,15 @@ mod settings_declaration_tests {
             (9, "perResource", json!("org.fuzzypeanut.calendar.collection")),
             (9, "private", json!(true)),
             (9, "value", json!(1)),
+            (10, "editor", json!("platform")),
+            (10, "levels", json!(["personal"])),
+            (10, "levels", json!(["server"])),
+            (10, "type", json!("list")),
+            (10, "private", json!(false)),
+            (10, "referenceType", json!("org.fuzzypeanut.calendar.item")),
+            (11, "perResource", json!("org.fuzzypeanut.calendar.item")),
+            (11, "type", json!("number")),
+            (11, "readOnly", json!(true)),
         ] {
             let mut invalid = app.clone();
             invalid["settings"][index][key] = value;
