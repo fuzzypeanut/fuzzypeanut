@@ -27,7 +27,7 @@ export type Resolved = ResolvedItem | {
 
 export type ResolvedItem = {
   value: Value
-  source: 'server' | 'organization' | 'personal'
+  source: 'server' | 'organization' | 'personal' | null
   locked?: boolean
 } | ({
   value: string
@@ -38,6 +38,7 @@ export type ResolvedItem = {
   minSource: 'server' | 'organization' | 'personal' | null
   maxSource: 'server' | 'organization' | 'personal' | null
   value: number
+  valueSource?: 'server' | 'organization' | 'personal' | null
 } | null
 
 export type Snapshot = {

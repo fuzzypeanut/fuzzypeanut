@@ -42,10 +42,13 @@ export function checkedEffective(field: Declaration, result: pluginSettings.Reso
       result.every(item=>item && typeof item.value === 'string' && source(field,item.source))) return result
   } else if (field.rule === 'limit') {
     if (typeof result === 'object' && 'min' in result && Number.isFinite(result.value) &&
+      (!('valueSource' in result) || result.valueSource === null ||
+        (result.valueSource !== undefined && source(field,result.valueSource))) &&
       (result.min === null ? result.minSource === null : Number.isFinite(result.min) && source(field,result.minSource) && result.value >= result.min) &&
       (result.max === null ? result.maxSource === null : Number.isFinite(result.max) && source(field,result.maxSource) && result.value <= result.max)) return result
-  } else if (typeof result === 'object' && 'source' in result && source(field,result.source)
-    && (result.locked === undefined || typeof result.locked === 'boolean') && matches(field,result.value)) return result
+  } else if (typeof result === 'object' && 'source' in result &&
+    (result.source === null ? !result.locked : source(field,result.source)) &&
+    (result.locked === undefined || typeof result.locked === 'boolean') && matches(field,result.value)) return result
   throw new Error('Invalid effective setting')
 }
 
@@ -56,7 +59,8 @@ export function inputFor(field: Declaration, stored: pluginSettings.Layer | plug
   }
   const current = resolved && 'value' in resolved ? resolved.value : undefined
   const locked = resolved && 'locked' in resolved && resolved.locked
-  const value = locked ? current : stored ?? (field.rule === 'override' ? current : undefined)
+  const builtIn = resolved && 'source' in resolved && resolved.source === null
+  const value = locked ? current : stored ?? (field.rule === 'override' || builtIn ? current : undefined)
   return displayInput(field,value)
 }
 

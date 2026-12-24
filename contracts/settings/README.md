@@ -173,6 +173,30 @@ source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
 
+## Built-in defaults
+
+For a plain value or an override, return a built-in default as
+`{"value":false,"source":null}` when no level supplied a choice. A default
+cannot be locked. The value still follows the signed type. An explicit
+choice of the same value has its own level. A null result for the entire
+setting means there is no effective value. Private diagnostic markers and
+computed measurements retain their separate rules below.
+
+## Source of a number within limits
+
+The source of the effective number can differ from the sources of its bounds.
+For example, a member can choose 14 days within an organization's maximum of
+14, or the maximum can reduce a saved choice of 25 to 14. Only the application
+knows which happened.
+
+In effective and diagnostic responses a numeric limit can include
+`valueSource`. Use the declared level that supplied the number. If a bound
+changed it, use the source of that bound. An explicit choice equal to a bound
+keeps its own source. Use `null` for an unchanged built-in default with no
+choice at any level. Omission means that the application did not supply this
+information. Never infer a choice from the displayed number alone. Keep
+`minSource` and `maxSource` unchanged. Writes cannot specify any source.
+
 ## Read-only values
 
 A signed `"readOnly": true` field describes a number the application computes for
