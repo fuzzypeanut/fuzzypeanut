@@ -3,7 +3,11 @@
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import { themeFromJson, type ThemePolicy } from '../../design-system/src/theme'
+  import AppearancePolicy from './AppearancePolicy.svelte'
+  import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
   let {organization}: {organization:string} = $props()
+  let policy = $state<EffectiveAppearance | null>()
+  const locked = $derived(!policy || policy.lockedBy === 'server')
   let revision = $state<number | null>(null)
   let palette = $state('')
   let allowOverrides = $state(true)
@@ -34,12 +38,15 @@
     error = ''
     notice = ''
     busy = false
-    if (org) void load(org,controller.signal)
-    return () => controller.abort()
+    policy = undefined
+    if (!org) return
+    void load(org,controller.signal)
+    const stop = watchAppearance(org, value => {policy = value})
+    return () => {controller.abort(); stop()}
   })
   async function save(event: SubmitEvent) {
     event.preventDefault()
-    if (revision === null || busy) return
+    if (revision === null || busy || locked) return
     const signal = lifecycle.signal
     const org = organization
     let branding
@@ -72,11 +79,12 @@
   {#if error}<Status kind="error">{error}</Status>{/if}
   {#if notice}<Status kind="success">{notice}</Status>{/if}
   {#if revision !== null}
+    <AppearancePolicy {policy} administration />
     <form class="fp-form" onsubmit={save}>
-      <label class="fp-field">Branding theme JSON <textarea class="fp-input" bind:value={palette} rows="8" maxlength="4096"></textarea></label>
+      <label class="fp-field">Branding theme JSON <textarea class="fp-input" disabled={locked || busy} bind:value={palette} rows="8" maxlength="4096"></textarea></label>
       <p class="fp-hint">Leave the palette empty to use the selected workspace theme.</p>
-      <label><input type="checkbox" bind:checked={allowOverrides}> Allow individual palette and typography overrides</label>
-      <Button type="submit" primary disabled={busy}>Save organization appearance</Button>
+      <label><input type="checkbox" disabled={locked || busy} bind:checked={allowOverrides}> Allow individual palette and typography overrides</label>
+      <Button type="submit" primary disabled={locked || busy}>Save organization appearance</Button>
     </form>
   {/if}
 </section>

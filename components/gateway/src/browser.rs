@@ -1657,6 +1657,11 @@ pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result
 
 pub async fn organization_appearance(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let sources = match request.uri().query() {
+        None | Some("") => false,
+        Some("view=sources") => true,
+        _ => return Err(INVALID),
+    };
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
     let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
@@ -1666,8 +1671,10 @@ pub async fn organization_appearance(State(app): State<Arc<App>>, request: Reque
         let proof = signer.proof("fp.authorization", "authorization:list-organizations",
             json!({"sub":actor,"jti":Uuid::new_v4().to_string()}))?;
         let peer = &app.authorization;
-        super::json_reply(peer.client.get(peer.url("/internal/v1/authorization/appearance",None))
-            .bearer_auth(proof).query(&[("organization",organization)])).await
+        let mut read = peer.client.get(peer.url("/internal/v1/authorization/appearance",None))
+            .bearer_auth(proof).query(&[("organization",organization)]);
+        if sources { read = read.query(&[("view", "sources")]); }
+        super::json_reply(read).await
     }).await.map_err(|_| UNAVAILABLE)??;
     Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
 }

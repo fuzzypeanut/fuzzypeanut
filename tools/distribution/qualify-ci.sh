@@ -246,7 +246,7 @@ case "${1:-}" in
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
     failed=()
-    for modes in '' \
+    for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_CONTEXTUAL_ACTIONS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
