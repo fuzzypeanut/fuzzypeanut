@@ -1353,6 +1353,64 @@ try {
       assert.equal((await ordinary.request.delete(origin+path,{headers,data:{memberId:credentials.actor}})).status(),403)
     } finally { await ordinary.close() }
     console.log('PASS native membership removal, cancellation, active membership withdrawal, scoped replay and protected administrator rejection')
+  } else if (process.env.FP_TEST_SERVER_SETTINGS === '1') {
+    const path = '/api/v1/admin/server-appearance'
+    const headers = {Origin:origin, 'X-FP-Organization':'org-household'}
+    const get = async () => {
+      const response = await context.request.get(origin + path, {headers})
+      assert.equal(response.status(), 200)
+      return response.json()
+    }
+    await showNavigation(page)
+    await nav.getByRole('button', {name:'Server settings', exact:true}).click()
+    await page.getByText('No server theme is set.').waitFor()
+    const save = page.getByRole('button', {name:'Save server theme'})
+    const input = page.getByLabel('Theme name', {exact:true})
+    await page.getByLabel('Light accent', {exact:true}).fill('#ffffff')
+    await save.click()
+    await page.getByText(/Accent contrast is too low/).waitFor()
+    assert.deepEqual(await get(), {revision:0, appearance:null})
+    await page.getByRole('button', {name:'Use Ocean'}).click()
+    await page.getByLabel('Server font').selectOption('serif')
+    await page.getByLabel('Allow organizations and members to change the theme and font').uncheck()
+    // Drop the first response only after the real service has committed the request.
+    let firstKey
+    await page.route(origin + path, async route => {
+      firstKey = (await route.request().allHeaders())['idempotency-key']
+      assert.equal((await route.fetch()).status(), 200)
+      await route.abort()
+    }, {times:1})
+    await save.click()
+    await page.getByText(/Could not confirm the change/).waitFor()
+    const retry = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'PUT')
+    await save.click()
+    assert.ok(firstKey)
+    assert.equal((await (await retry).allHeaders())['idempotency-key'], firstKey)
+    await page.getByText('Server theme saved.').waitFor()
+    const result = await get()
+    assert.equal(result.revision, 1)
+    assert.equal(result.appearance.branding.name, 'Ocean')
+    assert.equal(result.appearance.branding.font, 'serif')
+    assert.equal(result.appearance.allowOverrides, false)
+
+    const changed = {...result.appearance, branding:{...result.appearance.branding, name:'Other administrator'}}
+    assert.equal((await context.request.put(origin + path, {data:changed, headers:{
+      ...headers, 'If-Match':'"1"', 'Idempotency-Key':randomUUID()}})).status(), 200)
+    await input.fill('Stale edit')
+    await save.click()
+    await page.getByText(/Another administrator changed/).waitFor()
+    assert.equal(await input.inputValue(), 'Other administrator')
+    assert.deepEqual(await get(), {revision:2, appearance:changed})
+    await page.getByRole('button', {name:'Clear server theme'}).click()
+    await page.getByText('Server theme cleared.').waitFor()
+    assert.deepEqual(await get(), {revision:3, appearance:null})
+
+    await showNavigation(page)
+    await organization.selectOption('org-work')
+    await page.getByText('You need permission to manage server settings.').waitFor()
+    assert.equal(await save.count(), 0)
+    assert.equal(await input.count(), 0)
+    console.log('PASS server theme contrast, lost response replay, concurrent edit, clearing and permission checks on organization change')
   } else if (process.env.FP_TEST_ORGANIZATION_PROFILE === '1') {
     await showNavigation(page)
     await nav.getByRole('button', {name:'Organization profile', exact:true}).click()

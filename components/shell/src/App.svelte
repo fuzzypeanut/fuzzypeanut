@@ -17,6 +17,7 @@
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
+  import ServerSettings from './ServerSettings.svelte'
   import AppearanceSettings from './Appearance.svelte'
   import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme, type ThemePolicy } from '../../design-system/src/theme'
   import StylingReference from './StylingReference.svelte'
@@ -52,7 +53,7 @@
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -801,6 +802,7 @@
           {#if methods.accountAdministration}
             <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
           {/if}
+          <NavItem label="Server settings" icon="applications" active={view === 'serverSettings'} onclick={() => view = 'serverSettings'} />
           <NavItem label="Organization profile" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
           <NavItem label="Membership" icon="groups" active={view === 'members'} onclick={() => view = 'members'} />
           <NavItem label="Groups" icon="groups" active={view === 'groups'} onclick={() => view = 'groups'} />
@@ -973,6 +975,8 @@
     {:else if view === 'overview'}
       <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
         open={next => view = next as View} />
+    {:else if view === 'serverSettings' && methods?.administration}
+      {#key organization}<ServerSettings {organization} />{/key}
     {:else if view === 'organization'}
       {#key organization}<OrganizationProfile {organization} />{/key}
     {:else if view === 'members'}
