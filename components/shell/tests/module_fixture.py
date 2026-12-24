@@ -303,6 +303,13 @@ export async function mount(container, context) {
                 current = managed[level]
                 if self.command == "PUT":
                     data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if data["revision"] == 98:
+                        self.settings_response(200,{"revision":1,"values":{plugin+".note":"foreign-organization"}})
+                        return
+                    if data["revision"] == 99:
+                        self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
+                                                    "confirmation":"opaque","organizations":["foreign-organization"]})
+                        return
                     if current["revision"] != data["revision"]:
                         self.settings_response(409, {"code":"STALE_REVISION"})
                         return

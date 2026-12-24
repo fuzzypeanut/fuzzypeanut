@@ -1423,6 +1423,12 @@ try {
       {values:{[appId+'.note']:'not managed'}},{values:{[digest]:false}}]) {
       assert.equal((await update({...change,...invalid})).status(),400)
     }
+    // A faulty workload must not send details of unrelated tenants to this origin.
+    for (const revision of [98,99]) {
+      const invalid = await update({...change,revision,requestId:randomUUID()})
+      assert.equal(invalid.status(),503)
+      assert.doesNotMatch(await invalid.text(),/foreign-organization/)
+    }
     const saved = await update(change,{'Idempotency-Key':randomUUID()})
     assert.equal(saved.status(),200)
     assert.deepEqual((await saved.json()).snapshot,{revision:1,values:change.values})
@@ -1919,6 +1925,10 @@ try {
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
   if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+    const management = origin + '/api/v1/admin/application-settings/server'
+    for (const path of [management,management + '/org.fuzzypeanut.calendar']) {
+      assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-household'}})).status(),404)
+    }
     const configure = page.getByRole('button',{name:'Configure Calendar',exact:true})
     await configure.click()
     const dialog = page.getByRole('dialog',{name:'Configure Calendar'})

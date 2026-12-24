@@ -27,7 +27,7 @@ CONTRACTS = {
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
                             "base": "absolute", "operations": 0},
-    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 80},
+    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 83},
     "appearance": {"spec": "contracts/shell/appearance-v1.openapi.yaml", "sdks": ("ts",), "base": "absolute",
                    "operations": 7},
     "plugin_settings": {"spec": "contracts/settings/v1.openapi.json", "sdks": ("ts",),
@@ -596,7 +596,10 @@ def ts_type(field, indent="  "):
     if field is True or field == {}:
         return "unknown"
     if "$ref" in field:
-        return field["$ref"].split("/")[-1]
+        name = field["$ref"].split("/")[-1]
+        if field["$ref"].startswith("../settings/v1.openapi.json#/components/schemas/"):
+            return f"import('./plugin-settings.js').{name}"
+        return name
     if "oneOf" in field or "anyOf" in field:
         return " | ".join(ts_type(option, indent) for option in field.get("oneOf", field.get("anyOf")))
     if "const" in field:
@@ -634,7 +637,8 @@ def ts_operation(operation, contract):
         fields.append("organization: string")
         headers.append("'X-FP-Organization': params.organization")
     for parameter in operation.path_parameters:
-        fields.append(f"{parameter['name']}: string")
+        schema = parameter["schema"]
+        fields.append(f"{parameter['name']}: {ts_type(schema) if 'enum' in schema else 'string'}")
     for parameter in operation.headers:
         name = ts_parameter(parameter["name"])
         fields.append(f"{name}{'' if parameter.get('required') else '?'}: string")
