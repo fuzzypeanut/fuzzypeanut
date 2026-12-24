@@ -20,7 +20,7 @@ use chrono::Utc;
 use policy::{Check, Policy, Scope};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}, types::Json as DbJson};
-use std::{env, fs, io::Read, net::SocketAddr, path::Path, str::FromStr, sync::Arc, time::Duration};
+use std::{env, fs, io::{Read, Write}, net::SocketAddr, path::Path, str::FromStr, sync::Arc, time::Duration};
 use trust::Trust;
 use uuid::Uuid;
 
@@ -120,7 +120,16 @@ async fn ready(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str, display_name: Option<&str>) -> Result<()> {
+async fn install(db: &PgPool, args: &[&str]) -> Result<()> {
+    let (preview, args) = match args {
+        ["--preview", rest @ ..] => (true, rest),
+        args => (false, args),
+    };
+    let (actor, org, expected, path, display_name) = match args {
+        [actor, org, expected, path] => (*actor, *org, *expected, *path, None),
+        [actor, org, expected, path, name] => (*actor, *org, *expected, *path, Some(*name)),
+        _ => bail!("usage: install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]"),
+    };
     ensure!(identifier(actor) && policy::bounded(org, 128), "invalid operator or organization");
     // The same rule as an administrator's profile change.
     ensure!(display_name.is_none_or(|name| policy::bounded(name, 120) && name.trim() == name), "invalid display name");
@@ -130,12 +139,29 @@ async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str
     let policy: Policy = serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("invalid policy format"))?;
     ensure!(policy.valid(org), "invalid organization policy");
     let expected: i64 = expected.parse()?;
+    ensure!(!preview || expected == 0, "preview requires a new organization");
     let mut tx = db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(org).execute(&mut *tx).await?;
     let current: Option<i64> = sqlx::query_scalar("SELECT revision FROM organization_policy WHERE organization_id=$1 FOR UPDATE")
         .bind(org).fetch_optional(&mut *tx).await?;
     ensure!(current.unwrap_or(0) == expected, "policy revision conflict");
+    if current.is_none() {
+        // Keep the reported defaults current through creation. Never copy them into the new policy.
+        let (revision, appearance) = sqlx::query_as::<_, (i64, Option<Value>)>(
+            "SELECT revision,appearance FROM server_appearance WHERE singleton FOR SHARE")
+            .fetch_one(&mut *tx).await?;
+        ensure!(appearance.as_ref().is_none_or(|v| admin::valid_appearance(v) && !v["branding"].is_null()),
+            "invalid server appearance");
+        writeln!(std::io::stdout().lock(), "{}", json!({
+            "inheritedServerSettings":{"appearance":appearance}, "serverAppearanceRevision":revision
+        }))?;
+    }
+    if preview {
+        ensure!(current.is_none(), "preview requires a new organization");
+        tx.rollback().await?;
+        return Ok(());
+    }
     let revision = expected + 1;
     sqlx::query("INSERT INTO organization_policy (organization_id,revision,snapshot) VALUES ($1,$2,$3)
         ON CONFLICT (organization_id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot")
@@ -166,8 +192,7 @@ async fn main() -> Result<()> {
         ["migrate"] => sqlx::migrate!().run(&db).await?,
         ["workload-key", action, actor, issuer, key] =>
             trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
-        ["install-policy", actor, org, expected, path] => install(&db, actor, org, expected, path, None).await?,
-        ["install-policy", actor, org, expected, path, name] => install(&db, actor, org, expected, path, Some(name)).await?,
+        ["install-policy", args @ ..] => install(&db, args).await?,
         [] | ["serve"] => {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
@@ -204,7 +229,7 @@ async fn main() -> Result<()> {
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }
-        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }
     Ok(())
 }
