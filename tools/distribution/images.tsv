@@ -1,16 +1,17 @@
 # image              context                           Dockerfile                                  frontend (Vite configs, in build order)            base version (released as <base>-dev.N)
+# @suite uses the exact repository and commit in compat/suite.json. Its Dockerfile path is relative to that repository.
 identity             components/identity               components/identity/Dockerfile              -                                                  0.1.0
-fp-auth              components/fp-auth                components/fp-auth/Dockerfile               -                                                  0.1.0
+fp-auth              @suite                            Dockerfile                                 -                                                  0.1.0
 authorization        components/authorization          components/authorization/Dockerfile         -                                                  0.1.0
 audit                components/audit                  components/audit/Dockerfile                 -                                                  0.1.0
 registry             .                                 components/registry/Dockerfile              -                                                  0.1.0
 deployment-controller components/deployment-controller  components/deployment-controller/Dockerfile -                                                  0.1.0
 gateway              components/gateway                components/gateway/Dockerfile               -                                                  0.1.0
 shell                .                                 components/shell/Dockerfile                 vite.config.ts                                     0.1.0
-contacts             components/contacts-starter       components/contacts-starter/Dockerfile      web/vite.config.mjs                                1.0.0
-calendar             components/calendar               components/calendar/Dockerfile              web/vite.config.mjs                                1.0.0
-mail                 components/mail                   components/mail/Dockerfile                  web/vite.config.mjs                                1.0.0
-documents            components/documents              components/documents/Dockerfile             vite.authority.config.ts,vite.native.config.ts     1.0.0
-spreadsheets         components/spreadsheets           components/spreadsheets/Dockerfile          vite.worker.config.ts,vite.native.config.ts        1.0.0
-presentations        components/presentations          components/presentations/Dockerfile         vite.native.config.ts                              1.0.0
-files                components/files                  components/files/Dockerfile                 web/vite.config.mjs                                1.0.0
+contacts             @suite                            Dockerfile                                 web/vite.config.mjs                                1.0.0
+calendar             @suite                            Dockerfile                                 web/vite.config.mjs                                1.0.0
+mail                 @suite                            Dockerfile                                 web/vite.config.mjs                                1.0.0
+documents            @suite                            Dockerfile                                 vite.authority.config.ts,vite.native.config.ts     1.0.0
+spreadsheets         @suite                            Dockerfile                                 vite.worker.config.ts,vite.native.config.ts        1.0.0
+presentations        @suite                            Dockerfile                                 vite.native.config.ts                              1.0.0
+files                @suite                            Dockerfile                                 web/vite.config.mjs                                1.0.0
