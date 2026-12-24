@@ -166,6 +166,12 @@ jobs:
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
         run: bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/release"
+      - name: Check both native builds and the combined index against the pinned source
+        run: |
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=128m \
+            -v "$PWD:/repo:ro" -w /repo -v "$RUNNER_TEMP/artifacts:/artifacts:ro" \
+            -v "$RUNNER_TEMP/release/layouts:/layouts:ro" "$PYTHON_IMAGE" \
+            python -B tools/distribution/tests/image-source.py /artifacts /layouts "$(git rev-parse HEAD)"
       - name: Publish to the stand-in registry, twice, and refuse an existing tag
         env:
           FP_PLAIN_HTTP: '1'
