@@ -349,6 +349,8 @@ export async function mount(container, context) {
                     if (Path("/fixture-ready")/"invalid-inheritance").exists():
                         # Deliberately invalid workload response for the disclosure test.
                         self.settings_response(200,{**current,"inherited":{plugin+".note":"foreign-organization"}})
+                    elif (Path("/fixture-ready")/"unexpected-origin").exists():
+                        self.settings_response(200,{**current,"workspaceOrigin":"https://another.invalid"})
                     elif (Path("/fixture-ready")/"legacy-settings").exists():
                         self.settings_response(200,current)
                     else:

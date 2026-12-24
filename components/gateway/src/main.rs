@@ -267,6 +267,7 @@ fn workload_host(host: &str) -> bool {
 
 struct App {
     public_origin: String,
+    application_origin: Option<String>,
     administration_only: bool,
     registry: Peer,
     identity: Peer,
@@ -301,10 +302,11 @@ struct App {
 impl App {
     fn load(config: Config) -> Result<Self> {
         let public_url = origin_url(&config.public_origin)?;
-        if config.administration_only {
+        let application_origin = if config.administration_only {
             let application = origin_url(config.application_origin.as_deref().ok_or(INVALID)?)?;
             if application.host_str() == public_url.host_str() { return Err(INVALID); }
-        }
+            Some(application.origin().ascii_serialization())
+        } else { None };
         let public_origin = public_url.origin().ascii_serialization();
         let registry = Peer::new(&config.registry.origin, &config.registry.ca_file, None)?;
         let identity = Peer::new(&config.identity.origin, &config.identity.ca_file, None)?;
@@ -379,7 +381,7 @@ impl App {
             return Err(INVALID);
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
-        Ok(Self { public_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+        Ok(Self { public_origin, application_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
             local_provider_id:config.local_provider_id,
             account_administration_key, local_enrollment:config.local_enrollment,
             account_role_administration:config.account_role_administration,
