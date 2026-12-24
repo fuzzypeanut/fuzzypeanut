@@ -387,7 +387,15 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     read.permission(&scope).await?;
     let (status, body) = result?;
     match status {
-        StatusCode::OK => Ok(reply(status, managed_reply(body, &read.settings, &scope.level, write)?)),
+        StatusCode::OK => {
+            let mut result = managed_reply(body, &read.settings, &scope.level, write)?;
+            // Only the deployment can name the other origin. Never take a
+            // destination from the application's response or declaration.
+            if scope.level == "organization" && read.settings.iter().any(|s| s["editor"] == "application") {
+                result["workspaceOrigin"] = json!(scope.app.application_origin.as_deref().ok_or(UNAVAILABLE)?);
+            }
+            Ok(reply(status, result))
+        },
         StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level)
             && (confirming || body["code"] != "STALE_CONFIRMATION")
             && (limit_change || body.get("confirmation").is_none()) => Ok(reply(status, body)),

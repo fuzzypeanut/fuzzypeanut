@@ -245,6 +245,11 @@ editor and permissions. Declare `"levels": ["organization"]` and
 
 Both types belong to the plugin's namespace. The Shell lists the declaration
 under organization settings, or under server settings for a single workspace.
+The administration Gateway supplies the configured HTTPS `workspaceOrigin`
+with these organization snapshots. The Shell opens the signed plugin's
+workspace for the selected organization in a separate tab without sending
+a referrer. An application response cannot provide a destination. Older
+Gateways leave the Shell with the application's name and instructions.
 The application checks its existing permission whenever it opens or changes
 a record. A settings grant alone gives no access to records.
 

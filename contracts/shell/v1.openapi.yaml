@@ -2747,6 +2747,10 @@ components:
           minItems: 1
           items: {$ref: '#/components/schemas/SettingDeclaration'}
         snapshot: {$ref: '../settings/v1.openapi.json#/components/schemas/Snapshot'}
+        workspaceOrigin:
+          type: string
+          format: uri
+          description: The configured workspace HTTPS origin when organization settings require the application's own editor.
         inherited:
           $ref: '../settings/v1.openapi.json#/components/schemas/ManagedValues'
           description: Only on organization reads when the application returns inherited server values.

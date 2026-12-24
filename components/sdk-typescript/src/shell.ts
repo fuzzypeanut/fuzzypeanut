@@ -12,6 +12,7 @@ export type SettingsApplications = {
 export type ManagedSettings = {
   settings: SettingDeclaration[]
   snapshot: import('./plugin-settings.js').Snapshot
+  workspaceOrigin?: string
   inherited?: import('./plugin-settings.js').ManagedValues
 }
 

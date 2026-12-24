@@ -5,6 +5,7 @@
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import SettingInput from './SettingInput.svelte'
+  import {workspaceLaunchUrl} from './workspace-route'
   import {managedDraft, managedValue, mayLock, type Draft, type ManagedLevel} from './setting-value'
 
   let {organization, level, single = false}: {organization:string; level:ManagedLevel; single?:boolean} = $props()
@@ -26,6 +27,8 @@
   let error = $state('')
   let message = $state('')
   const field = $derived(snapshot?.settings.find(item=>item.id===selected))
+  const workspaceLink = $derived(application && field?.editor==='application' && level==='organization'
+    ? workspaceLaunchUrl(snapshot?.workspaceOrigin,location.hostname,organization,application.id) : undefined)
   const inherited = $derived(level==='organization' && field?.levels.includes('server') &&
     !field.private && !field.referenceType ? snapshot?.inherited?.[selected] : undefined)
   const locked = $derived(!!(inherited && typeof inherited==='object' && 'locked' in inherited && inherited.locked))
@@ -203,7 +206,12 @@
     </label>
     <p>{field.description}</p>
     {#if field.editor==='application'}
-      <p>Open {application?.label} to manage these records. The application checks your access separately.</p>
+      {#if workspaceLink}
+        <p><a href={workspaceLink} target="_blank" rel="noopener noreferrer">Open {application?.label} in a new tab</a>
+          to manage these records. The application checks your access separately.</p>
+      {:else}
+        <p>Open {application?.label} to manage these records. The application checks your access separately.</p>
+      {/if}
     {:else if Array.isArray(inherited)}
       <details>
         <summary>Server entries ({inherited.length})</summary>
