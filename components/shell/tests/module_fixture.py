@@ -141,6 +141,10 @@ export async function mount(container, context) {
                             "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
                                           "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
     if test_configuration:
+        # More than 16 KiB. The ordinary catalog must never carry these payloads.
+        manifest["settings"] = [{"id": f"{plugin}.choice-{index}", "title": f"Choice {index}",
+            "description": "Public declaration " + "a" * 920, "levels": ["personal"],
+            "type": "boolean", "private": index == 0} for index in range(20)]
         route = manifest["registrations"]["routes"][0]
         route["prefix"] += "/summary"
         contract = "/contracts/plugin-configuration/v1.openapi.yaml"

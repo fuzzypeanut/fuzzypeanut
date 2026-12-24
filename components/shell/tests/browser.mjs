@@ -1968,6 +1968,38 @@ try {
     console.log('PASS signed framework-free library filters and adds briefs through public CSS controls')
   }
 
+  const plugin = 'org.fuzzypeanut.calendar'
+  const declarationPath = origin + '/api/v1/registry/settings/' + plugin
+  const declarations = (organization, path=declarationPath) =>
+    context.request.get(path, {headers:{'X-FP-Organization':organization}})
+  const catalogReply = await context.request.get(origin+'/api/v1/registry/contributions',
+    {headers:{'X-FP-Organization':'org-household'}})
+  assert.equal(catalogReply.status(),200)
+  const app = (await catalogReply.json()).applications.find(a=>a.pluginId===plugin)
+  assert.ok(app)
+  assert.equal((await catalogReply.text()).includes('Public declaration'),false)
+  if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+    assert.equal(app.hasSettings,true)
+    const response = await declarations('org-household')
+    assert.equal(response.status(),200)
+    assert.equal(response.headers()['cache-control'],'no-store')
+    assert.ok((await response.body()).length > 16*1024)
+    const {path,settings,...other} = await response.json()
+    assert.deepEqual(other,{})
+    assert.equal(path, '/api/v1/plugins/'+plugin+'/summary/settings')
+    assert.equal(settings.length,20)
+    assert.deepEqual(settings[0], {id:plugin+'.choice-0',title:'Choice 0',description:'Public declaration '+'a'.repeat(920),
+      levels:['personal'],type:'boolean',private:true})
+    assert.equal((await declarations('org-work')).status(),403)
+    assert.equal((await declarations('org-household',declarationPath+'.absent')).status(),403)
+    assert.equal((await declarations('org-household',declarationPath+'?actor=other')).status(),400)
+    assert.equal((await context.request.get(declarationPath)).status(),400)
+    console.log('PASS signed settings declarations load separately, retain private markers, coexist with configuration and reject foreign or unknown applications')
+  } else {
+    assert.equal(app.hasSettings,undefined)
+    assert.equal((await declarations('org-household')).status(),403)
+  }
+
   const artifacts = await page.evaluate(async () => {
     const catalog = await (await fetch('/api/v1/registry/contributions', {
       headers: {'X-FP-Organization':'org-household'}
@@ -2008,6 +2040,7 @@ try {
   await calendar.waitFor({state:'detached'})
   await page.reload()
   await page.getByText('This application is unavailable.').waitFor()
+  assert.equal((await declarations('org-household')).status(),403)
   console.log('PASS authorized signed module discovery, teardown and revoked deep-link rejection')
   await page.reload()
   await page.getByRole('button', {name:'Account'}).click()
