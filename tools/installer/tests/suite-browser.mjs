@@ -27,7 +27,7 @@
 //   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
-//   seed    synthetic records in Contacts and Files, recorded for later phases
+//   seed    synthetic records in all seven applications, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -51,13 +51,16 @@ const organization = process.env.FP_ORGANIZATION
 assert.ok(origin && admin && organization, 'Supply both Shell origins and the organization')
 const phase = process.argv[2]
 const pass = text => console.log('PASS ' + text)
+const officeLibraries = [
+  ['Documents', 'org.fuzzypeanut.documents', '/library', 'search'],
+  ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', '/workbooks', 'search'],
+  ['Presentations', 'org.fuzzypeanut.presentations', '/decks', 'q'],
+]
 const apps = [
   ['Contacts', 'org.fuzzypeanut.contacts', '/contacts'],
   ['Calendar', 'org.fuzzypeanut.calendar', '/calendars'],
   ['Mail', 'org.fuzzypeanut.mail', '/accounts'],
-  ['Documents', 'org.fuzzypeanut.documents', '/library'],
-  ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', '/workbooks'],
-  ['Presentations', 'org.fuzzypeanut.presentations', '/decks'],
+  ...officeLibraries,
   ['Files', 'org.fuzzypeanut.files', '/recent'],
 ]
 
@@ -1713,8 +1716,25 @@ try {
         'Content-Type': 'application/octet-stream'}})
     assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
     const file = await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
-    await writeFile('/state/seed.json', JSON.stringify({name, contact: contact.id, folder: folder.id, file: file.id, digest}), {mode: 0o600})
-    pass('created a synthetic contact, a Files folder and a 64 KiB file in object storage')
+    const calendar = randomUUID()
+    await api('POST', 'org.fuzzypeanut.calendar', '/calendars', {id: calendar, name, color: '#23716c'},
+      [200, 201], {'Idempotency-Key': calendar})
+    const office = {}
+    for (const [, plugin] of officeLibraries) {
+      const {reference} = await api('POST', plugin, '/resources', {title: name}, [200, 201])
+      assert.ok(reference.id)
+      office[plugin] = reference.id
+    }
+    // A member's template exercises Mail storage without contacting an external mail server.
+    // Keep any existing templates, including those created before an interrupted upgrade.
+    const mail = 'org.fuzzypeanut.mail'
+    const {revision, value} = await api('GET', mail, '/preferences')
+    const template = {id: randomUUID(), name, subject: name, html: '<p>' + name + '</p>'}
+    await api('PUT', mail, '/preferences', {...value, templates: [...value.templates, template]},
+      [200], {'If-Match': '"' + revision + '"'})
+    await writeFile('/state/seed.json', JSON.stringify({format: 2, name, contact: contact.id, folder: folder.id,
+      file: file.id, digest, calendar, office, template}), {mode: 0o600})
+    pass('created synthetic records in all seven applications, including a 64 KiB file in object storage')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
@@ -1724,6 +1744,19 @@ try {
     const chunk = await api('GET', 'org.fuzzypeanut.files', `/content/chunk?id=${seed.file}&seq=0`)
     assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), seed.digest)
     pass('the seeded contact, Files folder and file content (SHA-256 verified) are intact')
+    // upgrade.sh also verifies records written by the previous revision's browser.
+    if (Object.hasOwn(seed, 'format')) {
+      assert.equal(seed.format, 2)
+      const calendars = await api('GET', 'org.fuzzypeanut.calendar', '/calendars')
+      assert.equal(calendars.find(item => item.id === seed.calendar)?.name, seed.name)
+      for (const [name, plugin, path, query] of officeLibraries) {
+        const {items} = await api('GET', plugin, path + '?' + new URLSearchParams({[query]: seed.name}))
+        assert.equal(items.find(item => item.id === seed.office[plugin])?.title, seed.name, name + ' retained title')
+      }
+      const {value} = await api('GET', 'org.fuzzypeanut.mail', '/preferences')
+      assert.deepEqual(value.templates.find(item => item.id === seed.template.id), seed.template)
+      pass('the same calendar, document, workbook, presentation and personal Mail template are intact')
+    }
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)
   }
