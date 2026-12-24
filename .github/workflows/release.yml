@@ -19,6 +19,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'tools/distribution/**'
       - 'tools/installer/publish.py'
       # The applications built from their own repositories at the commits compat/suite.json pins (PRD 0052 R-6).
@@ -200,6 +202,21 @@ jobs:
             openssl pkeyutl -verify -rawin -pubin -inkey ../publisher.pem -sigfile suite.sig -in suite.json'
           grep -q 'development release, not for production' "$site/install.sh"
           jq -e '.channel == "development" and (.installer | length == 2)' "$site/suite.json"
+      - name: Check the notices inside every Helm package from the signed installer
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$RUNNER_TEMP/release/site/fuzzypeanut-installer.tar.gz:/installer.tar.gz:ro" \
+            -v "$PWD/LICENSE:/LICENSE:ro" -v "$PWD/NOTICE:/NOTICE:ro" --entrypoint sh \
+            alpine/helm@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67 -ec '
+              cd /tmp
+              tar -xzf /installer.tar.gz components/deploy/helm
+              for chart in components/deploy/helm/*/Chart.yaml; do
+                out=$(mktemp -d)
+                helm package "${chart%/Chart.yaml}" --destination "$out"
+                tar -xzf "$out"/*.tgz -C "$out"
+                cmp /LICENSE "$out"/*/LICENSE
+                cmp /NOTICE "$out"/*/NOTICE
+              done'
       # PRD 0040 increment 6 (R-11, A-40 to A-43): docs/release-keys.md followed with further test-only keys, staging
       # an overlap release, a release signed with the new key, one with a new index key and one revoking the old key.
       - name: Rotate and revoke the release keys (test-only keys)
