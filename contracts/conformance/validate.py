@@ -114,6 +114,17 @@ def main():
         [["add", "/settings/9/perResource", "org.fuzzypeanut.calendar.collection"]],
         [["add", "/settings/9/rule", "limit"]],
         [["add", "/settings/9/value", 123]],
+        [["remove", "/settings/10/editor"]],
+        [["remove", "/settings/10/private"]],
+        [["remove", "/settings/10/perResource"]],
+        [["replace", "/settings/10/levels", ["personal"]]],
+        [["replace", "/settings/10/type", "list"]],
+        [["add", "/settings/10/referenceType", "org.fuzzypeanut.calendar.item"]],
+        [["replace", "/settings/11/editor", "unknown"]],
+        [["replace", "/settings/11/private", False]],
+        [["replace", "/settings/11/levels", ["server"]]],
+        [["add", "/settings/11/perResource", "org.fuzzypeanut.calendar.item"]],
+        [["remove", "/settings/11/referenceType"]],
         [["replace", "/settings", None]],
     ]
     for patch in invalid_settings:

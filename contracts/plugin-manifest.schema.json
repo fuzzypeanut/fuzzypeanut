@@ -630,6 +630,7 @@
         "rule": { "enum": ["override", "merge", "limit"] },
         "referenceType": { "$ref": "#/$defs/id" },
         "perResource": { "$ref": "#/$defs/id" },
+        "editor": { "const": "application" },
         "readOnly": { "const": true },
         "private": { "type": "boolean" },
         "choices": {
@@ -652,11 +653,33 @@
           }
         },
         {
-          "if": { "required": ["referenceType"] },
+          "if": { "required": ["editor"] },
+          "then": {
+            "required": ["private"],
+            "properties": {
+              "levels": { "const": ["organization"] },
+              "private": { "const": true }
+            },
+            "oneOf": [
+              {
+                "properties": { "type": { "const": "number" } },
+                "required": ["perResource"],
+                "not": { "required": ["referenceType"] }
+              },
+              {
+                "properties": { "type": { "const": "list" } },
+                "required": ["referenceType"],
+                "not": { "required": ["perResource"] }
+              }
+            ]
+          }
+        },
+        {
+          "if": { "required": ["referenceType"], "not": { "required": ["editor"] } },
           "then": { "properties": { "type": { "enum": ["text", "list"] }, "levels": { "const": ["personal"] } } }
         },
         {
-          "if": { "required": ["perResource"] },
+          "if": { "required": ["perResource"], "not": { "required": ["editor"] } },
           "then": {
             "properties": {
               "levels": { "contains": { "const": "personal" } },

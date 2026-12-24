@@ -175,8 +175,10 @@ fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) ->
                 || !matches!(level, "server" | "organization") || !includes_limit(body, settings))
         { return false; }
     } else if map.len() != 2 { return false; }
+    // Application editors own entire records, including their permissions.
+    // No IDs, values or clears cross the generic settings boundary.
     values.iter().all(|(id, value)| settings.iter().any(|s| s["id"] == id.as_str()
-        && (write && value.is_null() || layer(s, value))))
+        && s.get("editor").is_none() && (write && value.is_null() || layer(s, value))))
 }
 
 // Only an organization read may carry the server layers that apply here.
@@ -537,6 +539,31 @@ mod tests {
         let list = json!({"type":"list","rule":"merge"});
         assert!(layer(&list, &json!(vec!["a"; 10_000])));
         assert!(!layer(&list, &json!(vec!["a"; 10_001])));
+    }
+
+    #[test]
+    fn organization_records_use_only_the_application_editor() {
+        let fields = [
+            json!({"id":"a.limits","levels":["organization"],"editor":"application",
+                "type":"number","perResource":"a.member","private":true}),
+            json!({"id":"a.collections","levels":["organization"],"editor":"application",
+                "type":"list","referenceType":"a.collection","private":true}),
+            json!({"id":"a.enabled","levels":["organization"],"type":"boolean"}),
+        ];
+        let read = |v: Value| json!({"revision":0,"values":v});
+        let write = |v: Value| json!({"requestId":"c84f3f99-2447-4849-b4fb-bec917d2cc6d","revision":0,"values":v});
+        assert!(managed_reply(read(json!({"a.enabled":true})), &fields, "organization", false).is_ok());
+        assert!(valid_document(&write(json!({"a.enabled":false})), &fields, true, "organization"));
+        for (field, raw) in [(&fields[0],json!(42)), (&fields[1],json!(["item"]))] {
+            let id = field["id"].as_str().unwrap();
+            for value in [raw, json!(null), json!({"byResource":{"member":42}})] {
+                let values = json!({id:value, "a.enabled":true});
+                assert!(!valid_document(&write(values.clone()), &fields, true, "organization"));
+                assert!(managed_reply(read(values), &fields, "organization", false).is_err());
+            }
+            assert!(diagnostic_value(field,&json!({"private":true,"set":false})));
+            assert!(!diagnostic_value(field,&json!({"private":true,"set":true,"id":"item"})));
+        }
     }
 
     #[test]

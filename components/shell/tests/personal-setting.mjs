@@ -102,6 +102,15 @@ test('the line editor keeps inherited entries separate and accepts 10,000 person
   assert.throws(()=>checkedEffective(list,[{source:'other',value:'a'}]))
 })
 
+test('application editors never become managed draft or write inputs',()=>{
+  const member = {levels:['organization'],type:'number',perResource:'app.member',editor:'application',private:true}
+  const collections = {levels:['organization'],type:'list',referenceType:'app.collection',editor:'application',private:true}
+  for (const field of [member, collections]) {
+    assert.throws(()=>managedDraft(field,'organization',undefined))
+    assert.throws(()=>managedValue(field,'organization',{input:'42',locked:false,min:'',max:''}))
+  }
+})
+
 test('changed application policies retain their signed kind and only higher levels can lock',()=>{
   for (const level of ['server','organization']) {
     const stored = {value:'List',locked:true}

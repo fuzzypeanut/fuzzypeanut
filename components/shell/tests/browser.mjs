@@ -1539,7 +1539,9 @@ try {
     await managed(detail+'?plugin='+appId,400)
     await managed(appSettings+'server?plugin='+appId,400)
     const diagnostic = await managed(detail)
-    assert.equal(diagnostic.settings.length,6)
+    assert.equal(diagnostic.settings.length,8)
+    assert.deepEqual(diagnostic.diagnosis.values[appId+'.limits'],{private:true,set:false})
+    assert.deepEqual(diagnostic.diagnosis.values[appId+'.collections'],{private:true,set:true})
     assert.equal(diagnostic.settings.find(s=>s.id===appId+'.used').readOnly,true)
     assert.deepEqual(diagnostic.diagnosis.values[appId+'.used'],{value:128,source:'personal'})
     assert.deepEqual(diagnostic.diagnosis.values[appId+'.weekends'],{value:false,source:null})
@@ -1561,7 +1563,17 @@ try {
     assert.deepEqual(empty.settings.map(s=>s.id).sort(),[digest,appId+'.days',appId+'.tags'].sort())
     assert.deepEqual(empty.snapshot,{revision:0,values:{}})
     assert.ok(!Object.hasOwn(empty,'inherited'))
-    assert.deepEqual((await managed(local)).inherited,{})
+    const workspaceRecords = await managed(local)
+    assert.deepEqual(workspaceRecords.inherited,{})
+    assert.deepEqual(workspaceRecords.settings.filter(s=>s.editor==='application').map(s=>s.id).sort(),
+      [appId+'.collections',appId+'.limits'])
+    assert.deepEqual(workspaceRecords.snapshot.values,{})
+    for (const [id,raw] of [['.limits',42],['.collections',['entry']]]) {
+      for (const value of [raw,null]) {
+        const result = await update({...change,values:{...change.values,[appId+id]:value}})
+        assert.equal(result.status(),400)
+      }
+    }
     await writeFile('/fixture-ready/legacy-settings','')
     assert.ok(!Object.hasOwn(await managed(local),'inherited'))
     await rm('/fixture-ready/legacy-settings')
@@ -1688,7 +1700,15 @@ try {
     const choice = defaults.getByRole('combobox',{name:'Email digest'})
     await choice.waitFor()
     assert.equal(await choice.inputValue(),'true')
-    assert.equal(await fieldIn(defaults).locator('option').count(),3)
+    assert.equal(await fieldIn(defaults).locator('option').count(),5)
+    for (const id of ['.limits','.collections']) {
+      await fieldIn(defaults).selectOption(appId+id)
+      await defaults.getByText('Open Calendar to manage these records. The application checks your access separately.').waitFor()
+      assert.equal(await defaults.locator('form:not([method="dialog"]), input, textarea').count(),0)
+      assert.equal(await defaults.getByRole('button',{name:'Close',exact:true}).count(),1)
+      assert.equal(await defaults.getByRole('button',{name:/Save application setting|Clear application setting/}).count(),0)
+    }
+    console.log('PASS private organization records use the application editor and reject settings writes and clears')
     await fieldIn(defaults).selectOption(days)
     await defaults.getByLabel('Minimum').fill('366')
     await submit(defaults).click()

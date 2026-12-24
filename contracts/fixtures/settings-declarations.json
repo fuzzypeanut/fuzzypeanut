@@ -81,5 +81,25 @@
     "levels": ["personal"],
     "type": "number",
     "readOnly": true
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.member-limits",
+    "title": "Member limits",
+    "description": "Manage individual limits in Calendar administration.",
+    "levels": ["organization"],
+    "type": "number",
+    "perResource": "org.fuzzypeanut.calendar.member",
+    "editor": "application",
+    "private": true
+  },
+  {
+    "id": "org.fuzzypeanut.calendar.shared-collections",
+    "title": "Shared collections",
+    "description": "Manage shared collections in Calendar administration.",
+    "levels": ["organization"],
+    "type": "list",
+    "referenceType": "org.fuzzypeanut.calendar.collection",
+    "editor": "application",
+    "private": true
   }
 ]
