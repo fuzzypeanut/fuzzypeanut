@@ -75,3 +75,28 @@ component_source() {
     fi
     printf '%s\n' "$cache/$app-$commit"
 }
+
+# Only the selected packager, its inputs and its signing key enter the first container.
+# The platform alone updates the local source, approvals and index in the second.
+publish_component() {
+    local app=$1 version=$2 image=$3 arches=$4 owner=$5 key=$6 key_id=$7
+    local incoming="$owner/sources/.incoming-$app" directory contacts mounts=()
+    directory=$(component_source "$app") || return 1
+    if [[ "$app" == calendar ]]; then
+        contacts=$(component_source contacts) || return 1
+        local contract="$contacts/contact-suggestions.openapi.json"
+        [[ -f "$contract" && ! -L "$contract" ]] || { echo 'Expected the public Contacts contract.' >&2; return 1; }
+        mounts+=(--mount "type=bind,source=$contract,target=/contacts.json,readonly")
+    fi
+    docker run --rm --network none --read-only --security-opt no-new-privileges \
+        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m -e "FP_PUBLISHER_KEY_ID=$key_id" \
+        --mount "type=bind,source=$directory,target=/app,readonly" "${mounts[@]}" \
+        --mount "type=bind,source=$key,target=/publisher.key,readonly" \
+        --mount "type=bind,source=$owner/operator/publisher-trust.json,target=/trust.json,readonly" \
+        --mount "type=bind,source=$incoming/main.js,target=/main.js,readonly" \
+        --mount "type=bind,source=$incoming/blobs,target=/blobs" \
+        -v "$PWD/tools/installer/publish.py:/publish.py:ro" "$python_image" \
+        python -B /publish.py stage "$app" "$version" "$image" >"$incoming/manifest.json" || return 1
+    docker run --rm --network none -v "$owner:/owner" -v "$PWD/tools/installer/publish.py:/publish.py:ro" \
+        "$python_image" python -B /publish.py package "$app" "$version" "$image" "$arches" "$(id -u)"
+}

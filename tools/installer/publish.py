@@ -5,22 +5,21 @@ local `org.fuzzypeanut` publisher key, and installs them from it through the sam
 activation path as a plugin an administrator installs in the Shell. Until PRD 0010 supplies the official source and
 its index key, this is the only source a new installation has.
 
-Runs as root in a disposable, network-less container with the private runtime directory at /owner and each
-application's source at /components/DIR (read-only): the checkout's components/DIR, or for an application built
-from its own repository the commit compat/suite.json pins (PRD 0052 R-6). The source is /owner/sources/local, served
-to the fetcher as file:///sources/local/: `index.json` and `blobs/sha256/<hex>` in OCI image layout.
+The networkless stage container sees one read-only application checkout and the inputs needed to sign that
+application. Only the separate platform publisher mounts the private runtime directory at /owner. The source is
+/owner/sources/local, served to the fetcher as file:///sources/local/ with an index and content-addressed blobs.
 
-  index-key UID                 create the local index key (ca/index.key) once; print its fingerprint
-  package APP DIR VERSION IMAGE ARCHES UID
-                                sign APP's package from the blobs and main.js in sources/.incoming-APP, move its
-                                verified blobs into the source and record its index entry; ARCHES is amd64, arm64
-                                or both, comma-separated, for a multi-architecture image index (PRD 0040 R-6)
+  index-key UID                 create the local index key (ca/index.key) once and print its fingerprint
+  stage APP VERSION IMAGE       sign APP's package from /blobs and /main.js and emit the manifest
+  package APP VERSION IMAGE ARCHES UID
+                                publish the staged manifest and verified blobs from sources/.incoming-APP and
+                                record the index entry for amd64, arm64 or both (PRD 0040 R-6)
   index SERIAL UID [OFFICIAL]   write the unsigned index of every recorded entry to sources/.index-unsigned.json,
                                 for `fp-registry sign-index`; with the official release description
                                 (tools/installer/official-release.json, PRD 0040), the official source's name, index
                                 key ID, extra hosts and expiry instead of the local source's
 
-The release workflow (PRD 0040) runs the same commands with the official publisher key at /owner/ca/publisher.key
+The release workflow (PRD 0040) runs the same commands with the official publisher key at /publisher.key
 and FP_PUBLISHER_KEY_ID set to the official key ID.
   install-index UID             install the signed index read from standard input as local/index.json
 """
@@ -112,22 +111,27 @@ def put(blobs, data):
     return {"digest": digest_of(data), "size": len(data)}
 
 
-def signed_manifest(app, directory, version, image, incoming):
-    """Runs the application's own packager against the incoming blobs; returns the signed manifest."""
-    blobs = incoming / "blobs"
-    frontend = incoming / "main.js"
-    key = root / "ca" / "publisher.key"
+def stage(app, version, image):
+    print(json.dumps(signed_manifest(app, version, image)))
+
+
+def signed_manifest(app, version, image):
+    """Run the standalone packager without access to the installer's private runtime."""
+    blobs = Path("/blobs")
+    frontend = Path("/main.js")
+    key = Path("/publisher.key")
     work = Path(tempfile.mkdtemp())
     (work / "packages").symlink_to(blobs)
-    (work / "ca").symlink_to(root / "ca")
+    (work / "ca").mkdir()
     (work / "operator").mkdir()
     if app in ("contacts", "mail", "files"):
-        subprocess.run(["python", "-B", f"/components/{directory}/package.py", work, image, frontend,
-                        operator / "publisher-trust.json", version], check=True, stdout=subprocess.DEVNULL,
+        subprocess.run(["python", "-B", "/app/package.py", work, image, frontend,
+                        "/trust.json", version], check=True, stdout=subprocess.DEVNULL,
                        env={**os.environ, "FP_PUBLISHER_KEY": str(key)})
         return json.loads((work / "operator" / f"{app}-manifest.json").read_text())
     if app == "calendar":
-        unsigned = subprocess.run(["python", "-B", "/components/calendar/package.py", image, frontend, blobs, KEY_ID],
+        unsigned = subprocess.run(["python", "-B", "/app/package.py", image, frontend, blobs, KEY_ID,
+                                   "--contacts-contract", "/contacts.json"],
                                   check=True, capture_output=True).stdout
         manifest = json.loads(unsigned)
         # The template fixes the local release's version; an official release sets its own.
@@ -139,7 +143,7 @@ def signed_manifest(app, directory, version, image, incoming):
         manifest["integrity"]["signature"] = base64.urlsafe_b64encode(signature).decode().rstrip("=")
         return manifest
     output = work / "manifest.json"
-    subprocess.run(["python", "-B", f"/components/{directory}/package.py", blobs, image, frontend, key, output,
+    subprocess.run(["python", "-B", "/app/package.py", blobs, image, frontend, key, output,
                     "--version", version, "--key-id", KEY_ID], check=True, stdout=subprocess.DEVNULL)
     return json.loads(output.read_text())
 
@@ -160,12 +164,14 @@ def approval(manifest):
                                    for name in declared(manifest, "secretRefs")}}}
 
 
-def package(app, directory, version, image, arches, uid):
+def package(app, version, image, arches, uid):
     uid = int(uid)
     directories(uid)
     incoming = sources / f".incoming-{app}"
     blobs = incoming / "blobs"
-    manifest = signed_manifest(app, directory, version, image, incoming)
+    manifest = json.loads((incoming / "manifest.json").read_bytes())
+    if manifest["id"] != f"org.fuzzypeanut.{app}" or manifest["version"] != version:
+        raise SystemExit(f"{app}: unexpected staged application or version")
     manifest_bytes = json.dumps(manifest).encode()
     manifest_blob = put(blobs, manifest_bytes)
     validate_staging(blobs, store)
@@ -250,7 +256,7 @@ def install_index(uid):
     (sources / ".index-unsigned.json").unlink(missing_ok=True)
 
 
-COMMANDS = {"index-key": index_key, "package": package, "index": index, "install-index": install_index}
+COMMANDS = {"index-key": index_key, "stage": stage, "package": package, "index": index, "install-index": install_index}
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         raise SystemExit(__doc__)

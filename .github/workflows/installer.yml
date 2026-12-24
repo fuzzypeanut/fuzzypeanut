@@ -35,6 +35,7 @@ jobs:
           # Issue #116: the WebDAV device password reaches rclone obscure intact when it begins with '-'.
           bash tools/installer/tests/webdav-sync.sh --check-obscure
           bash tools/installer/test-settings-policy.sh
+          bash tools/installer/tests/packager-inputs.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
