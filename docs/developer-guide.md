@@ -11,7 +11,7 @@ FuzzyPeanut is one monorepo of **independently built components**. Components ne
 | `components/identity`, `fp-auth`, `authorization`, `audit` | Rust platform authorities: accounts and sessions, native credentials (password, TOTP, recovery codes, passkeys), permissions and groups, append-only audit |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| `components/contacts-starter`, `calendar`, `mail`, `documents`, `spreadsheets`, `presentations`, `files` | Native applications. Each has its own backend, migrations, frontend module, OpenAPI contract, packaging and tests. |
+| [Standalone applications](https://github.com/fuzzypeanut), including [Calendar](https://github.com/fuzzypeanut/calendar) | Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. See `compat/suite.json` for the standalone revisions used in this checkout. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -98,7 +98,7 @@ Other entry points include:
 
 - `components/mail/tests/run.sh`
 - `components/contacts-starter/tests/run.sh`
-- `components/calendar/tests/run-service.sh`
+- `bash tools/distribution/qualify-ci.sh service calendar`
 - `components/documents/tests/run-backend.sh`
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`
