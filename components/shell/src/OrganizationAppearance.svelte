@@ -111,6 +111,8 @@
         <Button disabled={locked || busy} onclick={editTheme}>Show theme controls</Button>
       {:else}
         {#if draft}
+          <p class="fp-hint">Saving sets this theme and font for the workspace, even if you leave the colors unchanged.
+            To follow server defaults again, choose “Use inherited theme and font” and save.</p>
           <ThemeFields bind:draft disabled={locked || busy} fontLabel="Workspace font" />
         {:else}
           <p class="fp-hint">This workspace inherits the server theme and font when available.</p>

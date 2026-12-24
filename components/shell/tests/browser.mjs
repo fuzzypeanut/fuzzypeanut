@@ -1699,6 +1699,7 @@ try {
     assert.equal(await orgInput.inputValue(),'{"draft":true}')
     await inheritedTheme.click()
     await custom.click()
+    await theme.getByText('Saving sets this theme and font for the workspace', {exact:false}).waitFor()
     const selectOcean = theme.getByRole('button',{name:'Use Ocean'})
     const font = theme.getByLabel('Workspace font')
     await selectOcean.click()
