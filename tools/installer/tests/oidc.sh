@@ -2,8 +2,8 @@
 # PRD 0041 qualification on a disposable machine (hosted CI runner): the complete suite with an external OIDC identity
 # provider and no fp_auth, on Docker Compose or, with FP_TARGET=helm, on a disposable Restricted K3s node.
 # The provider is a TEST FIXTURE ONLY: a digest-pinned Keycloak with the realm in keycloak-realm.json (synthetic users,
-# a test client secret) and a certificate from a certificate authority made for this run. It runs on the host network,
-# outside the installation, and the installation reaches it only at the host's address, its approved egress address
+# a test client secret) and a certificate from a certificate authority made for this run. Only its HTTPS port is
+# published on Docker's bridge gateway, outside the installation, at the one approved egress address
 # (FP_OIDC_EGRESS). Keycloak, not the Dex the PRD first named, because the administrator step-up needs a provider that
 # returns auth_time and honours prompt=login and max_age; Dex v2.44 does neither (PRD 0041, increment 1).
 # Destroys the installation it creates; never run it against an installation you want to keep.
@@ -17,7 +17,7 @@ python_image=$(sed -n "s/^python_image=//p" "$suite")
 keycloak_image=quay.io/keycloak/keycloak@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
 target=${FP_TARGET:-compose}
 project=${FP_PROJECT:-fuzzypeanut}
-idp=fp-qual-keycloak
+idp=
 mkdir -p "$evidence"
 work=$(mktemp -d)
 chmod 0755 "$work"
@@ -27,14 +27,28 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 forwarder=
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
-    docker logs --tail 60 "$idp" >"$evidence/keycloak.log" 2>&1 || true
-    docker rm -f "$idp" >/dev/null 2>&1 || true
+    if [[ -n "$idp" ]]; then
+        docker logs --tail 60 "$idp" >"$evidence/keycloak.log" 2>&1 || true
+        docker rm -f "$idp" >/dev/null 2>&1 || true
+    fi
 }
 trap cleanup EXIT
 
-# The host's address on its default route: the installation's containers and Pods reach the provider there.
-host_ip=$(ip -4 route get 192.0.2.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") {print $(i + 1); exit}}')
-[[ -n "$host_ip" ]] || { echo 'No host address on the default route.' >&2; exit 1; }
+provider_images() {
+    docker image ls --no-trunc --format '{{.ID}} {{.Tag}}' fuzzypeanut-fp-auth | sort
+}
+
+if [[ "$target" == compose ]]; then
+    # Refuse a preloaded native provider for this revision. Unrelated installations keep their images.
+    native_image="fuzzypeanut-fp-auth:${FP_SUITE_TAG:-$(git rev-parse --short=12 HEAD)}"
+    native_id=$(docker image ls -q "$native_image")
+    [[ -z "$native_id" ]] || { echo "Use a clean revision without $native_image" >&2; exit 1; }
+    provider_images >"$work/native-before"
+fi
+
+# shellcheck source=tools/installer/tests/browser.sh
+source tools/installer/tests/browser.sh
+host_ip=$browser_gateway
 issuer=https://idp.test:8446/realms/fuzzypeanut-test
 mkdir -m 0755 "$work/idp"
 docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/idp:/out" -w /out "$python_image" sh -ec '
@@ -48,17 +62,17 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/idp:/out" -w
 printf 'test-fixture-client-secret-not-for-production' >"$work/client-secret"
 chmod 0600 "$work/client-secret"
 start_idp() {
-    if docker inspect "$idp" >/dev/null 2>&1; then
+    if [[ -n "$idp" ]]; then
         docker start "$idp" >/dev/null
     else
-        docker run -d --name "$idp" --network host --memory 2g -v "$work/idp:/fixture:ro" \
+        idp=$(docker run -d --publish "$host_ip:8446:8446" --memory 2g -v "$work/idp:/fixture:ro" \
             -v "$PWD/tools/installer/tests/keycloak-realm.json:/opt/keycloak/data/import/realm.json:ro" \
             "$keycloak_image" start-dev --import-realm --http-enabled=false --https-port=8446 \
             --https-certificate-file=/fixture/tls.crt --https-certificate-key-file=/fixture/tls.key \
-            --hostname=https://idp.test:8446 --http-management-port=9446 >/dev/null
+            --hostname=https://idp.test:8446 --http-management-port=9446)
     fi
     for _ in $(seq 1 150); do
-        curl -s --resolve "idp.test:8446:127.0.0.1" --cacert "$work/idp/ca.crt" -o /dev/null --fail \
+        curl -s --resolve "idp.test:8446:$host_ip" --cacert "$work/idp/ca.crt" -o /dev/null --fail \
             "$issuer/.well-known/openid-configuration" && return
         sleep 2
     done
@@ -71,9 +85,6 @@ measure "test identity provider (Keycloak) ready in $(( $(date +%s) - started ))
 export FP_IDENTITY=oidc FP_OIDC_ISSUER=$issuer FP_OIDC_CLIENT_ID=fuzzypeanut FP_OIDC_EGRESS=$host_ip \
     FP_OIDC_CLIENT_SECRET_FILE=$work/client-secret FP_OIDC_CA_FILE=$work/idp/ca.crt
 
-# Keycloak listens on all the host's addresses, so the browser reaches it at the bridge gateway without the relay.
-# shellcheck source=tools/installer/tests/browser.sh
-source tools/installer/tests/browser.sh
 browser() {
     browser_run --add-host "idp.test:$browser_gateway" \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
@@ -97,6 +108,7 @@ forward() {
 psql_count() {
     local query="SELECT count(*) FROM ($1) AS found"
     if [[ "$target" == helm ]]; then
+        # shellcheck disable=SC2016 # The database Pod reads the password and expands $1.
         kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c 'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -At -c "$1"' sh "$query"
     else
         docker exec "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres)" \
@@ -113,12 +125,13 @@ if [[ "$target" == compose ]]; then
     # issuer differ from the one the provider names.
     status=0
     FP_HOME=$work/refused FP_OIDC_ISSUER=$issuer/ bash "$suite" install >"$work/refused.out" 2>&1 || status=$?
-    [[ $status != 0 ]] && grep -q 'OIDC_ISSUER_MISMATCH' "$work/refused.out" || { cat "$work/refused.out"; exit 1; }
+    if [[ $status == 0 ]] || ! grep -q 'OIDC_ISSUER_MISMATCH' "$work/refused.out"; then
+        cat "$work/refused.out"
+        exit 1
+    fi
     [[ ! -e "$work/refused" && -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]
     [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]]
     pass 'preflight refused an issuer that differs from the one the provider names, before any container, volume or database existed'
-    # The fp_auth image the shared images job built must not be needed: remove it, and the install must not build it.
-    docker image rm $(docker image ls -q fuzzypeanut-fp-auth | sort -u) >/dev/null 2>&1 || true
 else
     node=fp-ci-k3s
     bash tools/installer/tests/k3s-node.sh "$node" "$work/kubeconfig"
@@ -143,8 +156,9 @@ if [[ "$target" == compose ]]; then
     services=$(docker ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}')
     ! grep -qxE 'fp-auth|admin-auth' <<<"$services" || { echo "$services"; exit 1; }
     for service in oidc-app oidc-admin; do grep -qx "$service" <<<"$services" || { echo "no $service container"; exit 1; }; done
-    [[ -z "$(docker image ls -q fuzzypeanut-fp-auth)" ]] || { echo "a fuzzypeanut-fp-auth image exists"; exit 1; }
-    pass 'no fp-auth or admin-auth container, no fuzzypeanut-fp-auth image, no fp_auth database or role; both OIDC adapters run with their own database'
+    provider_images >"$work/native-after"
+    diff -u "$work/native-before" "$work/native-after"
+    pass 'no fp-auth or admin-auth container, no native provider image added, no fp_auth database or role; both OIDC adapters run with their own database'
 else
     objects=$(kubectl -n fuzzypeanut-system get deployments,secrets,services -o name)
     ! grep -qE '/(fp-auth|admin-auth)' <<<"$objects" || { echo "$objects"; exit 1; }
@@ -195,9 +209,11 @@ if [[ "$target" == compose ]]; then
     # IDP-11: an in-place update. No earlier revision has an oidc mode, so the update goes to a new revision of this
     # checkout (an empty commit in the runner's disposable clone): every image is rebuilt under the new tag, the
     # platform and adapter databases are migrated and the platform restarts, as for any update.
-    git -c user.name=qualification -c user.email=qualification@example.invalid commit -q --allow-empty \
+    git -c user.name=qualification -c user.email=qualification@example.invalid commit -q -s --allow-empty \
         -m 'qualification: an update target for the oidc installation'
     bash "$suite" update | tee "$work/update.out"
+    provider_images >"$work/native-after-update"
+    diff -u "$work/native-before" "$work/native-after-update"
     grep -q "^Updated to $(git rev-parse --short=12 HEAD)" "$work/update.out"
     bash "$suite" health
     browser signin
