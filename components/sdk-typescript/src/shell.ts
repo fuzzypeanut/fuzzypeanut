@@ -25,6 +25,7 @@ export type SettingDeclaration = {
   private?: boolean
   referenceType?: string
   perResource?: string
+  readOnly?: boolean
   choices?: string[]
 }
 

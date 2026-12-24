@@ -1,3 +1,7 @@
+import type {Conflict} from './plugin-settings.js'
+
+type DeletionReview = Omit<Extract<Conflict, {code:'DELETION_CONFIRMATION_REQUIRED'}>, 'code'>
+
 /** Same-origin browser transport shared by the facades and the generated operations. */
 export class ApiError extends Error {
   readonly status: number
@@ -6,15 +10,17 @@ export class ApiError extends Error {
 
   readonly limitConfirmation?: {confirmation: string; organizations: string[]}
   readonly limitRange?: {min:number|null; max:number|null}
+  readonly deletionConfirmation?: DeletionReview
 
   constructor(status: number, code?: string, requestId?: string, confirmation?: ApiError['limitConfirmation'],
-              range?: ApiError['limitRange']) {
+              range?: ApiError['limitRange'], deletion?: DeletionReview) {
     super(code ?? `HTTP ${status}`)
     this.status = status
     this.code = code
     this.requestId = requestId
     this.limitConfirmation = confirmation
     this.limitRange = range
+    this.deletionConfirmation = deletion
   }
 }
 
@@ -49,12 +55,19 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     const bound = (value:unknown):value is number|null=>value === null || typeof value === 'number' && Number.isFinite(value)
     const range = response.status === 409 && code === 'LIMIT_CONFLICT' && bound(min) && bound(max) &&
       (min === null || max === null || min <= max) ? {min,max} : undefined
-    const review = response.status === 409 && code === 'LIMIT_CONFIRMATION_REQUIRED' &&
-      typeof confirmation === 'string' && confirmation.length && Array.isArray(organizations) && organizations.length &&
+    const orgs = Array.isArray(organizations) && organizations.length &&
       organizations.every(org=>typeof org === 'string' && org) && new Set(organizations).size === organizations.length
-      ? {confirmation, organizations} : undefined
+      ? organizations as string[] : undefined
+    const token = response.status === 409 && typeof confirmation === 'string' && confirmation.length ? confirmation : undefined
+    const review = code === 'LIMIT_CONFIRMATION_REQUIRED' && token && orgs
+      ? {confirmation:token, organizations:orgs} : undefined
+    const {members,items,graceDays} = fields
+    const count = (n:unknown):n is number=>typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+    const deletion = code === 'DELETION_CONFIRMATION_REQUIRED' && token && count(members) && count(items) &&
+      count(graceDays) && graceDays > 0 && (organizations === undefined || orgs) && Object.keys(fields).length === (orgs ? 6 : 5)
+      ? {confirmation:token, members, items, graceDays, ...(orgs ? {organizations:orgs} : {})} : undefined
     throw new ApiError(response.status, code ?? (mutation && response.status >= 500 ? 'OPERATION_OUTCOME_UNKNOWN' : undefined),
-                       typeof fields.requestId === 'string' ? fields.requestId : undefined, review, range)
+                       typeof fields.requestId === 'string' ? fields.requestId : undefined, review, range, deletion)
   }
   try {
     return await response.json() as T

@@ -2770,6 +2770,7 @@ components:
         private: {type: boolean}
         referenceType: {type: string}
         perResource: {type: string}
+        readOnly: {type: boolean}
         choices:
           type: array
           minItems: 1

@@ -76,6 +76,23 @@ def check_settings(api, vectors):
             response = {"values": {setting: case["expected"]}}
             schemas["Effective"].validate(response)
             schemas["Diagnosis"].validate(response)
+    bounded = dict(value=14, min=1, max=14, minSource="server", maxSource="organization")
+    for kind in ("Effective", "Diagnosis"):
+        schemas[kind].validate({"values": {setting: bounded}})
+        for level in ("server", "organization", "personal", None):
+            result = dict(bounded, valueSource=level)
+            schemas[kind].validate({"values": {setting: result}})
+            assert not schemas["Write"].is_valid(dict(request, values={setting: result}))
+        for invalid in (False, 0, "other", {}, ["server"]):
+            assert not schemas[kind].is_valid({"values": {setting: dict(bounded, valueSource=invalid)}})
+        for value in (False, 0, "Day", []):
+            default = dict(value=value, source=None)
+            schemas[kind].validate({"values": {setting: default}})
+            schemas[kind].validate({"values": {setting: dict(default, locked=False)}})
+            assert not schemas[kind].is_valid({"values": {setting: dict(default, locked=True)}})
+            assert not schemas[kind].is_valid({"values": {setting: {"value": value}}})
+            assert not schemas["Write"].is_valid(dict(request, values={setting: default}))
+    print("PASS built-in defaults are distinct from a missing source or an explicit choice and cannot be locked")
     for present in (True, False):
         marker = {"private": True, "set": present}
         schemas["Diagnosis"].validate({"values": {setting: marker}})
@@ -85,4 +102,25 @@ def check_settings(api, vectors):
     schemas["Conflict"].validate({"code": "LIMIT_CONFLICT", "min": None, "max": 7})
     schemas["Conflict"].validate({"code": "LIMIT_CONFIRMATION_REQUIRED", "confirmation": "test",
                                   "organizations": ["first"]})
-    print("PASS settings v1 route scopes, payload boundaries, diagnostic markers and SDK result shapes")
+    deletion = {"code": "DELETION_CONFIRMATION_REQUIRED", "confirmation": "token", "members": 2, "items": 0, "graceDays": 7}
+    def response(level):
+        body = paths["/settings/" + level]["put"]["responses"]["409"]["content"]["application/json"]
+        return Draft202012Validator({"components": api["components"], **body["schema"]})
+
+    stale = {"code": "STALE_CONFIRMATION"}
+    for level in ("organization", "server"):
+        response(level).validate(stale)
+        response(level).validate(deletion)
+        assert not response(level).is_valid({**stale, "confirmation": "old"})
+    assert not response("organization").is_valid({**deletion, "organizations": ["foreign"]})
+    assert not response("personal").is_valid(deletion)
+    assert not response("personal").is_valid(stale)
+    response("personal").validate({"code": "STALE_REVISION"})
+    schemas["Conflict"].validate(deletion)
+    schemas["Conflict"].validate({**deletion, "organizations": ["first"]})
+    for key in deletion:
+        assert not schemas["Conflict"].is_valid({k: v for k, v in deletion.items() if k != key})
+    for invalid in ({"confirmation": ""}, {"members": -1}, {"items": 0.5}, {"items": 2**53}, {"graceDays": 0},
+                    {"names": ["hidden"]}, {"organizations": []}, {"organizations": ["duplicate", "duplicate"]}):
+        assert not schemas["Conflict"].is_valid({**deletion, **invalid})
+    print("PASS settings v1 route scopes, payload boundaries, diagnostic markers, deletion counts and SDK result shapes")
