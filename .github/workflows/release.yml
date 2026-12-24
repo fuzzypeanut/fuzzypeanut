@@ -173,7 +173,7 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=128m \
             -v "$PWD:/repo:ro" -w /repo -v "$RUNNER_TEMP/artifacts:/artifacts:ro" \
             -v "$RUNNER_TEMP/release/layouts:/layouts:ro" "$PYTHON_IMAGE" \
-            python -B tools/distribution/tests/image-source.py /artifacts /layouts "$(git rev-parse HEAD)"
+            python -B tools/distribution/tests/image-source.py /artifacts /layouts "$(git rev-parse HEAD)" "$FP_RELEASE_ARCHITECTURES"
       - name: Publish to the stand-in registry, twice, and refuse an existing tag
         env:
           FP_PLAIN_HTTP: '1'

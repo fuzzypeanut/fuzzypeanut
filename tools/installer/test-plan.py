@@ -57,6 +57,8 @@ class SuitePlan(unittest.TestCase):
         self.suite.update(channel="development", revision="c" * 40,
                           installer={"fuzzypeanut-installer.tar.gz": digest, "install.sh": digest})
         self.assertEqual(resolve(self.suite, "amd64")["architecture"], "amd64")
+        with self.assertRaisesRegex(ValueError, "Only development releases"):
+            resolve({**self.suite, "channel": "production"}, "amd64")
         with self.assertRaisesRegex(ValueError, "only Linux AMD64"):
             resolve(self.suite, "arm64")
         for version in ("0.1.0", "0.1.0-beta.1", "1.0.0-dev.1", "1.0.0"):
