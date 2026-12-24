@@ -251,8 +251,14 @@ pass "A-8 / A-27$(on_helm ' / A-11 / A-32') ($target): the seven applications of
 offline
 since=$(date +%s)
 bash "$suite" stop
+if [[ "$target" == helm ]]; then
+    controller_image=$(jq -er '.images["deployment-controller"]' "$plan")
+    $FP_CTR -n k8s.io images rm "$controller_image" >/dev/null
+    [[ -z $(node_target "$controller_image") ]]
+fi
 bash "$suite" start
 healthy
+check_helm_images
 browser apps
 bash "$suite" backup "$work/backup"
 bash "$suite" restore "$work/backup" --replace-data

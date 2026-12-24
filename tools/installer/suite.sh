@@ -671,6 +671,9 @@ source_install() {
           active) break ;;
           refused|withdrawn) fail "$app was not installed ($outcome $(jq -r '.code // empty' <<<"$status")). See suite.sh status." ;;
         esac
+        # Source installs provision asynchronously. Recheck once while waiting
+        # in case the node collected the image before migration or rollout.
+        if (( attempt == 5 )); then prepare_image "$app"; fi
         sleep 2
     done
     [[ "$outcome" == active ]] || {
@@ -1040,6 +1043,9 @@ source_upgrade_app() {
     request=$(cat /proc/sys/kernel/random/uuid)
     registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
     fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
+    # Retiring a stateful workload can outlast the node's image cache. The
+    # migration Pod needs the replacement image before its Deployment exists.
+    prepare_image "$app"
     controller provision "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
         fail "$app $version could not be provisioned."
     controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||

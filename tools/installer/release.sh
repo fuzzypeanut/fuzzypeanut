@@ -192,6 +192,10 @@ release_node_load() {
     [[ "$(node_target "$reference")" == "$top" ]] || fail "The cluster node did not name $reference."
 }
 
+release_node_python() {
+    release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$1"
+}
+
 # FP_TARGET=helm: every image the installation runs, from this release's verified blobs, into the cluster node: the
 # platform and infrastructure images suite.json pins, the installer's helper image (its operator Pods), and each
 # application's image at the platform manifest the verified source index names for this architecture.
@@ -203,7 +207,8 @@ release_node_images() {
         reference=$(jq -er --arg name "$name" '.images[$name]' "$verified")
         release_node_load "$reference" "${reference%@*}" "${reference#*@}" "$arch"
     done
-    release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$arch"
+    release_node_python "$arch"
+    [[ "${1:-}" != platform ]] || return 0
     # The fetch cache can contain a newer release. Restore uses the verified
     # directory source already preserved in the installation's backup.
     local index=$store/index.json

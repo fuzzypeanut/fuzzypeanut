@@ -106,9 +106,10 @@ preflight() {
 # its own builds.
 import_images() {
     if [[ "$fp_source" == release ]]; then release_node_images "$@"; return; fi
-    local image missing=() component app
-    local images=()
-    for component in identity "$auth_image" authorization audit registry shell deployment-controller "${apps[@]}"; do
+    local image missing=() component
+    local images=() components=(identity "$auth_image" authorization audit registry shell deployment-controller)
+    if [[ "${1:-}" != platform ]]; then components+=("${apps[@]}"); fi
+    for component in "${components[@]}"; do
         images+=("fuzzypeanut-$component:$FP_SUITE_TAG")
     done
     for image in "${images[@]}"; do
@@ -396,6 +397,9 @@ start_platform() {
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"
     sync_inputs
+    # The node may have collected stopped services during a restore or while
+    # the suite was offline. Each workload rechecks its own approved image.
+    import_images platform
     database_up
     if ! done_stage audit-writers-registry; then
         # Audit accepts a writer only for a key admitted in its own database as well as listed in its trust.
@@ -420,11 +424,17 @@ start_platform() {
 }
 # Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
 platform_ready() {
-    local spec
+    local spec pull=IfNotPresent
     sync_runtime operator
-    spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg script "$ready_check" --argjson base "$pod_security" \
+    # Between checks the helper has no running Pod to protect its image.
+    if [[ "$fp_source" == release ]]; then
+        release_node_python "$(architecture)"
+        pull=Never
+    fi
+    spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg pull "$pull" \
+        --arg script "$ready_check" --argjson base "$pod_security" \
         --argjson security "$container_security" '$base + {
-        containers: [{name: "ready", image: $image, imagePullPolicy: "IfNotPresent", securityContext: $security,
+        containers: [{name: "ready", image: $image, imagePullPolicy: $pull, securityContext: $security,
             command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
         volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')

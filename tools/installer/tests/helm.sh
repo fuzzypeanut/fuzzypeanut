@@ -261,7 +261,10 @@ $FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut
     contacts_host=$(sed -n '2p' "$FP_HOME/state/workload-contacts")
     workload_ready "$contacts_host" contacts "$contacts_image" "$FP_SUITE_TAG"
 )
-# The subsequent full restart must also recover without the image initially present.
+# Restart also needs the platform images, before application reconciliation.
+controller_image="docker.io/library/fuzzypeanut-deployment-controller:$(cat "$FP_HOME/tag")"
+$FP_CTR -n k8s.io images rm "$controller_image" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$controller_image") ]]
 $FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
 bash "$suite" start
 workloads_running 'after stop and start'
