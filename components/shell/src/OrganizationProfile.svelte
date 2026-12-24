@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import {administration, ApiError, type OrganizationProfile} from '../../sdk-typescript/src/index'
   import OrganizationAppearance from './OrganizationAppearance.svelte'
   import Button from '../../design-system/src/Button.svelte'
@@ -81,7 +82,7 @@
 {#if profile}
   <section class="fp-panel">
     <form class="fp-form" onsubmit={save}>
-      <label>Organization display name <input bind:value={input} required maxlength="120"></label>
+      <label data-setting={core.organizationName.id}>{core.organizationName.title} <input bind:value={input} required maxlength="120"></label>
       <Button type="submit" primary disabled={busy || !input.trim()}>Save organization profile</Button>
     </form>
   </section>

@@ -7,11 +7,11 @@ official-release.json at /official.json.
   trust              the Registry trust file for the release publisher keys, for exactly the org.fuzzypeanut
                      namespace; keys trusted before and no longer committed stay in it, revoked (R-11)
   source UID ARCH    the official local directory source, /owner/sources/official (file:///sources/official/): the
-                     verified index and, for each plugin version it lists, its manifest, every blob the manifest
+                     verified index and, for each non-revoked plugin version, its manifest, every blob the manifest
                      names by {path, digest} (frontend assets, migrations), its image index
                      and ARCH's platform manifest, configuration and layers, each checked against its digest. The
                      fetcher (group 999) reads it; nothing else does.
-  approvals UID      operator/APP-approval.json of each application version the index lists, for `suite.sh update`
+  approvals UID      operator/APP-approval.json for each active application version, for `suite.sh update`
 """
 from hashlib import sha256
 import json
@@ -127,13 +127,14 @@ def approval(manifest):
 
 
 def approvals(uid):
-    """operator/APP-approval.json for the one version of each application the verified index lists, which
-    `suite.sh update` approves when it replaces the application."""
+    """Approve the single active version of each application. Revoked versions in the verified
+    index are refusal records only: their manifests need not exist in the release."""
     prefix = official["namespace"] + "."
     for plugin in json.loads((release / "index.json").read_bytes())["plugins"]:
-        if not plugin["id"].startswith(prefix) or len(plugin["versions"]) != 1:
+        active = [version for version in plugin["versions"] if version.get("revoked") is not True]
+        if not plugin["id"].startswith(prefix) or len(active) != 1 or active[0].get("revoked") is not False:
             raise SystemExit(f"the release index lists an unexpected plugin entry: {plugin['id']}")
-        manifest = json.loads(blob(plugin["versions"][0]["manifest"]["digest"]).read_bytes())
+        manifest = json.loads(blob(active[0]["manifest"]["digest"]).read_bytes())
         secure(owner / "operator" / f"{plugin['id'].removeprefix(prefix)}-approval.json",
                json.dumps(approval(manifest)).encode(), int(uid))
 

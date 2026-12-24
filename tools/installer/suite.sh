@@ -495,7 +495,15 @@ bootstrap() {
     fi
 }
 
+upgrade_sign_in_policy() {
+    done_stage server-sign-in-policy && return 0
+    docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
+        -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-sign-in-policy
+    mark server-sign-in-policy
+}
+
 start_platform() {
+    upgrade_sign_in_policy
     # Installations created before Identity, fp_auth and the Registry wrote to Audit gain their writer keys here;
     # existing keys stay.
     configure audit-writers
@@ -511,6 +519,7 @@ start_platform() {
     # Authorization trusts the controller to bind each workload it enrolls to its plugin for the sharing directory
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
+    configure settings-gateway
     if ! done_stage authorization-controller; then
         dc up -d --wait postgres >/dev/null
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null

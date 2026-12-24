@@ -199,7 +199,7 @@ test('signed application declarations are fetched for one plugin in the selected
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 80,
+    shell: 82,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2
@@ -242,6 +242,37 @@ test('settings v1 uses the discovered path and the active organization for every
       assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
     }
   } finally { globalThis.fetch=previous }
+})
+
+test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {
+  const {administration, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const path = '/api/v1/admin/server-authentication-policy'
+  const proposed = {restricted:true,allowedProviders:['example']}
+  const challenge = {confirmation:'a'.repeat(64),organizations:['elsewhere']}
+  let response = {}
+  globalThis.fetch = async (url,options)=>{
+    assert.equal(url,path)
+    assert.equal(options.headers.get('X-FP-Organization'),'home')
+    if (options.method==='GET') return Response.json({revision:2})
+    assert.equal(options.method,'PUT')
+    assert.equal(options.headers.get('If-Match'),'"2"')
+    assert.equal(options.headers.get('Idempotency-Key'),'replay')
+    assert.deepEqual(JSON.parse(options.body),proposed)
+    return Response.json(response,{status:409})
+  }
+  try {
+    assert.deepEqual(await administration.serverAuthenticationPolicy('home'),{revision:2})
+    for (const patch of [{},{organizations:[]},{organizations:['x','x']},{organizations:[null]},
+                          {confirmation:''},{code:'SIGN_IN_LOCKOUT'}]) {
+      response={code:'LIMIT_CONFIRMATION_REQUIRED',...challenge,...patch}
+      await assert.rejects(administration.setServerAuthenticationPolicy('home',proposed,2,'replay'),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.deepEqual(error.limitConfirmation,Object.keys(patch).length ? undefined : challenge)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
 })
 
 test('personal appearance uses the organization on both methods and binds the write receipt', async () => {

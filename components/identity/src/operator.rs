@@ -14,6 +14,10 @@ pub async fn run(db: &PgPool, arguments: &[&str]) -> Result<()> {
     let mut user_id = None;
     let mut provider_id = None;
     let mut organization_id = None;
+    // Keep a reviewed server change and organization provider edits in one ordering.
+    if matches!(*command, "restrict-organization" | "approve-provider" | "disallow-provider") {
+        sqlx::query("SELECT singleton FROM server_auth_policy WHERE singleton FOR SHARE").fetch_one(&mut *tx).await?;
+    }
     match (*command, args) {
         ("bootstrap-enrollment", [target, provider, credential_file]) => {
             ensure!(identifier(provider), "invalid enrollment provider");

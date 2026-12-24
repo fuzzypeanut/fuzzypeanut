@@ -74,6 +74,8 @@ A good model to copy is a recent app such as [Files](../components/files) or [Ma
 
 Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
 
+The workspace and administrative Gateways present different TLS client certificates issued by the same workload CA. A plugin that accepts requests from both must authenticate both clients. The certificate identifies the transport peer. For each request, verify the signed, route-scoped delegation and check the caller's permission for the requested action and organization. For [managed settings](../contracts/settings/README.md), use Authorization's settings check, which also requires the administrative Gateway signer. Never infer administrative access from a certificate or a caller-supplied header.
+
 **Licensing your plugin.** FuzzyPeanut, its SDKs and its contracts are Apache-2.0, so you may license your own plugin however you choose, including under a proprietary or commercial license. Declare that license in the manifest's `license` field. The FuzzyPeanut name and logo are covered by [TRADEMARKS.md](../TRADEMARKS.md).
 
 ## Styling and components
