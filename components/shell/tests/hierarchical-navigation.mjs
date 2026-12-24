@@ -17,6 +17,7 @@ const entries = [manifest('files'), manifest('documents','files'), manifest('pre
 const browser = await chromium.launch({args:['--no-sandbox']})
 try {
   let filesAllowed = true
+  let personal = {revision:0, preferences:null}
   const context = await browser.newContext({viewport:{width:1440,height:900}})
   await context.route(origin + '/**', async route => {
     const url = new URL(route.request().url())
@@ -25,7 +26,16 @@ try {
       case '/api/v1/auth/methods': return respond({administration:false})
       case '/api/v1/session': return respond({actorId:'fixture-actor',expiresAt:'2030-01-01T00:00:00Z'})
       case '/api/v1/session/organizations': return respond({organizations:['test','other']})
-      case '/api/v1/session/appearance': return respond({revision:0,preferences:null})
+      case '/api/v1/session/personal-appearance': {
+        assert.equal(route.request().headers()['x-fp-organization'], 'test')
+        if (route.request().method()==='PUT') {
+          const {revision,preferences} = route.request().postDataJSON()
+          assert.equal(revision, personal.revision)
+          assert.ok(route.request().headers()['idempotency-key'])
+          personal = {revision:revision+1, preferences}
+        }
+        return respond(personal)
+      }
       case '/api/v1/session/organization-appearance': return respond({allowOverrides:true})
       case '/api/v1/registry/contributions': {
         const parentVisible = filesAllowed && route.request().headers()['x-fp-organization'] === 'test'
@@ -60,13 +70,18 @@ try {
   assert.equal(await button('Files').getAttribute('aria-expanded'),'false')
   assert.equal(await link('Documents').count(),0)
   await button('Files').focus()
+  const persisted = page.waitForResponse(r=>r.url().endsWith('/session/personal-appearance') && r.request().method()==='PUT')
   await page.keyboard.press('Enter')
+  assert.equal((await persisted).status(),200)
+  assert.deepEqual(personal.preferences.navigation, {collapsed:false,expanded:[prefix+'files']})
   await link('Documents').waitFor()
   const group = page.locator('[id="fp-navigation-children-org.fuzzypeanut.files"]')
   assert.equal(await group.getByRole('link',{name:'Documents'}).count(),1)
   const icons=await group.locator(':scope > li > a [data-icon], :scope > li > div > a [data-icon]').evaluateAll(nodes=>nodes.map(node=>node.dataset.icon))
   assert.deepEqual(icons,['documents','presentations','spreadsheets'])
   assert.equal(await link('Files').locator('[data-icon]').getAttribute('data-icon'),'files')
+  // Reload without a device cache so the expansion has to come from the member's saved preferences.
+  await page.evaluate(()=>localStorage.clear())
   await page.reload()
   await link('Documents').waitFor()
   await link('Files').click()
