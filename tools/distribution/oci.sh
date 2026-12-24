@@ -28,7 +28,6 @@ build_oci() {
     printf '\nCOPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/%s/\n' "$image" >>"$work/Dockerfile"
     # Every image says what it is (PRD 0040 R-7): no image of this repository is a production release.
     docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
-        --label "org.opencontainers.image.description=FuzzyPeanut $image: development release, not for production" \
         --label "org.opencontainers.image.source=$source_url" \
         --label "org.opencontainers.image.revision=$source_revision" \
         --build-context "fp-notices=$work/notices" \

@@ -30,12 +30,22 @@ for config in "$@"; do
 done
 license=$(docker run --rm --network none -v "$tree/Cargo.toml:/Cargo.toml:ro" \
     python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
-    python -I -c 'import tomllib; print(tomllib.load(open("/Cargo.toml", "rb"))["package"]["license"])')
+    python -I -c '
+import tomllib
+with open("/Cargo.toml", "rb") as manifest:
+    cargo = tomllib.load(manifest)
+license = cargo.get("package", {}).get("license")
+if license == {"workspace": True}:
+    license = cargo.get("workspace", {}).get("package", {}).get("license")
+if not isinstance(license, str) or not license.strip():
+    raise SystemExit("Cargo.toml needs an SPDX expression in package.license for the OCI label")
+print(license)')
 echo "Building $repository at $revision for linux/$arch"
 export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
 bash "$distribution/notices.sh" --standalone "$tree" "$image" "$arch" "$work/notices" "$@"
 build_oci "$work" "$arch" "$image" "$tree" "$tree/Dockerfile" "https://github.com/$repository" "$revision" \
+    --label "org.opencontainers.image.description=$repository: development release, not for production" \
     --label "org.opencontainers.image.licenses=$license" --tag "ghcr.io/$repository:git-$revision"
 if [[ $# -gt 0 ]]; then
     docker buildx build --platform "linux/$arch" --file "$tree/Web.Dockerfile" --output "type=local,dest=$work/web" "$tree"

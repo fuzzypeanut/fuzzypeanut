@@ -55,6 +55,7 @@ fi
 export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
 build_oci "$work" "$arch" "$image" "$tree/$context" "$tree/$dockerfile" "$source_url" "$source_revision" \
+    --label "org.opencontainers.image.description=FuzzyPeanut $image: development release, not for production" \
     --label org.opencontainers.image.licenses=Apache-2.0 --tag "ghcr.io/fuzzypeanut/$image:git-$revision" "${args[@]}"
 printf '%s\n' "$revision" >"$work/$image.revision"
 mv "$work/$image.oci.tar" "$work/$image.digest" "$work/$image.revision" "$work/$image.notices.tar" "$output/"

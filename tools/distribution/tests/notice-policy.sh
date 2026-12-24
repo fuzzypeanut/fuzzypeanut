@@ -75,5 +75,13 @@ cp "$app/Dockerfile" "$app/Web.Dockerfile"
         exit 1
     fi
     grep -q 'configuration in the committed tree' <<<"$log"
+    sed -i 's/^license = .*/license-file = "LICENSE"/' Cargo.toml
+    git add Cargo.toml vite.config.ts
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -q -s -m 'File license fixture'
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" vite.config.ts 2>&1); then
+        echo 'FAIL: accepted an image without an SPDX label' >&2
+        exit 1
+    fi
+    grep -q 'needs an SPDX expression in package.license' <<<"$log"
 )
 echo 'PASS standalone image builds require the committed web notice inputs'
