@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {checkedEffective, editable, inputFor, personalValue} from '../src/personal-setting.ts'
+import {checkedEffective, editable, inputFor, personalValue, managedDraft, managedValue, mayLock} from '../src/setting-value.ts'
 
 const common={id:'org.example.notes.view',title:'View',description:'A preference',levels:['server','organization','personal']}
 const view={...common,rule:'override',type:'choice',choices:['Grid','List']}
@@ -55,4 +55,32 @@ test('the line editor keeps inherited entries separate and accepts 10,000 person
   assert.throws(()=>inputFor(list,['line\nbreak'],merged))
   assert.throws(()=>inputFor(list,[''],merged))
   assert.throws(()=>checkedEffective(list,[{source:'other',value:'a'}]))
+})
+
+test('changed application policies retain their signed kind and only higher levels can lock',()=>{
+  for (const level of ['server','organization']) {
+    const stored = {value:'List',locked:true}
+    const draft = managedDraft(view,level,stored)
+    assert.deepEqual(managedValue(view,level,draft),stored)
+    assert.deepEqual(managedValue(list,level,managedDraft(list,level,['one','two'])),['one','two'])
+    assert.throws(()=>managedValue(view,level,{...draft,input:'unknown'}))
+    assert.throws(()=>managedDraft(list,level,['first\nsecond']))
+    assert.throws(()=>managedDraft({...view,levels:['personal']},level,stored))
+    assert.throws(()=>managedValue({...view,referenceType:'calendar'},level,draft))
+  }
+  const twoLevels = {...view,levels:['server','organization']}
+  assert.equal(mayLock(twoLevels,'server'),true)
+  assert.equal(mayLock(twoLevels,'organization'),false)
+  assert.throws(()=>managedValue(twoLevels,'organization',{input:'List',locked:true}))
+})
+
+test('managed limits preserve zero and one-sided bounds and reject empty, nonfinite and inverted ranges',()=>{
+  const field = {...common,rule:'limit',type:'number'}
+  for (const bounds of [{min:0},{max:-1},{min:0,max:0},{min:0.5,max:1}]) {
+    assert.deepEqual(managedValue(field,'organization',managedDraft(field,'organization',bounds)),bounds)
+  }
+  for (const [min,max] of [['',''],['7','3'],['','Infinity'],['NaN','']]) {
+    assert.throws(()=>managedValue(field,'server',{input:'',locked:false,min,max}))
+  }
+  assert.throws(()=>managedDraft(field,'organization',0))
 })

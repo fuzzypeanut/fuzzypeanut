@@ -50,6 +50,10 @@ export function inputFor(field: Declaration, stored: pluginSettings.Layer | plug
   const current = resolved && 'value' in resolved ? resolved.value : undefined
   const locked = resolved && 'locked' in resolved && resolved.locked
   const value = locked ? current : stored ?? (field.rule === 'override' ? current : undefined)
+  return displayInput(field,value)
+}
+
+function displayInput(field: Declaration, value: unknown) {
   if (value === undefined) return ''
   if (!matches(field,value)) throw new Error('Unexpected personal value')
   if (Array.isArray(value)) {
@@ -62,18 +66,70 @@ export function inputFor(field: Declaration, stored: pluginSettings.Layer | plug
 
 export function personalValue(field: Declaration, draft: string, resolved: Effective): pluginSettings.Layer {
   if (!editable(field) || resolved && 'locked' in resolved && resolved.locked) throw new Error('Read only')
+  const value = parseInput(field,draft)
+  if (typeof value==='number' && resolved && 'min' in resolved && (resolved.min !== null && value < resolved.min ||
+    resolved.max !== null && value > resolved.max)) throw new Error('Outside the permitted range')
+  return field.rule === 'override' ? {value, locked:false} : value
+}
+
+function parseInput(field: Declaration, draft: string): Value {
   let value: Value = draft
   if (field.type === 'boolean') {
     if (draft !== 'true' && draft !== 'false') throw new Error('Choose on or off')
     value = draft === 'true'
   } else if (field.type === 'number') {
     value = draft.trim() ? Number(draft) : NaN
-    if (resolved && 'min' in resolved && (resolved.min !== null && value < resolved.min ||
-      resolved.max !== null && value > resolved.max)) throw new Error('Outside the permitted range')
   } else if (field.type === 'list') {
     value = draft === '' ? [] : draft.replace(/\n$/, '').split('\n')
     if (value.some(item=>!item || item.includes('\r'))) throw new Error('Use one entry per line')
   }
   if (!matches(field,value)) throw new Error('Invalid value')
-  return field.rule === 'override' ? {value, locked:false} : value
+  return value
+}
+
+export type ManagedLevel = 'server' | 'organization'
+export type Draft = {input:string; locked:boolean; min:string; max:string}
+
+export function mayLock(field: Declaration, level: ManagedLevel) {
+  return field.rule === 'override' && field.levels.some(item=>item==='personal' || level==='server' && item==='organization')
+}
+
+export function managedDraft(field:Declaration, level:ManagedLevel,
+  stored:pluginSettings.Layer|pluginSettings.ResourceValues|undefined):Draft {
+  if (!field.levels.includes(level) || field.referenceType) throw new Error('Not editable at this level')
+  const draft = {input:'', locked:false, min:'', max:''}
+  if (stored === undefined) return draft
+  if (field.rule==='limit') {
+    if (!stored || typeof stored!=='object' || !('min' in stored || 'max' in stored)) throw new Error('Invalid bounds')
+    draft.min = stored.min === undefined ? '' : String(stored.min)
+    draft.max = stored.max === undefined ? '' : String(stored.max)
+  } else if (field.rule==='override') {
+    if (!stored || typeof stored!=='object' || !('value' in stored)) throw new Error('Invalid override')
+    draft.locked = stored.locked ?? false
+    draft.input = displayInput(field,stored.value)
+  } else {
+    if (typeof stored==='object' && !Array.isArray(stored)) throw new Error('Invalid value')
+    draft.input = displayInput(field,stored)
+  }
+  return draft
+}
+
+export function managedValue(field:Declaration, level:ManagedLevel, draft:Draft):pluginSettings.Layer {
+  if (!field.levels.includes(level) || field.referenceType || draft.locked && !mayLock(field,level)) {
+    throw new Error('Not editable at this level')
+  }
+  if (field.rule==='limit') {
+    const bounds:{min?:number; max?:number} = {}
+    for (const key of ['min','max'] as const) {
+      if (!draft[key].trim()) continue
+      const value = Number(draft[key])
+      if (!Number.isFinite(value)) throw new Error('Invalid bound')
+      bounds[key] = value
+    }
+    if (bounds.min === undefined && bounds.max === undefined ||
+      bounds.min !== undefined && bounds.max !== undefined && bounds.min>bounds.max) throw new Error('Invalid range')
+    return bounds
+  }
+  const value = parseInput(field,draft.input)
+  return field.rule==='override' ? {value,locked:draft.locked} : value
 }

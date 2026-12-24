@@ -145,10 +145,15 @@ export async function mount(container, context) {
         manifest["settings"] = [
             {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
              "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
+            {"id":plugin+".days", "title":"History days", "description":"Days of event history.",
+             "type":"number", "rule":"limit", "levels":["server","organization","personal"]},
+            {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
+             "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
              "type":"text", "levels":["personal"], "private":True}]
         manifest["registrations"]["routes"][0]["methods"].append("PUT")
         managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
+        managed_replies = {}
     personal_path = f"/api/v1/plugins/{plugin}/summary/settings"
     if test_configuration:
         # More than 16 KiB. The ordinary catalog must never carry these payloads.
@@ -297,7 +302,8 @@ export async function mount(container, context) {
                 self.wfile.write(body)
 
             def managed_settings(self):
-                if not self.settings_actor():
+                actor = self.settings_actor()
+                if not actor:
                     return
                 level = self.path.removeprefix(configuration_path + "/")
                 current = managed[level]
@@ -310,8 +316,28 @@ export async function mount(container, context) {
                         self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
                                                     "confirmation":"opaque","organizations":["foreign-organization"]})
                         return
+                    replay = (actor, level, data["requestId"])
+                    if replay in managed_replies:
+                        command, reply = managed_replies[replay]
+                        if command == data:
+                            self.settings_response(200,reply)
+                        else:
+                            self.settings_response(409,{"code":"REQUEST_ID_REUSED"})
+                        return
                     if current["revision"] != data["revision"]:
                         self.settings_response(409, {"code":"STALE_REVISION"})
+                        return
+                    # Two scoped responses from the synthetic settings v1 application.
+                    days = plugin+".days"
+                    bounds = data["values"].get(days) or {}
+                    if level == "organization" and bounds.get("min",0) > 365:
+                        self.settings_response(409,{"code":"LIMIT_CONFLICT","min":0,"max":365})
+                        return
+                    if (level == "server" and bounds.get("max") == 7 and
+                            managed["organization"]["values"].get(days,{}).get("min",0) > 7 and
+                            data.get("confirmation") != "review-seven"):
+                        self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
+                                                    "confirmation":"review-seven","organizations":[org]})
                         return
                     current["revision"] += 1
                     for key, value in data["values"].items():
@@ -319,6 +345,7 @@ export async function mount(container, context) {
                             current["values"].pop(key,None)
                         else:
                             current["values"][key] = value
+                    managed_replies[replay] = (data,json.loads(json.dumps(current)))
                 self.settings_response(200,current)
 
             def personal_settings(self):

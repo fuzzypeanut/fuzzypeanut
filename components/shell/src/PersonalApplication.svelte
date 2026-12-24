@@ -4,8 +4,9 @@
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
+  import SettingInput from './SettingInput.svelte'
   import {workspaceAddress} from './workspace-route'
-  import {checkedEffective, editable, inputFor, levelName, personalValue, type Declaration} from './personal-setting'
+  import {checkedEffective, editable, inputFor, levelName, personalValue, type Declaration} from './setting-value'
 
   let {organization, application}: {organization:string; application:ApplicationSummary} = $props()
   let open = $state(false)
@@ -31,7 +32,6 @@
   })
   const lock = $derived(current && 'locked' in current && current.locked ? current.source : null)
   const bounds = $derived(current && 'min' in current ? current : null)
-  const listHelp = $props.id()
   let lifetime: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -213,27 +213,7 @@
           {#if lock}<Status>Locked by {levelName[lock]}. Your personal choice is preserved.</Status>{/if}
           {@const disabled = saving || !!pending || stale || !!lock}
           <form class="fp-form" onsubmit={event=>{event.preventDefault();void save()}}>
-            <label>{field.title}
-              {#if field.type === 'boolean'}
-                <select value={draft} {disabled} onchange={e=>draft=e.currentTarget.value} required>
-                  <option value="" disabled>Choose a value</option>
-                  <option value="true">On</option><option value="false">Off</option>
-                </select>
-              {:else if field.type === 'choice'}
-                <select value={draft} {disabled} onchange={e=>draft=e.currentTarget.value} required>
-                  <option value="" disabled>Choose a value</option>
-                  {#each field.choices ?? [] as choice}<option value={choice}>{choice}</option>{/each}
-                </select>
-              {:else if field.type === 'number'}
-                <input type="number" value={draft} min={bounds?.min ?? undefined} max={bounds?.max ?? undefined}
-                  step="any" {disabled} required oninput={e=>draft=e.currentTarget.value}>
-              {:else if field.type === 'list'}
-                <textarea rows="6" aria-describedby={listHelp} bind:value={draft} {disabled}></textarea>
-              {:else}
-                <textarea rows="2" bind:value={draft} {disabled}></textarea>
-              {/if}
-            </label>
-            {#if field.type === 'list'}<p id={listHelp}>One entry per line, up to 10,000 entries.</p>{/if}
+            <SettingInput {field} {disabled} {bounds} bind:draft />
             <div class="fp-actions">
               <Button primary type="submit" {disabled}>Save personal setting</Button>
               <Button disabled={disabled || !snapshot || !Object.hasOwn(snapshot.values,selected)} onclick={()=>save(true)}>

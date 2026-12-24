@@ -320,6 +320,28 @@ test('personal appearance uses the organization on both methods and binds the wr
   } finally { globalThis.fetch = previous }
 })
 
+test('managed settings retain only explicit, ordered numeric bounds on a limit conflict', async () => {
+  const {shell, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const params = {level:'organization', plugin:'org.example.notes', organization:'home',
+    body:{requestId:crypto.randomUUID(), revision:0, values:{'org.example.notes.days':{max:9}}}}
+  try {
+    for (const [status,code,min,max,valid] of [[409,'LIMIT_CONFLICT',null,7,true],
+        [409,'LIMIT_CONFLICT',0,null,true],[409,'LIMIT_CONFLICT',3,3,true],
+        [409,'LIMIT_CONFLICT',-1,-2,false],[409,'LIMIT_CONFLICT',undefined,3,false],
+        [409,'LIMIT_CONFLICT',null,'3',false],[400,'LIMIT_CONFLICT',0,null,false],
+        [409,'STALE_REVISION',0,9,false]]) {
+      globalThis.fetch = async ()=>Response.json({code,min,max,secret:'unrelated'},{status})
+      await assert.rejects(shell.writeManagedSettings(params),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.deepEqual(error.limitRange,valid ? {min,max} : undefined)
+        assert.doesNotMatch(JSON.stringify(error),/unrelated/)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
+})
+
 test('facades keep their established wire requests', async () => {
   const {administration, pluginConfiguration, readAudit} = await import('../dist/index.js')
   const previous = globalThis.fetch
