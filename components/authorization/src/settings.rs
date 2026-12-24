@@ -91,12 +91,9 @@ async fn decide(
         return denied();
     }
     let org = &claims.organization_id;
-    let action = match request.permission {
-        Permission::Server if app.settings_admin_organization.as_ref() != Some(org) => return denied(),
-        Permission::Server => "platform.settings.server.manage",
-        Permission::Organization => "platform.settings.organization.manage",
-        Permission::Diagnose => "platform.settings.diagnose",
-    };
+    if matches!(request.permission, Permission::Server) && app.settings_admin_organization.as_ref() != Some(org) {
+        return denied();
+    }
     // One primary snapshot for the route, the independent grant and any diagnostic target.
     let snapshot = sqlx::query_as::<_, (i64, DbJson<Policy>)>(
         "SELECT revision,snapshot FROM organization_policy WHERE organization_id=$1 AND NOT pg_is_in_recovery()",
@@ -106,8 +103,12 @@ async fn decide(
         Ok(None) => return denied(),
         _ => return unavailable(),
     };
-    let authorized = policy.permits(actor, route, &app.ceiling)
-        && policy.permits(actor, &admin::organization_check(org, action), &app.ceiling);
+    let global = |action| policy.permits(actor, &admin::organization_check(org, action), &app.ceiling);
+    let authorized = policy.permits(actor, route, &app.ceiling) && match request.permission {
+        Permission::Server => global("platform.settings.server.manage"),
+        Permission::Organization => policy.permits_organization_settings(actor, route, &app.ceiling),
+        Permission::Diagnose => global("platform.settings.diagnose"),
+    };
     // The route's private group admission is consulted only for an authorized diagnosis.
     let allowed = if !authorized {
         false

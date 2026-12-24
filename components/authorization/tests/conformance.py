@@ -590,9 +590,10 @@ def main():
         permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
                        "diagnose": "platform.settings.diagnose"}
         actions = [use, *permissions.values()]
+        administer = "org.example.notes.administer"
         runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller",
                        FP_SETTINGS_GATEWAY_ISSUER="gateway")
-        (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
+        (folder / "ceiling.json").write_text(json.dumps({"allow": [*actions, administer]}))
         other_signer = "fp.workload." + "b" * 64
         (folder / "trust.json").write_text(json.dumps({
             name: {"public_key_file": str(public), "scopes": ["authorization:check"]}
@@ -747,6 +748,41 @@ def main():
                     assert authorize("server")[0] == 503
                     assert group_access()[0] == 503
                 assert authorize("server")[1]["decision"] == "allow"
+
+                # Start with an exact pre-existing application administration grant.
+                # The member has no platform action in their scopes or entitlements.
+                bound = {"plugin": "org.example.notes",
+                         "settings": {"routeId": "notes", "action": use},
+                         "administration": {"routeId": "manage", "action": administer}}
+                grants = [dict(actorId=actor, effect="allow", action=a, resource=r)
+                          for a, r in ((use, route(home)), (administer, dict(route(home), id="manage")))]
+                existing = {"organization": {"allow": [use, administer, permissions["organization"]]},
+                            "members": {actor: {"scopes": {"allow": [use, administer]}}, target: {"scopes": {}}},
+                            "groups": {}, "entitlements": grants}
+                install(16, target=home, snapshot=existing)
+                assert authorize("organization")[1]["decision"] == "deny"
+                configured = dict(existing, organization_settings_grants=[bound])
+                for bad in ([bound, bound], [dict(bound, administration=bound["settings"])],
+                            [dict(bound, administration={"routeId": "manage", "action": "org.example.other.manage"})],
+                            [dict(bound, administration={"routeId": "manage", "action": permissions["server"]})]):
+                    install(17, target=home, snapshot=dict(existing, organization_settings_grants=bad), allowed=False)
+                install(17, target=home, snapshot=configured)
+                assert authorize("organization")[1]["decision"] == "allow"
+                assert authorize("organization", delegated_by="workspace-gateway")[0] == 403
+                assert authorize("organization", extra={"administration": bound["administration"]})[0] == 400
+                for name in ("server", "diagnose"):
+                    assert authorize(name)[1]["decision"] == "deny"
+                refused = dict(actorId=actor, effect="deny", action=permissions["organization"],
+                               resource=dict(organization, organizationId=home, id=home))
+                for expected, rules in enumerate((grants[:1], grants[1:], [*grants, refused],
+                                                  [*grants, dict(grants[1], effect="deny")]), 18):
+                    install(expected, target=home, snapshot=dict(configured, entitlements=rules))
+                    assert authorize("organization")[1]["decision"] == "deny"
+                install(22, target=home, snapshot=configured)
+                assert authorize("organization")[1]["decision"] == "allow"
+                install(23, target=home, snapshot=existing)
+                assert authorize("organization")[1]["decision"] == "deny"
+                print("PASS a live operator binding preserves the exact application grant without server or diagnostic rights")
                 subprocess.run([executable, "workload-key", "withdraw", "fixture", "caller", str(public)],
                                env=admin, check=True)
                 assert authorize("server")[0] == 401

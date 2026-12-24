@@ -90,6 +90,27 @@ pub struct RouteAction {
     pub route_id: String,
 }
 
+/// Operator policy only. An application cannot nominate a permission in a
+/// request. Each binding names two distinct routes of the same application.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OrganizationSettingsGrant {
+    plugin: String,
+    settings: RouteAction,
+    administration: RouteAction,
+}
+
+impl OrganizationSettingsGrant {
+    fn valid(&self) -> bool {
+        permission(&self.plugin) && !self.plugin.starts_with("platform.")
+            && self.settings.action != self.administration.action
+            && self.settings.route_id != self.administration.route_id
+            && [&self.settings, &self.administration].iter().all(|route|
+                crate::identifier(&route.route_id) && permission(&route.action)
+                && route.action.starts_with(&format!("{}.", self.plugin)))
+    }
+}
+
 /// Most route actions one plugin may have admitted.
 const MAX_PLUGIN_ACTIONS: usize = 64;
 
@@ -145,6 +166,8 @@ pub struct Policy {
     /// Route actions administrators admitted for each installed plugin, by plugin ID.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     application_actions: HashMap<String, HashSet<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    organization_settings_grants: Vec<OrganizationSettingsGrant>,
 }
 
 /// Organization-owned directory visibility applied in addition to resource authorization.
@@ -385,7 +408,10 @@ impl Policy {
         ids
     }
     pub fn valid(&self, organization: &str) -> bool {
+        let mut bound = HashSet::new();
         self.organization.valid() && self.sharing_directory.as_ref().is_none_or(SharingDirectory::valid)
+            && self.organization_settings_grants.len() <= 256
+            && self.organization_settings_grants.iter().all(|g| g.valid() && bound.insert(&g.plugin))
             && self.application_actions.len() <= 256
             && self.application_actions.iter().all(|(plugin, actions)| permission(plugin)
                 && !plugin.starts_with("platform.") && actions.len() <= MAX_PLUGIN_ACTIONS
@@ -424,10 +450,16 @@ impl Policy {
     }
 
     pub fn permits(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> bool {
-        let Some(member) = self.members.get(&actor) else { return false };
+        self.decision(actor, check, ceiling) == Some(true)
+    }
+
+    // An explicit refusal or a missing ceiling (None) must never fall
+    // through to an application-specific grant. Some(false) is no grant.
+    fn decision(&self, actor: Uuid, check: &Check, ceiling: &Scope) -> Option<bool> {
+        let member = self.members.get(&actor)?;
         let action = &check.action;
-        if check.organization_id != check.resource.organization_id { return false; }
-        let Some(grant) = self.action_grant(member, action, ceiling) else { return false };
+        if check.organization_id != check.resource.organization_id { return None; }
+        let grant = self.action_grant(member, action, ceiling)?;
         // An account rule needs an action grant from the member's scopes or roles. A group rule is itself
         // the operator's grant of that exact action and resource to the group's current members.
         let mut allowed = false;
@@ -436,11 +468,29 @@ impl Policy {
             let by_group = rule.group_id.as_ref().is_some_and(|group| member.group_ids.contains(group));
             if rule.actor_id != Some(actor) && !by_group { continue; }
             if rule.effect == Effect::Deny {
-                return false;
+                return None;
             }
             allowed |= grant || by_group;
         }
-        allowed
+        Some(allowed)
+    }
+
+    /// The caller checks the interactive route separately. Its permission
+    /// alone never gives settings access. Re-evaluate the operator-selected
+    /// administration entitlement in this same organization snapshot.
+    pub fn permits_organization_settings(&self, actor: Uuid, route: &Check, ceiling: &Scope) -> bool {
+        let org = &route.organization_id;
+        let manage = crate::admin::organization_check(org, "platform.settings.organization.manage");
+        match self.decision(actor, &manage, ceiling) {
+            Some(true) => return true,
+            None => return false,
+            Some(false) => {}
+        }
+        self.organization_settings_grants.iter().any(|g|
+            route.resource.owner == g.plugin && route.action == g.settings.action
+            && route.resource == self.route_resource(org, &g.plugin, &g.settings.route_id)
+            && self.permits(actor, &Check { organization_id: org.clone(), action: g.administration.action.clone(),
+                resource: self.route_resource(org, &g.plugin, &g.administration.route_id) }, ceiling))
     }
 }
 
@@ -479,6 +529,59 @@ mod tests {
 
     const MEMBER: &str = "8f9e3c0c-8a29-4d39-9a8e-111111111111";
     const OTHER: &str = "8f9e3c0c-8a29-4d39-9a8e-222222222222";
+
+    #[test]
+    fn a_bound_administrator_stays_inside_both_ceilings_and_its_exact_application() {
+        let actor = Uuid::parse_str(MEMBER).unwrap();
+        let manage = "platform.settings.organization.manage";
+        let use_app = "org.example.notes.use";
+        let admin = "org.example.notes.manage";
+        let actions = [manage, use_app, admin];
+        let scope: Scope = serde_json::from_value(json!({"allow": actions})).unwrap();
+        let route = |name: &str| json!({"organizationId":"home","owner":"org.example.notes",
+            "type":"platform.route","id":name,"capabilityVersion":"1.0.0"});
+        let mut policy: Policy = serde_json::from_value(json!({
+            "organization":{"allow":actions},
+            "members":{(MEMBER):{"scopes":{},"groupIds":["admins"]}},
+            "groups":{"admins":{}},
+            "entitlements":[{"groupId":"admins","action":admin,"effect":"allow","resource":route("admin")}],
+            "organization_settings_grants":[{"plugin":"org.example.notes",
+                "settings":{"routeId":"workspace","action":use_app},
+                "administration":{"routeId":"admin","action":admin}}]
+        })).unwrap();
+        assert!(policy.valid("home"));
+        let mut request: Check = serde_json::from_value(json!({
+            "organizationId":"home","action":use_app,"resource":route("workspace")
+        })).unwrap();
+        let bound = |policy: &Policy, route: &Check, ceiling: &Scope|
+            policy.permits_organization_settings(actor, route, ceiling);
+        assert!(bound(&policy, &request, &scope));
+        assert!(!policy.permits(actor, &crate::admin::organization_check("home", manage), &scope));
+        for (key, value) in [("owner","org.example.other"),("id","other"),
+            ("organizationId","away"),("capabilityVersion","2.0.0"),("type","platform.organization")] {
+            let mut resource = route("workspace");
+            resource[key] = json!(value);
+            let other = Check { organization_id:"home".into(), action:use_app.into(),
+                resource:serde_json::from_value(resource).unwrap() };
+            assert!(!bound(&policy, &other, &scope));
+        }
+        request.action = "org.example.notes.other".into();
+        assert!(!bound(&policy, &request, &scope));
+        request.action = use_app.into();
+        for action in [manage, admin] {
+            let mut reduced = scope.clone();
+            reduced.allow.remove(action);
+            assert!(!bound(&policy, &request, &reduced));
+            policy.organization.deny.insert(action.into());
+            assert!(!bound(&policy, &request, &scope));
+            policy.organization.deny.remove(action);
+            policy.groups.get_mut("admins").unwrap().deny.insert(action.into());
+            assert!(!bound(&policy, &request, &scope));
+            policy.groups.get_mut("admins").unwrap().deny.remove(action);
+        }
+        policy.members.get_mut(&actor).unwrap().group_ids.clear();
+        assert!(!bound(&policy, &request, &scope));
+    }
 
     #[test]
     fn settings_grants_are_independent_and_tenant_bound() {

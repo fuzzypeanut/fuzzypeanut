@@ -23,7 +23,7 @@
     "/api/v1/authorization/settings/check": {
       "post": {
         "operationId": "checkSettingsPermission",
-        "description": "Check the interactive subject's live application route and one independent settings permission together. Identity must have delegated to the configured administration Gateway. Server requires the installation administration organization. Organization and diagnosis use the signed organization. Only diagnosis names a target member. This decision cannot be cached or used for platform mutations.",
+        "description": "Check the interactive subject's live application route and one independent settings permission together. Identity must have delegated to the configured administration Gateway. Server requires the installation administration organization. Organization and diagnosis use the signed organization. An operator policy may bind an independent application administration grant to the exact organization settings route. The caller cannot select this grant. Only diagnosis names a target member. This decision cannot be cached or used for platform mutations.",
         "security": [{"delegation": []}],
         "requestBody": {
           "required": true,
