@@ -139,8 +139,6 @@ FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}'
 
 # Install order: capability providers before their consumers.
 apps=(contacts documents spreadsheets presentations files mail calendar)
-declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
-    [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # shellcheck source=tools/installer/components.sh
 source "$installer/components.sh"
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
@@ -192,17 +190,9 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
-# The local directory source's publisher (publish.py); reads standard input for install-index. Each application's
-# packager runs from the source its image was built from, at /components/DIR.
+# The platform publisher reads standard input for install-index.
 publisher() {
-    local mounts=() app directory
-    if [[ "$1" == package ]]; then
-        for app in "${apps[@]}"; do
-            directory=$(component_source "$app") || fail "The source of $app is not available."
-            mounts+=(-v "$directory:/components/${source_dir[$app]}:ro")
-        done
-    fi
-    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" "${mounts[@]}" \
+    docker run --rm -i --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/publish.py:/publish.py:ro" "$python_image" python -B /publish.py "$@"
 }
 fp_target=compose
@@ -571,7 +561,8 @@ publish_app() {
     docker save "fuzzypeanut-$app:$FP_SUITE_TAG" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
         -v "$incoming/blobs:/blobs" --entrypoint tar "$postgres_image" -xf - -C /blobs --strip-components=2 \
         --no-same-owner blobs/sha256
-    publisher package "$app" "${source_dir[$app]}" "$(source_version "$app")" "$image" "$(architecture)" "$(id -u)"
+    publish_component "$app" "$(source_version "$app")" "$image" "$(architecture)" \
+        "$FP_SECRETS_DIR" "$FP_SECRETS_DIR/ca/publisher.key" org.fuzzypeanut.fixture-key
     rm -rf "$incoming"
     mark "published/$app" "$(source_version "$app") $image"
 }
