@@ -580,8 +580,20 @@ publish_app() {
 # Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
 publish() {
     say 'Publishing the seven applications to the local source'
-    local app version image digest serial=0 recorded='' signer='' key
+    local app version image digest serial=0 recorded='' signer='' key plan=${1:-} original
     for app in "${apps[@]}"; do
+        if [[ -n "$plan" ]]; then
+            version=$(source_version "$app")
+            original=$(jq -r --arg plugin "org.fuzzypeanut.$app" --arg version "$version" '
+                .retire[] | select(.pluginId == $plugin and .version == $version and .source == "local") |
+                .manifestDigest // empty' <<<"$plan")
+            if [[ -n "$original" ]]; then
+                image=$(publisher retain "$app" "$version" "$original" "$(architecture)" "$(id -u)") ||
+                    fail "$app: cannot recover the original signed package from the local source."
+                mark "published/$app" "$version $image"
+                continue
+            fi
+        fi
         if [[ -f "$state/published/$app" ]]; then
             read -r version image <"$state/published/$app"
             if [[ "$version" == "$(source_version "$app")" ]]; then
@@ -1165,7 +1177,7 @@ update() {
             release_py source "$(id -u)" "$(architecture)"
             release_py approvals "$(id -u)"
         else
-            publish
+            publish "${replacements:-}"
         fi
         secure_sources
         configure_source

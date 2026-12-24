@@ -591,10 +591,13 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
         generation: i64,
         request: Option<String>,
         fence: Option<String>,
+        source: Option<String>,
+        manifest_digest: Option<String>,
         approval: sqlx::types::Json<Approval>,
     }
     let current = sqlx::query_as::<_, Current>("
         SELECT p.plugin,p.candidate,c.manifest,o.generation,r.request_id AS request,f.nonce::text AS fence,
+               s.source,s.command->>'manifestDigest' AS manifest_digest,
                jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs) AS approval
         FROM registry_approval p JOIN registry_organization o USING (organization)
         JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture
@@ -602,6 +605,8 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             AND e.candidate=p.candidate AND e.architecture=p.architecture AND e.architecture=$3
         LEFT JOIN registry_runtime_activation r ON r.organization=e.organization AND r.plugin=e.plugin AND r.target=$2
         LEFT JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
+        LEFT JOIN registry_source_install s ON s.organization=r.organization AND s.request_id::text=r.request_id
+            AND s.candidate=p.candidate AND s.architecture=p.architecture AND s.state='approved'
         WHERE p.organization=$1 AND NOT pg_is_in_recovery()")
         .bind(org).bind(target).bind(arch).fetch_all(db).await.map_err(unavailable)?;
     let generation = current.first().ok_or("OPERATION_UNKNOWN")?.generation;
@@ -614,7 +619,8 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             return Err("APPROVAL_REQUIRED");
         }
         retire.push(json!({"pluginId":plugin, "version":row.manifest["version"], "candidate":row.candidate,
-            "requestId":request, "fence":fence, "grants":row.approval.grants}));
+            "requestId":request, "fence":fence, "grants":row.approval.grants,
+            "source":row.source, "manifestDigest":row.manifest_digest}));
     }
     Ok(json!({"generation":generation, "retire":retire}))
 }
