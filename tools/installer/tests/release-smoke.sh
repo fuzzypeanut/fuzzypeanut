@@ -179,6 +179,24 @@ while read -r app pinned; do
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
 [[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
 
+# A tag can move between verification and Compose startup. Check both the requested
+# reference and the actual image of each service, including both sign-in endpoints.
+check_compose_images() {
+    [[ "$target" == compose ]] || return 0
+    local service reference digest id expected
+    expected=$(jq -er '.services | .fetcher = .registry | del(.postgres) | to_entries[] | "\(.key) \(.value.image)"' \
+        "$FP_HOME/verified-plan/compose-images.json")
+    while read -r service reference; do
+        digest=${reference#*@}
+        id=$(docker ps -q --filter "label=com.docker.compose.project=${FP_PROJECT:-fuzzypeanut}" \
+            --filter "label=com.docker.compose.service=$service")
+        [[ -n "$id" && "$(docker inspect "$id" --format '{{.Config.Image}} {{.Image}}')" == \
+            "fuzzypeanut-${reference#ghcr.io/fuzzypeanut/} $digest" ]] ||
+            { echo "$service does not run its verified image $reference" >&2; exit 1; }
+    done <<<"$expected"
+}
+check_compose_images
+
 # Every container of the running Pods in NAMESPACE (optionally only those matching SELECTOR) as {image, id}: its Pod
 # spec image and the image ID the node reports for it.
 containers() {
@@ -234,6 +252,7 @@ browser apps
 bash "$suite" backup "$work/backup"
 bash "$suite" restore "$work/backup" --replace-data
 healthy
+check_compose_images
 browser signin
 browser apps
 no_pulls "$since"
@@ -266,9 +285,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             [[ "$(docker image inspect "fuzzypeanut-$name:$1" --format '{{.Id}}')" == "$digest" ]] ||
                 { echo "fuzzypeanut-$name:$1 is not the release's image $digest" >&2; exit 1; }
         done
-        # Every running platform container runs VERSION's image.
-        images=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Image}}' | grep '^fuzzypeanut-' | sort -u)
-        [[ -n "$images" && -z "$(grep -v ":$1\$" <<<"$images" || true)" ]] || { printf 'running: %s\n' $images >&2; exit 1; }
+        check_compose_images
         while read -r app pinned; do
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
@@ -318,10 +335,27 @@ if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
     update_refused "${FP_TEST_UPDATE}update-tampered/" 'suite.json from .* is not a release signed' "$suite"
     update_refused "${FP_TEST_UPDATE}update-other-installer/" 'suite.json from .* names another installer' "$suite"
     [[ ! -e "$later_installer" ]] || { echo 'a refused update unpacked an installer' >&2; exit 1; }
+    # A backup's release tag can still exist while pointing at the wrong image.
+    # Refuse before teardown, including when the correct digest is also cached.
+    before=$(snapshot)
+    docker image tag "fuzzypeanut-fp-auth:$version" "fuzzypeanut-fp-auth:restore-check"
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$version"
+    status=0
+    bash "$suite" restore "$work/backup" --replace-data >"$work/refused-restore.log" 2>&1 || status=$?
+    docker image tag "fuzzypeanut-fp-auth:restore-check" "fuzzypeanut-fp-auth:$version"
+    docker image rm "fuzzypeanut-fp-auth:restore-check" >/dev/null
+    [[ $status != 0 && "$(snapshot)" == "$before" ]] &&
+        grep -q 'verified image of fuzzypeanut-fp-auth' "$work/refused-restore.log" ||
+        { cat "$work/refused-restore.log" >&2; exit 1; }
+    pass "Restore refused a reassigned provider tag before changing the installation"
     runs_release "$version"
     pass "A-52 ($target): update refused a tampered suite.json of $later and one naming another installer, unpacking nothing and changing nothing"
 
     started=$(date +%s)
+    # This dry-run update reuses the image digests. The old tag keeps the correct
+    # digest available even when the next tag happens to point at a different image.
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$later"
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-registry:$later"
     FP_RELEASE_URL=$later_url bash "$suite" update 2>&1 | tee "$work/update.out"
     grep -q "Verified the installer of $later; continuing the update with it" "$work/update.out"
     grep -q "Updated to $later" "$work/update.out"

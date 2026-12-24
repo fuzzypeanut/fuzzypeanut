@@ -165,12 +165,19 @@ mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/
 # FP_IDENTITY=oidc runs the OIDC adapters (oidc.compose.yaml); fp-auth and admin-auth are then never created.
 auth_overlay=
 if [[ "$FP_IDENTITY" == oidc ]]; then auth_overlay=$installer/oidc.compose.yaml; fi
-dc() {
+dc() (
+    local pinned=() images
+    if [[ "$fp_source" == release ]]; then
+        images=$(mktemp "$home/.compose-images.XXXXXXXX") || exit 1
+        trap 'rm -f -- "$images"' EXIT
+        release_compose_images <"$home/verified-plan/plan.json" >"$images" || fail 'Cannot resolve the verified Compose images.'
+        pinned=(-f "$images")
+    fi
     docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
         -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
         ${auth_overlay:+-f "$auth_overlay"} \
-        ${FP_COMPOSE_OVERRIDE:+-f "$FP_COMPOSE_OVERRIDE"} "$@"
-}
+        ${FP_COMPOSE_OVERRIDE:+-f "$FP_COMPOSE_OVERRIDE"} "${pinned[@]}" "$@"
+)
 operator() {
     local service=$1 database=$2
     shift 2
@@ -904,7 +911,10 @@ require_images() {
     local tag=$1 image missing=()
     shift
     # A release installation's application images live in its package store, from which the controller loads them.
-    [[ "$fp_source" == local ]] || set --
+    if [[ "$fp_source" == release ]]; then
+        require_release_images "$tag" <"$home/verified-plan/plan.json"
+        return
+    fi
     for image in identity "$auth_image" authorization audit registry shell deployment-controller "$@"; do
         docker image inspect "fuzzypeanut-$image:$tag" >/dev/null 2>&1 || missing+=("fuzzypeanut-$image:$tag")
     done
@@ -918,8 +928,12 @@ check_backup() {
     (cd "$source" && sha256sum --quiet -c SHA256SUMS) || fail 'The backup failed its checksum verification. Nothing was changed.'
     tag=$(tar xzOf "$source/installation.tar.gz" tag 2>/dev/null) || fail 'The backup cannot be read. Nothing was changed.'
     [[ "$tag" == "$revision" ]] || fail "This backup belongs to revision $tag. Restore it with that revision's own installer. Nothing was changed."
-    # shellcheck disable=SC2046
-    require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
+    if [[ "$fp_source" == release ]]; then
+        tar xzOf "$source/installation.tar.gz" verified-plan/plan.json | require_release_images "$tag"
+    else
+        # shellcheck disable=SC2046
+        require_images "$tag" $(tar tzf "$source/installation.tar.gz" | sed -n 's|^state/workload-\([a-z-]*\)$|\1|p')
+    fi
 }
 
 restore() {

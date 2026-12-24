@@ -102,16 +102,53 @@ release_image() {
     done
 }
 
+# Compose runs local aliases of the signed plan's images, including the provider used
+# before enrollment. Re-read the current plan after update or restore. No tag fallback.
+release_compose_images() {
+    jq -e --arg tag "${1:-}" '
+        if $tag != "" and .suite != $tag then error("Wrong release in verified plan") else . end |
+        .images as $images |
+        {identity:"identity", "fp-auth":"fp-auth", "admin-auth":"fp-auth",
+         authorization:"authorization", audit:"audit", registry:"registry", fetcher:"registry",
+         app:"shell", admin:"shell", controller:"deployment-controller", activator:"deployment-controller"}
+        | map_values(. as $name | $images[$name] |
+            if type == "string" and startswith("ghcr.io/fuzzypeanut/\($name)@") and
+                test("^[^@]+@sha256:[0-9a-f]{64}\\z") then
+                {image: sub("^ghcr.io/fuzzypeanut/"; "fuzzypeanut-"), pull_policy:"never"}
+            else error("Invalid verified image for \($name)") end)
+        | {services: .}'
+}
+
+# Before stopping the installation, check the actual images of the requested
+# revision. For rollback and restore the plan comes from the checked backup.
+require_release_images() {
+    local tag=$1 references reference
+    references=$(release_compose_images "$tag" | jq -er '[.services[].image] | unique[]') ||
+        fail "The verified plan of $tag is missing or invalid. Nothing was changed."
+    while read -r reference; do
+        [[ "$(docker image inspect "${reference%@*}:$tag" --format '{{.Id}}' 2>/dev/null)" == "${reference#*@}" ]] ||
+            fail "The verified image of ${reference%@*} for $tag is not available. Nothing was changed."
+    done <<<"$references"
+}
+
 # Loads REPOSITORY@TOP for ARCH from the store into the image store as NAME (a full repository:tag), unless it is
 # already there. The engine checks every blob against its digest while loading; NAME must then resolve to TOP.
 release_load() {
     local name=$1 repository=$2 top=$3 arch=$4
-    if docker image inspect "${name%:*}@$top" >/dev/null 2>&1 && docker image inspect "$name" >/dev/null 2>&1; then
-        return
+    local reference="${name%:*}@$top"
+    if docker image inspect "$reference" >/dev/null 2>&1; then
+        # A different tag can keep the expected digest in the store after NAME was reassigned.
+        if [[ "$(docker image inspect "$name" --format '{{.Id}}' 2>/dev/null)" != "$top" ]]; then
+            docker image tag "$reference" "$name" || fail "Restoring $name failed."
+        fi
+    else
+        release_image "$repository" "$top" "$arch"
+        release_archive "$name" "$top" | docker load -q >/dev/null || fail "Loading $name failed."
     fi
-    release_image "$repository" "$top" "$arch"
-    release_archive "$name" "$top" | docker load -q >/dev/null || fail "Loading $name failed."
-    docker image inspect "${name%:*}@$top" >/dev/null 2>&1 || fail "$name was not loaded as $top."
+    if [[ "$(docker image inspect "$name" --format '{{.Id}}')" != "$top" ]] ||
+        ! docker image inspect "$reference" >/dev/null 2>&1; then
+        fail "$name was not loaded as $top."
+    fi
 }
 
 # Writes an OCI layout archive of TOP, which release_image just fetched (with release_manifest, its platform
@@ -231,7 +268,7 @@ release_fetch() {
     fingerprint=$(jq -er .source.indexKeyFingerprint "$official")
     verify_index() {
         docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-            --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry:$FP_SUITE_TAG" \
+            --user "$(id -u):$(id -g)" -v "$store/index.json:/index.json:ro" "fuzzypeanut-registry@${reference#*@}" \
             verify-index /index.json "$fingerprint" "$@" 2>"$store/index.refusal"
     }
     # The refusal names the Registry's code: INDEX_KEY_MISMATCH for an index signed by another key than this
