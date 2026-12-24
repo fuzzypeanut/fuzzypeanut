@@ -234,6 +234,13 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
+# Simulate kubelet image garbage collection while a workload is stopped.
+# Remove only this test's locally built Contacts tag and approved digest alias.
+contacts_image=$(sed -n '5p' "$FP_HOME/state/workload-contacts")
+[[ "$contacts_image" =~ ^docker[.]io/fuzzypeanut-contacts@sha256:[0-9a-f]{64}$ ]]
+contacts_reference=docker.io/library/${contacts_image#docker.io/}
+$FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$contacts_reference") ]]
 bash "$suite" start
 workloads_running 'after stop and start'
 forward

@@ -105,7 +105,7 @@ preflight() {
 # A published release loads each from its verified blobs under its digest reference (release.sh); a checkout loads
 # its own builds.
 import_images() {
-    if [[ "$fp_source" == release ]]; then release_node_images; return; fi
+    if [[ "$fp_source" == release ]]; then release_node_images "$@"; return; fi
     local image missing=() component app
     local images=()
     for component in identity "$auth_image" authorization audit registry shell deployment-controller "${apps[@]}"; do
@@ -457,16 +457,28 @@ platform_stop() {
 # publishes), the digest reference the controller's Deployment runs (decision Q5). Only a digest of this build, its
 # image index or one of that index's manifests, is ever named, so the node never runs an image under another's digest.
 prepare_image() {
-    # A published release's application images are already in the node under their digest references (import_images).
-    [[ "$fp_source" == local ]] || return 0
-    local app=$1 reference=${2:-} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
+    local app=$1 reference=${2:-} tag=${3:-$FP_SUITE_TAG} entry="$FP_SECRETS_DIR/operator/source-entries/$1.json" built target
+    # A stopped Pod no longer protects its image from node garbage collection.
+    # On update its approved digest can belong to the previous release.
+    if [[ "$fp_source" == release ]]; then
+        if [[ -n "$reference" ]]; then
+            release_node_load "$(node_reference "$reference")" "${reference%@*}" "${reference#*@}" "$(architecture)"
+        else
+            release_node_applications "$(architecture)" "$FP_SECRETS_DIR/sources/official/index.json" "org.fuzzypeanut.$app"
+        fi
+        return
+    fi
     if [[ -z "$reference" ]]; then
         [[ -f "$entry" ]] || return 0
         reference=$(jq -er --arg arch "$(architecture)" '.version.images[0] | "\(.repository)@\(.platforms[$arch])"' "$entry")
     fi
-    built="docker.io/library/fuzzypeanut-$app:$FP_SUITE_TAG"
+    built="docker.io/library/fuzzypeanut-$app:$tag"
     target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
-    [[ -n "$target" ]] || return 0
+    if [[ -z "$target" ]]; then
+        docker save "fuzzypeanut-$app:$tag" | node_ctr images import - >/dev/null
+        target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
+        [[ -n "$target" ]] || fail "The node could not load $app from $tag."
+    fi
     if [[ "${reference##*@}" == "$target" ]] ||
         node_ctr content get "$target" | jq -e --arg digest "${reference##*@}" '[.manifests[]?.digest] | index($digest)' >/dev/null; then
         node_ctr images tag --force "$built" "$(node_reference "$reference")" >/dev/null

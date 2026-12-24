@@ -204,10 +204,28 @@ release_node_images() {
         release_node_load "$reference" "${reference%@*}" "${reference#*@}" "$arch"
     done
     release_node_load "docker.io/library/$python_image" docker.io/library/python "${python_image#*@}" "$arch"
-    # node_ctr may be `docker exec -i`, which would consume the list on standard input, so it is read from fd 3.
+    # The fetch cache can contain a newer release. Restore uses the verified
+    # directory source already preserved in the installation's backup.
+    local index=$store/index.json
+    if [[ "${1:-}" == restore ]]; then index=$FP_SECRETS_DIR/sources/official/index.json; fi
+    release_node_applications "$arch" "$index"
+}
+
+release_application_images() {
+    jq -er --arg arch "$1" --arg plugin "$2" '
+        .plugins[] | select($plugin == "" or .id == $plugin) | .versions[] | select(.revoked == false) |
+        .images[] | .platforms[$arch] as $digest |
+        if (.repository | type == "string" and length > 0) and ($digest | test("^sha256:[0-9a-f]{64}$"))
+        then "\(.repository) \($digest)" else error("invalid application image") end'
+}
+
+release_node_applications() {
+    local arch=$1 index=$2 plugin=${3:-} applications name reference
+    applications=$(release_application_images "$arch" "$plugin" <"$index") ||
+        fail 'The verified application index is missing or invalid.'
     while read -r -u 3 name reference; do
         release_node_load "$(node_reference "$name@$reference")" "$name" "$reference" "$arch"
-    done 3< <(jq -r --arg arch "$arch" '.plugins[].versions[].images[] | "\(.repository) \(.platforms[$arch])"' "$store/index.json")
+    done 3<<<"$applications"
 }
 
 # The image store name of an infrastructure or helper image REPOSITORY@DIGEST, as the controller names loaded images.
@@ -433,9 +451,6 @@ release_unpack() {
 # installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
 release_update() {
     local installed offered work name target key verified
-    # On Kubernetes, replacing an application during an update is denied at activation (PRD 0040 increment 7).
-    [[ "$FP_TARGET" == compose ]] ||
-        fail 'Updating a release installation on Kubernetes is not available yet (PRD 0040). Nothing was changed.'
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
