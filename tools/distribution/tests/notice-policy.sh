@@ -27,3 +27,29 @@ if ! grep -q 'failed to satisfy license requirements' <<<"$log" || ! grep -q 'GP
     exit 1
 fi
 echo 'seeded GPL-3.0-only crate: refused'
+
+# Every pinned repository must supply its own build and notice inputs.
+jq -er '.components[] | .image // (.id | ltrimstr("org.fuzzypeanut."))' compat/suite.json | sort >"$out/pins"
+awk '$2 == "@suite" && $3 == "Dockerfile" { print $1 }' tools/distribution/images.tsv | sort >"$out/contexts"
+diff -u "$out/pins" "$out/contexts"
+
+# A repository root with its own NOTICE and no platform tree.
+app="$out/example"
+mkdir "$app"
+cp LICENSE "$app/"
+if log=$(bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/incomplete" 2>&1); then
+    echo 'FAIL: a standalone project without its own NOTICE produced a notice bundle' >&2
+    exit 1
+fi
+grep -q 'NOTICE' <<<"$log"
+printf 'Standalone example\n' >"$app/NOTICE"
+bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/bundle"
+cmp "$app/LICENSE" "$out/bundle/LICENSE"
+cmp "$app/NOTICE" "$out/bundle/NOTICE"
+cp tools/distribution/tests/notice-policy/components/seeded/Cargo.toml "$app/"
+if log=$(bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/missing" 2>&1); then
+    echo 'FAIL: a standalone Rust project without its lockfile produced a notice bundle' >&2
+    exit 1
+fi
+grep -q 'Cargo.lock' <<<"$log"
+echo 'PASS standalone and core inventory, independent notices and required Rust lockfile'
