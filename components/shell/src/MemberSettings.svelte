@@ -47,7 +47,9 @@
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       try {
-        const current = await shell.listDiagnosticApplications(check,{signal})
+        const current = await shell.listDiagnosticApplications(check,{
+          signal:AbortSignal.any([signal,AbortSignal.timeout(1800)])
+        })
         if (signal.aborted) return
         if (current.applications.some(app=>app.id===check.plugin)) {
           timer = setTimeout(refresh,2000)

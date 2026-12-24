@@ -1653,6 +1653,24 @@ try {
     await memberPanel.getByRole('button',{name:'Clear',exact:true}).click()
     assert.equal(await memberPanel.getByLabel('Member account ID').inputValue(),'')
     console.log('PASS single-workspace member diagnosis presents effective sources, limits and private markers, and clears on target change')
+    // Stall only the access check for this application. Missing permission
+    // evidence must clear the report even when the request never completes.
+    const releaseCheck = Promise.withResolvers()
+    let checked = false
+    await page.route(url=>url.href===recheck, async route=>{
+      checked = true
+      await releaseCheck.promise
+      await route.abort()
+    }, {times:1})
+    const stalled = await inspect(page)
+    try {
+      await stalled.report.waitFor({state:'detached',timeout:5000})
+      assert.ok(checked)
+      await stalled.panel.getByRole('alert').waitFor()
+    } finally {
+      releaseCheck.resolve()
+    }
+    console.log('PASS a stalled application permission check clears the report within five seconds')
     const workspaceDefaults = settingsPanel(page,'Workspace application defaults')
     await workspaceDefaults.getByRole('button',{name:'Calendar defaults'}).press('Enter')
     const defaults = dialogFor(page,'Calendar defaults')
