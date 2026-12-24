@@ -62,6 +62,16 @@ test('a tighter range preserves the stored choice and refuses a new one outside 
   assert.equal(personalValue(days,'14',policy),14)
   assert.throws(()=>checkedEffective(days,{...policy,maxSource:null}))
   assert.throws(()=>checkedEffective(days,{...policy,value:15}))
+  for (const valueSource of [null,...days.levels]) {
+    const answer = {...policy,valueSource}
+    assert.deepEqual(checkedEffective(days,answer),answer)
+    assert.equal(inputFor(days,25,answer),'25')
+  }
+  for (const valueSource of [false,'unknown',42,{},['server']]) {
+    assert.throws(()=>checkedEffective(days,{...policy,valueSource}))
+  }
+  const local = {...days,levels:['organization','personal']}
+  assert.throws(()=>checkedEffective(local,{...policy,minSource:'organization',valueSource:'server'}))
 })
 
 test('the line editor keeps inherited entries separate and accepts 10,000 personal entries',()=>{

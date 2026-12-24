@@ -38,6 +38,7 @@ export type ResolvedItem = {
   minSource: 'server' | 'organization' | 'personal' | null
   maxSource: 'server' | 'organization' | 'personal' | null
   value: number
+  valueSource?: 'server' | 'organization' | 'personal' | null
 } | null
 
 export type Snapshot = {

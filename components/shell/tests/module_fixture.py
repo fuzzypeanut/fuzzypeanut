@@ -394,7 +394,8 @@ export async function mount(container, context) {
                             alerts: dict(values[alerts],source="personal") if alerts in values else
                                     {"value":False,"source":"server","locked":False},
                             plugin+".used": {"value":128,"source":"personal"},
-                            window: {"value":min(14,values.get(window,7)),"min":1,"max":14,"minSource":"server","maxSource":"organization"}
+                            window: {"value":min(14,values.get(window,7)),"min":1,"max":14,"minSource":"server","maxSource":"organization",
+                                     "valueSource":"organization" if values.get(window,7)>14 else "personal" if window in values else None}
                         }
                         self.settings_response(200,dict(values=result))
                         return

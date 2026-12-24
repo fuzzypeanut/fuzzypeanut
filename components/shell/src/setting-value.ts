@@ -42,6 +42,8 @@ export function checkedEffective(field: Declaration, result: pluginSettings.Reso
       result.every(item=>item && typeof item.value === 'string' && source(field,item.source))) return result
   } else if (field.rule === 'limit') {
     if (typeof result === 'object' && 'min' in result && Number.isFinite(result.value) &&
+      (!('valueSource' in result) || result.valueSource === null ||
+        (result.valueSource !== undefined && source(field,result.valueSource))) &&
       (result.min === null ? result.minSource === null : Number.isFinite(result.min) && source(field,result.minSource) && result.value >= result.min) &&
       (result.max === null ? result.maxSource === null : Number.isFinite(result.max) && source(field,result.maxSource) && result.value <= result.max)) return result
   } else if (typeof result === 'object' && 'source' in result && source(field,result.source)

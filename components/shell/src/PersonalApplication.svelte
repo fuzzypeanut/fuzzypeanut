@@ -212,7 +212,13 @@
             <p>Current value from {levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
               current.value === true ? 'On' : current.value === false ? 'Off' : current.value}</p>
           {:else if bounds}
-            <p>Current value · {bounds.value}</p>
+            {#if bounds.valueSource === null}
+              <p>Built-in default · {bounds.value}</p>
+            {:else if bounds.valueSource}
+              <p>Current value from {levelName[bounds.valueSource]} · {bounds.value}</p>
+            {:else}
+              <p>Current value · {bounds.value}</p>
+            {/if}
             {#if bounds.minSource}<p>Minimum from {levelName[bounds.minSource]} · {bounds.min}</p>{/if}
             {#if bounds.maxSource}<p>Maximum from {levelName[bounds.maxSource]} · {bounds.max}</p>{/if}
           {/if}

@@ -63,6 +63,16 @@ def check_settings(api, vectors):
             response = {"values": {setting: case["expected"]}}
             schemas["Effective"].validate(response)
             schemas["Diagnosis"].validate(response)
+    bounded = dict(value=14, min=1, max=14, minSource="server", maxSource="organization")
+    for kind in ("Effective", "Diagnosis"):
+        schemas[kind].validate({"values": {setting: bounded}})
+        for level in ("server", "organization", "personal", None):
+            result = dict(bounded, valueSource=level)
+            schemas[kind].validate({"values": {setting: result}})
+            assert not schemas["Write"].is_valid(dict(request, values={setting: result}))
+        for invalid in (False, 0, "other", {}, ["server"]):
+            assert not schemas[kind].is_valid({"values": {setting: dict(bounded, valueSource=invalid)}})
+    print("PASS bounded value origins distinguish an unchosen default from an omitted source without changing writes")
     for present in (True, False):
         marker = {"private": True, "set": present}
         schemas["Diagnosis"].validate({"values": {setting: marker}})
