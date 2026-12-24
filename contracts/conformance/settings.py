@@ -73,6 +73,19 @@ def check_settings(api, vectors):
     schemas["Conflict"].validate({"code": "LIMIT_CONFIRMATION_REQUIRED", "confirmation": "test",
                                   "organizations": ["first"]})
     deletion = {"code": "DELETION_CONFIRMATION_REQUIRED", "confirmation": "token", "members": 2, "items": 0, "graceDays": 7}
+    def response(level):
+        body = paths["/settings/" + level]["put"]["responses"]["409"]["content"]["application/json"]
+        return Draft202012Validator({"components": api["components"], **body["schema"]})
+
+    stale = {"code": "STALE_CONFIRMATION"}
+    for level in ("organization", "server"):
+        response(level).validate(stale)
+        response(level).validate(deletion)
+        assert not response(level).is_valid({**stale, "confirmation": "old"})
+    assert not response("organization").is_valid({**deletion, "organizations": ["foreign"]})
+    assert not response("personal").is_valid(deletion)
+    assert not response("personal").is_valid(stale)
+    response("personal").validate({"code": "STALE_REVISION"})
     schemas["Conflict"].validate(deletion)
     schemas["Conflict"].validate({**deletion, "organizations": ["first"]})
     for key in deletion:

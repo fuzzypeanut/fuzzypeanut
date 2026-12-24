@@ -166,6 +166,7 @@ fn valid_conflict(body: &Value, level: &str) -> bool {
     let token = body["confirmation"].as_str().is_some_and(|s| !s.is_empty());
     match body["code"].as_str() {
         Some("STALE_REVISION" | "REQUEST_ID_REUSED") => map.len() == 1,
+        Some("STALE_CONFIRMATION") => matches!(level, "organization" | "server") && map.len() == 1,
         Some("LIMIT_CONFLICT") => map.len() == 3 && ["min","max"].iter()
             .all(|k| map.get(*k).is_some_and(|v| v.is_null() || v.is_number())),
         Some("LIMIT_CONFIRMATION_REQUIRED") => level == "server" && map.len() == 3 && token
@@ -232,6 +233,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let mut upstream = peer.client.request(target.access.method.clone(), peer.url(&target.access.path, None))
         .bearer_auth(proof);
     let limit_change = input.as_ref().is_some_and(|body| includes_limit(body, &target.settings));
+    let confirming = input.as_ref().is_some_and(|body| body.get("confirmation").is_some());
     if let Some(body) = input {
         if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
         upstream = upstream.json(&body);
@@ -245,6 +247,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
         StatusCode::OK if valid_document(&body, &read.settings, false, &scope.level) =>
             Ok(reply(status, json!({"settings":read.settings,"snapshot":body}))),
         StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level)
+            && (confirming || body["code"] != "STALE_CONFIRMATION")
             && (limit_change || body.get("confirmation").is_none()) => Ok(reply(status, body)),
         _ => Err(UNAVAILABLE),
     }
@@ -339,6 +342,11 @@ mod tests {
         conflict["organizations"] = json!(["org","org"]);
         assert!(!valid_conflict(&conflict,"server"));
         assert!(valid_conflict(&json!({"code":"LIMIT_CONFLICT","min":null,"max":0}),"organization"));
+        let expired = json!({"code":"STALE_CONFIRMATION"});
+        assert!(valid_conflict(&expired,"server"));
+        assert!(valid_conflict(&expired,"organization"));
+        assert!(!valid_conflict(&expired,"personal"));
+        assert!(!valid_conflict(&json!({"code":"STALE_CONFIRMATION","items":5}),"organization"));
         assert!(valid_conflict(&json!({"code":"STALE_REVISION"}),"server"));
         assert!(!valid_conflict(&json!({"code":"STALE_REVISION","private":"secret"}),"server"));
     }

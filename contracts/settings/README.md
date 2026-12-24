@@ -139,17 +139,31 @@ only to an administrator entitled to see the affected organizations. Bind
 the opaque confirmation to that actor, scope, proposed values, revisions and
 impact. Repeat with a fresh request ID. Recheck permission and impact before
 commit. A lower-level conflict returns LIMIT_CONFLICT with the permitted range.
-A limit change that would delete content sooner returns a 409 with code
-`DELETION_CONFIRMATION_REQUIRED`, an opaque `confirmation`, nonnegative counts
-`members` and `items`, and a positive `graceDays` delay. Use whole numbers
-within the safe integer range. Return only counts, without names or IDs.
+
+When a limit would delete authoritative content sooner, or the application's
+retention policy requires the same safeguard for other stored data, return a
+409 with code `DELETION_CONFIRMATION_REQUIRED`, an opaque `confirmation`,
+nonnegative counts `members` and `items`, and a `graceDays` delay of **at least
+one full day**. Honor that delay after confirmation. Each application's PRD
+defines the delay and the treatment of data that can be fetched again from
+an authoritative source. Use whole numbers within the safe integer range.
+Return only counts for members and items, without names or IDs.
 A server change that also overrides saved organization bounds must list those
 `organizations` in the same challenge. An organization response must omit that
 field. Keep using `LIMIT_CONFIRMATION_REQUIRED` for server conflicts without a
 deletion warning. The administrator can cancel or explicitly confirm the same
 values with the same revision and a new request ID. Recheck authorization,
 the proposed change, the grace period and the affected population at commit.
-An outdated challenge cannot commit the change.
+Bind to the affected organizations, their relevant revisions, the affected
+members and the items at risk. Matching counts alone do not establish that
+the same people and content are affected. A challenge expires if that set
+changes, including a replacement that leaves the count unchanged.
+
+A changed snapshot revision returns `STALE_REVISION`. If the revision still
+matches but a submitted confirmation has expired or no longer matches, return
+409 with only `{"code":"STALE_CONFIRMATION"}`. Discard the token, keep the
+draft and submit it again without confirmation and with a fresh request ID
+to obtain a current review. Neither conflict changes the stored settings.
 A confirmation never bypasses an application's warning or retention delay.
 
 Effective responses use the shared SDK outputs. A merged list can include up
