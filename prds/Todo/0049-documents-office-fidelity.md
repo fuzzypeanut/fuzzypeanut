@@ -2,6 +2,8 @@
 
 Status: **Not started.** The rest of Documents Increment 4. The [Documents PRD](../Done/0014-documents-native.md) holds the shared context, and [0014-4](../Done/0014-4-documents-office-interoperability.md) holds the qualified subset, its gates O1 to O5 and R1 to R4, and the evidence. Feature expansion was frozen at integration; starting this PRD needs the owner to lift that freeze.
 
+Implementation belongs only in the standalone Documents repository after its extraction under [PRD 0052](0052-component-repositories.md). The PRD moves there with the application; the existing feature freeze remains in force.
+
 ## Requirements
 
 Each of these is an explicit acceptance gate in the Documents PRD that the qualified subset does not meet:
