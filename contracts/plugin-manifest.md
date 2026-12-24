@@ -58,4 +58,6 @@ Use `boolean`, `number`, `text`, `choice` or `list`. A choice must enumerate dis
 
 Use `referenceType` on a personal `text` or `list` setting for one opaque application record ID or an ordered list of IDs. The application keeps the records and provides its own editor. Use `perResource` for a personal value attached to each resource, such as a collection. A multi-level setting with `perResource` uses numeric `limit` so the same higher-level bounds constrain each personal choice. Both fields name types under the plugin's own namespace. They do not register a public capability or grant access to any record. See [personal resource values](settings/README.md#personal-resource-values).
 
+For a computed number such as storage used by a member, declare `"readOnly": true` with `type: "number"` and `levels: ["personal"]`. The declaration carries no value. See [read-only values](settings/README.md#read-only-values).
+
 Mark private settings with `"private": true`. The diagnostic service must withhold private values. Values, secrets, destinations and permissions do not belong in these declarations. A declaration grants no access and does not publish a route. Existing application configuration v1 remains available during migration. The [synthetic fixture](fixtures/settings-declarations.json) exercises all value types.

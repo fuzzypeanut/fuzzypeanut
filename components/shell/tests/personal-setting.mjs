@@ -22,6 +22,26 @@ test('only a personal choice can be sent, including false, zero and the empty st
   }
 })
 
+test('a computed personal number has one source and no write or reset path',()=>{
+  const field = {...common,type:'number',levels:['personal'],readOnly:true}
+  const usage = {source:'personal',value:0}
+  assert.deepEqual(checkedEffective(field,usage),usage)
+  assert.equal(editable(field),false)
+  assert.throws(()=>personalValue(field,'123',usage))
+  for (const invalid of [null,undefined,123,{source:'server',value:12},{...usage,locked:false},
+    {...usage,value:'path'},{...usage,value:Infinity},{...usage,name:'extra'}]) {
+    assert.throws(()=>checkedEffective(field,invalid))
+  }
+  for (const extra of [{private:true},{type:'text'},{levels:['server','personal']},{rule:'limit'}]) {
+    assert.throws(()=>checkedEffective({...field,...extra},usage))
+  }
+  for (const level of ['server','organization']) {
+    const malformed = {...field,levels:[level]}
+    assert.throws(()=>managedDraft(malformed,level,undefined))
+    assert.throws(()=>managedValue(malformed,level,{input:'123',locked:false}))
+  }
+})
+
 test('the lock controls the displayed choice without rewriting the saved one',()=>{
   const saved={value:'List',locked:false}
   const policy=checkedEffective(view,{source:'organization',value:'Grid',locked:true})
