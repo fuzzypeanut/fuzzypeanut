@@ -81,7 +81,6 @@ source_name=local
 [[ "$fp_source" == local ]] || source_name=official
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-node_image=node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
 
 home=${FP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut}
 [[ "$home" == /* ]] || { echo 'FP_HOME must be an absolute path.' >&2; exit 2; }
@@ -142,10 +141,6 @@ FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}'
 apps=(contacts documents spreadsheets presentations files mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
-# Signed release versions of the applications built from components/ (STATUS.md). Contacts, Files, Mail and Calendar
-# are built from their own repositories at the commits compat/suite.json pins, with the versions it records
-# (components.sh, PRD 0052 R-6).
-declare -A release=([documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.16 [presentations]=1.0.0-dev.13)
 # shellcheck source=tools/installer/components.sh
 source "$installer/components.sh"
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
@@ -197,17 +192,13 @@ certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
 }
-# The source directory APP is built and packaged from: its pinned repository (compat/suite.json) or components/.
-app_source() {
-    if component_pin "$1" commit >/dev/null; then component_source "$1"; else printf '%s\n' "$checkout/components/${source_dir[$1]}"; fi
-}
 # The local directory source's publisher (publish.py); reads standard input for install-index. Each application's
 # packager runs from the source its image was built from, at /components/DIR.
 publisher() {
     local mounts=() app directory
     if [[ "$1" == package ]]; then
         for app in "${apps[@]}"; do
-            directory=$(app_source "$app") || fail "The source of $app is not available."
+            directory=$(component_source "$app") || fail "The source of $app is not available."
             mounts+=(-v "$directory:/components/${source_dir[$app]}:ro")
         done
     fi
@@ -337,20 +328,7 @@ build_images() {
     build "fuzzypeanut-registry:$FP_SUITE_TAG" components/registry/Dockerfile .
     build "fuzzypeanut-shell:$FP_SUITE_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fuzzypeanut-gateway:$FP_SUITE_TAG"
     for app in "${apps[@]}"; do
-        local dir=${source_dir[$app]}
-        if component_pin "$app" commit >/dev/null; then
-            # PRD 0052 R-6: from its own repository, with that repository's Dockerfiles, as its release workflow
-            # builds them. The image records the repository and commit it was built from, unless a contributor's
-            # local checkout replaces the pinned commit.
-            build_pinned_image "$app" web
-            continue
-        fi
-        build "fuzzypeanut-$app:$FP_SUITE_TAG" "components/$dir/Dockerfile" .
-        if [[ -f "components/$dir/Web.Dockerfile" ]]; then
-            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "components/$dir/Web.Dockerfile" .
-        else
-            build "fuzzypeanut-$app-web:$FP_SUITE_TAG" "$installer/web.Dockerfile" . --build-arg "APP=$dir" --build-arg "NODE_IMAGE=$node_image"
-        fi
+        build_pinned_image "$app" web
     done
 }
 
@@ -1001,7 +979,9 @@ restore() {
 source_version() {
     if [[ "$fp_source" == release ]]; then
         jq -er --arg app "$1" '.activation[] | select(.application == $app) | .version' "$home/verified-plan/plan.json"
-    elif [[ -n "${release[$1]:-}" ]]; then echo "${release[$1]}"; else component_pin "$1" version; fi
+    else
+        component_pin "$1" version
+    fi
 }
 installed_version() {
     # A release installation keeps no manifest copies; each install and upgrade records the version it activated.

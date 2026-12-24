@@ -63,9 +63,11 @@ teardown() {
 }
 if [[ "${1:-}" == down ]]; then teardown; exit 0; fi
 source tools/installer/components.sh
-unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES
+unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES FP_COMPONENT_DIR_FP_AUTH
+unset FP_COMPONENT_DIR_DOCUMENTS FP_COMPONENT_DIR_SPREADSHEETS FP_COMPONENT_DIR_PRESENTATIONS
+export XDG_CACHE_HOME="$state/cache"
 declare -A plugin_root
-for app in mail files; do
+for app in fp-auth mail files "${office_apps[@]}"; do
     plugin_root[$app]=$(component_source "$app")
 done
 here=${plugin_root[mail]}/tests/signed
@@ -74,36 +76,16 @@ if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap teardown EXIT; else echo "State
 mkdir -p "$evidence"
 
 step "Build platform and application images ($FP_QUAL_TAG)"
-for component in identity fp-auth authorization audit gateway deployment-controller; do
+build "fp-mx-qual-fp-auth:$FP_QUAL_TAG" "${plugin_root[fp-auth]}/Dockerfile" "${plugin_root[fp-auth]}"
+for component in identity authorization audit gateway deployment-controller; do
     build "fp-mx-qual-$component:$FP_QUAL_TAG" "components/$component/Dockerfile" "components/$component"
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .
 build "fp-mx-qual-shell:$FP_QUAL_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fp-mx-qual-gateway:$FP_QUAL_TAG"
-# Spreadsheets and Presentations have no frontend image of their own; build their signed native module the same way
-# Documents' Web.Dockerfile does, from the same pinned Node image.
-cat >"$state/office-web.Dockerfile" <<'WEB'
-FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
-ARG APP
-WORKDIR /work/components/$APP
-COPY components/$APP/package.json components/$APP/package-lock.json ./
-RUN npm ci
-COPY components/$APP .
-COPY components/design-system/src ../design-system/src
-RUN npm run build:native
-FROM scratch
-ARG APP
-COPY --from=build /work/components/$APP/dist-native /dist
-WEB
 for app in mail files "${office_apps[@]}"; do
-    if [[ -n ${plugin_root[$app]:-} ]]; then
-        directory=${plugin_root[$app]}
-        build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
-        build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
-        continue
-    fi
-    build "fp-mx-qual-$app:$FP_QUAL_TAG" "components/$app/Dockerfile" .
-    if [[ -f "components/$app/Web.Dockerfile" ]]; then build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "components/$app/Web.Dockerfile" .
-    else docker build -q --build-arg "APP=$app" -f "$state/office-web.Dockerfile" -t "fp-mx-qual-$app-web:$FP_QUAL_TAG" . >/dev/null; fi
+    directory=${plugin_root[$app]}
+    build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
+    build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
 done
 reference() { local r; r="docker.io/$(docker image inspect "fp-mx-qual-$1:$FP_QUAL_TAG" --format '{{index .RepoDigests 0}}')"; [[ "$r" == *@sha256:* ]]; echo "$r"; }
 declare -A image
@@ -205,7 +187,7 @@ stage() {
             python -B /app/package.py /owner "$1" /artifacts/main.js /owner/operator/publisher-trust.json "$3" >/dev/null' sh "$image" "$(id -u)" "$version"
     else
         # The Office packagers take the blob directory, image, module, signing key and output manifest.
-        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/$app:/app:ro" "$python_image" sh -ec '
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "${plugin_root[$app]}:/app:ro" "$python_image" sh -ec '
             rm -f "/owner/operator/$3-manifest.json"
             python -B /app/package.py /owner/packages "$1" /artifacts/main.js /owner/ca/publisher.key "/owner/operator/$3-manifest.json" \
                 --version "$2" --key-id org.fuzzypeanut.fixture-key >/dev/null
@@ -217,10 +199,9 @@ stage() {
     operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages "$FP_QUAL_ARCH" | jq -er .candidate
 }
 declare -A candidate
-declare -A version=([documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.20 [presentations]=1.0.0-dev.20)
 for app in "${office_apps[@]}" files mail; do
-    if [[ -n ${plugin_root[$app]:-} ]]; then version[$app]=$(component_pin "$app" version); fi
-    candidate[$app]=$(stage "$app" "${image[$app]}" "${version[$app]}")
+    version=$(component_pin "$app" version)
+    candidate[$app]=$(stage "$app" "${image[$app]}" "$version")
     echo "$app candidate ${candidate[$app]}" | tee -a "$evidence/candidates.txt"
 done
 for app in files "${office_apps[@]}"; do
@@ -341,7 +322,15 @@ browser() {
         -v "$here/$1:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
-browser browser.mjs enroll
+# A host network change during the first navigation can interrupt Chromium after
+# Compose restarts. Only retry the initial admin GET, before invitation redemption.
+if ! browser browser.mjs enroll 2>"$state/enroll.err"; then
+    cat "$state/enroll.err" >&2
+    grep -Fxq 'page.goto: net::ERR_NETWORK_CHANGED at https://fp-admin.localhost:48444/' "$state/enroll.err" || exit 1
+    [[ ! -e "$state/session-48443.json" ]] || exit 1
+    echo 'Initial admin navigation interrupted by a network change. Retrying once.' >&2
+    browser browser.mjs enroll
+fi
 browser files-interop.mjs interop | tee "$state/interop.out"
 sent=$(grep -o '"sentSha256":"[0-9a-f]*"' "$state/interop.out" | cut -d'"' -f4)
 smtp attachment "Signed Files attachment" interop.bin "$sent"
