@@ -422,6 +422,10 @@ fn session(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    bounded_json_reply(request, PROOF_REPLY_LIMIT).await
+}
+
+async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
@@ -431,7 +435,7 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
-        if body.len() + chunk.len() > PROOF_REPLY_LIMIT {
+        if body.len() + chunk.len() > limit {
             return Err(UNAVAILABLE);
         }
         body.extend_from_slice(&chunk);
@@ -736,6 +740,7 @@ async fn serve() -> Result<()> {
         .route("/assets/{asset}", axum::routing::get(browser::shell))
         .route("/api/v1/ui/{organization}/{plugin}/{digest}", axum::routing::get(browser::module_asset))
         .route("/api/v1/registry/contributions", axum::routing::get(browser::applications))
+        .route("/api/v1/registry/settings/{plugin}", axum::routing::get(browser::application_settings))
         .route("/api/v1/session/organizations", axum::routing::get(browser::organizations))
         .route("/api/v1/session", axum::routing::get(browser::current))
         .route("/api/v1/session/appearance", axum::routing::get(browser::appearance).put(browser::appearance))

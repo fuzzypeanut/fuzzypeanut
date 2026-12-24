@@ -180,10 +180,26 @@ test('generated operations require and forward idempotency keys', async () => {
   }
 })
 
+test('signed application declarations are fetched for one plugin in the selected organization', async () => {
+  const {shell} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/v1/registry/settings/org.example.notes')
+    assert.equal(options.headers.get('X-FP-Organization'), 'org-work')
+    assert.equal(options.method, 'GET')
+    assert.equal(options.cache, 'no-store')
+    return Response.json({path:'/api/v1/plugins/org.example.notes/settings',settings:[]})
+  }
+  try {
+    await shell.readApplicationSettings({organization:'org-work',plugin:'org.example.notes'})
+    await assert.rejects(shell.readApplicationSettings({organization:'org-work',plugin:'..'}),TypeError)
+  } finally { globalThis.fetch = previous }
+})
+
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 79,
+    shell: 80,
     appearance: 9,
     pluginConfigurationContract: 2
   }
