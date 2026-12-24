@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from fuzzypeanut_sdk import ApiError, AuthorizationCheck, Client, ResourceReference, SettingsPermissionCheck
+from fuzzypeanut_sdk import ApiError, AuthorizationCheck, Client, DiagnosisGroupAccessCheck, ResourceReference, SettingsPermissionCheck
 
 fixture = json.loads(Path("/work/contracts/shell/sdk-fixtures.json").read_text())
 client = Client(os.environ["FP_SDK_TEST_ORIGIN"], lambda: "fixture-proof", cafile=os.environ["FP_SDK_TEST_CA"])
@@ -36,6 +36,9 @@ else:
     raise AssertionError("Accepted settings allow without a valid policy revision")
 diagnose = replace(settings, permission="diagnose", memberId="ad15e5ce-660e-46d2-904b-2cc520acbde3")
 assert client.check_settings_permission(diagnose).decision == "allow"
+grant = DiagnosisGroupAccessCheck(check=diagnose.check, memberId=diagnose.memberId, groupIds=["family", "guests"])
+access = client.check_diagnosis_group_access(grant)
+assert (access.decision, access.policyRevision) == ("allow", 8)
 print("PASS Python settings permissions, diagnostic target and invalid revision")
 denied = replace(check, action="org.fuzzypeanut.contacts.denied")
 assert client.check_authorization(denied).decision == "deny"

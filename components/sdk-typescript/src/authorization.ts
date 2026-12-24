@@ -57,11 +57,18 @@ export interface SettingsPermissionCheck {
   memberId?: string
 }
 
+export interface DiagnosisGroupAccessCheck {
+  check: AuthorizationCheck
+  memberId: string
+  groupIds: string[]
+}
+
 export const OPERATIONS = [
   'checkAuthorization',
 ] as const
 const PATH_CHECK = "/api/v1/authorization/check"
 const PATH_SETTINGS = "/api/v1/authorization/settings/check"
+const PATH_DIAGNOSIS_GROUPS = "/api/v1/authorization/settings/diagnosis/group-access"
 
 /** The transport supplies a scoped proof using the caller's workload identity. */
 export interface WorkloadTransport {
@@ -74,6 +81,10 @@ export async function checkAuthorization(send: WorkloadTransport, check: Authori
 
 export async function checkSettingsPermission(send: WorkloadTransport, check: SettingsPermissionCheck): Promise<AuthorizationDecision> {
   return authorizationDecision(await send(PATH_SETTINGS, {method: "POST", body: JSON.stringify(check)}))
+}
+
+export async function checkDiagnosisGroupAccess(send: WorkloadTransport, check: DiagnosisGroupAccessCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_DIAGNOSIS_GROUPS, {method: "POST", body: JSON.stringify(check)}))
 }
 
 function authorizationDecision(result: unknown): AuthorizationDecision {

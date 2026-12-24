@@ -8,7 +8,7 @@ pub mod authorization;
 pub mod office_resources;
 pub mod recipient_discovery;
 pub mod settings;
-pub use authorization::{AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
+pub use authorization::{AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
 pub use office_resources::OfficeResources;
 
 /// Error code of a mutation whose outcome the client could not confirm.
