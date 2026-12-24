@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tarfile
 
@@ -46,9 +47,14 @@ def platform_children(layout, archive, name, arch, repository, revision):
         top = json.loads(source.extractfile("index.json").read())
         for member in source.getmembers():
             if member.isfile() and member.name.startswith("blobs/sha256/"):
+                if not re.fullmatch(r"blobs/sha256/[a-f0-9]{64}", member.name):
+                    raise SystemExit(f"{name} {arch}: invalid blob path")
                 target = layout / member.name
+                data = source.extractfile(member).read()
+                if hashlib.sha256(data).hexdigest() != target.name:
+                    raise SystemExit(f"{name} {arch}: blob digest mismatch")
                 if not target.exists():
-                    target.write_bytes(source.extractfile(member).read())
+                    target.write_bytes(data)
     wrapped, = top["manifests"]
     if wrapped["mediaType"] != INDEX:
         raise SystemExit(f"{name} {arch}: expected the BuildKit image index with attestations")
@@ -76,17 +82,22 @@ def platform_children(layout, archive, name, arch, repository, revision):
         raise SystemExit(f"{name} {arch}: SBOM or provenance attestation missing")
     if len(children) != 2:
         raise SystemExit(f"{name} {arch}: expected one image and its attestation manifest")
-    return children
+    return children, labels["org.opencontainers.image.description"]
 
 
 def merge(name, tag, repository, revision, amd64, arm64, layout):
     layout = Path(layout)
     (layout / "blobs" / "sha256").mkdir(parents=True)
     children = []
+    descriptions = set()
     for arch, archive in zip(ARCHITECTURES, (amd64, arm64)):
-        children += platform_children(layout, archive, name, arch, repository, revision)
+        images, description = platform_children(layout, archive, name, arch, repository, revision)
+        children += images
+        descriptions.add(description)
+    if len(descriptions) != 1:
+        raise SystemExit(f"{name}: platform descriptions differ")
     index = {"schemaVersion": 2, "mediaType": INDEX, "manifests": children,
-             "annotations": {"org.opencontainers.image.description": f"FuzzyPeanut {name}: {NOTICE}",
+             "annotations": {"org.opencontainers.image.description": descriptions.pop(),
                              "org.opencontainers.image.version": tag,
                              "org.opencontainers.image.revision": revision,
                              "org.opencontainers.image.source": repository}}
