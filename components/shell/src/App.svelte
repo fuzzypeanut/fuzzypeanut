@@ -28,6 +28,7 @@
   import AuditTools from './AuditTools.svelte'
   import ApplicationAccess from './ApplicationAccess.svelte'
   import AuthenticationPolicy from './AuthenticationPolicy.svelte'
+  import ProviderAdministration from './ProviderAdministration.svelte'
   import Plugins from './Plugins.svelte'
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
@@ -54,7 +55,7 @@
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -216,6 +217,7 @@
   let enrollment = $state(false)
   let notice = $state('')
   let organizations = $state<string[]>([])
+  let singleOrganization = $state(false)
   let organizationLabels = $state<Record<string, string>>({})
   let organization = $state('')
   $effect(() => {
@@ -428,11 +430,14 @@
     let timer: ReturnType<typeof setTimeout>
     async function refreshMembership() {
       try {
-        const {organizations: allowed, organizationLabels: labels} =
+        const {organizations: allowed, organizationLabels: labels, multipleOrganizations} =
           await retryTransportOnce(signal => discovery.organizations(signal), refreshSignal(controller.signal))
         if (controller.signal.aborted) return
         organizations = allowed
         organizationLabels = labels ?? {}
+        // A single visible membership does not establish a single-organization installation.
+        singleOrganization = multipleOrganizations === false && allowed.length === 1
+        if (singleOrganization && view === 'organization') view = 'serverSettings'
         if (!methods?.administration && destination && allowed.includes(destination.organization)) {
           changeOrganization(destination.organization)
         } else if (!allowed.includes(organization)) {
@@ -445,6 +450,7 @@
         if (controller.signal.aborted) return
         organizations = []
         organizationLabels = {}
+        singleOrganization = false
         changeOrganization('')
         if (failure instanceof ApiError && failure.status === 401) session = undefined
         membershipStatus = 'unavailable'
@@ -750,6 +756,7 @@
       session = undefined
       organizations = []
       organizationLabels = {}
+      singleOrganization = false
       organization = ''
       view = methods?.administration ? 'overview' : 'workspace'
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
@@ -825,14 +832,13 @@
             <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
           {/if}
           <NavItem label="Server settings" icon="applications" active={view === 'serverSettings'} onclick={() => view = 'serverSettings'} />
-          <NavItem label="Organization profile" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
+          {#if membershipStatus === 'ready' && !singleOrganization}
+            <NavItem label="Organization settings" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
+          {/if}
           <NavItem label="Membership" icon="groups" active={view === 'members'} onclick={() => view = 'members'} />
           <NavItem label="Groups" icon="groups" active={view === 'groups'} onclick={() => view = 'groups'} />
           <NavItem label="Group permissions" icon="groups" active={view === 'permissions'} onclick={() => view = 'permissions'} />
           <NavItem label="Application access" icon="groups" active={view === 'access'} onclick={() => view = 'access'} />
-          {#if methods.authenticationPolicyAdministration}
-            <NavItem label="Organization sign-in" icon="account" active={view === 'authentication'} onclick={() => view = 'authentication'} />
-          {/if}
           {#if methods.pluginAdministration}
             <NavItem label="Manage plugins" icon="applications" active={view === 'plugins'} onclick={() => view = 'plugins'} />
             {#if methods.pluginAdmission}
@@ -930,8 +936,9 @@
       </details>
       </section>
       {#if !methods?.administration}
+        <h2>Personal settings</h2>
         <section class="fp-panel" aria-label="Appearance">
-          <h2>Appearance</h2>
+          <h3>Appearance</h3>
           {#if appearanceStatus}<Status>{appearanceStatus}</Status>{/if}
           {#key navigationPreferenceKey}
             <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography}
@@ -1001,11 +1008,29 @@
       </details>
     {:else if view === 'overview'}
       <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
-        open={next => view = next as View} />
-    {:else if view === 'serverSettings' && methods?.administration}
-      {#key organization}<ServerSettings {organization} />{/key}
-    {:else if view === 'organization'}
-      {#key organization}<OrganizationProfile {organization} />{/key}
+        open={next => view = next === 'organization' && singleOrganization ? 'serverSettings' : next as View} />
+    {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
+      {#key organization}
+        {#if view === 'serverSettings'}
+          <ServerSettings {organization} />
+          {#if methods.authenticationPolicyAdministration && methods.providerAdministration && organization}
+            <ProviderAdministration {organization} onchanged={() => {
+              void localSession.methods().then(result => { methods = result }).catch(() => {})
+            }} />
+          {/if}
+        {:else}
+          <PageHeader title="Organization settings" description="Manage settings for the selected organization." />
+        {/if}
+        {#if view === 'organization' || singleOrganization}
+          <OrganizationProfile {organization} />
+          {#if methods.authenticationPolicyAdministration}
+            {#key methods}
+              <AuthenticationPolicy {organization} testProviders={signInProviders}
+                providerAdministration={methods.providerAdministration} />
+            {/key}
+          {/if}
+        {/if}
+      {/key}
     {:else if view === 'members'}
       {#key organization}<OrganizationMembers {organization}
         inviteAvailable={!!(methods?.accountAdministration && methods?.invitations)} />{/key}
@@ -1015,10 +1040,6 @@
       {#key organization}<GroupPermissions {organization} />{/key}
     {:else if view === 'access'}
       {#key organization}<ApplicationAccess {organization} />{/key}
-    {:else if view === 'authentication' && methods?.authenticationPolicyAdministration}
-      {#key organization}<AuthenticationPolicy {organization} testProviders={signInProviders}
-        providerAdministration={methods.providerAdministration}
-        onproviderschanged={() => { void localSession.methods().then(result => { methods = result }).catch(() => {}) }} />{/key}
     {:else if view === 'plugins' && methods?.pluginAdministration}
       {#key organization}<Plugins {organization} admissionAvailable={methods.pluginAdmission}
         uninstallAvailable={methods.pluginUninstall} />{/key}

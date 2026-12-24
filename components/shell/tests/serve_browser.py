@@ -430,7 +430,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                             "id":organization,"capabilityVersion":"1.0.0"}})
         policy.write_text(json.dumps({"organization":{"allow":scopes+organization_only},"groups":groups,"entitlements":entitlements,
                                       "members":members}))
-        admin("authorization", "second", "install-policy", "fixture", organization, "0", str(policy))
+        if test_server_settings and organization != "org-household":
+            (folder / (organization + ".json")).write_bytes(policy.read_bytes())
+        else:
+            admin("authorization", "second", "install-policy", "fixture", organization, "0", str(policy))
     admin("registry", "third", "catalog", "migrate")
     for organization in ("org-household", "org-work"):
         admin("registry", "third", "catalog", "controller-key", "admit-gateway",
@@ -694,6 +697,13 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     (state/"credentials.tmp").replace(state/"credentials.json")
     for _ in range(600):
         assert gateway.poll() is None
+        if test_server_settings:
+            for tenant in ("org-unrelated", "org-work"):
+                trigger = state / ("create-" + tenant)
+                if trigger.exists():
+                    trigger.unlink()
+                    admin("authorization", "second", "install-policy", "fixture", tenant, "0",
+                          str(folder / (tenant + ".json")))
         if test_uninstall and (state/"cleanup-uninstall").exists() and not (state/"cleanup-uninstall-observed").exists():
             from psycopg import connect
             with connect(Path(database("registry","third","migration")).read_text()) as db:

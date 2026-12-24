@@ -1638,6 +1638,14 @@ try {
     await snapshot(await read(), 0, null)
     pass('only Administration exposes server appearance, and cross-origin, unconditional and malformed writes changed nothing')
 
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation',{name:'Workspace'})
+    await nav.getByRole('button',{name:'Server settings',exact:true}).click()
+    await tab.getByLabel('Organization display name').waitFor()
+    await tab.getByRole('button',{name:'Save server theme'}).waitFor()
+    assert.equal(await nav.getByRole('button',{name:'Organization settings',exact:true}).count(), 0)
+    pass('the first administrator can edit the profile and theme together under Server settings')
+
     await tab.emulateMedia({colorScheme: 'light'})
     await tab.goto(origin)
     const selector = tab.getByRole('combobox', {name: 'Palette', exact: true})
@@ -1653,6 +1661,7 @@ try {
     assert.equal(await selector.count(), 0)
     assert.deepEqual(await (await effective()).json(), policy)
     await tab.getByRole('button', {name:'Account',exact:true}).first().click()
+    await tab.getByRole('heading', {name:'Personal settings',exact:true}).waitFor()
     const editor = tab.getByRole('region', {name:'Appearance'})
     const palette = editor.getByLabel('Workspace palette')
     const font = editor.getByLabel('Interface typography')
