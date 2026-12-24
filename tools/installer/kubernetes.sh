@@ -276,6 +276,7 @@ run_pod() {
 }
 # operator SERVICE DATABASE ARGS... as in suite.sh: the service's own Pod, its arguments replaced, with the operator
 # directory at /bootstrap and DATABASE's migration credentials.
+# End jq option parsing before passing any operator or PostgreSQL arguments, including dash-prefixed values.
 operator_pod() {
     local service=$1 database=$2 extra=$3
     shift 3
@@ -286,7 +287,7 @@ operator_pod() {
             | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")] + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/\($db)-url"}])
             | .volumeMounts += [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}] + $extra.mounts)
         | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}] + $extra.volumes
-        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args "$@"
+        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args -- "$@"
 }
 operator() {
     local service=$1 database=$2 spec
@@ -322,7 +323,7 @@ postgres_pod() {
                            {name: "tmp", mountPath: "/tmp"}]}],
         volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}},
                   {name: "config", secret: {secretName: "postgres-config-runtime", defaultMode: 288}},
-                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args "$@")
+                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args -- "$@")
     run_pod "$spec" >/dev/null
 }
 provision() {
