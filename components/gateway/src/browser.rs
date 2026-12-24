@@ -99,6 +99,14 @@ pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result
     }
     if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str())
         || parts.uri.query().is_some() { return Err(DENIED); }
+    // Do not send a password or consume a recovery code at a disabled provider.
+    // Identity independently checks the current policy before issuing a session.
+    if let Some(id) = &app.local_provider_id
+        && matches!(parts.uri.path(), "/api/v1/auth/local/login" | "/api/v1/auth/local/recover"
+            | "/api/v1/auth/local/passkeys/begin" | "/api/v1/auth/local/passkeys/finish")
+        && !enabled_providers(&app).await.contains(id) {
+        return Err(DENIED);
+    }
     let local = app.local_auth.as_ref().ok_or(StatusCode::NOT_FOUND)?;
     let body = timeout(CHECK_TIMEOUT, to_bytes(body, REQUEST_LIMIT.min(4096)))
         .await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
@@ -617,12 +625,15 @@ async fn enabled_providers(app: &App) -> Vec<String> {
     let request = app.identity.client.post(app.identity.url("/internal/v1/identity/providers/enabled", None)).bearer_auth(proof);
     let Ok(Ok(reply)) = timeout(CHECK_TIMEOUT, super::json_reply(request)).await else { return Vec::new() };
     reply["providers"].as_array().into_iter().flatten().filter_map(|id| id.as_str())
-        .filter(|id| app.federation.contains_key(*id)).map(str::to_owned).collect()
+        .map(str::to_owned).collect()
 }
 
 pub async fn authentication_methods(State(app): State<Arc<App>>) -> Response {
-    let providers = if app.federation.is_empty() { Vec::new() } else { enabled_providers(&app).await };
-    let body = json!({"local": app.local_auth.is_some(), "federated": !app.federation.is_empty(),
+    let mut providers = if app.federation.is_empty() && app.local_provider_id.is_none() { Vec::new() }
+        else { enabled_providers(&app).await };
+    let local = app.local_auth.is_some() && app.local_provider_id.as_ref().is_none_or(|id| providers.contains(id));
+    providers.retain(|id| app.federation.contains_key(id));
+    let body = json!({"local": local, "federated": !app.federation.is_empty(),
         "providers": providers,
         "carddav":super::carddav::enabled(&app),
         "caldav":super::carddav::calendar_enabled(&app),
@@ -1341,8 +1352,10 @@ struct DisablePluginInput {
 struct AuthenticationPolicyInput {
     restricted: bool,
     allowed_providers: Vec<String>,
+    confirmation: Option<String>,
 }
 
+const SERVER_SIGN_IN: &str = "/api/v1/admin/server-authentication-policy";
 const PROVIDERS: &str = "/api/v1/admin/authentication-providers";
 const PROVIDER: &str = "/api/v1/admin/authentication-providers/{provider}";
 const PROVIDER_ACTIVATE: &str = "/api/v1/admin/authentication-providers/{provider}/activate";
@@ -1372,6 +1385,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let group_permissions = route == "/api/v1/admin/group-permissions";
     let discovery = route == PROVIDER_TEST_DISCOVERY;
     let test_sign_in = route == PROVIDER_TEST_SIGN_IN;
+    let server_policy = route == SERVER_SIGN_IN;
     let authority = reqwest::Url::parse(&app.public_origin).map_err(|_| UNAVAILABLE)?;
     let actual_host = parts.uri.authority().map(|host| host.as_str())
         .or_else(|| unique_header(&parts.headers, "host"));
@@ -1390,6 +1404,9 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         (PROVIDER_ACTIVATE, "PUT") if app.provider_administration =>
             ("/internal/v1/identity/provider-administration", ACTIVATE_PROVIDER),
         (PROVIDERS | PROVIDER | PROVIDER_ACTIVATE, _) => return Err(StatusCode::NOT_FOUND),
+        (SERVER_SIGN_IN, "GET" | "PUT") if app.authentication_policy_administration =>
+            ("/internal/v1/identity/server-authentication", MANAGE_SERVER_SETTINGS),
+        (SERVER_SIGN_IN, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/authentication-policy", "GET" | "PUT") if app.authentication_policy_administration =>
             ("/internal/v1/identity/organization-authentication", MANAGE_PROVIDER_POLICY),
         (PROVIDER_TEST_DISCOVERY | PROVIDER_TEST_SIGN_IN, "POST") if app.authentication_policy_administration =>
@@ -1477,16 +1494,24 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
             let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
                 let operation = if action==STAGE_PROVIDER { "stage-oidc-provider" } else { "activate-oidc-provider" };
                 Some(json!({"operation":operation,"generation":revision,"requestId":request_id.to_string()}))
-            } else if action==MANAGE_PROVIDER_POLICY {
+            } else if action==MANAGE_PROVIDER_POLICY || server_policy {
                 let value: AuthenticationPolicyInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
-                Some(json!({"restricted":value.restricted,"allowedProviders":value.allowed_providers,
-                    "revision":revision,"requestId":request_id.to_string()}))
+                if server_policy && value.restricted && app.local_auth.is_some() && app.local_provider_id.is_none() {
+                    return Err(UNAVAILABLE);
+                }
+                let mut change = json!({"restricted":value.restricted,"allowedProviders":value.allowed_providers,
+                    "revision":revision,"requestId":request_id.to_string()});
+                if let Some(confirmation) = value.confirmation {
+                    if !server_policy { return Err(INVALID); }
+                    change["confirmation"] = json!(confirmation);
+                }
+                Some(change)
             } else if available {
                 let value: AvailableInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 Some(available_change(value, route == AVAILABLE_UPGRADE, organization, &request_id.to_string(), revision,
@@ -1576,11 +1601,17 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             .bearer_auth(proof).json(&delegation)).await?;
         let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let peer = &app.authorization;
-        let upstream = if matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() || available {
-            let resource = json!({"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
-                "id":organization,"capabilityVersion":"1.0.0"});
-            let decision = super::json_reply(peer.client.post(peer.url("/api/v1/authorization/check",None))
-                .bearer_auth(token).json(&json!({"organizationId":organization,"action":action,"resource":resource}))).await?;
+        let upstream = if server_policy || matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() || available {
+            let decision = if server_policy {
+                // An ordinary organization permission check does not establish server authority.
+                super::json_reply(peer.client.post(peer.url("/internal/v1/authorization/server-sign-in-access",None))
+                    .bearer_auth(token).body(server_command.unwrap_or_default())).await?
+            } else {
+                let resource = json!({"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                    "id":organization,"capabilityVersion":"1.0.0"});
+                super::json_reply(peer.client.post(peer.url("/api/v1/authorization/check",None))
+                    .bearer_auth(token).json(&json!({"organizationId":organization,"action":action,"resource":resource}))).await?
+            };
             if decision["decision"]!="allow" { return Err(DENIED); }
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 // A change reaches only the named adapter; the review lists every configured adapter's profile.
@@ -1604,12 +1635,14 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
                 app.identity.client.post(app.identity.url(path,None)).bearer_auth(scoped)
                     .header(header::CONTENT_TYPE,"application/json").body(body)
-            } else if action==MANAGE_PROVIDER_POLICY {
+            } else if action==MANAGE_PROVIDER_POLICY || server_policy {
                 let signer = app.account_administration_key.as_ref().ok_or(UNAVAILABLE)?;
                 let body = serde_json::to_vec(&json!({"handle":handle,"organizationId":organization,"change":mutation}))
                     .map_err(|_| UNAVAILABLE)?;
                 let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&body));
-                let scoped = signer.proof("fp.identity","identity:administer-provider-policy",
+                let scope = if server_policy { "identity:administer-server-provider-policy" }
+                    else { "identity:administer-provider-policy" };
+                let scoped = signer.proof("fp.identity",scope,
                     json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
                 app.identity.client.post(app.identity.url(path,None)).bearer_auth(scoped)
                     .header(header::CONTENT_TYPE,"application/json").body(body)
@@ -1693,12 +1726,30 @@ pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result
     if app.administration_only || request.uri().query().is_some() { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let scoped = parts.uri.path() == "/api/v1/session/personal-appearance";
+    let limit = if scoped { 20*1024 } else { 4096 };
     let change = if parts.method == axum::http::Method::PUT {
         if unique_header(&parts.headers, "origin") != Some(app.public_origin.as_str()) { return Err(DENIED); }
-        let data = timeout(CHECK_TIMEOUT, to_bytes(body, 4096)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
-        Some(serde_json::from_slice::<serde_json::Value>(&data).map_err(|_| INVALID)?)
+        let data = timeout(CHECK_TIMEOUT, to_bytes(body, limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
+        let value = serde_json::from_slice::<serde_json::Value>(&data).map_err(|_| INVALID)?;
+        if !value.is_object() { return Err(INVALID); }
+        Some(value)
     } else { None };
-    let command = serde_json::to_vec(&json!({"handle":handle,"change":change})).map_err(|_| INVALID)?;
+    let mut command = json!({"handle":handle,"change":change});
+    if scoped {
+        let organization = unique_header(&parts.headers, "x-fp-organization")
+            .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+        let request_id = if change.is_some() {
+            Some(unique_header(&parts.headers, "idempotency-key")
+                .and_then(|key| Uuid::parse_str(key).ok()).ok_or(INVALID)?.to_string())
+        } else { None };
+        // Authorization confirms current membership. Only the effective policy may
+        // supply the lock. Bind it and the exact organization into the signed command.
+        let policy = effective_appearance(&app, &handle, organization, false).await?;
+        let allowed = policy["allowOverrides"].as_bool().ok_or(UNAVAILABLE)?;
+        command["member"] = json!({"organization":organization,"allowOverrides":allowed,"requestId":request_id});
+    }
+    let command = serde_json::to_vec(&command).map_err(|_| INVALID)?;
     let digest = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256,&command));
     let proof = app.session_key.as_ref().ok_or(UNAVAILABLE)?.proof("fp.identity","identity:appearance",
         json!({"jti":Uuid::new_v4().to_string(),"account_command_digest":digest}))?;
@@ -1708,10 +1759,10 @@ pub async fn appearance(State(app): State<Arc<App>>, request: Request) -> Result
         .await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
     let status = match reply.status().as_u16() {
         200 => StatusCode::OK, 400 => INVALID, 401 => StatusCode::UNAUTHORIZED,
-        409 => StatusCode::CONFLICT, _ => return Err(UNAVAILABLE),
+        403 => DENIED, 409 => StatusCode::CONFLICT, _ => return Err(UNAVAILABLE),
     };
     let body = timeout(CHECK_TIMEOUT, reply.bytes()).await.map_err(|_| UNAVAILABLE)?.map_err(|_| UNAVAILABLE)?;
-    if body.len() > 4096 { return Err(UNAVAILABLE); }
+    if body.len() > limit { return Err(UNAVAILABLE); }
     Ok((status, [(header::CACHE_CONTROL, "no-store"), (header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1724,9 +1775,14 @@ pub async fn organization_appearance(State(app): State<Arc<App>>, request: Reque
     };
     let organization = unique_header(request.headers(), "x-fp-organization")
         .filter(|org| super::identifier(org)).ok_or(INVALID)?;
+    let output = effective_appearance(&app, &handle, organization, sources).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+}
+
+async fn effective_appearance(app: &App, handle: &str, organization: &str, sources: bool) -> Result<serde_json::Value> {
     let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
-    let output = timeout(CHECK_TIMEOUT, async {
-        let current = lookup(&app, &handle, Some(organization)).await?.ok_or(DENIED)?;
+    timeout(CHECK_TIMEOUT, async {
+        let current = lookup(app, handle, Some(organization)).await?.ok_or(DENIED)?;
         let actor = current["actorId"].as_str().filter(|actor| Uuid::parse_str(actor).is_ok()).ok_or(UNAVAILABLE)?;
         let proof = signer.proof("fp.authorization", "authorization:list-organizations",
             json!({"sub":actor,"jti":Uuid::new_v4().to_string()}))?;
@@ -1735,8 +1791,7 @@ pub async fn organization_appearance(State(app): State<Arc<App>>, request: Reque
             .bearer_auth(proof).query(&[("organization",organization)]);
         if sources { read = read.query(&[("view", "sources")]); }
         super::json_reply(read).await
-    }).await.map_err(|_| UNAVAILABLE)??;
-    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(output)).into_response())
+    }).await.map_err(|_| UNAVAILABLE)?
 }
 
 #[cfg(test)]

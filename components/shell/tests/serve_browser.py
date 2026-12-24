@@ -82,7 +82,8 @@ def configure_browser(folder, origin):
         config["authenticationPolicyAdministration"] = os.environ.get("FP_TEST_PROVIDER_POLICY") == "1"
         trust["fixture-account-admin"] = {"keys":{"default":str(public)},"scopes":["identity:administer-accounts"]}
         if config["authenticationPolicyAdministration"]:
-            trust["fixture-account-admin"]["scopes"].append("identity:administer-provider-policy")
+            trust["fixture-account-admin"]["scopes"].extend([
+                "identity:administer-provider-policy","identity:administer-server-provider-policy"])
             if test_provider_activation:
                 trust["fixture-account-admin"]["scopes"].append("identity:activate-provider")
     if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL")):
@@ -220,6 +221,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         admin("identity","first","operator","fixture","link",provider,member_subject,federated_only)
     test_protected_roles = os.environ.get("FP_TEST_PROTECTED_ROLES") == "1"
     test_provider_policy = os.environ.get("FP_TEST_PROVIDER_POLICY") == "1"
+    if test_provider_policy:
+        config_path = folder/"gateway.json"
+        config_path.write_text(json.dumps(dict(json.loads(config_path.read_text()),localProviderId=local_provider)))
     test_accounts = os.environ.get("FP_TEST_ACCOUNT_ADMIN") == "1" or test_protected_roles or test_provider_policy
     if test_accounts:
         admin("identity","first","workload-key","admit","fixture","fixture-account-admin",str(folder/"accounts.pub"))
@@ -290,8 +294,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append(manage_sources)
     if test_source_install:
         actions.extend(install_actions)
+    if test_server_settings or test_provider_policy:
+        actions.append(manage_server)
     if test_server_settings:
-        actions.extend([manage_server, manage_organization])
+        actions.append(manage_organization)
     if test_profile or test_server_settings:
         actions.append(manage_profile)
     if test_members:
@@ -409,8 +415,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                             "id":organization,"capabilityVersion":"1.0.0"}})
             groups.update({"helpers":{}, "privileged":{"allow":["platform.audit.read"]},
                            "restricted":{"deny":["platform.audit.read"]}})
-        if test_server_settings and organization == "org-household":
-            for action in (manage_server, manage_organization):
+        # The provider fixture grants both organizations the same action. Only the
+        # designated administration organization may exercise it on the server.
+        if (test_provider_policy and eligible) or (test_server_settings and organization == "org-household"):
+            for action in ([manage_server, manage_organization] if test_server_settings else [manage_server]):
                 scopes.append(action)
                 entitlements.append({"actorId":actor,"effect":"allow","action":action,
                     "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
@@ -522,7 +530,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         FP_AUTHORIZATION_LISTEN=f"{listen}:8445", FP_DATABASE_URL_FILE=database("authorization","second","runtime"),
         FP_WORKLOAD_TRUST_FILE=str(auth_trust), FP_INSTALLATION_CEILING_FILE=str(ceiling),
         **({"FP_SETTINGS_ADMIN_ORGANIZATION":"org-household", "FP_DELEGATION_ISSUER":"fixture-delegate",
-            "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"} if test_server_settings else {}))))
+            "FP_SETTINGS_GATEWAY_ISSUER":"fixture-shell-session"} if test_server_settings or test_provider_policy else {}))))
     stack.callback(authorization.terminate)
     def resume_authorization():
         if authorization.poll() is None:
@@ -729,6 +737,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             admin("registry","third","catalog","observe-execution","org-household",request,str(fence),"compose","cleaned")
             (state/"cleanup-uninstall-observed").touch()
         if test_provider_policy:
+            for action in ("approve-provider","disallow-provider"):
+                if (state/action).exists():
+                    (state/action).unlink()
+                    admin("identity","first","operator","fixture",action,"org-work",provider)
+                    (state/f"{action}-complete").touch()
             for command, operation in (("stage-provider-test","disable-provider"),
                                        ("restore-provider-test","enable-provider")):
                 if (state/command).exists():
@@ -874,6 +887,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             if test_provider_policy:
                 from psycopg import connect
                 with connect(Path(database("identity","first","migration")).read_text()) as db:
+                    server_events = db.execute("""SELECT j.actor,r.authority,j.result_revision
+                        FROM server_auth_receipt r JOIN identity_operator_journal j ON j.id=r.request_id
+                        ORDER BY j.result_revision""").fetchall()
+                    assert server_events == [(actor,"org-household",i) for i in range(1,5)]
                     policy_events = db.execute("""SELECT j.actor,j.organization_id,r.restricted
                         FROM organization_auth_policy_receipt r JOIN identity_operator_journal j ON j.id=r.request_id
                         ORDER BY j.result_revision""").fetchall()

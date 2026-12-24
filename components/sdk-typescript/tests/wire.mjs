@@ -222,8 +222,8 @@ test('managed application settings use only the administrative path and the sele
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 83,
-    appearance: 7,
+    shell: 85,
+    appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2
   }
@@ -265,6 +265,59 @@ test('settings v1 uses the discovered path and the active organization for every
       assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
     }
   } finally { globalThis.fetch=previous }
+})
+
+test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {
+  const {administration, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const path = '/api/v1/admin/server-authentication-policy'
+  const proposed = {restricted:true,allowedProviders:['example']}
+  const challenge = {confirmation:'a'.repeat(64),organizations:['elsewhere']}
+  let response = {}
+  globalThis.fetch = async (url,options)=>{
+    assert.equal(url,path)
+    assert.equal(options.headers.get('X-FP-Organization'),'home')
+    if (options.method==='GET') return Response.json({revision:2})
+    assert.equal(options.method,'PUT')
+    assert.equal(options.headers.get('If-Match'),'"2"')
+    assert.equal(options.headers.get('Idempotency-Key'),'replay')
+    assert.deepEqual(JSON.parse(options.body),proposed)
+    return Response.json(response,{status:409})
+  }
+  try {
+    assert.deepEqual(await administration.serverAuthenticationPolicy('home'),{revision:2})
+    for (const patch of [{},{organizations:[]},{organizations:['x','x']},{organizations:[null]},
+                          {confirmation:''},{code:'SIGN_IN_LOCKOUT'}]) {
+      response={code:'LIMIT_CONFIRMATION_REQUIRED',...challenge,...patch}
+      await assert.rejects(administration.setServerAuthenticationPolicy('home',proposed,2,'replay'),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.deepEqual(error.limitConfirmation,Object.keys(patch).length ? undefined : challenge)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
+})
+
+test('personal appearance uses the organization on both methods and binds the write receipt', async () => {
+  const {appearance} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    seen.push([path, options.method, options.headers.get('X-FP-Organization'),
+      options.headers.get('Idempotency-Key'), options.body ? JSON.parse(options.body) : null])
+    return Response.json({revision:1,preferences:null})
+  }
+  try {
+    const organization = 'org-work'
+    const path = '/api/v1/session/personal-appearance'
+    const key = '0717846e-1eeb-4ac7-b2bb-bc2c8efa4459'
+    const body = {revision:0,preferences:{appearance:'dark',density:'standard',selected:'default',custom:null,
+      font:'system',navigation:{collapsed:false,expanded:['org.example.parent']}}}
+    await appearance.readPersonalAppearance({organization})
+    await appearance.writePersonalAppearance({organization,idempotencyKey:key,body})
+    assert.deepEqual(seen, [[path,'GET',organization,null,null],[path,'PUT',organization,key,body]])
+    assert.throws(()=>appearance.writePersonalAppearance({organization,body}),TypeError)
+  } finally { globalThis.fetch = previous }
 })
 
 test('facades keep their established wire requests', async () => {

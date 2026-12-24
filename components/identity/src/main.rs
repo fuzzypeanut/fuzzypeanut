@@ -95,9 +95,9 @@ async fn establish_session(db: &PgPool, claims: Claims) -> Result<Establishment>
     }
     let binding = sqlx::query_as::<_, (Uuid, i64, i64)>("
         SELECT u.id,p.revision,u.session_generation FROM identity_binding b
-        JOIN canonical_user u ON u.id=b.user_id JOIN provider p ON p.id=b.provider_id
+        JOIN canonical_user u ON u.id=b.user_id JOIN sign_in_provider p ON p.id=b.provider_id
         WHERE b.issuer=$1 AND b.subject=$2 AND p.id=$3 AND p.asserting_workload=$4
-          AND p.enabled AND b.enabled AND u.enabled")
+          AND b.enabled AND u.enabled")
         .bind(issuer).bind(&claims.sub).bind(provider).bind(&claims.iss)
         .fetch_optional(&mut *tx).await?;
     let Some((actor, revision, account_generation)) = binding else {
@@ -178,7 +178,7 @@ async fn enabled_providers(State(app): State<Arc<App>>, headers: HeaderMap) -> R
         Err(_) => return unavailable(),
     }
     let enabled: Result<Vec<String>,_> = sqlx::query_scalar(
-        "SELECT coalesce(array_agg(id::text ORDER BY id),'{}') FROM provider WHERE enabled").fetch_one(&app.db).await;
+        "SELECT coalesce(array_agg(id::text ORDER BY id),'{}') FROM sign_in_provider").fetch_one(&app.db).await;
     match enabled {
         Ok(providers) => response(StatusCode::OK,json!({"providers":providers})),
         Err(_) => unavailable(),
@@ -536,7 +536,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/bindings/migrate-federated", post(change_federated_binding))
                 .route("/internal/v1/identity/providers/enabled", post(enabled_providers))
                 .route("/internal/v1/identity/sessions/lookup", post(lookup))
-                .route("/internal/v1/identity/appearance", post(appearance::preferences))
+                .route("/internal/v1/identity/appearance", post(appearance::preferences).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/sessions/revoke", post(revoke))
                 .route("/internal/v1/identity/sessions/verify-provider", post(verify_provider_session))
                 .route("/internal/v1/identity/sessions/revoke-others", post(revoke_other_sessions))
@@ -553,6 +553,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/provider-administration",
                     post(accounts::provider_administration).layer(DefaultBodyLimit::max(4096)))
                 .route("/internal/v1/identity/provider-test",post(record_provider_test))
+                .route("/internal/v1/identity/server-authentication",
+                    post(accounts::server_authentication).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/organization-authentication",
                     post(accounts::organization_authentication).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/delegations", post(delegate))

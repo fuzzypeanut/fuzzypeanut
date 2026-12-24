@@ -329,6 +329,26 @@ async fn server_admin(app: &App, headers: &HeaderMap)
     Ok((claims, actor, checked))
 }
 
+/// Authorize the Gateway's server sign-in request before it reaches Identity.
+/// An organization grant outside the installation authority cannot approve it.
+pub async fn server_sign_in_access(State(app): State<Arc<App>>, headers: HeaderMap,
+    bytes: axum::body::Bytes) -> Response {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
+    let (claims, _, _) = match server_admin(&app, &headers).await {
+        Ok(value) => value, Err(error) => return error,
+    };
+    let digest = (!bytes.is_empty()).then(|| URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes)));
+    if app.delegation_issuer.as_deref() != Some(claims.iss.as_str())
+        || !claims.delegated_by.as_deref().is_some_and(|id| identifier(id) && !trust::workload_issuer(id))
+        || claims.device_protocol.is_some() || claims.device_books.is_some() || claims.delegation_id.is_some()
+        || claims.command_digest != digest || Utc::now().timestamp() >= claims.exp {
+        return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
+    }
+    response(StatusCode::OK,json!({"decision":"allow"}))
+}
+
 pub async fn server_appearance(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable(); };
     let (claims, _, checked) = match server_admin(&app, &headers).await {
