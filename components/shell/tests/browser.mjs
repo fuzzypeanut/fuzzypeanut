@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { lifecycleState, watchLifecycle } from './lifecycle.mjs'
 
 const origin = 'https://localhost:8446'
 const credentials = JSON.parse(await readFile('/fixture-ready/credentials.json', 'utf8'))
@@ -182,6 +183,7 @@ try {
   } else if (process.env.FP_TEST_PLUGIN_DISABLE === '1') {
     const org = 'org-household', pluginId = 'org.fuzzypeanut.calendar'
     const path = origin+'/api/v1/admin/plugins'
+    const history = watchLifecycle(context, origin)
     const headers = {'X-FP-Organization':org}
     const initial = await context.request.get(path,{headers})
     assert.equal(initial.status(),200)
@@ -286,9 +288,28 @@ try {
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()
-      const pending = page.waitForRequest(req=>req.method()==='PUT' && req.url()===uninstallPath)
-      await confirm.getByRole('button',{name:'Confirm uninstall'}).click()
-      const started = await pending
+      // Lose only the acknowledgement. The real Registry must already have accepted the command.
+      await page.route(uninstallPath, async route => {
+        assert.equal(route.request().method(),'PUT')
+        const result = await route.fetch()
+        assert.deepEqual(await result.json(),{state:'cleanupPending',data:'retained'})
+        await route.abort()
+      }, {times:1})
+      const send = async () => {
+        const pending = page.waitForRequest(req=>req.method()==='PUT' && req.url()===uninstallPath)
+        await confirm.getByRole('button',{name:'Confirm uninstall'}).click()
+        const sent = await pending
+        assert.equal(sent.headers()['x-fp-organization'],org)
+        assert.deepEqual(sent.postDataJSON(),{pluginId})
+        assert.ok(sent.headers()['if-match'] && sent.headers()['idempotency-key'])
+        return sent
+      }
+      const started = await send()
+      await confirm.getByText('Uninstall could not be confirmed. Retry to check the same request.',{exact:true}).waitFor()
+      assert.equal(await lifecycleState(page), 'uninstall-unconfirmed')
+      const retried = await send()
+      for (const header of ['if-match','idempotency-key']) assert.equal(retried.headers()[header],started.headers()[header])
+      console.log('PASS an unconfirmed uninstall retried the original request and generation for the same organization')
       const originalHeaders = {...headers,Origin:origin,'If-Match':started.headers()['if-match'],
         'Idempotency-Key':started.headers()['idempotency-key']}
       await page.getByText('Uninstall requested. Workload cleanup is pending.',{exact:true}).waitFor()
@@ -307,6 +328,7 @@ try {
       assert.equal((await refresh).status(),200)
       await page.waitForFunction(() => document.querySelector('button[aria-label^="Check uninstall for "]:not(:disabled):not([aria-disabled="true"])'))
       assert.ok(await check.evaluate(button=>document.activeElement===button))
+      assert.equal(await lifecycleState(page), 'cleanup-pending')
       console.log('PASS keyboard focus stays on Check cleanup while the same uninstall is pending')
       await writeFile('/fixture-ready/cleanup-uninstall','')
       for (let attempt=0;attempt<50;attempt++) {
@@ -322,12 +344,25 @@ try {
       }, {times:1})
       await nav.getByRole('button',{name:'Manage plugins'}).click()
       await page.getByText('Disabled plugins could not be loaded.',{exact:true}).waitFor()
+      assert.equal(await lifecycleState(page), 'catalog-unavailable')
       await page.getByRole('button',{name:'Reload disabled plugins'}).click()
       await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
       assert.equal(await page.getByText('Disabled plugins could not be loaded.',{exact:true}).count(),0)
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
       const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
       assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
+      const trace = history()
+      assert.ok(trace.some(entry => entry.operation === 'disable' && entry.status === 200))
+      assert.ok(trace.some(entry => entry.operation === 'retained-catalog' && entry.outcome === 'lost-read'))
+      assert.ok(trace.some(entry => entry.operation === 'retained-catalog' && entry.status === 503))
+      assert.ok(trace.some(entry => entry.operation === 'uninstall' && entry.outcome === 'complete'))
+      assert.ok(trace.some(entry => entry.operation === 'uninstall' && entry.outcome === 'unconfirmed-write'))
+      assert.equal(await lifecycleState(page), 'other')
+      console.log('PASS the trace separates a lost uninstall reply from visible confirmation, cleanup and catalog states')
+      for (const sensitive of [org, pluginId, origin, sent.headers()['idempotency-key']]) {
+        assert.ok(!JSON.stringify(trace).includes(sensitive))
+      }
+      console.log('PASS lifecycle evidence distinguishes the lost catalog response and explicit 503 without tenant or command data')
       console.log('PASS native retained uninstall waits for cleanup, resumes after reload and replays exactly')
     }
   } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {
@@ -436,6 +471,7 @@ try {
     }
     const startReview = async current=>{
       const panel = await openServerPolicy(current)
+      assert.equal(await panel.getAttribute('data-setting'),'fp.identity.sign-in.providers')
       await panel.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'}).check()
       assert.equal(await panel.getByRole('checkbox',{name:/your current provider/}).isDisabled(),true)
       await panel.getByRole('button',{name:'Review server sign-in policy'}).click()
@@ -469,6 +505,7 @@ try {
     await page.unroute(serverPath,delayReload)
     assert.equal(await restrictServer.isChecked(),true)
     assert.equal(await otherProvider.isEnabled(),true)
+    await serverPanel.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
     console.log('PASS server sign-in controls stayed read-only until the saved policy arrived')
     const replay = {...changeHeaders,'Idempotency-Key':submitted.headers()['idempotency-key']}
     assert.deepEqual(await (await putServer(replay,restricted)).json(),{revision:1})
@@ -476,7 +513,9 @@ try {
     await showNavigation(page)
     await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
     const inherited = page.getByRole('region',{name:'Organization sign-in',exact:true})
+    assert.equal(await inherited.getAttribute('data-setting'),'fp.identity.sign-in.providers')
     await inherited.getByText('Server limit · '+policy.currentProvider,{exact:true}).waitFor()
+    await inherited.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
     await inherited.getByRole('checkbox',{name:'Restrict sign-in to selected providers'}).check()
     assert.equal(await inherited.getByRole('checkbox',{name:'fixture-oidc (excluded by server)'}).isDisabled(),true)
     const constrained = await (await context.request.get(path,{headers:header})).json()
@@ -651,12 +690,18 @@ try {
       await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
     }
     const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
+    await inherited.getByText('Server limit · All enabled providers',{exact:true}).waitFor()
     await restriction.check()
+    await inherited.getByRole('group',{name:'Allowed sign-in providers'}).waitFor()
+    const enabled = policy.providers.filter(p=>p.enabled).map(p=>p.id).join(', ')
+    await inherited.getByText('Allowed by the saved policy · '+enabled,{exact:true}).waitFor()
     await page.getByRole('button',{name:'Review sign-in policy'}).click()
     const first = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
     await page.getByRole('button',{name:'Confirm sign-in policy'}).click()
     const sent = await first
     await page.getByText('Organization sign-in policy updated.',{exact:true}).waitFor()
+    await inherited.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
+    console.log('PASS the declared sign-in setting shows the saved server limit and the effective organization selection')
     await checkPolicy(403)
     const replayHeaders = {...revisionHeaders,'Idempotency-Key':sent.headers()['idempotency-key']}
     assert.equal((await context.request.put(path,{headers:replayHeaders,data:sent.postDataJSON()})).status(),200)
@@ -1569,9 +1614,50 @@ try {
     const membership = async () => (await context.request.get(origin + '/api/v1/session/organizations')).json()
     const orgPage = nav.getByRole('button', {name:'Organization settings', exact:true})
     const name = page.getByLabel('Organization display name')
+    const workspace = page.getByRole('region',{name:'Organization appearance',exact:true})
+    const memberOverrides = workspace.getByLabel('Allow individual palette and typography overrides')
+    const workspaceSave = workspace.getByRole('button',{name:'Save organization appearance'})
+    await memberOverrides.uncheck()
     await name.fill('Household Workspace')
     await page.getByRole('button', {name:'Save organization profile'}).click()
     await page.getByText('Organization profile saved.', {exact:true}).waitFor()
+    const saveWorkspace = async () => {
+      const written = page.waitForResponse(r=>r.url().endsWith('/admin/organization-appearance') && r.request().method()==='PUT')
+      await workspaceSave.click()
+      assert.equal((await written).status(),200,'the same administrator just saved the profile')
+      await workspace.getByText('Organization appearance saved.',{exact:true}).waitFor()
+    }
+    await saveWorkspace()
+    assert.equal(await memberOverrides.isChecked(),false)
+    await memberOverrides.check()
+    await saveWorkspace()
+    await name.fill('Household Workspace North')
+    const renamed = page.waitForResponse(r=>r.url().endsWith('/admin/organization-profile') && r.request().method()==='PUT')
+    await page.getByRole('button',{name:'Save organization profile'}).click()
+    assert.equal((await renamed).status(),200,'the same administrator just saved the appearance')
+    await page.getByText('Organization profile saved.', {exact:true}).waitFor()
+    console.log('PASS local profile and appearance saves keep the other form current and preserve unsaved choices')
+    // Another tab changes the appearance. Only the profile is reloaded
+    // after its conflict. Saving that profile must not bless our stale draft.
+    const target = origin+'/api/v1/admin/organization-appearance'
+    const sibling = await (await context.request.get(target,{headers})).json()
+    assert.equal((await context.request.put(target,{headers:{...headers,
+      'If-Match':'"'+sibling.revision+'"','Idempotency-Key':randomUUID()},
+      data:{...sibling.appearance,allowOverrides:false}})).status(),200)
+    await name.fill('Household Workspace')
+    await page.getByRole('button',{name:'Save organization profile'}).click()
+    await page.getByText('The organization changed. Review the current profile before saving again.').waitFor()
+    await name.fill('Household Workspace')
+    await page.getByRole('button',{name:'Save organization profile'}).click()
+    await page.getByText('Organization profile saved.', {exact:true}).waitFor()
+    const stale = page.waitForResponse(r=>r.url()===target && r.request().method()==='PUT')
+    await workspaceSave.click()
+    assert.equal((await stale).status(),409,'a different revision must still conflict')
+    await workspace.getByText('The organization changed. Review the current appearance before saving.').waitFor()
+    assert.equal(await memberOverrides.isChecked(),false)
+    await memberOverrides.check()
+    await saveWorkspace()
+    console.log('PASS a profile retry cannot overwrite an appearance change from a different tab')
     assert.equal(await orgPage.count(), 0)
     const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
     assert.deepEqual(await membership(), {...own, multipleOrganizations:false})
@@ -1594,6 +1680,9 @@ try {
     await profile.goto(origin)
     await showNavigation(profile)
     await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization settings',exact:true}).click()
+    const theme = profile.getByRole('region',{name:'Organization appearance'})
+    const editJson = theme.getByRole('button',{name:'Edit theme JSON'})
+    await editJson.click()
     const orgInput = profile.getByLabel('Branding theme JSON')
     const orgSave = profile.getByRole('button', {name:'Save organization appearance'})
     await orgInput.fill('{"draft":true}')
@@ -1633,6 +1722,8 @@ try {
     await lock.waitFor({timeout:5000})
     await profile.getByText(/Server default · Ocean · Serif/).waitFor()
     assert.equal(await orgInput.isDisabled(), true)
+    assert.equal(await theme.getByRole('button',{name:'Show theme controls'}).isDisabled(),true)
+    assert.equal(await theme.getByRole('button',{name:'Use inherited theme and font'}).isDisabled(),true)
     assert.equal(await orgSave.isDisabled(), true)
     assert.equal(await profile.getByLabel('Allow individual palette and typography overrides').isDisabled(), true)
 
@@ -1651,6 +1742,58 @@ try {
     assert.equal(await orgInput.isEnabled(), true)
     assert.equal(await orgSave.isEnabled(), true)
     assert.equal(await orgInput.inputValue(), '{"draft":true}')
+    console.log('PASS server lock and unlock reached the organization editor without replacing its draft')
+
+    const custom = theme.getByRole('button',{name:'Customize theme and font'})
+    const inheritedTheme = theme.getByRole('button',{name:'Use inherited theme and font'})
+    const controls = theme.getByRole('button',{name:'Show theme controls'})
+    await controls.click()
+    await theme.getByRole('alert').waitFor()
+    assert.equal(await orgInput.inputValue(),'{"draft":true}')
+    await inheritedTheme.click()
+    // Start the save check with a fresh organization snapshot. Grant changes
+    // in other scenarios also advance the shared policy revision.
+    await profile.goto(origin)
+    await showNavigation(profile)
+    await profile.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Organization settings',exact:true}).click()
+    assert.equal(await profile.getByLabel('Organization display name',{exact:true}).inputValue(),'Household Workspace')
+    await custom.click()
+    await theme.getByText('Saving sets this theme and font for the workspace', {exact:false}).waitFor()
+    const selectOcean = theme.getByRole('button',{name:'Use Ocean'})
+    const font = theme.getByLabel('Workspace font')
+    await selectOcean.click()
+    await theme.getByLabel('Light accent',{exact:true}).fill('#ffffff')
+    await orgSave.click()
+    await theme.getByText(/Accent contrast is too low/).waitFor()
+    assert.equal((await (await sources()).json()).branding,null)
+    await selectOcean.click()
+    await font.selectOption('serif')
+    await editJson.click()
+    const palette = JSON.parse(await orgInput.inputValue())
+    assert.equal(palette.name,'Ocean')
+    assert.equal(palette.font,'serif')
+    await orgInput.fill(JSON.stringify({...palette, name:'Household ocean'}))
+    await controls.click()
+    assert.equal(await font.inputValue(),'serif')
+    assert.equal(await theme.getByLabel('Theme name').inputValue(),'Household ocean')
+    const commitTheme = async () => {
+      const response = profile.waitForResponse(r=>r.url()===target && r.request().method()==='PUT')
+      await orgSave.click()
+      assert.equal((await response).status(),200)
+      await theme.getByText('Organization appearance saved.',{exact:true}).waitFor()
+      return (await sources()).json()
+    }
+    const customized = await commitTheme()
+    assert.equal(customized.brandingSource,'organization')
+    assert.deepEqual(customized.branding,{...palette,name:'Household ocean'})
+    await inheritedTheme.click()
+    assert.equal((await commitTheme()).branding,null)
+    await custom.waitFor()
+    await editJson.click()
+    assert.equal(await orgInput.inputValue(),'')
+    await controls.click()
+    await custom.waitFor()
+    assert.equal(await font.count(),0,'switching modes does not create a new override')
     await managed(local,403,{'X-FP-Organization':'org-work'})
     await writeFile('/fixture-ready/revoke-managed-settings','')
     for (let i=0;i<50;i++) {
@@ -1663,7 +1806,7 @@ try {
     assert.deepEqual(await managed(server),empty)
     console.log('PASS withdrawing only the organization grant hides the application and denies reads, writes and retries')
     await profile.close()
-    console.log('PASS server lock and unlock reached the organization editor without replacing its draft')
+    console.log('PASS workspace theme controls share the validated JSON draft, apply a font and return to inheritance')
 
     await showNavigation(page)
     await organization.selectOption('org-work')
@@ -2265,6 +2408,23 @@ try {
     await editor.getByRole('button',{name:'Reload settings'}).click()
     await list.waitFor()
     assert.equal(await list.inputValue(),'Other device')
+    // A parent narrows the range after the last read, without changing the member's revision.
+    await choose('window')
+    await number.fill('12')
+    const narrowed = async route=>{
+      if (route.request().method() !== 'PUT') return route.continue()
+      await route.fulfill({status:409,json:{code:'LIMIT_CONFLICT',min:1,max:10}})
+    }
+    await page.route(personal,narrowed)
+    await save.click()
+    await editor.getByText('The allowed range changed. Reload settings to see the current limits.').waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await number.inputValue(),'12')
+    await page.unroute(personal,narrowed)
+    await editor.getByRole('button',{name:'Reload settings'}).click()
+    await editor.getByText('Maximum from Organization · 14').waitFor()
+    assert.equal(await number.inputValue(),'25')
+    console.log('PASS a changed parent limit explains the conflict and requires a fresh snapshot before retry')
     await page.keyboard.press('Escape')
     await editor.waitFor({state:'hidden'})
     assert.equal(await launch.evaluate(element=>element===document.activeElement),true)

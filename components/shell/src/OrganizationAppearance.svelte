@@ -3,14 +3,17 @@
   import { request, ApiError } from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Status from '../../design-system/src/Status.svelte'
-  import { themeFromJson, type ThemePolicy } from '../../design-system/src/theme'
+  import {defaultTheme, parseTheme, themeFromJson, type Theme, type ThemePolicy} from '../../design-system/src/theme'
+  import ThemeFields from './ThemeFields.svelte'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
-  let {organization}: {organization:string} = $props()
+  let {organization, revision = $bindable(), onsaved}: {
+    organization:string; revision:number | null; onsaved:(previous:number, next:number)=>void
+  } = $props()
   let policy = $state<EffectiveAppearance | null>()
   const locked = $derived(!policy || policy.lockedBy === 'server')
-  let revision = $state<number | null>(null)
-  let palette = $state('')
+  // Null inherits. Raw JSON and visual controls edit the same draft.
+  let draft = $state<Theme | string | null>(null)
   let allowOverrides = $state(true)
   let error = $state('')
   let notice = $state('')
@@ -24,7 +27,7 @@
       const result = await request<{revision:number; appearance:ThemePolicy}>(path, {headers:{'X-FP-Organization':org},signal})
       if (signal.aborted) return
       revision = result.revision
-      palette = result.appearance.branding ? JSON.stringify(result.appearance.branding,null,2) : ''
+      draft = result.appearance.branding
       allowOverrides = result.appearance.allowOverrides
     } catch {
       if (!signal.aborted) error = 'Organization appearance is unavailable.'
@@ -45,23 +48,41 @@
     const stop = watchAppearance(org, value => {policy = value})
     return () => {controller.abort(); stop()}
   })
+  function branding(): Theme | null {
+    if (typeof draft === 'string') return draft.trim() ? themeFromJson(draft) : null
+    return draft ? parseTheme(draft) : null
+  }
+
+  function editTheme() {
+    error = ''
+    notice = ''
+    try {
+      // Leaving an empty JSON editor must keep inheritance. Only an
+      // explicit customization starts a local copy of the current default.
+      draft = typeof draft === 'string' ? branding()
+        : parseTheme(policy?.brandingSource === 'server' ? policy.branding : defaultTheme)
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : 'The palette is invalid.'
+    }
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault()
     if (revision === null || busy || locked) return
     const signal = lifecycle.signal
     const org = organization
-    let branding
-    try { branding = palette.trim() ? themeFromJson(palette) : null }
-    catch (failure) { error = failure instanceof Error ? failure.message : 'The palette is invalid.'; return }
-    const body = JSON.stringify({branding, allowOverrides})
-    if (!attempt || attempt.body !== body) attempt = {body,revision,id:crypto.randomUUID()}
-    busy = true
+    let body: string
     error = ''
     notice = ''
+    try { body = JSON.stringify({branding:branding(), allowOverrides}) }
+    catch (failure) { error = failure instanceof Error ? failure.message : 'The palette is invalid.'; return }
+    if (!attempt || attempt.body !== body) attempt = {body,revision,id:crypto.randomUUID()}
+    busy = true
     try {
       const result = await request<{revision:number}>(path, {method:'PUT', headers:{'X-FP-Organization':org,
         'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal})
       if (signal.aborted) return
+      onsaved(attempt.revision, result.revision)
       revision = result.revision
       attempt = undefined
       notice = 'Organization appearance saved.'
@@ -82,8 +103,26 @@
   {#if revision !== null}
     <AppearancePolicy {policy} administration />
     <form class="fp-form" onsubmit={save}>
-      <label class="fp-field" data-setting={core.palette.id}>Branding theme JSON <textarea class="fp-input" disabled={locked || busy} bind:value={palette} rows="8" maxlength="4096"></textarea></label>
-      <p class="fp-hint">Leave the palette empty to use the selected workspace theme.</p>
+      {#if typeof draft === 'string'}
+        <label class="fp-field" data-setting={core.palette.id}>Branding theme JSON
+          <textarea class="fp-input" disabled={locked || busy} bind:value={draft} rows="8" maxlength="4096"></textarea>
+        </label>
+        <p class="fp-hint">Leave the palette empty to inherit the theme and font.</p>
+        <Button disabled={locked || busy} onclick={editTheme}>Show theme controls</Button>
+      {:else}
+        {#if draft}
+          <p class="fp-hint">Saving sets this theme and font for the workspace, even if you leave the colors unchanged.
+            To follow server defaults again, choose “Use inherited theme and font” and save.</p>
+          <ThemeFields bind:draft disabled={locked || busy} fontLabel="Workspace font" />
+        {:else}
+          <p class="fp-hint">This workspace inherits the server theme and font when available.</p>
+          <Button disabled={locked || busy} onclick={editTheme}>Customize theme and font</Button>
+        {/if}
+        <Button disabled={locked || busy} onclick={() => draft = draft ? JSON.stringify(draft,null,2) : ''}>Edit theme JSON</Button>
+      {/if}
+      {#if draft !== null}
+        <Button disabled={locked || busy} onclick={() => {draft = null; error = ''; notice = ''}}>Use inherited theme and font</Button>
+      {/if}
       <label><input type="checkbox" disabled={locked || busy} bind:checked={allowOverrides}> Allow individual palette and typography overrides</label>
       <Button type="submit" primary disabled={locked || busy}>Save organization appearance</Button>
     </form>

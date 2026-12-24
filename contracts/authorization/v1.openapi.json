@@ -23,7 +23,7 @@
     "/api/v1/authorization/settings/check": {
       "post": {
         "operationId": "checkSettingsPermission",
-        "description": "Check the interactive subject's live application route and one independent settings permission together. Identity must have delegated to the configured administration Gateway. Server requires the installation administration organization. Organization and diagnosis use the signed organization. Only diagnosis names a target member. This decision cannot be cached or used for platform mutations.",
+        "description": "Check the interactive subject's live application route and one independent settings permission together. Identity must have delegated to the configured administration Gateway. Server requires the installation administration organization. Organization and diagnosis use the signed organization. An operator policy may bind an independent application administration grant to the exact organization settings route. The caller cannot select this grant. Only diagnosis names a target member. This decision cannot be cached or used for platform mutations.",
         "security": [{"delegation": []}],
         "requestBody": {
           "required": true,
@@ -34,6 +34,24 @@
           "400": {"description": "Invalid check, permission or diagnostic member"},
           "401": {"description": "Missing, invalid or expired proof"},
           "403": {"description": "Delegation or organization not authorized"},
+          "503": {"description": "Current policy unavailable"}
+        }
+      }
+    },
+    "/api/v1/authorization/settings/diagnosis/group-access": {
+      "post": {
+        "operationId": "checkDiagnosisGroupAccess",
+        "description": "Check one group-derived reference during a settings diagnosis. Requires an administrative delegation, current route access for both people, the diagnosis permission, and explicit diagnostic admission of every candidate group for the route. Allow means at least one of the supplied grants applies. No group list is returned. A single-candidate allow discloses membership in that group. Authorized diagnostic callers can distinguish an unadmitted set (403) from an admitted check (200). Repeat for each diagnosis.",
+        "security": [{"delegation": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DiagnosisGroupAccessCheck"}}}
+        },
+        "responses": {
+          "200": {"description": "A decision for this reference only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AuthorizationDecision"}}}},
+          "400": {"description": "Invalid target, route or candidate set"},
+          "401": {"description": "Missing, expired or invalid delegation"},
+          "403": {"description": "Delegation or diagnostic scope not authorized"},
           "503": {"description": "Current policy unavailable"}
         }
       }
@@ -87,6 +105,14 @@
         "if": {"properties": {"permission": {"const": "diagnose"}}},
         "then": {"required": ["memberId"]},
         "else": {"not": {"required": ["memberId"]}}
+      },
+      "DiagnosisGroupAccessCheck": {
+        "type": "object", "additionalProperties": false, "required": ["check", "memberId", "groupIds"],
+        "properties": {
+          "check": {"$ref": "#/components/schemas/AuthorizationCheck"},
+          "memberId": {"type": "string", "format": "uuid"},
+          "groupIds": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128}}
+        }
       },
       "ResourceReference": {"$ref": "../foundation/v1.schema.json#/$defs/resource"},
       "AuthorizationCheck": {"$ref": "../foundation/v1.schema.json#/$defs/authCheck"},
