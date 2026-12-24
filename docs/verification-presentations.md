@@ -210,7 +210,7 @@ on both targets. Formats mode uses the two Impress-authored business files and
 two chart files in `/state/office`, plus the pinned frontend hash through
 `FP_PRESENTATIONS_ENTRY_SHA256`. The Compose fixture also ran `large`.
 
-[Office interoperability limits](../components/presentations/docs/INTEROP.md)
+[Office interoperability limits](https://github.com/fuzzypeanut/presentations/blob/798b7e1edced8d5ed655d7e56ec29e7f6127377c/docs/INTEROP.md)
 remain applicable, including PowerPoint fidelity, advanced animation effects,
 per-master themes and PDF font fidelity. Hosted imports open the new deck
 directly. Their fidelity limitations are documented in the format guide, and
@@ -275,6 +275,6 @@ the integrated icon asset.
 
 This closes the seven-application owner-dev navigation check. Additional
 Presentations feature development is frozen.
-[Office compatibility and fidelity limits](../components/presentations/docs/INTEROP.md)
+[Office compatibility and fidelity limits](https://github.com/fuzzypeanut/presentations/blob/798b7e1edced8d5ed655d7e56ec29e7f6127377c/docs/INTEROP.md)
 and the outstanding licensing, advisory, accessibility and production checks
 remain in force. Production release remains blocked.

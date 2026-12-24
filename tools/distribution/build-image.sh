@@ -18,13 +18,23 @@ component=$(basename "$(dirname "$dockerfile")")
 source_url=https://github.com/fuzzypeanut/fuzzypeanut source_revision=$revision
 # shellcheck source=tools/installer/components.sh
 source tools/installer/components.sh
-if [[ "$image" == fp-auth ]] || component_pin "$image" commit >/dev/null; then
+if [[ "$image" == fp-auth || ( "$frontend" != - && "$image" != shell ) ]]; then
     override="FP_COMPONENT_DIR_${image^^}"
     unset "${override//-/_}"
-    pinned=$(component_source "$image")
+    pinned=$(XDG_CACHE_HOME="$work/pins" component_source "$image")
     source_url=$(component_pin "$image" repository) source_revision=$(component_pin "$image" commit)
     rm -rf -- "${work:?}/source/components/$component"
     cp -a "$pinned" "$work/source/components/$component"
+    # Vite must collect notices with the same design system as the standalone Web.Dockerfile.
+    if [[ "$frontend" != - ]]; then
+        platform=$(jq -er '.platform | select(.repository == "https://github.com/fuzzypeanut/fuzzypeanut") | .commit' "$pinned/compat/suite.json")
+        [[ "$platform" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid platform pin for $image" >&2; exit 1; }
+        git init -q "$work/platform"
+        git -C "$work/platform" -c transfer.fsckObjects=true fetch -q --depth 1 https://github.com/fuzzypeanut/fuzzypeanut "$platform"
+        [[ $(git -C "$work/platform" rev-parse --verify 'FETCH_HEAD^{commit}') == "$platform" ]]
+        rm -rf -- "${work:?}/source/components/design-system"
+        git -C "$work/platform" archive FETCH_HEAD components/design-system/src | tar -xf - -C "$work/source"
+    fi
     echo "$image: building $source_url at $source_revision (compat/suite.json)"
 fi
 # The image's license notice bundle (PRD 0061 N-1 to N-5), from the same source tree and locked dependencies.

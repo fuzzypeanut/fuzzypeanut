@@ -11,7 +11,7 @@ This repository owns the platform. Use the [application and provider repositorie
 | `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| `components/contacts-starter`, `calendar`, `mail`, `documents`, `spreadsheets`, `presentations`, `files` | Native applications. Each has its own backend, migrations, frontend module, OpenAPI contract, packaging and tests. |
+| [Standalone applications](../compat/suite.json) | Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. The suite manifest selects the revisions used by the installer. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -46,8 +46,8 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Registry–controller handoff | [contracts/registry](../contracts/registry) |
 | Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
 | Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
-| Contact suggestions capability | [components/contacts-starter/contact-suggestions.openapi.json](../components/contacts-starter/contact-suggestions.openapi.json) |
-| Mail scheduling delivery capability | [components/mail/mail-scheduling.openapi.json](../components/mail/mail-scheduling.openapi.json) |
+| Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
+| Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
 
 A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
 
@@ -68,9 +68,9 @@ A FuzzyPeanut application has the following parts:
 1. **Backend.** Any language that can serve HTTPS inside a container, hold its own database credentials, and call Authorization and Audit with its workload identity. First-party apps use Rust and build static binaries into minimal images.
 2. **Frontend module.** An ES module that the Shell mounts into the workspace with a supplied context: organization, abort signal, theme and optional-capability subscription. First-party apps use Svelte 5 and TypeScript. Any framework works if the module honors the mount contract and cleans up when unmounted.
 3. **Manifest.** Declares the plugin ID, routes, permissions, provided and consumed capabilities, required operator inputs (secrets and egress profiles) and frontend artifacts.
-4. **Signed package.** The manifest, OCI image digest and frontend artifact, signed by the publisher's key. Each app has a `package.py` that builds the package from exact local build outputs. See [components/files/package.py](../components/files/package.py) for a complete example.
+4. **Signed package.** The manifest, OCI image digest and frontend artifact, signed by the publisher's key. Each app has a `package.py` that builds the package from exact local build outputs. See [the Files packager](https://github.com/fuzzypeanut/files/blob/main/package.py) for a complete example.
 
-A good model to copy is a recent app such as [Files](../components/files) or [Mail](../components/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
+A good model to copy is a recent app such as [Files](https://github.com/fuzzypeanut/files) or [Mail](https://github.com/fuzzypeanut/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
 
 Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
 
@@ -88,20 +88,18 @@ The workspace and administrative Gateways present different TLS client certifica
 All builds and tests run in containers. You need Docker, `bash` and `git` on the host, and nothing else.
 
 ```bash
-# Build an application's backend and frontend images
-docker build -f components/files/Dockerfile -t fp-files-dev:local .
-docker build -f components/files/Web.Dockerfile -t fp-files-web-dev:local .
-
-# Run its service and browser suites against disposable PostgreSQL and fixtures
-bash components/files/tests/run.sh
+# From the platform root, qualify the Files repository pinned in compat/suite.json
+bash tools/distribution/qualify-ci.sh frontend files
+bash tools/distribution/qualify-ci.sh service files
+RUNNER_TEMP="$(mktemp -d)" bash tools/distribution/qualify-ci.sh files-browser
 ```
 
 Other entry points include:
 
-- `components/mail/tests/run.sh`
-- `components/contacts-starter/tests/run.sh`
-- `components/calendar/tests/run-service.sh`
-- `components/documents/tests/run-backend.sh`
+- [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)
+- `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
+- `bash tools/distribution/qualify-ci.sh service calendar`
+- `bash tools/distribution/qualify-ci.sh service documents` invokes the tests from the selected Documents revision.
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`
 
