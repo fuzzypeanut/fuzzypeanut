@@ -304,7 +304,9 @@ try {
     const providersPath = origin+'/api/v1/admin/authentication-providers'
     const discoveryPath = providersPath+'/fixture-oidc/test-discovery'
     const header = {'X-FP-Organization':org}
-    if (process.env.FP_TEST_PROVIDER_ACTIVATION === '1') {
+    const deploymentProviders = process.env.FP_TEST_PROVIDER_ACTIVATION === '1'
+    const providerPage = deploymentProviders ? 'Server settings' : 'Organization settings'
+    if (deploymentProviders) {
       const profilePath = providersPath+'/fixture-oidc'
       const activationPath = profilePath+'/activate'
       const setupHeaders = {...header,Origin:origin,'If-Match':'"0"','Idempotency-Key':randomUUID()}
@@ -327,7 +329,7 @@ try {
       assert.equal((await context.request.put(providersPath+'/unknown-provider',{headers:setupHeaders})).status(),404)
       assert.equal((await context.request.put(providersPath+'/unknown-provider/activate',{headers:setupHeaders})).status(),404)
       await showNavigation(page)
-      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await nav.getByRole('button',{name:'Server settings',exact:true}).click()
       await page.getByRole('button',{name:'Review fixture-oidc configuration'}).click()
       if (process.env.FP_TEST_OIDC_PROFILE_CATALOG === '1') {
         const review = page.getByRole('dialog',{name:'Stage provider configuration'})
@@ -357,7 +359,7 @@ try {
         headers:{...setupHeaders,'If-Match':'"1"'}
       })).status(),409)
       await showNavigation(page)
-      await nav.getByRole('button',{name:'Organization sign-in'}).click()
+      await nav.getByRole('button',{name:'Server settings',exact:true}).click()
       await page.getByRole('button',{name:'Review fixture-oidc activation'}).click()
       const submitted = page.waitForRequest(req=>req.url()===activationPath && req.method()==='PUT')
       const activated = page.waitForResponse(response=>response.url()===activationPath && response.request().method()==='PUT')
@@ -465,7 +467,7 @@ try {
     await context.clearCookies({domain:'fp-client'})
     const beforeTest = (await context.cookies(origin)).find(cookie=>cookie.name==='__Host-fp_session')
     await showNavigation(page)
-    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await nav.getByRole('button',{name:providerPage,exact:true}).click()
     await page.getByRole('button',{name:'Test fixture-oidc sign-in',exact:true}).click()
     const callback = page.waitForRequest(request => request.url().startsWith(origin+'/api/v1/auth/oidc/callback?'))
     await authenticateDex(page)
@@ -492,9 +494,13 @@ try {
       assert.equal((await external.request.get(path,{headers:header})).status(),status)
     }
     await showNavigation(page)
-    await nav.getByRole('button',{name:'Organization sign-in'}).click()
+    await nav.getByRole('button',{name:providerPage,exact:true}).click()
     await page.getByRole('button',{name:'Test fixture-oidc discovery'}).click()
     await page.getByText('Provider discovery passed.',{exact:true}).waitFor()
+    if (deploymentProviders) {
+      await showNavigation(page)
+      await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
+    }
     const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
     await restriction.check()
     await page.getByRole('button',{name:'Review sign-in policy'}).click()
@@ -1368,10 +1374,34 @@ try {
     const sources = async (view = '?view=sources') => context.request.get(policyPath + view, {headers})
     assert.equal((await sources('?view=sources&organization=org-work')).status(), 400)
     assert.equal((await sources('?view=sources&view=sources')).status(), 400)
+    const membership = async () => (await context.request.get(origin + '/api/v1/session/organizations')).json()
+    const orgPage = nav.getByRole('button', {name:'Organization settings', exact:true})
+    const name = page.getByLabel('Organization display name')
+    await name.fill('Household Workspace')
+    await page.getByRole('button', {name:'Save organization profile'}).click()
+    await page.getByText('Organization profile saved.', {exact:true}).waitFor()
+    assert.equal(await orgPage.count(), 0)
+    const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
+    assert.deepEqual(await membership(), {...own, multipleOrganizations:false})
+    const snapshot = async () => ({
+      server:await get(),
+      effective:await (await sources()).json(),
+      profile:await (await context.request.get(origin + '/api/v1/admin/organization-profile', {headers})).json()
+    })
+    const before = await snapshot()
+    // Install a second organization without granting this administrator membership in it.
+    await writeFile('/fixture-ready/create-org-unrelated','')
+    await orgPage.waitFor({state:'attached'})
+    assert.equal(await name.count(), 0)
+    assert.deepEqual(await membership(), {...own, multipleOrganizations:true})
+    assert.deepEqual(await snapshot(), before)
+    await writeFile('/fixture-ready/create-org-work','')
+    await organization.locator('option[value="org-work"]').waitFor({state:'attached'})
+    console.log('PASS single-organization settings split without disclosing another organization or changing stored or effective values')
     const profile = await context.newPage()
     await profile.goto(origin)
     await showNavigation(profile)
-    await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization profile',exact:true}).click()
+    await profile.getByRole('navigation', {name:'Workspace'}).getByRole('button', {name:'Organization settings',exact:true}).click()
     const orgInput = profile.getByLabel('Branding theme JSON')
     const orgSave = profile.getByRole('button', {name:'Save organization appearance'})
     await orgInput.fill('{"draft":true}')
@@ -1440,7 +1470,7 @@ try {
     console.log('PASS server theme contrast, lost response replay, concurrent edit, clearing and permission checks on organization change')
   } else if (process.env.FP_TEST_ORGANIZATION_PROFILE === '1') {
     await showNavigation(page)
-    await nav.getByRole('button', {name:'Organization profile', exact:true}).click()
+    await nav.getByRole('button', {name:'Organization settings', exact:true}).click()
     const input = page.getByLabel('Organization display name')
     await input.fill('Household Workspace')
     const path = '/api/v1/admin/organization-profile'
@@ -1801,8 +1831,9 @@ try {
   })).status), 404)
   await organization.selectOption('org-work')
   await page.getByText('No applications are available in this organization.').waitFor()
-  const listed = await page.evaluate(async () => (await (await fetch('/api/v1/session/organizations')).json()).organizations)
-  assert.deepEqual(listed, ['org-household','org-work'])
+  const membership = await page.evaluate(async () => (await fetch('/api/v1/session/organizations')).json())
+  assert.deepEqual(membership.organizations, ['org-household','org-work'])
+  assert.equal('multipleOrganizations' in membership, false)
   await showNavigation(page)
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
@@ -1950,6 +1981,7 @@ try {
   await page.getByText('Account details',{exact:true}).click()
   await page.getByText(credentials.actor, {exact:true}).waitFor()
   if (process.env.FP_TEST_APPEARANCE === '1') {
+    await page.getByRole('heading', {name:'Personal settings',exact:true}).waitFor()
     await page.getByLabel('Workspace palette').selectOption('ocean')
     await page.waitForFunction(async () => {
       const response = await fetch('/api/v1/session/appearance')

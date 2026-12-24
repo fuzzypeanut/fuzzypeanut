@@ -65,9 +65,15 @@ pub async fn organizations(State(app): State<Arc<App>>, request: Request) -> Res
     let labels = allowed.iter().filter_map(|id| {
         memberships["organizationLabels"][id.as_str()].as_str().map(|label| (id,label))
     }).collect::<std::collections::BTreeMap<_,_>>();
-    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(json!({
-        "organizations":allowed,"organizationLabels":labels
-    }))).into_response())
+    let mut result = json!({"organizations":allowed,"organizationLabels":labels});
+    // Omit installation metadata on the member origin and when sign-in policy
+    // has removed every membership. Older authorities may omit the hint.
+    if app.administration_only && !allowed.is_empty() {
+        if let Some(multiple) = memberships["multipleOrganizations"].as_bool() {
+            result["multipleOrganizations"] = json!(multiple);
+        }
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store")], axum::Json(result)).into_response())
 }
 
 pub async fn local_auth(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
