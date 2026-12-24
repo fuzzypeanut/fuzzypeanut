@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import { watchLifecycle } from './lifecycle.mjs'
 
 const origin = 'https://localhost:8446'
 const credentials = JSON.parse(await readFile('/fixture-ready/credentials.json', 'utf8'))
@@ -182,6 +183,7 @@ try {
   } else if (process.env.FP_TEST_PLUGIN_DISABLE === '1') {
     const org = 'org-household', pluginId = 'org.fuzzypeanut.calendar'
     const path = origin+'/api/v1/admin/plugins'
+    const history = watchLifecycle(context, origin)
     const headers = {'X-FP-Organization':org}
     const initial = await context.request.get(path,{headers})
     assert.equal(initial.status(),200)
@@ -328,6 +330,15 @@ try {
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
       const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
       assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
+      const trace = history()
+      assert.ok(trace.some(entry => entry.operation === 'disable' && entry.status === 200))
+      assert.ok(trace.some(entry => entry.operation === 'retained-catalog' && entry.outcome === 'lost-read'))
+      assert.ok(trace.some(entry => entry.operation === 'retained-catalog' && entry.status === 503))
+      assert.ok(trace.some(entry => entry.operation === 'uninstall' && entry.outcome === 'complete'))
+      for (const sensitive of [org, pluginId, origin, sent.headers()['idempotency-key']]) {
+        assert.ok(!JSON.stringify(trace).includes(sensitive))
+      }
+      console.log('PASS lifecycle evidence distinguishes the lost catalog response and explicit 503 without tenant or command data')
       console.log('PASS native retained uninstall waits for cleanup, resumes after reload and replays exactly')
     }
   } else if (process.env.FP_TEST_PROVIDER_POLICY === '1') {

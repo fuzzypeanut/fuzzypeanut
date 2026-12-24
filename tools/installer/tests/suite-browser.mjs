@@ -1423,6 +1423,8 @@ try {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const ledger = 'net.example.ledger'
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    const {watchLifecycle} = await import('./lifecycle.mjs')
+    const history = watchLifecycle(shellContext, admin)
     try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
@@ -1461,8 +1463,7 @@ try {
         const deadline = Date.now() + 600_000
         while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
           if (Date.now() >= deadline) {
-            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
-            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+            throw new Error('Ledger did not finish uninstalling within the cleanup deadline.')
           }
           await new Promise(resolve => setTimeout(resolve, 3000))
           const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
@@ -1530,6 +1531,9 @@ try {
         pass('after the purge completed, Available plugins installed Ledger again as a fresh installation: it serves in '
           + 'the workspace on a newly provisioned database with a new installation ID')
       }
+    } catch (error) {
+      console.error('Plugin lifecycle', JSON.stringify(history()))
+      throw error
     } finally {
       await shellContext.close()
     }
