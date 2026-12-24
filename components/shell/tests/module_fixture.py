@@ -306,6 +306,26 @@ export async function mount(container, context) {
                 if not actor:
                     return
                 level = self.path.removeprefix(configuration_path + "/")
+                if level.startswith("diagnosis/"):
+                    assert self.command == "GET" and not self.headers.get("X-FP-Include-Inherited")
+                    target = str(UUID(level.split("/")[1]))
+                    assert target != actor
+                    state = Path("/fixture-ready")
+                    if (state/"withdraw-during-diagnosis").exists():
+                        (state/"revoke-diagnose").touch()
+                        for _ in range(150):
+                            if (state/"diagnose-revoked").exists():
+                                break
+                            time.sleep(0.01)
+                        assert (state/"diagnose-revoked").exists()
+                    note = {"private":True,"set":True}
+                    if (state/"unsafe-diagnosis").exists():
+                        note["value"] = "hidden-body"
+                    return self.settings_response(200,{"values":{
+                        plugin+".note":note,
+                        plugin+".days":{"value":7,"max":7,"maxSource":"server","min":None,"minSource":None},
+                        plugin+".digest":{"value":False,"source":"personal","locked":False},
+                        plugin+".tags":[{"value":"team","source":"organization"}]}})
                 current = managed[level]
                 include = self.headers.get("X-FP-Include-Inherited")
                 if self.command == "GET" and level == "organization" and include == "server":

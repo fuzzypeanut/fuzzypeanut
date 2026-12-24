@@ -216,13 +216,20 @@ test('managed application settings use only the administrative path and the sele
     assert.deepEqual(calls,[[base,'GET',undefined],[base+'/'+params.plugin,'GET',undefined],[base+'/'+params.plugin,'PUT',body]])
     await assert.rejects(shell.writeManagedSettings({...params,plugin:'../other',body}),TypeError)
     await assert.rejects(shell.readManagedSettings({...params,level:'..'}),TypeError)
+    const member = '1cb8dfc7-bfba-45f3-8ec4-e705cfc156a0'
+    const diagnostic = '/api/v1/admin/application-diagnosis/' + member
+    await shell.listDiagnosticApplications({...params,member})
+    await shell.readApplicationDiagnosis({...params,member})
+    assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member:'../other'}),TypeError)
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member,plugin:'../other'}),TypeError)
   } finally { globalThis.fetch = previous }
 })
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 85,
+    shell: 87,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2

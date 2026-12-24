@@ -2448,6 +2448,54 @@ paths:
         '403': {description: Access denied or foreign origin}
         '404': {description: Unavailable on this origin}
         '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
+  /api/v1/admin/application-diagnosis/{member}:
+    get:
+      operationId: listDiagnosticApplications
+      description: List applications for a read-only diagnosis. Check the selected member's organization and the administrator's current route and diagnosis permissions without reading values.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Authorized applications and whether the list is incomplete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
+        '400': {description: Invalid organization or member}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable}
+  /api/v1/admin/application-diagnosis/{member}/{plugin}:
+    get:
+      operationId: readApplicationDiagnosis
+      description: Read effective settings of a member in this organization. The administrative Gateway checks the signed declarations and returns only a set or unset marker for a private setting.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: plugin, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Signed declarations and effective settings with sources
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [settings, diagnosis]
+                properties:
+                  settings:
+                    type: array
+                    minItems: 1
+                    items: {$ref: '#/components/schemas/SettingDeclaration'}
+                  diagnosis: {$ref: '../settings/v1.openapi.json#/components/schemas/Diagnosis'}
+        '400': {description: Invalid organization or member}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable or invalid diagnostic response}
   /api/v1/admin/application-settings/{level}:
     get:
       operationId: listManagedApplications
@@ -2461,21 +2509,7 @@ paths:
           description: Authorized applications and whether the list is incomplete
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [applications, unavailable]
-                properties:
-                  unavailable: {type: boolean}
-                  applications:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required: [id, label]
-                      properties:
-                        id: {type: string}
-                        label: {type: string}
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
         '400': {description: Invalid organization or level}
         '401': {description: Sign-in required}
         '403': {description: Access denied}
@@ -2687,6 +2721,21 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    SettingsApplications:
+      type: object
+      additionalProperties: false
+      required: [applications, unavailable]
+      properties:
+        unavailable: {type: boolean}
+        applications:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label]
+            properties:
+              id: {type: string}
+              label: {type: string}
     ManagedSettings:
       type: object
       additionalProperties: false

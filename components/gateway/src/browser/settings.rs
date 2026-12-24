@@ -1,4 +1,4 @@
-//! Administrative access to the two managed levels of settings v1.
+//! Administrative access to the managed levels and read-only diagnosis of settings v1.
 //! This origin never proxies application paths, modules, cookies or headers.
 use super::*;
 use crate::{Access, canonical_path, identifier};
@@ -11,10 +11,11 @@ struct Scope {
     organization: String,
     handle: String,
     level: String,
+    member: Option<Uuid>,
 }
 
 impl Scope {
-    fn new(app: Arc<App>, level: String, request: &Request) -> Result<Self> {
+    fn new(app: Arc<App>, level: String, member: Option<Uuid>, request: &Request) -> Result<Self> {
         if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
         let headers = request.headers();
         let host = request.uri().authority().map(|a| a.as_str()).or_else(|| unique_header(headers, "host"));
@@ -23,13 +24,23 @@ impl Scope {
             || (request.method() == Method::PUT || headers.contains_key(header::ORIGIN))
                 && unique_header(headers, "origin") != Some(app.public_origin.as_str())
         { return Err(DENIED); }
-        if !matches!(level.as_str(), "server" | "organization")
-            || !matches!(*request.method(), Method::GET | Method::PUT)
+        let allowed = match (&*level,member) {
+            ("server" | "organization", None) => matches!(*request.method(), Method::GET | Method::PUT),
+            ("diagnose", Some(_)) => request.method() == Method::GET,
+            _ => false,
+        };
+        if !allowed
             || request.uri().query().is_some() || request.uri().path().contains('%')
         { return Err(INVALID); }
         let organization = unique_header(headers, "x-fp-organization").filter(|s| identifier(s)).ok_or(INVALID)?;
         let handle = session(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        Ok(Self { app, level, handle, organization: organization.to_owned() })
+        Ok(Self { app, level, member, handle, organization: organization.to_owned() })
+    }
+
+    fn diagnosis(app: Arc<App>, member: &str, request: &Request) -> Result<Self> {
+        let id = Uuid::parse_str(member).map_err(|_| INVALID)?;
+        if member != id.to_string() { return Err(INVALID); }
+        Self::new(app, "diagnose".into(), Some(id), request)
     }
 
     async fn routes(&self) -> Result<Vec<CandidateRoute>> {
@@ -38,7 +49,10 @@ impl Scope {
     }
 
     async fn target(&self, route: &CandidateRoute, method: Method) -> Result<Target> {
-        let path = format!("{}/settings/{}", route.path, self.level);
+        let path = match self.member {
+            Some(id) => format!("{}/settings/diagnosis/{id}", route.path),
+            None => format!("{}/settings/{}", route.path, self.level),
+        };
         if !canonical_path(&path) { return Err(DENIED); }
         let access = Access { app: self.app.clone(), org: self.organization.clone(),
             handle: self.handle.clone(), method, path };
@@ -48,7 +62,9 @@ impl Scope {
         }
         // An installed application can declare settings at a different level only.
         let mut settings = declarations(&self.app, &self.organization, route).await?;
-        settings.retain(|item| item["levels"].as_array().is_some_and(|levels| levels.iter().any(|v| v == &self.level)));
+        if self.member.is_none() {
+            settings.retain(|item| item["levels"].as_array().is_some_and(|levels| levels.iter().any(|v| v == &self.level)));
+        }
         if settings.is_empty() { return Err(DENIED); }
         Ok(Target { access, binding, settings })
     }
@@ -63,12 +79,14 @@ struct Target {
 impl Target {
     // The same Identity delegation is used for the route, the separate management
     // grant and the application. Only an explicit current allow can proceed.
-    async fn permission(&self, level: &str) -> Result<String> {
+    async fn permission(&self, scope: &Scope) -> Result<String> {
         let (proof, _) = self.access.check(&self.binding).await?;
         let auth = &self.access.app.authorization;
+        let mut check = json!({"check":self.access.route_check(&self.binding)?, "permission":scope.level});
+        if let Some(id) = scope.member { check["memberId"] = json!(id.to_string()); }
         let decision = timeout(CHECK_TIMEOUT, crate::json_reply(auth.client
             .post(auth.url("/api/v1/authorization/settings/check", None))
-            .bearer_auth(&proof).json(&json!({"check":self.access.route_check(&self.binding)?, "permission":level}))))
+            .bearer_auth(&proof).json(&check)))
             .await.map_err(|_| UNAVAILABLE)??;
         if decision["decision"] != "allow" { return Err(DENIED); }
         Ok(proof)
@@ -77,14 +95,21 @@ impl Target {
 
 // Fetch declarations and check the exact GET permission, without reading any application's values.
 pub(crate) async fn list(State(app): State<Arc<App>>, Path(level): Path<String>, request: Request) -> Result<Response> {
-    let scope = Scope::new(app, level, &request)?;
+    available(Scope::new(app, level, None, &request)?).await
+}
+
+pub(crate) async fn diagnostic_apps(State(app): State<Arc<App>>, Path(member): Path<String>, request: Request) -> Result<Response> {
+    available(Scope::diagnosis(app, &member, &request)?).await
+}
+
+async fn available(scope: Scope) -> Result<Response> {
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
     let routes = scope.routes().await?;
     let checks = futures_util::stream::iter(routes).map(|route| {
         let scope = &scope;
         async move {
             let target = scope.target(&route, Method::GET).await?;
-            target.permission(&scope.level).await?;
+            target.permission(scope).await?;
             Ok::<_,StatusCode>((route.plugin_id, route.label))
         }
     });
@@ -170,6 +195,62 @@ fn managed_reply(mut body: Value, settings: &[Value], level: &str, write: bool) 
     Ok(response)
 }
 
+// A diagnostic is an allowlist projection of the signed declarations. The
+// settings schema alone cannot tell which fields are private.
+fn resolved_item(field: &Value, item: &Value) -> bool {
+    if item.is_null() { return true; }
+    let source = |v: &Value| field["levels"].as_array().is_some_and(|levels| levels.contains(v));
+    match field["rule"].as_str() {
+        Some("merge") => item.as_array().is_some_and(|entries| entries.len() <= 30_000 &&
+            entries.iter().all(|entry| entry.as_object().is_some_and(|m| m.len() == 2)
+                && entry["value"].is_string() && source(&entry["source"]))),
+        Some("limit") => {
+            let Some(value) = item["value"].as_f64() else { return false };
+            let valid_bound = |key: &str, from: &str, minimum: bool| {
+                match (item.get(key),item.get(from)) {
+                    (Some(Value::Null),Some(Value::Null)) => true,
+                    (Some(n),Some(level)) => source(level) && n.as_f64()
+                        .is_some_and(|n| if minimum { n <= value } else { value <= n }),
+                    _ => false,
+                }
+            };
+            item.as_object().is_some_and(|m| m.len() == 5)
+                && valid_bound("min","minSource",true) && valid_bound("max","maxSource",false)
+        }
+        Some("override") | None => item.as_object().is_some_and(|m| {
+            m.keys().all(|key| matches!(key.as_str(),"source"|"value"|"locked"))
+                && m.get("locked").is_none_or(Value::is_boolean)
+                && source(&item["source"]) && scalar(field,&item["value"])
+        }),
+        _ => false,
+    }
+}
+
+fn diagnostic_value(field: &Value, item: &Value) -> bool {
+    if field["private"] == true {
+        // One marker for the entire setting, including per-resource settings.
+        return item.as_object().is_some_and(|m| m.len() == 2)
+            && item["private"] == true && item["set"].is_boolean();
+    }
+    if field.get("perResource").is_some() {
+        return item.as_object().is_some_and(|m| m.len() == 1)
+            && item["byResource"].as_object().is_some_and(|values| values.len() <= 10_000
+                && values.iter().all(|(id,value)| !id.is_empty() && id.chars().count() <= 256
+                    && !id.chars().any(|c| c.is_whitespace() || c.is_ascii_control())
+                    && resolved_item(field, value)));
+    }
+    resolved_item(field, item)
+}
+
+fn diagnostic_reply(body: Value, settings: &[Value]) -> Result<Value> {
+    let values = body["values"].as_object().ok_or(UNAVAILABLE)?;
+    if !body.as_object().is_some_and(|m| m.len() == 1) || values.len() != settings.len()
+        || !settings.iter().all(|field| field["id"].as_str().and_then(|id| values.get(id))
+            .is_some_and(|item| diagnostic_value(field,item)))
+    { return Err(UNAVAILABLE); }
+    Ok(body)
+}
+
 fn valid_conflict(body: &Value, level: &str) -> bool {
     let Some(map) = body.as_object() else { return false };
     match body["code"].as_str() {
@@ -203,10 +284,31 @@ async fn exchange(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value
     Ok((status, serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?))
 }
 
+pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin)): Path<(String,String)>,
+    request: Request) -> Result<Response>
+{
+    let scope = Scope::diagnosis(app, &member, &request)?;
+    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let routes = scope.routes().await?;
+    let route = routes.iter().find(|r| r.plugin_id == plugin).ok_or(DENIED)?;
+    let target = scope.target(route, Method::GET).await?;
+    let proof = target.permission(&scope).await?;
+    let (workload, _) = target.access.peer(&target.binding)?;
+    let peer = &workload.peer;
+    let upstream = peer.client.get(peer.url(&target.access.path, None)).bearer_auth(proof);
+    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
+    // A target may have left the organization, or a grant or route changed,
+    // while the application was computing the effective settings.
+    target.permission(&scope).await?;
+    let (StatusCode::OK, body) = result? else { return Err(UNAVAILABLE) };
+    let values = diagnostic_reply(body, &target.settings)?;
+    Ok(reply(StatusCode::OK, json!({"settings":target.settings, "diagnosis":values})))
+}
+
 pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Path<(String,String)>,
     request: Request) -> Result<Response>
 {
-    let scope = Scope::new(app, level, &request)?;
+    let scope = Scope::new(app, level, None, &request)?;
     if !identifier(&plugin) { return Err(INVALID); }
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
     let write = request.method() == Method::PUT;
@@ -223,10 +325,10 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     // Both operations return a full snapshot. A write needs the separate
     // read route permission too, even when the plugin splits GET and PUT.
     let read = scope.target(route, Method::GET).await?;
-    let read_proof = read.permission(&scope.level).await?;
+    let read_proof = read.permission(&scope).await?;
     let change = if write { Some(scope.target(route, Method::PUT).await?) } else { None };
     let (target, proof) = match &change {
-        Some(target) => (target, target.permission(&scope.level).await?),
+        Some(target) => (target, target.permission(&scope).await?),
         None => (&read, read_proof),
     };
     let (workload, _) = target.access.peer(&target.binding)?;
@@ -241,8 +343,8 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     }
     let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
     // Do not disclose a snapshot or conflict after a grant, session or candidate changed.
-    if let Some(target) = &change { target.permission(&scope.level).await?; }
-    read.permission(&scope.level).await?;
+    if let Some(target) = &change { target.permission(&scope).await?; }
+    read.permission(&scope).await?;
     let (status, body) = result?;
     match status {
         StatusCode::OK => Ok(reply(status, managed_reply(body, &read.settings, &scope.level, write)?)),
@@ -254,6 +356,56 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnosis_requires_one_marker_per_private_setting_and_no_untrusted_fields() {
+        let fields = [
+            json!({"id":"a.account","type":"text","levels":["personal"],"private":true,"perResource":"a.id"}),
+            json!({"id":"a.note","type":"text","levels":["personal"],"private":true}),
+        ];
+        let response = json!({"values":{"a.account":{"private":true,"set":true},"a.note":{"private":true,"set":false}}});
+        assert_eq!(diagnostic_reply(response.clone(),&fields).unwrap(),response);
+        for bad in [json!(null),json!({"private":false,"set":true}),json!({"private":true,"set":1}),
+            json!({"private":true,"set":true,"value":"secret"}),json!({"private":true,"set":true,"source":"personal"}),
+            json!({"private":true,"set":true,"count":4}),json!({"byResource":{"secret":{"private":true,"set":true}}}),
+            json!({"source":"personal","value":"secret"})] {
+            for key in ["a.note","a.account"] {
+                let mut invalid = response.clone();
+                invalid["values"][key] = bad.clone();
+                assert_eq!(diagnostic_reply(invalid,&fields),Err(UNAVAILABLE));
+            }
+        }
+        for invalid in [json!({"values":{}}),json!({"values":response["values"],"debug":"secret"}),
+            json!({"values":{"a.note":response["values"]["a.note"],"extra":null}})] {
+            assert_eq!(diagnostic_reply(invalid,&fields),Err(UNAVAILABLE));
+        }
+    }
+
+    #[test]
+    fn diagnosis_checks_effective_types_sources_limits_and_resources() {
+        let levels = json!(["server","personal"]);
+        let choice = json!({"levels":levels,"type":"choice","choices":["yes"],"rule":"override"});
+        assert!(diagnostic_value(&choice,&json!({"value":"yes","source":"server","locked":true})));
+        assert!(!diagnostic_value(&choice,&json!({"value":"no","source":"server"})));
+        assert!(!diagnostic_value(&choice,&json!({"value":"yes","source":"organization"})));
+        assert!(!diagnostic_value(&choice,&json!({"value":"yes","source":"personal","debug":true})));
+        let list = json!({"levels":levels,"type":"list","rule":"merge"});
+        let entry = json!({"value":"tag","source":"personal"});
+        assert!(diagnostic_value(&list,&json!([entry])));
+        assert!(!diagnostic_value(&list,&json!([{"value":"tag","source":"server","detail":"secret"}])));
+        assert!(!diagnostic_value(&list,&Value::Array(vec![entry;30_001])));
+        let limit = json!({"levels":levels,"type":"number","rule":"limit","perResource":"a.book"});
+        let value = json!({"value":7,"min":null,"minSource":null,"max":7,"maxSource":"server"});
+        assert!(diagnostic_value(&limit,&json!({"byResource":{"one":value,"two":null}})));
+        assert!(!diagnostic_value(&limit,&value));
+        assert!(!diagnostic_value(&limit,&json!({"byResource":{"bad name":value}})));
+        assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":value},"ids":[] })));
+        for (key,bad) in [("minSource",json!("server")),("maxSource",json!(null)),("value",json!(8)),("extra",json!(true))] {
+            let mut item = value.clone();
+            item[key] = bad;
+            assert!(!diagnostic_value(&limit,&json!({"byResource":{"one":item}})));
+        }
+    }
 
     #[test]
     fn inherited_server_values_are_bounded_to_shared_public_organization_reads() {
