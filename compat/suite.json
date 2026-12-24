@@ -22,8 +22,8 @@
     {
       "id": "org.fuzzypeanut.mail",
       "repository": "https://github.com/fuzzypeanut/mail",
-      "version": "1.0.0-dev.11",
-      "commit": "60a25ce01dd18e1f80dba4f7dae3809651217dbb"
+      "version": "1.0.0-dev.12",
+      "commit": "96942a491738c2193c2ac012c5b377c7e7235fab"
     },
     {
       "id": "org.fuzzypeanut.calendar",

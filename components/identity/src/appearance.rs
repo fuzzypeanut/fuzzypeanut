@@ -5,6 +5,15 @@ use super::*;
 struct Command {
     handle: String,
     change: Option<Change>,
+    member: Option<Member>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Member {
+    organization: String,
+    allow_overrides: bool,
+    request_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -48,8 +57,18 @@ fn valid_theme(theme: &Value) -> bool {
     })
 }
 
-fn valid_preferences(value: &Value) -> bool {
-    value.as_object().is_some_and(|v| v.len() == 5
+fn valid_navigation(value: &Value) -> bool {
+    value.as_object().is_some_and(|v| v.len() == 2 && value["collapsed"].is_boolean()
+        && value["expanded"].as_array().is_some_and(|items| {
+            let mut seen = std::collections::HashSet::new();
+            items.len() <= 100 && items.iter().all(|item| item.as_str().is_some_and(|id|
+                identifier(id) && seen.insert(id)))
+        }))
+}
+
+fn valid_preferences(value: &Value, scoped: bool) -> bool {
+    value.as_object().is_some_and(|v| (v.len() == 5
+        || (scoped && v.len() == 6 && valid_navigation(&value["navigation"])))
         && matches!(value["appearance"].as_str(),Some("system" | "light" | "dark"))
         && matches!(value["density"].as_str(),Some("standard" | "compact" | "comfortable"))
         && matches!(value["font"].as_str(),Some("system" | "sans" | "serif"))
@@ -71,14 +90,30 @@ pub(crate) async fn preferences(State(app): State<Arc<App>>, headers: HeaderMap,
     if claims.account_command_digest.as_deref() != Some(digest.as_str()) { return unauthorized(); }
     let Ok(command) = serde_json::from_slice::<Command>(&body) else { return invalid() };
     let Some(handle) = session_digest(&command.handle) else { return unauthorized() };
-    let actor = match current_session(&app.db, handle, None).await {
+    let organization = command.member.as_ref().map(|member| member.organization.as_str());
+    if organization.is_some_and(|org| !identifier(org)) { return invalid(); }
+    let actor = match current_session(&app.db, handle, organization).await {
         Ok(Some((actor, _, _))) if Utc::now().timestamp() < claims.exp => actor,
         Ok(_) => return unauthorized(),
         Err(_) => return unavailable(),
     };
     if let Some(change) = command.change {
-        if !(0..9_007_199_254_740_991).contains(&change.revision) || !valid_preferences(&change.preferences) { return invalid(); }
+        if !(0..9_007_199_254_740_991).contains(&change.revision)
+            || !valid_preferences(&change.preferences, command.member.is_some()) { return invalid(); }
         let content = change.preferences.to_string();
+        if let Some(member) = command.member {
+            let Some(request_id) = member.request_id else { return invalid() };
+            return match sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT write_member_appearance($1,$2,$3,$4,$5,$6::jsonb,$7,$8)")
+                .bind(handle.as_slice()).bind(actor).bind(member.organization).bind(change.revision)
+                .bind(request_id).bind(content).bind(member.allow_overrides).bind(claims.exp)
+                .fetch_one(&app.db).await {
+                Ok(Some(0)) => failure(StatusCode::CONFLICT, "APPEARANCE_CONFLICT"),
+                Ok(Some(revision)) => response(StatusCode::OK, json!({"revision":revision,"preferences":change.preferences})),
+                Ok(None) => failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"),
+                Err(_) => unavailable(),
+            };
+        }
         let changed = if change.revision == 0 {
             sqlx::query_scalar::<_, i64>("INSERT INTO account_appearance(account, revision, preferences)
                 SELECT user_id, 1, $2::jsonb FROM current_platform_session WHERE digest=$1
@@ -95,8 +130,16 @@ pub(crate) async fn preferences(State(app): State<Arc<App>>, headers: HeaderMap,
             Ok(None) => return failure(StatusCode::CONFLICT, "APPEARANCE_CONFLICT"),
         }
     }
-    match sqlx::query_as::<_,(i64,String)>("SELECT revision, preferences::text FROM account_appearance WHERE account=$1")
-        .bind(actor).fetch_optional(&app.db).await {
+    let result = if let Some(member) = command.member {
+        if member.request_id.is_some() { return invalid(); }
+        sqlx::query_as::<_,(i64,String)>("SELECT revision,preferences::text FROM member_appearance
+            WHERE account=$1 AND organization_id IN ($2,'') ORDER BY revision DESC LIMIT 1")
+            .bind(actor).bind(member.organization).fetch_optional(&app.db).await
+    } else {
+        sqlx::query_as::<_,(i64,String)>("SELECT revision, preferences::text FROM account_appearance WHERE account=$1")
+            .bind(actor).fetch_optional(&app.db).await
+    };
+    match result {
         Ok(Some((revision, preferences))) => match serde_json::from_str::<Value>(&preferences) {
             Ok(value) => response(StatusCode::OK, json!({"revision":revision,"preferences":value})),
             Err(_) => unavailable(),

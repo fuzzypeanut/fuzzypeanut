@@ -1671,6 +1671,21 @@ try {
     assert.equal(await font.isDisabled(), true)
     assert.equal(await palette.locator('option:checked').textContent(), 'Suite theme')
     assert.equal(await font.inputValue(), 'serif')
+    const personalPath = origin + '/api/v1/session/personal-appearance'
+    const memberHeaders = {...headers, Origin: origin}
+    const personal = async () => {
+      const reply = await context.request.get(personalPath, {headers: memberHeaders})
+      assert.equal(reply.status(), 200)
+      return reply.json()
+    }
+    const saved = await personal()
+    const preferences = saved.preferences ?? {appearance:'system', density:'standard', selected:'default', custom:null, font:'system'}
+    const changed = {...preferences, font:preferences.font === 'sans' ? 'serif' : 'sans'}
+    const refused = await context.request.put(personalPath, {
+      headers: {...memberHeaders, 'Idempotency-Key':randomUUID()}, data:{revision:saved.revision,preferences:changed}})
+    assert.equal(refused.status(), 403)
+    assert.deepEqual(await personal(), saved)
+    pass('the server lock refused a direct personal font write and preserved the saved revision and preferences')
     await snapshot(await write(policy, initial, id), 1, policy)
     assert.equal((await write(null, initial, id)).status(), 409)
     assert.equal((await write(null, initial)).status(), 409)

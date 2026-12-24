@@ -2,22 +2,15 @@
   import { untrack, type Snippet } from 'svelte'
   import type { ApplicationSummary } from '../../sdk-typescript/src/index'
 
-  let {applications, active, preferenceKey, applicationLink}: {
+  let {applications, active, expanded: preference, loading, onchange, applicationLink}: {
     applications: ApplicationSummary[]
     active?: string
-    preferenceKey: string
+    expanded: string[]
+    loading: boolean
+    onchange: (next: string[]) => void
     applicationLink: Snippet<[ApplicationSummary]>
   } = $props()
 
-  const storageKey = 'fp.navigation.expansion.' + untrack(() => preferenceKey)
-  function readPreference(): Set<string> {
-    try {
-      const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
-      return new Set(Array.isArray(value) ? value.filter(id => typeof id === 'string') : [])
-    } catch { return new Set() }
-  }
-
-  let preference = $state(readPreference())
   let overrides = $state(new Map<string, boolean>())
   const byId = $derived(new Map(applications.map(app => [app.pluginId, app])))
   const groups = $derived.by(() => {
@@ -49,7 +42,7 @@
   })
 
   function expanded(id: string) {
-    return overrides.get(id) ?? (preference.has(id) || activePath.has(id))
+    return overrides.get(id) ?? (preference.includes(id) || activePath.has(id))
   }
 
   function toggle(id: string) {
@@ -58,8 +51,7 @@
     const next = new Set(preference)
     if (open) next.add(id)
     else next.delete(id)
-    preference = next
-    try { localStorage.setItem(storageKey, JSON.stringify([...next])) } catch { /* optional preference */ }
+    onchange([...next].slice(-100))
   }
 </script>
 
@@ -73,7 +65,7 @@
           {@const controls = 'fp-navigation-children-' + app.pluginId}
           <div class="application-group">
             {@render applicationLink(app)}
-            <button type="button" class="application-disclosure" aria-expanded={open} aria-controls={controls}
+            <button type="button" class="application-disclosure" disabled={loading} aria-expanded={open} aria-controls={controls}
               aria-label={app.label + ' subapplications'} title={app.label + ' subapplications'}
               onclick={() => toggle(app.pluginId)}>
               <span aria-hidden="true">{open ? '▾' : '▸'}</span>
