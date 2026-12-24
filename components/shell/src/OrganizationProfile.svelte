@@ -33,8 +33,8 @@
       if (signal.aborted) return
       profile = undefined
       error = failure instanceof ApiError && failure.status === 403
-        ? 'You do not have permission to manage this profile.'
-        : 'The profile is unavailable.'
+        ? `You do not have permission to manage this ${subject} profile.`
+        : `The ${subject} profile is unavailable.`
     }
   }
 

@@ -507,6 +507,11 @@ try {
     assert.equal(await otherProvider.isEnabled(),true)
     await serverPanel.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
     console.log('PASS server sign-in controls stayed read-only until the saved policy arrived')
+    await restrictServer.uncheck()
+    await serverPanel.getByRole('button',{name:'Review server sign-in policy'}).click()
+    const removal = page.getByRole('dialog',{name:'Confirm server sign-in policy'})
+    await removal.getByText('Remove the server limit. Existing organization restrictions stay in place.',{exact:true}).waitFor()
+    await removal.getByRole('button',{name:'Close',exact:true}).click()
     const replay = {...changeHeaders,'Idempotency-Key':submitted.headers()['idempotency-key']}
     assert.deepEqual(await (await putServer(replay,restricted)).json(),{revision:1})
     assert.equal((await putServer(replay,unrestricted)).status(),409)

@@ -161,7 +161,7 @@
         <p>Anyone who relies on an excluded provider will lose access.
           {#if !single}This includes organizations without a sign-in restriction. Only organizations with explicit choices appear in the review.{/if}</p>
       {/if}
-    {:else}<p>{server ? 'Remove the server limit. Existing workspace restrictions stay in place.' :
+    {:else}<p>{server ? `Remove the server limit. Existing ${subject} restrictions stay in place.` :
         'Use all enabled providers permitted by the server.'}</p>{/if}
     {#if pending.review}
       <p>The server limit will override sign-in choices in these organizations. Their choices will be kept.</p>
