@@ -32,6 +32,28 @@ export type AccountAppearanceWrite = {
   preferences: Preferences
 }
 
+export type PersonalPreferences = {
+  appearance: 'system' | 'light' | 'dark'
+  density: 'standard' | 'compact' | 'comfortable'
+  selected: 'default' | 'ocean' | 'custom'
+  custom: Theme | null
+  font: 'system' | 'sans' | 'serif'
+  navigation?: {
+    collapsed: boolean
+    expanded: string[]
+  }
+}
+
+export type PersonalAppearance = {
+  revision: number
+  preferences: PersonalPreferences | null
+}
+
+export type PersonalAppearanceWrite = {
+  revision: number
+  preferences: PersonalPreferences
+}
+
 export type ServerAppearance = {
   revision: number
   appearance: ServerPolicy
@@ -60,6 +82,12 @@ export type WriteAccountAppearanceRequest = AccountAppearanceWrite
 
 export type WriteAccountAppearanceResponse = AccountAppearance
 
+export type ReadPersonalAppearanceResponse = PersonalAppearance
+
+export type WritePersonalAppearanceRequest = PersonalAppearanceWrite
+
+export type WritePersonalAppearanceResponse = PersonalAppearance
+
 export type ReadOrganizationAppearanceResponse = EffectiveAppearance
 
 export type ReadServerAppearanceResponse = ServerAppearance
@@ -77,6 +105,8 @@ export type UpdateAdministrativeOrganizationAppearanceResponse = unknown
 export const OPERATIONS = [
   'readAccountAppearance',
   'writeAccountAppearance',
+  'readPersonalAppearance',
+  'writePersonalAppearance',
   'readOrganizationAppearance',
   'readServerAppearance',
   'updateServerAppearance',
@@ -90,6 +120,14 @@ export function readAccountAppearance(options: OperationOptions = {}): Promise<R
 
 export function writeAccountAppearance(params: {body: WriteAccountAppearanceRequest}, options: OperationOptions = {}): Promise<WriteAccountAppearanceResponse> {
   return operation<WriteAccountAppearanceResponse>('/api/v1/session/appearance', {method: 'PUT', body: JSON.stringify(params.body)}, options)
+}
+
+export function readPersonalAppearance(params: {organization: string}, options: OperationOptions = {}): Promise<ReadPersonalAppearanceResponse> {
+  return operation<ReadPersonalAppearanceResponse>('/api/v1/session/personal-appearance', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function writePersonalAppearance(params: {organization: string; idempotencyKey: string; body: WritePersonalAppearanceRequest}, options: OperationOptions = {}): Promise<WritePersonalAppearanceResponse> {
+  return operation<WritePersonalAppearanceResponse>('/api/v1/session/personal-appearance', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function readOrganizationAppearance(params: {organization: string; view?: string}, options: OperationOptions = {}): Promise<ReadOrganizationAppearanceResponse> {

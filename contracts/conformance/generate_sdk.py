@@ -28,7 +28,7 @@ CONTRACTS = {
                             "base": "absolute", "operations": 0},
     "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 79},
     "appearance": {"spec": "contracts/shell/appearance-v1.openapi.yaml", "sdks": ("ts",), "base": "absolute",
-                   "operations": 7},
+                   "operations": 9},
     "plugin_configuration": {"spec": "contracts/plugin-configuration/v1.openapi.yaml", "sdks": ("ts",),
                              "base": "replace", "operations": 2},
 }

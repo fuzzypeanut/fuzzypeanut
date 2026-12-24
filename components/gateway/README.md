@@ -7,6 +7,12 @@ null to clear it. Both requests require a session and `X-FP-Organization`.
 Authorization checks `platform.settings.server.manage` in the installation
 administration organization. Identity signs the digest of each write command.
 
+The workspace reads and writes personal appearance and navigation at
+`/api/v1/session/personal-appearance`. Both requests require a current session
+and membership in the organization named by `X-FP-Organization`. PUT takes the
+revision in the body and a UUID in `Idempotency-Key`. A locked palette or font
+cannot be changed here. The account-wide endpoint remains available to older clients.
+
 The private gateway listens on HTTPS with a dedicated Registry key, a
 dedicated Identity delegation key and no deployment API credentials. Mount
 the listener key and certificate at `/run/fp/tls.key` and `/run/fp/tls.crt`.

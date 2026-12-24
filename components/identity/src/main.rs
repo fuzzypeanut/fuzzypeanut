@@ -536,7 +536,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/bindings/migrate-federated", post(change_federated_binding))
                 .route("/internal/v1/identity/providers/enabled", post(enabled_providers))
                 .route("/internal/v1/identity/sessions/lookup", post(lookup))
-                .route("/internal/v1/identity/appearance", post(appearance::preferences))
+                .route("/internal/v1/identity/appearance", post(appearance::preferences).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/sessions/revoke", post(revoke))
                 .route("/internal/v1/identity/sessions/verify-provider", post(verify_provider_session))
                 .route("/internal/v1/identity/sessions/revoke-others", post(revoke_other_sessions))
