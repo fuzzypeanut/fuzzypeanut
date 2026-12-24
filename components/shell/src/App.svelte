@@ -35,6 +35,7 @@
   import Sources from './Sources.svelte'
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
+  import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
   import FederatedInvitation from './FederatedInvitation.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
@@ -974,6 +975,19 @@
             {core.navigation.title}
           </label>
           {@render densitySelector()}
+        </section>
+      {/if}
+      {#if !methods?.administration && organization && catalogOrganization === organization && catalog.some(app=>app.hasSettings)}
+        <section class="fp-panel" aria-label="Application settings">
+          <h2>Application settings</h2>
+          <p>Administrators with diagnostic access can view effective settings. Private settings show only whether a value is set.</p>
+          <div class="fp-actions">
+            {#each catalog.filter(app=>app.hasSettings) as application (application.pluginId)}
+              {#key JSON.stringify([session.actorId,organization,application.entryDigest])}
+                <PersonalApplication {organization} {application} />
+              {/key}
+            {/each}
+          </div>
         </section>
       {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
