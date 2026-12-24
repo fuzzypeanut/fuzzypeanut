@@ -2207,6 +2207,23 @@ try {
     await editor.getByRole('button',{name:'Reload settings'}).click()
     await list.waitFor()
     assert.equal(await list.inputValue(),'Other device')
+    // A parent narrows the range after the last read, without changing the member's revision.
+    await choose('window')
+    await number.fill('12')
+    const narrowed = async route=>{
+      if (route.request().method() !== 'PUT') return route.continue()
+      await route.fulfill({status:409,json:{code:'LIMIT_CONFLICT',min:1,max:10}})
+    }
+    await page.route(personal,narrowed)
+    await save.click()
+    await editor.getByText('The allowed range changed. Reload settings to see the current limits.').waitFor()
+    assert.equal(await save.isDisabled(),true)
+    assert.equal(await number.inputValue(),'12')
+    await page.unroute(personal,narrowed)
+    await editor.getByRole('button',{name:'Reload settings'}).click()
+    await editor.getByText('Maximum from Organization · 14').waitFor()
+    assert.equal(await number.inputValue(),'25')
+    console.log('PASS a changed parent limit explains the conflict and requires a fresh snapshot before retry')
     await page.keyboard.press('Escape')
     await editor.waitFor({state:'hidden'})
     assert.equal(await launch.evaluate(element=>element===document.activeElement),true)

@@ -162,7 +162,11 @@
         if (failure instanceof ApiError && (failure.status === 401 || failure.status === 403)) {
           snapshot = effective = undefined
         }
-        error = stale ? 'The setting or your access may have changed. Reload before saving.' : 'The application refused this value.'
+        if (failure instanceof ApiError && failure.status === 409 && failure.code === 'LIMIT_CONFLICT') {
+          error = 'The allowed range changed. Reload settings to see the current limits.'
+        } else {
+          error = stale ? 'The setting or your access may have changed. Reload before saving.' : 'The application refused this value.'
+        }
       }
     } finally {
       if (!signal.aborted) {
