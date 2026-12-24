@@ -111,7 +111,7 @@ These are FuzzyPeanut formats. Recipients who do not use FuzzyPeanut receive a J
 There is no one-command public installer yet. Today you can do the following:
 
 1. **Read and build the code.** Every component builds and tests in containers. See the [developer guide](docs/developer-guide.md).
-2. **Run a component's test suite** against disposable PostgreSQL and fixtures, for example `bash components/files/tests/run.sh`.
+2. **Run a component's test suite** against disposable PostgreSQL and fixtures, for example `bash tools/distribution/qualify-ci.sh service files` using the pinned standalone Files source.
 3. **Reproduce the private development workspace** on a Linux machine with Docker by following [INSTALL.md](INSTALL.md). It is a developer fixture with manual steps, not a finished installer.
 
 A reproducible one-command installation of the complete suite is the top-priority requirement ([PRD](prds/Todo/0051-installation-complete-suite.md)). A guided household installer and an offline appliance image follow on the [roadmap](ROADMAP.md).
