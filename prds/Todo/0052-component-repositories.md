@@ -51,7 +51,7 @@ Each in-scope component is built, tested, versioned, signed and released from it
 For each component, satisfy R-7 before deleting its directory. Check these consumers against the exact standalone revision and retain the test evidence.
 
 - Switch native provider image builds to the standalone pin and qualify verified bootstrap. Exercise the external OIDC selection independently.
-- Update the Mail pin beyond `51808aba` to include 0063–0065. Verify the signed migration target and retained-data upgrade.
+- Verify the standalone Mail pin, signed migration target and retained-data upgrade for 0063–0065.
 - Repoint `.github/workflows/qualification.yml` and `tools/distribution/qualify-ci.sh` to standalone artifacts and owning tests. Verify that the build contexts in `tools/distribution/images.tsv` and package mounts in `tools/installer/publish.py` resolve without the internal tree.
 - Replace `components/deploy/owner-dev-*` source consumers and the signed Mail `files-interop.sh` fixture with standalone inputs. Exercise Mail with Files and the Office providers.
 - Preserve `components/contacts-starter/tests/scaffold.sh` in the Contacts repository and run its isolated backend and frontend builds there.
@@ -265,15 +265,11 @@ The platform runs frontend and service qualification against the standalone pin.
 
 **Interim, until releases exist.**
 - The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
-- Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
-- The standalone Mail repository is authoritative; the internal copy is frozen pending removal under R-7.
-- The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
+- [Mail](https://github.com/fuzzypeanut/mail) owns its sources, including migrations, manifests, qualification fixtures and application PRDs. The installer and CI resolve its pinned commit in `compat/suite.json`.
+- The platform runs [signed integration with Files and Office](../../tools/distribution/files-interop.sh) against standalone Mail and covers the Mail contribution to Contacts in the complete-suite browser tests.
 
 **Remaining.**
-- R-5: Mail signed releases, after the PRD 0040 owner setup.
-- R-6: Mail in the official source index, and `suite.sh` installing it from there.
-- R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.
+- R-5 and R-6 still require the independently signed release and official source index under the existing publication gates.
 
 ### 2026-12-19: release workflows (R-5 dry run) and cargo-auditable
 

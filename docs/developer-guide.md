@@ -47,7 +47,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
 | Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
 | Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
-| Mail scheduling delivery capability | [components/mail/mail-scheduling.openapi.json](../components/mail/mail-scheduling.openapi.json) |
+| Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
 
 A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
 
@@ -70,7 +70,7 @@ A FuzzyPeanut application has the following parts:
 3. **Manifest.** Declares the plugin ID, routes, permissions, provided and consumed capabilities, required operator inputs (secrets and egress profiles) and frontend artifacts.
 4. **Signed package.** The manifest, OCI image digest and frontend artifact, signed by the publisher's key. Each app has a `package.py` that builds the package from exact local build outputs. See [the Files packager](https://github.com/fuzzypeanut/files/blob/main/package.py) for a complete example.
 
-A good model to copy is a recent app such as [Files](https://github.com/fuzzypeanut/files) or [Mail](../components/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
+A good model to copy is a recent app such as [Files](https://github.com/fuzzypeanut/files) or [Mail](https://github.com/fuzzypeanut/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
 
 Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
 
@@ -96,7 +96,7 @@ RUNNER_TEMP="$(mktemp -d)" bash tools/distribution/qualify-ci.sh files-browser
 
 Other entry points include:
 
-- `components/mail/tests/run.sh`
+- [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)
 - `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
 - `bash tools/distribution/qualify-ci.sh service calendar`
 - `components/documents/tests/run-backend.sh`
