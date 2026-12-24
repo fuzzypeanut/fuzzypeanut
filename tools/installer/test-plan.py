@@ -49,6 +49,23 @@ class SuitePlan(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(partial, "amd64")
 
+    def test_amd64_development_release_never_promises_arm64(self):
+        platform = self.suite["platforms"].pop("arm64")
+        with self.assertRaises(ValueError):
+            resolve(self.suite, "amd64")  # no release metadata
+        digest = "sha256:" + "b" * 64
+        self.suite.update(channel="development", revision="c" * 40,
+                          installer={"fuzzypeanut-installer.tar.gz": digest, "install.sh": digest})
+        self.assertEqual(resolve(self.suite, "amd64")["architecture"], "amd64")
+        with self.assertRaisesRegex(ValueError, "only Linux AMD64"):
+            resolve(self.suite, "arm64")
+        for version in ("0.1.0", "0.1.0-beta.1", "1.0.0-dev.1", "1.0.0"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                resolve({**self.suite, "version": version}, "amd64")
+        for invalid in ({}, {"arm64": platform}, {"amd64": platform, "other": platform}):
+            with self.assertRaises(ValueError):
+                resolve({**self.suite, "platforms": invalid}, "amd64")
+
     def test_tag_rejected(self):
         self.suite["platforms"]["amd64"]["images"]["shell"] = "ghcr.io/fuzzypeanut/shell:latest"
         with self.assertRaises(ValueError):
