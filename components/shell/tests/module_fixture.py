@@ -169,7 +169,7 @@ export async function mount(container, context) {
             declaration("view","Start view","choice","override",choices=["Day","Week","Month"]),
             declaration("alerts","Notify me","boolean","override"),
             declaration("window","Days shown","number","limit"),
-            {"id":plugin+".used", "title":"Storage used", "description":"Bytes in use by this member.",
+            {"id":plugin+".used", "title":"Storage used in bytes", "description":"Bytes in use by this member.",
              "type":"number", "levels":["personal"], "readOnly":True},
         ])
         route = manifest["registrations"]["routes"][0]

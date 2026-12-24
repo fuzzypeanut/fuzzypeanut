@@ -191,7 +191,7 @@
         <p>{field.description}</p>
         {#if field.readOnly}
           {#if current && 'source' in current}
-            <p>Current value from {levelName[current.source]} · {current.value}</p>
+            <p>Calculated for your account · {current.value}</p>
           {:else}
             <p>Current value unavailable.</p>
           {/if}

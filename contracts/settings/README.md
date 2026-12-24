@@ -182,7 +182,9 @@ field cannot be private, a record reference, a resource map or a combining rule.
 
 Return `{"value":128,"source":"personal"}` for that field in the member's
 effective response and in an authorized diagnosis. The source identifies whose
-usage is measured. Do not include names, paths or item IDs. Omit the field from
+usage is measured. Label the value as calculated and include any unit in the
+signed title, for example `Storage used in bytes`. A member makes no choice
+for this field. Do not include names, paths or item IDs. Omit the field from
 stored snapshots. Reject writes including clears and mixed patches atomically,
 without changing the revision. A declaration grants no access to another member.
 

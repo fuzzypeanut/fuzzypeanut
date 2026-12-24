@@ -2319,7 +2319,7 @@ try {
     assert.deepEqual(other,{})
     assert.equal(path, '/api/v1/plugins/'+plugin+'/summary/settings')
     assert.equal(settings.length,25)
-    assert.deepEqual(settings.at(-1), {id:plugin+'.used',title:'Storage used',description:'Bytes in use by this member.',
+    assert.deepEqual(settings.at(-1), {id:plugin+'.used',title:'Storage used in bytes',description:'Bytes in use by this member.',
       type:'number',levels:['personal'],readOnly:true})
     assert.deepEqual(settings[0], {id:plugin+'.choice-0',title:'Choice 0',description:'Public declaration '+'a'.repeat(920),
       levels:['personal'],type:'boolean',private:true})
@@ -2339,7 +2339,8 @@ try {
     await editor.getByText('Manage this setting in Calendar.').waitFor()
     assert.equal(await editor.getByRole('button',{name:'Save personal setting'}).count(),0)
     await choose('used')
-    await editor.getByText('Current value from Personal · 128',{exact:true}).waitFor()
+    await editor.getByText('Calculated for your account · 128',{exact:true}).waitFor()
+    assert.equal(await editor.getByText('Current value from Personal · 128',{exact:true}).count(),0)
     assert.equal(await editor.locator('input, textarea, form:not([method=dialog])').count(),0)
     assert.equal(await editor.getByRole('button',{name:/Clear personal setting|Use inherited setting/}).count(),0)
     assert.equal(await editor.getByRole('button',{name:'Save personal setting'}).count(),0)
