@@ -173,6 +173,15 @@ source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
 
+## Built-in defaults
+
+For a plain value or an override, return a built-in default as
+`{"value":false,"source":null}` when no level supplied a choice. A default
+cannot be locked. The value still follows the signed type. An explicit
+choice of the same value has its own level. A null result for the entire
+setting means there is no effective value. Private diagnostic markers and
+computed measurements retain their separate rules below.
+
 ## Source of a number within limits
 
 The source of the effective number can differ from the sources of its bounds.

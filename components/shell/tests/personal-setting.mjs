@@ -54,6 +54,21 @@ test('the lock controls the displayed choice without rewriting the saved one',()
   assert.throws(()=>checkedEffective(view,undefined))
 })
 
+test('a built-in default has a typed value but no lock or declared source',()=>{
+  const plain = {...common,type:'boolean',levels:['personal']}
+  const off = checkedEffective(plain,{value:false,source:null})
+  assert.equal(inputFor(plain,undefined,off),'false')
+  assert.equal(inputFor(plain,true,off),'true')
+  assert.equal(personalValue(plain,inputFor(plain,undefined,off),off),false)
+  const fallback = {value:'Grid',source:null}
+  assert.deepEqual(checkedEffective(view,fallback),fallback)
+  assert.equal(inputFor(view,undefined,fallback),'Grid')
+  assert.throws(()=>checkedEffective(view,{...fallback,locked:true}))
+  assert.throws(()=>checkedEffective(view,{...fallback,value:'Bogus'}))
+  assert.throws(()=>checkedEffective(view,{value:'Grid'}))
+  assert.throws(()=>checkedEffective({...common,type:'number',readOnly:true,levels:['personal']},{value:42,source:null}))
+})
+
 test('a tighter range preserves the stored choice and refuses a new one outside it',()=>{
   const policy=checkedEffective(days,{value:14,min:1,max:14,minSource:'server',maxSource:'organization'})
   assert.equal(inputFor(days,25,policy),'25')

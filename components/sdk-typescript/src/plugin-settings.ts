@@ -27,7 +27,7 @@ export type Resolved = ResolvedItem | {
 
 export type ResolvedItem = {
   value: Value
-  source: 'server' | 'organization' | 'personal'
+  source: 'server' | 'organization' | 'personal' | null
   locked?: boolean
 } | ({
   value: string

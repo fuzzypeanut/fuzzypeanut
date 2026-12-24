@@ -382,6 +382,7 @@ export async function mount(container, context) {
                 if not actor:
                     return
                 tags, view, alerts, window = (plugin+"."+key for key in ("tags","view","alerts","window"))
+                option = plugin+".choice-1"
                 with open_settings(folder/"settings.sqlite") as db:
                     db.execute("BEGIN IMMEDIATE")
                     row = db.execute("SELECT revision,document FROM personal WHERE organization=? AND actor=?",(org,actor)).fetchone()
@@ -393,6 +394,7 @@ export async function mount(container, context) {
                             view: {"value":"Week","source":"organization","locked":True},
                             alerts: dict(values[alerts],source="personal") if alerts in values else
                                     {"value":False,"source":"server","locked":False},
+                            option: {"value":values.get(option, False), "source":"personal" if option in values else None},
                             plugin+".used": {"value":128,"source":"personal"},
                             window: {"value":min(14,values.get(window,7)),"min":1,"max":14,"minSource":"server","maxSource":"organization",
                                      "valueSource":"organization" if values.get(window,7)>14 else "personal" if window in values else None}
@@ -417,7 +419,7 @@ export async function mount(container, context) {
                             self.settings_response(400,{"code":"INVALID_REQUEST"})
                             return
                         ((setting,value),) = command["values"].items()
-                        assert setting in (tags,alerts,window)
+                        assert setting in (tags,alerts,window,option)
                         if value is None:
                             values.pop(setting,None)
                         else:

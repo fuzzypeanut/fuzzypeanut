@@ -72,7 +72,14 @@ def check_settings(api, vectors):
             assert not schemas["Write"].is_valid(dict(request, values={setting: result}))
         for invalid in (False, 0, "other", {}, ["server"]):
             assert not schemas[kind].is_valid({"values": {setting: dict(bounded, valueSource=invalid)}})
-    print("PASS bounded value origins distinguish an unchosen default from an omitted source without changing writes")
+        for value in (False, 0, "Day", []):
+            default = dict(value=value, source=None)
+            schemas[kind].validate({"values": {setting: default}})
+            schemas[kind].validate({"values": {setting: dict(default, locked=False)}})
+            assert not schemas[kind].is_valid({"values": {setting: dict(default, locked=True)}})
+            assert not schemas[kind].is_valid({"values": {setting: {"value": value}}})
+            assert not schemas["Write"].is_valid(dict(request, values={setting: default}))
+    print("PASS built-in defaults are distinct from a missing source or an explicit choice and cannot be locked")
     for present in (True, False):
         marker = {"private": True, "set": present}
         schemas["Diagnosis"].validate({"values": {setting: marker}})

@@ -209,7 +209,7 @@
               {/if}
             {/each}
           {:else if current && 'source' in current}
-            <p>Current value from {levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
+            <p>{current.source === null ? 'Built-in default' : 'Current value from ' + levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
               current.value === true ? 'On' : current.value === false ? 'Off' : current.value}</p>
           {:else if bounds}
             {#if bounds.valueSource === null}
