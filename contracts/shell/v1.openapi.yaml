@@ -603,6 +603,12 @@ paths:
                   organizations:
                     type: array
                     items: {type: string}
+                  multipleOrganizations:
+                    type: boolean
+                    description: >-
+                      True when the installation has more than one organization, regardless of the
+                      caller's memberships. Only available on the administrative origin with an
+                      allowed membership. When absent, keep organization settings separate.
                   organizationLabels:
                     type: object
                     additionalProperties: {type: string, minLength: 1, maxLength: 120}

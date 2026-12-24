@@ -3,14 +3,12 @@
   import {administration, ApiError, type AuthenticationPolicy} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
-  import PageHeader from '../../design-system/src/PageHeader.svelte'
-  import ProviderAdministration from './ProviderAdministration.svelte'
   import ProviderTests from './ProviderTests.svelte'
   import Status from '../../design-system/src/Status.svelte'
 
   // testProviders: the enabled configured adapters to test here when provider administration is unavailable.
-  let {organization,testProviders,providerAdministration,onproviderschanged}:
-    {organization:string; testProviders:string[]; providerAdministration?:boolean; onproviderschanged?:()=>void} = $props()
+  let {organization,testProviders,providerAdministration}:
+    {organization:string; testProviders:string[]; providerAdministration?:boolean} = $props()
   let current = $state<AuthenticationPolicy>()
   let restricted = $state(false)
   let selected = $state<string[]>([])
@@ -77,11 +75,7 @@
   }
 </script>
 
-{#if providerAdministration && organization}
-  <ProviderAdministration {organization} onchanged={() => { void load(organization); onproviderschanged?.() }} />
-{/if}
-
-<PageHeader title="Organization sign-in" />
+<h2>Organization sign-in</h2>
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
 {#if current}
