@@ -366,6 +366,7 @@ browser verify
 foreign_intact
 pass 'the next update rolled the interrupted update back to the earlier revision and its chart, with the account and data'
 
+calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
 started=$(date +%s)
 bash "$work/newer/$suite" update | tee "$work/update.out"
 measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
@@ -374,6 +375,7 @@ forward
 bash "$work/newer/$suite" health
 browser signin
 browser apps
+[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
 grep -q '^    contacts -> ' "$work/update.out"
 grep -q '^    calendar -> ' "$work/update.out"
 [[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]

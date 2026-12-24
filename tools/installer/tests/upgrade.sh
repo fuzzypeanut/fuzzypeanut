@@ -226,7 +226,10 @@ fi
 grep -qx INDEX_KEY_MISMATCH "$work/index-refused.err"
 pass 'an index signed with a new index key is refused with INDEX_KEY_MISMATCH against the fingerprint the installation configured'
 
-# 3. The update.
+# 3. The update. The Contacts-only bump must preserve Calendar's exact signed package.
+if [[ "$current" == "$target" ]]; then
+    calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
+fi
 started=$(date +%s)
 bash "$suite" update | tee "$evidence/update.out"
 measure "update $old -> $new: $(( $(date +%s) - started )) s"
@@ -235,7 +238,7 @@ grep -q "Updated to $new" "$evidence/update.out"
 bash "$suite" health
 browser "$current" signin
 browser "$current" apps
-# Exercise a genuinely changed release before checking the retained records.
+# Exercise the first replacement, including a consumer restored at its previous version.
 replaced=$(sed -n 's/^    \([a-z]*\) -> .*/\1/p' "$evidence/update.out" | sed -n '1p')
 if [[ -n "$replaced" ]]; then browser "$current" replaced "$replaced"; fi
 verify_all "$current"
@@ -246,6 +249,7 @@ grep -q "The local source has a new index key: trusting $(cat "$FP_HOME/state/in
 pass 'A-44: update recorded the new index key, re-signed the source index with it and configured its fingerprint, and the applications installed from the re-keyed source'
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
 if [[ "$current" == "$target" ]]; then
+    [[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
     grep -q '^    contacts -> ' "$evidence/update.out"
     grep -q '^    calendar -> ' "$evidence/update.out"
     [[ $(grep -c '^    [a-z]* -> ' "$evidence/update.out") == 2 ]]
