@@ -397,6 +397,9 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         }
     }
     let Some((issuer,key,key_id)) = &app.delegation else { return unavailable() };
+    // Start the revocation window before reading session state. Leave a second
+    // of the five-second bound for the downstream check and its response.
+    let checked_at = Utc::now().timestamp();
     let (actor,expires,_) = match current_session(&app.db,digest,Some(&body.organization_id)).await {
         Ok(Some(actor)) => actor,
         Ok(None) => return unauthorized(),
@@ -415,7 +418,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         json!({"accountId":target.account_id,"requestId":target.request_id,"revision":target.revision,"eligible":eligible})
     } else { serde_json::Value::Null };
     let now = Utc::now().timestamp();
-    let expiry = (now+5).min(claims.exp).min(expires.timestamp());
+    let expiry = (checked_at+4).min(claims.exp).min(expires.timestamp());
     if expiry <= now {
         return unauthorized();
     }
@@ -423,7 +426,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     header.kid = key_id.clone();
     let token = encode(&header,&json!({
         "iss":issuer,"aud":"fp.authorization","sub":actor,"jti":Uuid::new_v4(),
-        "iat":now,"nbf":now,"exp":expiry,"scope":"authorization:check",
+        "iat":checked_at,"nbf":checked_at,"exp":expiry,"scope":"authorization:check",
         "organization_id":body.organization_id,"action":body.action,"resource_owner":body.resource_owner,
         "resource_type":body.resource_type,"resource_id":body.resource_id,"capability_version":body.capability_version,
         "delegated_by":claims.iss,"membership":membership,"command_digest":body.command_digest
