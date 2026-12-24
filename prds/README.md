@@ -75,11 +75,11 @@ This list decides the order of work. Numbers don't: they are identifiers, and st
 
 ### A. Already started
 
-These run alongside section B. 0051 and 0052 both wait on 0040.
+Prioritize 0052 extraction and deletion of internal copies. Official publication under 0040 remains a gate for public-release portions of 0051 and 0052, not for pre-beta standalone artifact qualification and source cleanup. Independent work in section B may proceed in its owning repositories.
 
 1. [0040](Todo/0040-official-container-distribution.md) Official container distribution. Real publication waits for the [owner actions](Todo/0040-official-container-distribution.md#owner-actions-manual).
 2. [0051](Todo/0051-installation-complete-suite.md) Complete-suite installation. Closes once 0040 publishes the packages it verifies.
-3. [0052](Todo/0052-component-repositories.md) Component repositories. Signed releases (R-5), installation from them (R-6), then removing the platform's copies (R-7).
+3. [0052](Todo/0052-component-repositories.md) Component repositories. Qualify standalone signed artifact installation (R-6), remove internal copies (R-7) per component; complete official signed releases (R-5) and official source installation when publication is authorized.
 
 ### B. Next, in this order
 
@@ -96,7 +96,7 @@ These run alongside section B. 0051 and 0052 both wait on 0040.
 | 9 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
 | 10 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
-Steps 1 to 4 change the same Mail worker, so they are done one at a time, and before Mail's first signed release (0052 R-5). Until 0052 R-7, each Mail, Files and Calendar change lands both in the application's repository and in `components/`, with a regression test in each.
+Steps 1 to 4 change the same Mail worker, so they are done one at a time, and before Mail's first signed release (0052 R-5). All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. Former internal copies are frozen pending 0052 R-7. Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
 ### C. Waiting for the owner to lift a feature freeze
 
@@ -108,7 +108,7 @@ Steps 1 to 4 change the same Mail worker, so they are done one at a time, and be
 
 ### E. Native mail hosting (optional)
 
-[0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Work starts after 0052 R-7 and 0062 to 0067, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
+[0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
 
 1. [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) Baseline and parity contract
 2. [0073](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0073-mail-hosting-lifecycle-and-domain-provisioning.md) Hosting lifecycle and domain provisioning
