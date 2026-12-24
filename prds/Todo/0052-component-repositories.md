@@ -160,7 +160,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Files service and browser suites; this repository runs them on AMD64 only.
 - The weekly latest-platform run starts once files#1 is merged.
 
-**Files R-7 candidate, 2026-12-23.** Files changes land only in [fuzzypeanut/files](https://github.com/fuzzypeanut/files). The suite pins `d7bd51c` as dev.8, including the retention race fix. The standalone repository contains counterparts for all 65 removed files. All seven migrations and the public OpenAPI files retain their Git blob IDs. The platform keeps its qualification jobs and runs the standalone tests. Signed interoperability uses the pinned Files packager and fixtures.
+**Files R-7 candidate, 2026-12-23.** Files changes land only in [fuzzypeanut/files](https://github.com/fuzzypeanut/files). The suite pins `80ebbd6` with its standalone dev.8 version and retention race fix. The standalone repository contains counterparts for all 65 removed files. All seven migrations and the public OpenAPI files retain their Git blob IDs. The platform keeps its qualification jobs and runs the standalone tests. Signed interoperability uses the pinned Files packager and fixtures.
 
 The [standalone dry run](https://github.com/fuzzypeanut/files/actions/runs/51408482758) and [compatibility tests](https://github.com/fuzzypeanut/files/actions/runs/51408482608) passed. Require platform Compose and Helm qualification, retained-data upgrade checks and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
