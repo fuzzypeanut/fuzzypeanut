@@ -243,6 +243,21 @@ try {
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
     await disable.click()
+    let lostDisabledRead = false
+    let disableRequests = 0
+    page.on('request', request => {
+      if (request.method()==='PUT' && request.url()===path) disableRequests++
+    })
+    if (process.env.FP_TEST_PLUGIN_UNINSTALL === '1') {
+      await page.route(path+'/uninstall', async route => {
+        assert.equal(route.request().method(),'GET')
+        const result = await route.fetch()
+        assert.equal(result.status(),200)
+        assert.ok((await result.json()).plugins.some(p=>p.pluginId===pluginId && p.state==='disabled'))
+        lostDisabledRead = true
+        await route.abort()
+      }, {times:1})
+    }
     const original = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
     await dialog.getByRole('button',{name:'Confirm plugin disablement'}).click()
     const sent = await original
@@ -265,6 +280,9 @@ try {
       const uninstall = page.getByRole('button',{name:`Uninstall ${pluginId}`,exact:true})
       const confirm = page.getByRole('dialog',{name:'Uninstall plugin and keep its data'})
       await uninstall.click()
+      assert.ok(lostDisabledRead)
+      assert.equal(disableRequests,1)
+      console.log('PASS recovered the disabled plugin list after a lost response without repeating disablement')
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()
@@ -282,6 +300,14 @@ try {
       assert.equal((await context.request.put(uninstallPath,{
         headers:{...originalHeaders,'Idempotency-Key':randomUUID()},data:{pluginId}
       })).status(),409)
+      const check = page.getByRole('button',{name:`Check uninstall for ${pluginId}`})
+      await check.focus()
+      const refresh = page.waitForResponse(response=>response.url()===uninstallPath && response.request().method()==='GET')
+      await check.press('Enter')
+      assert.equal((await refresh).status(),200)
+      await page.waitForFunction(() => document.querySelector('button[aria-label^="Check uninstall for "]:not(:disabled):not([aria-disabled="true"])'))
+      assert.ok(await check.evaluate(button=>document.activeElement===button))
+      console.log('PASS keyboard focus stays on Check cleanup while the same uninstall is pending')
       await writeFile('/fixture-ready/cleanup-uninstall','')
       for (let attempt=0;attempt<50;attempt++) {
         try { await readFile('/fixture-ready/cleanup-uninstall-observed'); break }
@@ -290,8 +316,15 @@ try {
       }
       await page.reload()
       await showNavigation(page)
+      await page.route(uninstallPath, async route => {
+        assert.equal(route.request().method(),'GET')
+        await route.fulfill({status:503})
+      }, {times:1})
       await nav.getByRole('button',{name:'Manage plugins'}).click()
+      await page.getByText('Disabled plugins could not be loaded.',{exact:true}).waitFor()
+      await page.getByRole('button',{name:'Reload disabled plugins'}).click()
       await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
+      assert.equal(await page.getByText('Disabled plugins could not be loaded.',{exact:true}).count(),0)
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
       const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
       assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
