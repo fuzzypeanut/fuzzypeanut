@@ -47,13 +47,14 @@ def main():
         runtimefile.write_text(runtime)
         readiness_workload = "fp.workload." + sha256(suffix.encode()).hexdigest()
         signers = {name: Ed25519PrivateKey.generate()
-                   for name in ("native", "oidc", "edge", "admin-edge", "untrusted", readiness_workload)}
+                   for name in ("native", "oidc", "edge", "untrusted", readiness_workload)}
         trust = {}
+        signers["admin-edge"] = Ed25519PrivateKey.generate()
         for name, scopes in {
+            "admin-edge": ["identity:delegate"],
             "native": ["identity:establish"],
             "oidc": ["identity:establish"],
             "edge": ["identity:inspect", "identity:revoke", "identity:delegate"],
-            "admin-edge": ["identity:delegate"],
             readiness_workload: ["identity:workload-readiness"],
         }.items():
             key = folder / f"{name}.pem"
