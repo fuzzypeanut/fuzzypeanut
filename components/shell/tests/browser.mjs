@@ -471,6 +471,7 @@ try {
     }
     const startReview = async current=>{
       const panel = await openServerPolicy(current)
+      assert.equal(await panel.getAttribute('data-setting'),'fp.identity.sign-in.providers')
       await panel.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'}).check()
       assert.equal(await panel.getByRole('checkbox',{name:/your current provider/}).isDisabled(),true)
       await panel.getByRole('button',{name:'Review server sign-in policy'}).click()
@@ -504,6 +505,7 @@ try {
     await page.unroute(serverPath,delayReload)
     assert.equal(await restrictServer.isChecked(),true)
     assert.equal(await otherProvider.isEnabled(),true)
+    await serverPanel.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
     console.log('PASS server sign-in controls stayed read-only until the saved policy arrived')
     const replay = {...changeHeaders,'Idempotency-Key':submitted.headers()['idempotency-key']}
     assert.deepEqual(await (await putServer(replay,restricted)).json(),{revision:1})
@@ -511,7 +513,9 @@ try {
     await showNavigation(page)
     await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
     const inherited = page.getByRole('region',{name:'Organization sign-in',exact:true})
+    assert.equal(await inherited.getAttribute('data-setting'),'fp.identity.sign-in.providers')
     await inherited.getByText('Server limit · '+policy.currentProvider,{exact:true}).waitFor()
+    await inherited.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
     await inherited.getByRole('checkbox',{name:'Restrict sign-in to selected providers'}).check()
     assert.equal(await inherited.getByRole('checkbox',{name:'fixture-oidc (excluded by server)'}).isDisabled(),true)
     const constrained = await (await context.request.get(path,{headers:header})).json()
@@ -686,12 +690,18 @@ try {
       await nav.getByRole('button',{name:'Organization settings',exact:true}).click()
     }
     const restriction = page.getByRole('checkbox',{name:'Restrict sign-in to selected providers'})
+    await inherited.getByText('Server limit · All enabled providers',{exact:true}).waitFor()
     await restriction.check()
+    await inherited.getByRole('group',{name:'Allowed sign-in providers'}).waitFor()
+    const enabled = policy.providers.filter(p=>p.enabled).map(p=>p.id).join(', ')
+    await inherited.getByText('Allowed by the saved policy · '+enabled,{exact:true}).waitFor()
     await page.getByRole('button',{name:'Review sign-in policy'}).click()
     const first = page.waitForRequest(req=>req.method()==='PUT' && req.url()===path)
     await page.getByRole('button',{name:'Confirm sign-in policy'}).click()
     const sent = await first
     await page.getByText('Organization sign-in policy updated.',{exact:true}).waitFor()
+    await inherited.getByText('Allowed by the saved policy · '+policy.currentProvider,{exact:true}).waitFor()
+    console.log('PASS the declared sign-in setting shows the saved server limit and the effective organization selection')
     await checkPolicy(403)
     const replayHeaders = {...revisionHeaders,'Idempotency-Key':sent.headers()['idempotency-key']}
     assert.equal((await context.request.put(path,{headers:replayHeaders,data:sent.postDataJSON()})).status(),200)
