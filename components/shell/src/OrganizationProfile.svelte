@@ -1,4 +1,5 @@
 <script lang="ts">
+  import core from '../../../contracts/settings/core-appearance-v1.json'
   import {administration, ApiError, type OrganizationProfile} from '../../sdk-typescript/src/index'
   import OrganizationAppearance from './OrganizationAppearance.svelte'
   import Button from '../../design-system/src/Button.svelte'
@@ -6,6 +7,13 @@
 
   let {organization}: {organization: string} = $props()
   let profile = $state<OrganizationProfile>()
+  let appearanceRevision = $state<number | null>(null)
+
+  // Both forms write the same organization revision. Only advance a
+  // sibling that still holds the exact snapshot our own write replaced.
+  function appearanceSaved(previous:number, next:number) {
+    if (profile?.revision === previous) profile.revision = next
+  }
   let input = $state('')
   let error = $state('')
   let saved = $state(false)
@@ -52,6 +60,7 @@
       const result = await administration.updateOrganizationProfile(org, name,
         attempted.revision, attempted.requestId, signal)
       if (signal.aborted) return
+      if (appearanceRevision === attempted.revision) appearanceRevision = result.revision
       profile = result
       input = result.displayName ?? ''
       attempted = undefined
@@ -81,11 +90,11 @@
 {#if profile}
   <section class="fp-panel">
     <form class="fp-form" onsubmit={save}>
-      <label>Organization display name <input bind:value={input} required maxlength="120"></label>
+      <label data-setting={core.organizationName.id}>{core.organizationName.title} <input bind:value={input} required maxlength="120"></label>
       <Button type="submit" primary disabled={busy || !input.trim()}>Save organization profile</Button>
     </form>
   </section>
-  <OrganizationAppearance {organization} />
+  <OrganizationAppearance {organization} bind:revision={appearanceRevision} onsaved={appearanceSaved} />
 {:else if !error}
   <Status kind={organization ? 'loading' : 'empty'}>
     {organization ? 'Loading organization profile…' : 'Select an organization to view its profile.'}

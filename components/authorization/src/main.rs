@@ -29,6 +29,7 @@ struct App {
     trust: Trust,
     ceiling: Scope,
     settings_admin_organization: Option<String>,
+    settings_gateway_issuer: Option<String>,
     delegation_issuer: Option<String>,
     group_check_policy: Option<std::path::PathBuf>,
     capacity: tokio::sync::Semaphore,
@@ -209,6 +210,10 @@ async fn main() -> Result<()> {
             let delegation_issuer = env::var("FP_DELEGATION_ISSUER").ok();
             ensure!(delegation_issuer.as_deref().is_none_or(|id| identifier(id) && !trust::workload_issuer(id)),
                 "invalid Identity delegation issuer");
+            let settings_gateway_issuer = env::var("FP_SETTINGS_GATEWAY_ISSUER").ok();
+            ensure!(settings_gateway_issuer.as_deref().is_none_or(|id| identifier(id)
+                && !trust::workload_issuer(id) && Some(id) != delegation_issuer.as_deref()),
+                "invalid settings Gateway issuer");
             let settings_admin_organization = env::var("FP_SETTINGS_ADMIN_ORGANIZATION").ok();
             ensure!(settings_admin_organization.as_deref().is_none_or(identifier), "invalid settings organization");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
@@ -217,6 +222,7 @@ async fn main() -> Result<()> {
                 .route("/health/ready", get(ready))
                 .route("/api/v1/authorization/check", post(check))
                 .route("/api/v1/authorization/settings/check", post(settings::check))
+                .route("/api/v1/authorization/settings/diagnosis/group-access", post(settings::group_access))
                 .route("/api/v1/authorization/sharing-directory", post(sharing::discover))
                 .route("/api/v1/authorization/group-membership/check", post(group_membership::check))
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
@@ -224,6 +230,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
                 .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions))
                 .route("/internal/v1/authorization/appearance", get(appearance::current))
+                .route("/internal/v1/authorization/server-sign-in-access", post(admin::server_sign_in_access)
+                    .layer(axum::extract::DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/authorization/server-appearance", get(admin::server_appearance).put(admin::set_server_appearance))
                 .route("/internal/v1/authorization/organization-appearance", get(admin::appearance).put(admin::set_appearance))
                 .route("/internal/v1/authorization/organization-profile", get(admin::profile).put(admin::set_profile))
@@ -233,7 +241,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/organizations", get(organizations))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
+                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }

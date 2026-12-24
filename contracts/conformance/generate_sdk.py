@@ -18,17 +18,20 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 
 # Each contract, the SDKs that emit it, and how its paths reach the platform origin: "absolute"
 # paths are canonical /api/v1/ paths; "servers" paths join a discovered capability route prefix;
-# "replace" means the discovered route replaces the single documented path.
+# "replace" replaces a single documented path. "settings" joins each operation to
+# the application's discovered settings path and requires the active organization.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
-                      "base": "absolute", "operations": 3},
+                      "base": "absolute", "operations": 4},
     "office_resources": {"spec": "contracts/capabilities/office-resources.openapi.json", "sdks": ("rs", "py"),
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
                             "base": "absolute", "operations": 0},
-    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 80},
+    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 82},
     "appearance": {"spec": "contracts/shell/appearance-v1.openapi.yaml", "sdks": ("ts",), "base": "absolute",
-                   "operations": 7},
+                   "operations": 9},
+    "plugin_settings": {"spec": "contracts/settings/v1.openapi.json", "sdks": ("ts",),
+                        "base": "settings", "operations": 8},
     "plugin_configuration": {"spec": "contracts/plugin-configuration/v1.openapi.yaml", "sdks": ("ts",),
                              "base": "replace", "operations": 2},
 }
@@ -404,6 +407,12 @@ impl Client {
         self.authorization_decision(PATH_SETTINGS, check, proof).await
     }
 
+    pub async fn check_diagnosis_group_access(&self, check: &DiagnosisGroupAccessCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_DIAGNOSIS_GROUPS, check, proof).await
+    }
+
     async fn authorization_decision(&self, path: &str, check: &impl Serialize, proof: &str)
         -> Result<AuthorizationDecision, Error>
     {
@@ -442,6 +451,9 @@ def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecisio
 def check_settings_permission(send, check: SettingsPermissionCheck) -> AuthorizationDecision:
     return _decision(send(PATH_SETTINGS, method="POST", body=check.to_wire()))
 
+def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
+
 
 def _decision(result) -> AuthorizationDecision:
     if (not isinstance(result, dict) or result.get("decision") not in ("allow", "deny")
@@ -476,6 +488,10 @@ export async function checkSettingsPermission(send: WorkloadTransport, check: Se
   return authorizationDecision(await send(PATH_SETTINGS, {method: "POST", body: JSON.stringify(check)}))
 }
 
+export async function checkDiagnosisGroupAccess(send: WorkloadTransport, check: DiagnosisGroupAccessCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_DIAGNOSIS_GROUPS, {method: "POST", body: JSON.stringify(check)}))
+}
+
 function authorizationDecision(result: unknown): AuthorizationDecision {
   if (!result || typeof result !== 'object') throw new TypeError('Invalid authorization decision')
   const {decision, policyRevision, validUntil} = result as Partial<AuthorizationDecision>
@@ -494,13 +510,16 @@ def authorization_paths(found, language):
     if language == "rs":
         return (f'pub const PATH_CHECK: &str = {json.dumps(paths["checkAuthorization"])};\n'
                 f'pub const PATH_SETTINGS: &str = {json.dumps(paths["checkSettingsPermission"])};\n'
+                f'pub const PATH_DIAGNOSIS_GROUPS: &str = {json.dumps(paths["checkDiagnosisGroupAccess"])};\n'
                 f'pub const PATH_GROUPS: &str = {json.dumps(paths["checkCurrentGroupMembership"])};')
     if language == "py":
         return (f'PATH_CHECK = {paths["checkAuthorization"]!r}\n'
                 f'PATH_SETTINGS = {paths["checkSettingsPermission"]!r}\n'
+                f'PATH_DIAGNOSIS_GROUPS = {paths["checkDiagnosisGroupAccess"]!r}\n'
                 f'PATH_GROUPS = {paths["checkCurrentGroupMembership"]!r}')
     return (f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}\n'
-            f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}')
+            f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}\n'
+            f'const PATH_DIAGNOSIS_GROUPS = {json.dumps(paths["checkDiagnosisGroupAccess"])}')
 
 
 def operation_list(language, ids):
@@ -625,8 +644,11 @@ def ts_parameter(name):
 
 def ts_operation(operation, contract):
     fields, headers, query = [], [], []
-    if contract["base"] == "replace":
+    if contract["base"] in ("replace", "settings"):
         fields.append("path: string")
+    if contract["base"] == "settings":
+        fields.append("organization: string")
+        headers.append("'X-FP-Organization': params.organization")
     for parameter in operation.path_parameters:
         fields.append(f"{parameter['name']}: string")
     for parameter in operation.headers:
@@ -654,7 +676,11 @@ def ts_operation(operation, contract):
         opaque = operation.body.get("type") == "object" and not operation.body.get("properties")
         fields.append(f"body: {request_type}{' | string' if opaque else ''}")
     name = operation.id
-    if contract["base"] == "replace":
+    if contract["base"] == "settings":
+        assert operation.path.startswith("/settings/"), operation.id
+        suffix = re.sub(r"\{(\w+)\}", r"${pathSegment(params.\1)}", operation.path[len("/settings"):])
+        path = "`${applicationSettingsPath(params.path)}" + suffix + "`"
+    elif contract["base"] == "replace":
         path = "routePath(params.path)"
     elif operation.path_parameters:
         path = "`" + re.sub(r"\{(\w+)\}", r"${pathSegment(params.\1)}", operation.path) + "`"
@@ -684,7 +710,7 @@ def typescript(module):
     contract, spec = CONTRACTS[module], load(module)
     found = operations(spec)
     for operation in found:
-        assert operation.path.startswith("/api/v1/") or contract["base"] == "replace", operation.id
+        assert operation.path.startswith("/api/v1/") or contract["base"] in ("replace", "settings"), operation.id
     parts = [f"export type {name} = {ts_type(schema, '')}"
              for name, schema in spec.get("components", {}).get("schemas", {}).items()]
     functions = []
@@ -696,7 +722,7 @@ def typescript(module):
             parts.append(f"export type {response_type} = "
                          f"{ts_type(operation.response, '') if operation.response else 'unknown'}")
         functions.append(function)
-    helpers = [helper for helper in ("idempotencyKey", "integerParameter", "pathSegment", "queryString", "routePath")
+    helpers = [helper for helper in ("applicationSettingsPath", "idempotencyKey", "integerParameter", "pathSegment", "queryString", "routePath")
                if any(helper + "(" in function for function in functions)]
     if any("operation<" in function for function in functions):
         helpers = ["operation", "type OperationOptions"] + helpers
@@ -744,6 +770,7 @@ FILES = {
     ("ts", "authorization"): "components/sdk-typescript/src/authorization.ts",
     ("ts", "shell"): "components/sdk-typescript/src/shell.ts",
     ("ts", "appearance"): "components/sdk-typescript/src/appearance.ts",
+    ("ts", "plugin_settings"): "components/sdk-typescript/src/plugin-settings.ts",
     ("ts", "plugin_configuration"): "components/sdk-typescript/src/plugin-configuration.ts",
 }
 

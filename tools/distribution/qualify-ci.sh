@@ -199,14 +199,16 @@ case "${1:-}" in
         npm run build
         node --test tests/wire.mjs
         npm pack --pack-destination /packages
-        tar -tzf /packages/fuzzypeanut-sdk-*.tgz | grep -qx package/LICENSE
+        for file in LICENSE NOTICE; do
+            tar -xOzf /packages/fuzzypeanut-sdk-*.tgz "package/$file" | cmp "/work/$file" -
+        done
         cp -R /work/components/design-system /tmp/w/components/
         cd /tmp/w/components/design-system
         npm pack --pack-destination /packages
         mkdir /tmp/consumer
         cd /tmp/consumer
         tar -xzf /packages/fuzzypeanut-design-system-*.tgz
-        cmp /work/LICENSE package/LICENSE
+        for file in LICENSE NOTICE; do cmp "/work/$file" "package/$file"; done
         cp -R /work/components/design-system/tests package/
         node --test package/tests/theme.mjs
         node --input-type=module < /work/tools/distribution/check-design-exports.mjs
@@ -217,17 +219,22 @@ case "${1:-}" in
       "$rust" sh -ec '
         cargo test --locked -j 4
         cargo package --locked --allow-dirty -j 4
-        tar -tzf /target/package/fuzzypeanut-sdk-*.crate | grep -q "^fuzzypeanut-sdk-[0-9.]*/LICENSE$"
         cd office-provider
         cargo package --locked --allow-dirty -j 4
-        tar -tzf /target/package/fp-office-provider-*.crate | grep -q "^fp-office-provider-[0-9.]*/LICENSE$"
+        for crate in fuzzypeanut-sdk fp-office-provider; do
+            for file in LICENSE NOTICE; do
+                tar -xOzf /target/package/"$crate"-*.crate --wildcards "$crate-*/$file" | cmp "/work/$file" -
+            done
+        done
       '
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/sdk-python:/source:ro" \
-      -v "$work/packages:/packages" "$python" sh -ec '
+      -v "$work/packages:/packages" -v "$PWD/LICENSE:/LICENSE:ro" -v "$PWD/NOTICE:/NOTICE:ro" "$python" sh -ec '
         cp -R /source /tmp/sdk-python
         python -m pip wheel --disable-pip-version-check --no-cache-dir --no-deps /tmp/sdk-python -w /packages
-        python -m zipfile -l /packages/fuzzypeanut_sdk-*.whl | grep -q "dist-info/licenses/LICENSE"
+        python -m zipfile -e /packages/fuzzypeanut_sdk-*.whl /tmp/wheel
+        for file in LICENSE NOTICE; do cmp "/$file" /tmp/wheel/*.dist-info/licenses/"$file"; done
       '
+    echo "PASS packaged LICENSE and NOTICE match the project in both npm packages, both crates and the wheel"
     ls -l "$work/packages" "$work/target/package"
     ;;
   browser)
@@ -256,6 +263,7 @@ case "${1:-}" in
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SERVER_SETTINGS=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PLUGIN_DISABLE=1 FP_TEST_PLUGIN_UNINSTALL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1' \

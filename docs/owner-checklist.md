@@ -33,7 +33,7 @@ A client on another device needs an installation it can reach: install with `FP_
 Owner-dev runs from its dedicated checkout ([owner-dev operations](../components/deploy/owner-dev.md#operate-from-the-dedicated-owner-dev-checkout)).
 
 - [ ] Back up and reinstall owner-dev. It was installed before PRD 0031 increment 7, so its databases cannot apply the edited migrations (owner decision 2026-12-12, [decision register](decisions.md)). Take the private backups first. The items below need it.
-- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `components/contacts-starter/tests/browser-sharing.mjs`. [PRD 0017](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0017-contacts-address-book-sharing.md).
+- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `tests/browser-sharing.mjs` from [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts). [PRD 0017](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0017-contacts-address-book-sharing.md).
 - [ ] Deploy signed Contacts with CardDAV protocol conformance (dev.23 or later). [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Sign and deploy Calendar with shared-calendar CalDAV writes (dev.14 or later). [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 

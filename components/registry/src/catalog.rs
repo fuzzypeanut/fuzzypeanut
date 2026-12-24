@@ -56,9 +56,15 @@ pub(crate) fn check_trust_transition(old: &Value, replacement: &Value) -> Result
     Ok(())
 }
 
-async fn change_trust(db: &PgPool, expected: i64, replacement: Value) -> Result<Value> {
+async fn change_trust(db: &PgPool, expected: i64, replacement: Value, resume_initial: bool) -> Result<Value> {
     let mut tx = db.begin().await.map_err(unavailable)?;
     let (generation, old) = authority(&mut tx).await?;
+    // A crash after the first commit can precede the installer's registry-keys marker.
+    // Under the authority lock, recognize only that exact first generation, without a second write.
+    if resume_initial && expected == 0 && generation == 1 && old == replacement {
+        tx.commit().await.map_err(unavailable)?;
+        return Ok(json!({"trustGeneration":generation}));
+    }
     if generation != expected {
         return Err("STALE_GENERATION");
     }
@@ -471,6 +477,7 @@ async fn uninstall(db: &PgPool, org: &str, plugin: &str, request: &str, target: 
         "OPERATION_CONFLICT" => Err("OPERATION_CONFLICT"),
         "OPERATION_UNKNOWN" => Err("OPERATION_UNKNOWN"),
         "DISABLE_REQUIRED" => Err("DISABLE_REQUIRED"),
+        "DEPENDENCY_IN_USE" => Err("DEPENDENCY_IN_USE"),
         _ => Err("CATALOG_UNAVAILABLE"),
     }
 }
@@ -633,7 +640,8 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             sqlx::migrate!().run(&db).await.map_err(|_| "CATALOG_MIGRATION_FAILED")?;
             Ok(json!({}))
         }
-        ["trust", expected, path] => change_trust(&db, generation(expected)?, crate::read_json(path)?).await,
+        ["trust", expected, path] => change_trust(&db, generation(expected)?, crate::read_json(path)?, false).await,
+        ["trust", "0", path, "--resume"] => change_trust(&db, 0, crate::read_json(path)?, true).await,
         // The generation `trust` expects, for an installer that changes trust after installation (PRD 0040 R-11).
         ["trust-generation"] => {
             let generation: i64 = sqlx::query_scalar("SELECT generation FROM registry_authority WHERE singleton")

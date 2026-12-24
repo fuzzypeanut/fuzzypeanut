@@ -1423,6 +1423,8 @@ try {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const ledger = 'net.example.ledger'
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    const {lifecycleState, watchLifecycle} = await import('./lifecycle.mjs')
+    const history = watchLifecycle(shellContext, admin)
     try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
@@ -1453,18 +1455,40 @@ try {
         await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
         await shell.getByText('Disabled Ledger.', {exact: true}).waitFor()
         await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
-        await shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
-          .getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+        const uninstallDialog = shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
+        const uncertain = uninstallDialog.getByText('Uninstall could not be confirmed. Retry to check the same request.', {exact: true})
+        const rejected = shell.getByText('Uninstall was rejected. Review the current plugin status.', {exact: true})
+        async function confirmUninstall() {
+          const [request] = await Promise.all([
+            shell.waitForRequest(r => r.method() === 'PUT' && r.url() === `${admin}/api/v1/admin/plugins/uninstall`),
+            uninstallDialog.getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+          ])
+          const headers = request.headers()
+          assert.equal(headers['x-fp-organization'], organization)
+          assert.deepEqual(request.postDataJSON(), {pluginId: ledger})
+          assert.ok(headers['idempotency-key'] && headers['if-match'])
+          return {key: headers['idempotency-key'], generation: headers['if-match']}
+        }
+        const original = await confirmUninstall()
+        let retried = false
         // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
         // view that did not load is opened again.
         const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
         const deadline = Date.now() + 600_000
         while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
           if (Date.now() >= deadline) {
-            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
-            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+            throw new Error('Ledger did not finish uninstalling within the cleanup deadline.')
           }
           await new Promise(resolve => setTimeout(resolve, 3000))
+          assert.equal(await rejected.isVisible(), false, 'uninstall rejected')
+          if (await uncertain.isVisible()) {
+            // Only the still-open dialog holds the command whose acknowledgement was lost.
+            assert.equal(retried, false, 'uninstall still unconfirmed after replay')
+            retried = true
+            assert.deepEqual(await confirmUninstall(), original, 'uninstall retry changed the key or generation')
+            console.log('NOTE Replayed the original uninstall request after an unconfirmed response.')
+            continue
+          }
           const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
           if (await check.count()) await check.click()
           else if (!await row.count()) {
@@ -1530,6 +1554,10 @@ try {
         pass('after the purge completed, Available plugins installed Ledger again as a fresh installation: it serves in '
           + 'the workspace on a newly provisioned database with a new installation ID')
       }
+    } catch (error) {
+      const state = await lifecycleState(shellContext.pages()[0])
+      console.error('Plugin lifecycle', JSON.stringify({state, requests: history()}))
+      throw error
     } finally {
       await shellContext.close()
     }
@@ -1645,6 +1673,27 @@ try {
     await tab.getByRole('button',{name:'Save server theme'}).waitFor()
     assert.equal(await nav.getByRole('button',{name:'Organization settings',exact:true}).count(), 0)
     pass('the first administrator can edit the profile and theme together under Server settings')
+    const signInPath = '/api/v1/admin/server-authentication-policy'
+    assert.equal((await context.request.get(origin + signInPath, {headers:{...headers, Origin:origin}})).status(),404)
+    const signIn = tab.getByRole('region',{name:'Server sign-in',exact:true})
+    const restriction = signIn.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    for (const restricted of [true,false]) {
+      await restriction.setChecked(restricted)
+      await signIn.getByRole('button',{name:'Review server sign-in policy'}).click()
+      const saved = tab.waitForResponse(r=>r.url()===admin+signInPath && r.request().method()==='PUT')
+      await tab.getByRole('button',{name:'Confirm server sign-in policy'}).click()
+      const response = await saved
+      assert.equal(response.status(),200)
+      assert.equal(response.request().postDataJSON().restricted,restricted)
+      assert.equal(response.request().headers()['if-match'],restricted ? '"0"' : '"1"')
+      const check = await context.request.get(admin+signInPath,{headers})
+      assert.equal(check.status(),200)
+      const current = await check.json()
+      assert.equal(current.restricted,restricted)
+      assert.equal(current.revision,restricted ? 1 : 2)
+      assert.deepEqual(current.providers.filter(p=>p.allowed).map(p=>p.id),restricted ? [current.currentProvider] : [])
+    }
+    pass('server sign-in is administration only and retains the active provider through restriction and clear')
 
     await tab.emulateMedia({colorScheme: 'light'})
     await tab.goto(origin)
@@ -1671,6 +1720,21 @@ try {
     assert.equal(await font.isDisabled(), true)
     assert.equal(await palette.locator('option:checked').textContent(), 'Suite theme')
     assert.equal(await font.inputValue(), 'serif')
+    const personalPath = origin + '/api/v1/session/personal-appearance'
+    const memberHeaders = {...headers, Origin: origin}
+    const personal = async () => {
+      const reply = await context.request.get(personalPath, {headers: memberHeaders})
+      assert.equal(reply.status(), 200)
+      return reply.json()
+    }
+    const saved = await personal()
+    const preferences = saved.preferences ?? {appearance:'system', density:'standard', selected:'default', custom:null, font:'system'}
+    const changed = {...preferences, font:preferences.font === 'sans' ? 'serif' : 'sans'}
+    const refused = await context.request.put(personalPath, {
+      headers: {...memberHeaders, 'Idempotency-Key':randomUUID()}, data:{revision:saved.revision,preferences:changed}})
+    assert.equal(refused.status(), 403)
+    assert.deepEqual(await personal(), saved)
+    pass('the server lock refused a direct personal font write and preserved the saved revision and preferences')
     await snapshot(await write(policy, initial, id), 1, policy)
     assert.equal((await write(null, initial, id)).status(), 409)
     assert.equal((await write(null, initial)).status(), 409)

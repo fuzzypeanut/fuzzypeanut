@@ -843,11 +843,13 @@ export type TestConfiguredProviderDiscoveryResponse = {
 export type ReadOrganizationAuthenticationPolicyResponse = {
   revision: number
   restricted: boolean
+  serverRestricted?: boolean
   currentProvider: string
   providers: {
     id: string
     enabled: boolean
     allowed: boolean
+    serverAllowed?: boolean
   }[]
 }
 
@@ -857,6 +859,29 @@ export type UpdateOrganizationAuthenticationPolicyRequest = {
 }
 
 export type UpdateOrganizationAuthenticationPolicyResponse = {
+  revision: number
+}
+
+export type ReadServerAuthenticationPolicyResponse = {
+  revision: number
+  restricted: boolean
+  serverRestricted?: boolean
+  currentProvider: string
+  providers: {
+    id: string
+    enabled: boolean
+    allowed: boolean
+    serverAllowed?: boolean
+  }[]
+}
+
+export type UpdateServerAuthenticationPolicyRequest = {
+  restricted: boolean
+  allowedProviders: string[]
+  confirmation?: string
+}
+
+export type UpdateServerAuthenticationPolicyResponse = {
   revision: number
 }
 
@@ -1065,6 +1090,8 @@ export const OPERATIONS = [
   'testConfiguredProviderDiscovery',
   'readOrganizationAuthenticationPolicy',
   'updateOrganizationAuthenticationPolicy',
+  'readServerAuthenticationPolicy',
+  'updateServerAuthenticationPolicy',
   'readApplicationAccess',
   'changeApplicationAccess',
   'reviewGroupPermissions',
@@ -1347,6 +1374,14 @@ export function readOrganizationAuthenticationPolicy(params: {organization: stri
 
 export function updateOrganizationAuthenticationPolicy(params: {organization: string; ifMatch: string; idempotencyKey: string; body: UpdateOrganizationAuthenticationPolicyRequest}, options: OperationOptions = {}): Promise<UpdateOrganizationAuthenticationPolicyResponse> {
   return operation<UpdateOrganizationAuthenticationPolicyResponse>('/api/v1/admin/authentication-policy', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readServerAuthenticationPolicy(params: {organization: string}, options: OperationOptions = {}): Promise<ReadServerAuthenticationPolicyResponse> {
+  return operation<ReadServerAuthenticationPolicyResponse>('/api/v1/admin/server-authentication-policy', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function updateServerAuthenticationPolicy(params: {organization: string; ifMatch: string; idempotencyKey: string; body: UpdateServerAuthenticationPolicyRequest}, options: OperationOptions = {}): Promise<UpdateServerAuthenticationPolicyResponse> {
+  return operation<UpdateServerAuthenticationPolicyResponse>('/api/v1/admin/server-authentication-policy', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function readApplicationAccess(params: {organization: string}, options: OperationOptions = {}): Promise<ReadApplicationAccessResponse> {

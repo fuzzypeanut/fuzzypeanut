@@ -110,6 +110,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.emit(200, {"decision": "allow", "policyRevision": 7, "validUntil": "2026-01-01T00:00:00Z"})
             else:
                 self.emit(400, ERROR)
+        elif self.path == "/api/v1/authorization/settings/diagnosis/group-access":
+            if (self.headers.get("Authorization") == "Bearer fixture-proof"
+                    and body == {"check": FIXTURE["request"], "memberId": "ad15e5ce-660e-46d2-904b-2cc520acbde3",
+                                 "groupIds": ["family", "guests"]}):
+                self.emit(200, {"decision": "allow", "policyRevision": 8, "validUntil": "2026-01-01T00:00:00Z"})
+            else:
+                self.emit(403, ERROR)
         elif self.path == "/api/v1/authorization/group-membership/check":
             if (self.headers.get("Authorization") == "Bearer fixture-proof"
                     and body == {"check": FIXTURE["request"], "groupIds": ["family", "guests"]}):

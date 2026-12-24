@@ -99,7 +99,9 @@ no permissions. Existing configuration v1 clients continue to work during adopti
 | diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
 
 Use the [application settings permission check](../../components/authorization/README.md#settings-permissions)
-for server, organization and diagnostic requests. Verify the result on every
+for server, organization and diagnostic requests. These require an interactive
+route proof issued through the administration Gateway. A workspace proof for
+the same member and application is insufficient. Verify the result on every
 request before reading values, replaying a response or making a change.
 Resolve organization and acting member from the verified delegation. Never
 accept a tenant or actor override in a request body. Verify the diagnostic target
@@ -118,9 +120,11 @@ level can lock a value. Enforce the declared rule and type in the application.
 
 Scope each request ID by application, route, organization where applicable,
 and authenticated actor. Check for an exact authorized replay before comparing
-revisions. Return the stored response for a retry and refuse a different
-payload under that ID. Check the revision and inherited limits under the same
-transaction as the update and replay record. A stale write changes nothing.
+revisions. Advance the scope revision by exactly one for each accepted PUT.
+On an exact retry return the original response, including that revision,
+even after a later write. Refuse a different payload under the same ID.
+Check the revision and inherited limits in the same transaction as the
+update and replay record. A stale write changes nothing.
 
 For a conflicting higher-level change return LIMIT_CONFIRMATION_REQUIRED
 only to an administrator entitled to see the affected organizations. Bind

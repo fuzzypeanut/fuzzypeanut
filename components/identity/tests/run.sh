@@ -10,7 +10,7 @@ postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf71370
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
 cleanup() {
-    docker rm -f "$project-identity" "$project-authorization" >/dev/null 2>&1 || true
+    docker rm -f "$project-identity" "$project-authorization" "$project-base" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
     rmdir "$root"
@@ -28,6 +28,11 @@ for pair in "$FP_TEST_IDENTITY_IMAGE:identity" "$FP_TEST_AUTHORIZATION_IMAGE:aut
     docker cp "$project-${pair##*:}:/usr/local/bin/fp-${pair##*:}" "$root/bin/"
     docker rm "$project-${pair##*:}" >/dev/null
 done
+if [[ -n ${FP_TEST_IDENTITY_UPGRADE_IMAGE:-} ]]; then
+    docker create --name "$project-base" --network none "$FP_TEST_IDENTITY_UPGRADE_IMAGE" >/dev/null
+    docker cp "$project-base:/usr/local/bin/fp-identity" "$root/bin/fp-identity-base"
+    docker rm "$project-base" >/dev/null
+fi
 # The private PostgreSQL network has no route out: install the hash-locked fixture dependencies first.
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$root/deps:/deps" \
     -v "$PWD/components/identity/tests/requirements.lock:/requirements.lock:ro" "$python" \
