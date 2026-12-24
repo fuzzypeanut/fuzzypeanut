@@ -20,13 +20,13 @@
 
   async function load(org: string) {
     loadFailed = false
-    catalog = undefined
     try {
       const result = await retryTransportOnce(signal => administration.retainedUninstallCatalog(org,signal), scope.signal)
       if (!scope.signal.aborted) catalog = result
     } catch (failure) {
-      if (scope.signal.aborted || (failure instanceof ApiError && failure.status===403)) return
-      loadFailed = true
+      if (scope.signal.aborted) return
+      catalog = undefined
+      loadFailed = !(failure instanceof ApiError && failure.status===403)
     }
   }
 
@@ -84,7 +84,7 @@
           <Button disabled={busy} aria-label={`Uninstall ${plugin.pluginId}`} onclick={() => prepare(plugin.pluginId)}>Uninstall</Button>
         {:else if plugin.request}
           {@const command = {...plugin.request,pluginId:plugin.pluginId}}
-          <Button disabled={busy} aria-label={`Check uninstall for ${plugin.pluginId}`} onclick={() => uninstall(command)}>Check cleanup</Button>
+          <Button aria-disabled={busy} aria-label={`Check uninstall for ${plugin.pluginId}`} onclick={() => uninstall(command)}>Check cleanup</Button>
         {/if}
       </td>
     {/snippet}

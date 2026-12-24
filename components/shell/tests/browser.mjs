@@ -300,6 +300,14 @@ try {
       assert.equal((await context.request.put(uninstallPath,{
         headers:{...originalHeaders,'Idempotency-Key':randomUUID()},data:{pluginId}
       })).status(),409)
+      const check = page.getByRole('button',{name:`Check uninstall for ${pluginId}`})
+      await check.focus()
+      const refresh = page.waitForResponse(response=>response.url()===uninstallPath && response.request().method()==='GET')
+      await check.press('Enter')
+      assert.equal((await refresh).status(),200)
+      await page.waitForFunction(() => document.querySelector('button[aria-label^="Check uninstall for "]:not(:disabled):not([aria-disabled="true"])'))
+      assert.ok(await check.evaluate(button=>document.activeElement===button))
+      console.log('PASS keyboard focus stays on Check cleanup while the same uninstall is pending')
       await writeFile('/fixture-ready/cleanup-uninstall','')
       for (let attempt=0;attempt<50;attempt++) {
         try { await readFile('/fixture-ready/cleanup-uninstall-observed'); break }
