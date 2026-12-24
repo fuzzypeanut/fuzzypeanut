@@ -25,7 +25,7 @@ The components are already independent at runtime: separate builds, data, migrat
 
 - Application Dockerfiles build from the repository root.
 - Their Rust crates take path dependencies on `components/sdk-rust` (and `sdk-rust/office-provider` for the three office applications).
-- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../../tools/installer/web.Dockerfile)).
+- Their frontends copy `components/design-system/src` at build time ([original web.Dockerfile](https://github.com/fuzzypeanut/fuzzypeanut/blob/f66e04b9e221d668262a9145a49ba1249e3d9f59/tools/installer/web.Dockerfile)).
 
 A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
 
