@@ -749,7 +749,7 @@ source_applications() {
 reconcile_applications() {
     local app fence request approved plugin entry
     local -A seen=()
-    local -a started=()
+    local -a started=() image=()
     follow_workloads
     for app in "${apps[@]}"; do
         [[ -f "$state/workload-$app" ]] || continue
@@ -757,7 +757,7 @@ reconcile_applications() {
         seen[$request]=1
         prepare_image "$app" "$approved" "${1:-$FP_SUITE_TAG}"
         if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
-            started+=("$request $fence $app")
+            started+=("$request $fence $app $approved")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
         fi
@@ -772,9 +772,14 @@ reconcile_applications() {
     done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
     for entry in "${started[@]}"; do
-        read -r request fence plugin <<<"$entry"
-        observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" ||
+        read -r request fence plugin approved <<<"$entry"
+        image=()
+        if [[ -n "$approved" ]]; then image=("$plugin" "$approved" "${1:-$FP_SUITE_TAG}"); fi
+        if ! observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" "${image[@]}"; then
+            # During an update return to the backup instead of reporting success with an unavailable workload.
+            (( $# == 0 )) || fail "$plugin did not become ready during update."
             printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
+        fi
     done
 }
 
@@ -1042,7 +1047,7 @@ source_upgrade_app() {
     # A newly submitted Deployment has no running observation yet. Use the
     # replacement fence, never the retired workload's host, for the second pass.
     host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    observe_running "$host" "$request" "$fence" ||
+    observe_running "$host" "$request" "$fence" "$app" ||
         fail "$app $version did not reach running state."
     for attempt in $(seq 1 60); do
         if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then break; fi

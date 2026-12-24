@@ -495,7 +495,7 @@ node_reference() {
 # The controller records a workload running only when its Pod is ready, which comes after reconcile creates it; once
 # it is, reconcile again so the Registry sees it running (activation and routing require that).
 observe_running() {
-    workload_ready "$1" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
+    workload_ready "$1" "${@:4}" && controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null
 }
 # Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
 # controller enrolls each anew.
@@ -536,7 +536,17 @@ workload_logs() {
     kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true
     ns logs deployment/activator --tail 30 >&2 || true
 }
-workload_ready() { kubectl -n "$workloads" rollout status "deployment/$1" --timeout=120s >/dev/null; }
+workload_ready() {
+    local deployment=deployment/$1
+    shift
+    # A collection can happen between naming the image and the Pod taking it.
+    # Recheck the very same approval once, without submitting another request.
+    if (( $# )); then
+        kubectl -n "$workloads" rollout status "$deployment" --timeout=10s >/dev/null 2>&1 && return 0
+        prepare_image "$@" || return
+    fi
+    kubectl -n "$workloads" rollout status "$deployment" --timeout=120s >/dev/null
+}
 stop_workload() {
     local fence host request expected actual
     [[ -f "$state/workload-$1" ]] || return 0
