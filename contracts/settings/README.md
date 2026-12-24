@@ -179,8 +179,9 @@ choice on another. Other collections keep their choices.
   retries. Check that a referenced record belongs to the selected resource.
   Refuse the whole request generically if any check fails. Use existing
   revision and replay rules for the complete change.
-- For a numeric limit, store server and organization bounds once. Apply the
-  existing limit helpers independently for each resource, including those
+- For a numeric limit, store server and organization bounds once. Each managed
+  level uses ordinary `min` and `max` bounds, never a `byResource` map. Apply
+  the existing limit helpers independently for each resource, including those
   without a personal choice. Effective results use the same `byResource`
   keys with each resolved value and its sources.
 - Diagnosis requires the target member's resource access and the caller's

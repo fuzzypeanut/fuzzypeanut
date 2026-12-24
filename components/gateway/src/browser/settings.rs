@@ -246,6 +246,9 @@ mod tests {
             assert!(layer(&declaration, &valid));
             assert!(!layer(&declaration, &invalid));
         }
+        let resource = json!({"type":"number","rule":"limit","perResource":"org.example.file"});
+        assert!(!layer(&resource, &json!({"byResource":{"file-1":5}})));
+        assert!(!layer(&resource, &json!({"max":8,"byResource":{"file-1":5}})));
         let limit = json!({"type":"number","rule":"limit"});
         for invalid in [json!({}), json!(4), json!({"max":null}), json!({"max":1,"memberId":"other"})] {
             assert!(!layer(&limit, &invalid));
