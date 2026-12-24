@@ -259,15 +259,11 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 
 **Interim, until releases exist.**
 - The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
-- Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
-- Until R-7, a Mail change must land in both repositories in the same form.
-- The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
+- [Mail](https://github.com/fuzzypeanut/mail) owns its sources, including migrations, manifests, qualification fixtures and application PRDs. The installer and CI resolve its pinned commit in `compat/suite.json`.
+- The platform runs [signed integration with Files and Office](../../tools/distribution/files-interop.sh) against standalone Mail and covers the Mail contribution to Contacts in the complete-suite browser tests.
 
 **Remaining.**
-- R-5: Mail signed releases, after the PRD 0040 owner setup.
-- R-6: Mail in the official source index, and `suite.sh` installing it from there.
-- R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.
+- R-5 and R-6 still require the independently signed release and official source index under the existing publication gates.
 
 ### 2026-12-19: release workflows (R-5 dry run) and cargo-auditable
 

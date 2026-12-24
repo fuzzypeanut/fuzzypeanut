@@ -47,7 +47,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
 | Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
 | Contact suggestions capability | [components/contacts-starter/contact-suggestions.openapi.json](../components/contacts-starter/contact-suggestions.openapi.json) |
-| Mail scheduling delivery capability | [components/mail/mail-scheduling.openapi.json](../components/mail/mail-scheduling.openapi.json) |
+| Mail scheduling delivery capability | [Mail scheduling contract](https://github.com/fuzzypeanut/mail/blob/main/mail-scheduling.openapi.json) |
 
 A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
 
@@ -70,7 +70,7 @@ A FuzzyPeanut application has the following parts:
 3. **Manifest.** Declares the plugin ID, routes, permissions, provided and consumed capabilities, required operator inputs (secrets and egress profiles) and frontend artifacts.
 4. **Signed package.** The manifest, OCI image digest and frontend artifact, signed by the publisher's key. Each app has a `package.py` that builds the package from exact local build outputs. See [components/files/package.py](../components/files/package.py) for a complete example.
 
-A good model to copy is a recent app such as [Files](../components/files) or [Mail](../components/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
+A good model to copy is a recent app such as [Files](../components/files) or [Mail](https://github.com/fuzzypeanut/mail). Each has a README, PRD, OpenAPI contract, migrations, `package.py`, service and browser tests, and signed Compose and K3s qualification scripts.
 
 Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
 
@@ -96,7 +96,7 @@ bash components/files/tests/run.sh
 
 Other entry points include:
 
-- `components/mail/tests/run.sh`
+- [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)
 - `components/contacts-starter/tests/run.sh`
 - `components/calendar/tests/run-service.sh`
 - `components/documents/tests/run-backend.sh`
