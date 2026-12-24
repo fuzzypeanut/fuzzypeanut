@@ -118,6 +118,9 @@ jq -e --arg operator "fp-application-$(scope_hash org.fuzzypeanut.mail)" '[.spec
     (map(select(.name | startswith("fp-generated-")) | .keys) == [["secret.mail-credential-key"]])' <<<"$mail" >/dev/null
 pass 'Files runs with its operator Secret and approved egress label, and Mail with its generated sealing key projected beside its operator Secret'
 postgres_evidence 'after install'
+kubectl -n fuzzypeanut-system get deployment admin -o json |
+    jq -e '.spec.template.metadata.labels["fuzzypeanut.io/component"] == "gateway"' >/dev/null
+pass 'the administrative Gateway is a permitted client of enrolled workloads'
 agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i get secrets || true)" == no ]]
 [[ "$(kubectl --as="$agent" -n fuzzypeanut-system auth can-i get secrets || true)" == no ]]
@@ -469,14 +472,9 @@ forward
 # Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
 # The Registry's operator CLI runs as suite.sh's operator does: a one-off Pod of the Registry's own spec with the
 # operator Secret, which completes before its output is read.
-registry_catalog() {
-    local pod phase input="" status=0
-    pod="fp-test-op-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-    if [[ "$1" == --input ]]; then
-        input=$2
-        shift 2
-        kubectl -n fuzzypeanut-system create secret generic "$pod" --from-file=file="$input" >/dev/null
-    fi
+registry_catalog_manifest() {
+    local pod=$1 input=$2
+    shift 2
     kubectl -n fuzzypeanut-system get deployment registry -o json | jq -c --arg pod "$pod" --arg input "$input" '
         {apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: {"app.kubernetes.io/name": "operator",
             "app.kubernetes.io/part-of": "fuzzypeanut"}}, spec: (.spec.template.spec
@@ -488,7 +486,23 @@ registry_catalog() {
                 + if $input == "" then [] else [{name: "input", mountPath: "/input", readOnly: true}] end)
         | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]
             + if $input == "" then [] else [{name: "input", secret: {secretName: $pod, defaultMode: 288}}] end
-        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' --args "$@" |
+        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' --args -- "$@"
+}
+
+# Base64url public keys can start with a dash. Without an option terminator,
+# jq treats -V as a version request and kubectl receives text instead of a Pod.
+registry_catalog_manifest fp-test-render "" purge bind-owner household registration net.example.ledger ledger-retained -V |
+    jq -e '.kind == "Pod" and .spec.containers[0].args[-1] == "-V"' >/dev/null
+
+registry_catalog() {
+    local pod phase input="" status=0
+    pod="fp-test-op-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+    if [[ "$1" == --input ]]; then
+        input=$2
+        shift 2
+        kubectl -n fuzzypeanut-system create secret generic "$pod" --from-file=file="$input" >/dev/null
+    fi
+    registry_catalog_manifest "$pod" "$input" "$@" |
         kubectl -n fuzzypeanut-system create -f - >/dev/null
     for _ in $(seq 1 180); do
         phase=$(kubectl -n fuzzypeanut-system get pod "$pod" -o jsonpath='{.status.phase}')

@@ -44,6 +44,14 @@ services:
   admin:
     image: "fuzzypeanut-shell:${FP_SUITE_TAG}"
     restart: unless-stopped
+    # Reach enrolled workloads for scoped settings, but never listen on their private network.
+    environment:
+      FP_GATEWAY_LISTEN: fp-admin-ingress:8443
+    networks: !override
+      postgres: {}
+      ingress:
+        aliases: [fp-admin-ingress]
+      connected: {}
     ports: !override ["${FP_BIND}:${FP_ADMIN_PORT}:8443"]
   controller:
     image: "fuzzypeanut-deployment-controller:${FP_SUITE_TAG}"

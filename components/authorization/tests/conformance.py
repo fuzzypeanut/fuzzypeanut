@@ -385,6 +385,8 @@ def main():
         server_action = "platform.settings.server.manage"
         profile = "platform.organizations.profile.manage"
         runtime["FP_SETTINGS_ADMIN_ORGANIZATION"] = anchor
+        runtime["FP_SETTINGS_GATEWAY_ISSUER"] = "admin-gateway"
+        runtime["FP_DELEGATION_ISSUER"] = "caller"
         (folder / "ceiling.json").write_text(json.dumps({"allow":[server_action, profile]}))
         (folder / "trust.json").write_text(json.dumps({"caller":{"public_key_file":str(public),
             "scopes":["authorization:check","authorization:list-organizations"]}}))
@@ -408,6 +410,13 @@ def main():
             return check(payload, endpoint=path, base="internal", method="GET" if payload is None else "PUT",
                          **{**claims, **overrides})
 
+        def sign_in_access(tenant=anchor, **overrides):
+            command = {"restricted":True,"allowedProviders":["sign-in-provider"],"revision":0,"requestId":str(uuid4())}
+            digest = urlsafe_b64encode(hashlib.sha256(json.dumps(command).encode()).digest()).rstrip(b"=").decode()
+            claims = {**scope, "organization_id":tenant, "resource_id":tenant, "action":server_action,
+                      "command_digest":digest, "delegated_by":"admin-gateway", **overrides}
+            return check(command, endpoint="server-sign-in-access", base="internal", **claims)
+
         def effective(tenant, member=actor, *, sources=False):
             view = "&view=sources" if sources else ""
             return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}{view}",
@@ -428,6 +437,16 @@ def main():
                 wait_ready(service)
                 assert appearance_api()[0] == 403
                 assert appearance_api(mutation(0, None))[0] == 403
+                assert sign_in_access()[0] == 403
+            finally:
+                service.terminate()
+        unconfigured = runtime.copy()
+        del unconfigured["FP_SETTINGS_GATEWAY_ISSUER"]
+        with subprocess.Popen([executable], env=unconfigured) as service:
+            try:
+                wait_ready(service)
+                assert sign_in_access()[0] == 403
+                assert sign_in_access(delegated_by=None)[0] == 403
             finally:
                 service.terminate()
         base_theme = branding("Server", True)
@@ -439,6 +458,11 @@ def main():
             try:
                 wait_ready(service)
                 assert appearance_api() == (200, {"revision":0,"appearance":None})
+                assert sign_in_access() == (200, {"decision":"allow"})
+                for altered in (dict(sub=foreign_actor),dict(command_digest="wrong"),dict(delegated_by=None),
+                                dict(delegated_by="workspace-gateway"),dict(delegated_by="admin-gateway-extra"),
+                                dict(action=profile),dict(device_protocol="carddav"),dict(resource_id=later)):
+                    assert sign_in_access(**altered)[0] == 403, altered
                 assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})
                 assert effective(anchor, sources=True) == (200, {"branding":None, "allowOverrides":True,
                                                                   "brandingSource":"default", "lockedBy":"none"})
@@ -466,6 +490,8 @@ def main():
                         assert db.execute(f"SELECT count(*) FROM {table} WHERE organization_id=%s",
                                           (later,)).fetchone() == (0,)
                 assert appearance_policy(later) == preview
+                assert sign_in_access(later)[0] == 403
+                print("PASS server sign-in access requires interactive, command-bound authority from the designated organization")
                 assert effective(later) == (200, base_theme)
                 assert effective(later, foreign_actor)[0] == 403
                 assert effective(later, foreign_actor, sources=True)[0] == 403

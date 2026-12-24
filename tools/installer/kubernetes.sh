@@ -276,6 +276,7 @@ run_pod() {
 }
 # operator SERVICE DATABASE ARGS... as in suite.sh: the service's own Pod, its arguments replaced, with the operator
 # directory at /bootstrap and DATABASE's migration credentials.
+# End jq option parsing before passing any operator or PostgreSQL arguments, including dash-prefixed values.
 operator_pod() {
     local service=$1 database=$2 extra=$3
     shift 3
@@ -286,7 +287,7 @@ operator_pod() {
             | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")] + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/\($db)-url"}])
             | .volumeMounts += [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}] + $extra.mounts)
         | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}] + $extra.volumes
-        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args "$@"
+        | del(.serviceAccountName) | .automountServiceAccountToken = false' --args -- "$@"
 }
 operator() {
     local service=$1 database=$2 spec
@@ -322,7 +323,7 @@ postgres_pod() {
                            {name: "tmp", mountPath: "/tmp"}]}],
         volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}},
                   {name: "config", secret: {secretName: "postgres-config-runtime", defaultMode: 288}},
-                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args "$@")
+                  {name: "tmp", emptyDir: {medium: "Memory", sizeLimit: "16Mi"}}]}' --args -- "$@")
     run_pod "$spec" >/dev/null
 }
 provision() {
@@ -383,6 +384,7 @@ database_up() {
 start_platform() {
     say 'Starting the platform on Kubernetes'
     ensure_cluster
+    upgrade_sign_in_policy
     approve_inputs
     # As in suite.sh: Identity's, fp_auth's and the Registry's Audit writer keys (existing keys stay) and Audit's
     # trust in them.
@@ -390,6 +392,7 @@ start_platform() {
     # As in suite.sh: Authorization's trust in the controller, which binds each workload it enrolls to its plugin for
     # the sharing directory (issue #125).
     configure authorization-controller
+    configure settings-gateway
     # Every start reloads each service's Secret, so files changed while it was stopped take effect.
     rm -f "$state"/.synced-*
     sync_runtime "${runtime_dirs[@]}"

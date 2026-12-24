@@ -38,7 +38,7 @@ async fn scoped_command_expiry(app: &App, headers: &HeaderMap, bytes: &[u8], sco
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields,rename_all="camelCase")]
-struct OrganizationAuthentication {
+struct Authentication {
     handle: String,
     organization_id: String,
     change: Option<ProviderPolicyChange>,
@@ -51,15 +51,26 @@ struct ProviderPolicyChange {
     allowed_providers: Vec<String>,
     revision: i64,
     request_id: Uuid,
+    confirmation: Option<String>,
 }
 
 pub async fn organization_authentication(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    authentication(&app,headers,bytes,false).await
+}
+
+pub async fn server_authentication(State(app): State<Arc<App>>, headers: HeaderMap, bytes: Bytes) -> Response {
+    authentication(&app,headers,bytes,true).await
+}
+
+// The endpoint, never a JSON field, selects the required administrative signer scope.
+async fn authentication(app: &App, headers: HeaderMap, bytes: Bytes, server: bool) -> Response {
     let Ok(_permit) = app.capacity.try_acquire() else { return unavailable() };
-    let expires = match scoped_command_expiry(&app,&headers,&bytes,"identity:administer-provider-policy").await {
+    let scope = if server { "identity:administer-server-provider-policy" } else { "identity:administer-provider-policy" };
+    let expires = match scoped_command_expiry(app,&headers,&bytes,scope).await {
         Ok(expires) => expires,
         Err(response) => return response,
     };
-    let Ok(body) = serde_json::from_slice::<OrganizationAuthentication>(&bytes) else { return invalid(); };
+    let Ok(body) = serde_json::from_slice::<Authentication>(&bytes) else { return invalid(); };
     let Some(handle) = session_digest(&body.handle) else { return invalid(); };
     if !identifier(&body.organization_id) { return invalid(); }
     let org = body.organization_id;
@@ -69,6 +80,22 @@ pub async fn organization_authentication(State(app): State<Arc<App>>, headers: H
             || change.allowed_providers.iter().any(|id| !identifier(id)) { return invalid(); }
         change.allowed_providers.sort_unstable();
         if change.allowed_providers.windows(2).any(|ids| ids[0]==ids[1]) { return invalid(); }
+        if server {
+            if change.restricted == change.allowed_providers.is_empty()
+                || change.confirmation.as_ref().is_some_and(|key| key.len()!=64 || !key.bytes().all(|b| b.is_ascii_hexdigit())) {
+                return invalid();
+            }
+            let result: Result<Value,_> = sqlx::query_scalar("SELECT update_server_auth_policy($1,$2,$3,$4,$5,$6,$7)")
+                .bind(handle.as_slice()).bind(&org).bind(&change.allowed_providers).bind(change.request_id)
+                .bind(change.revision).bind(change.confirmation).bind(expires).fetch_one(&app.db).await;
+            return match result {
+                Ok(value) if value["revision"].is_u64() => response(StatusCode::OK,value),
+                Ok(value) if value["code"]=="ACCESS_DENIED" => denied(),
+                Ok(value) if value["code"].is_string() => response(StatusCode::CONFLICT,value),
+                _ => unavailable(),
+            };
+        }
+        if change.confirmation.is_some() { return invalid(); }
         let result = sqlx::query_as::<_,(String,Option<i64>)>(
             "SELECT outcome,revision FROM update_organization_auth_policy($1,$2,$3,$4,$5,$6,$7)")
             .bind(handle.as_slice()).bind(&org).bind(change.restricted).bind(&change.allowed_providers)
@@ -76,23 +103,31 @@ pub async fn organization_authentication(State(app): State<Arc<App>>, headers: H
         return match result {
             Ok((outcome,Some(revision))) if outcome=="saved" => response(StatusCode::OK,json!({"revision":revision})),
             Ok((outcome,_)) if outcome=="conflict" => failure(StatusCode::CONFLICT,"AUTHENTICATION_POLICY_CONFLICT"),
+            Ok((outcome,_)) if outcome=="limit" => failure(StatusCode::CONFLICT,"LIMIT_CONFLICT"),
             Ok(_) => denied(),
             Err(_) => unavailable(),
         };
     }
     let result = sqlx::query_as::<_,(String,Value)>("
         SELECT s.provider_id,jsonb_build_object(
-            'revision',coalesce(p.revision,0),'restricted',coalesce(p.restricted,false),
+            'revision',CASE WHEN $4 THEN ceiling.revision ELSE coalesce(p.revision,0) END,
+            'restricted',CASE WHEN $4 THEN cardinality(ceiling.providers)>0 ELSE coalesce(p.restricted,false) END,
+            'serverRestricted',cardinality(ceiling.providers)>0,
             'providers',coalesce((
                 SELECT jsonb_agg(jsonb_build_object('id',candidate.id,'enabled',candidate.enabled,
-                    'allowed',selected.provider_id IS NOT NULL) ORDER BY candidate.id)
+                    'allowed',CASE WHEN $4 THEN candidate.id=ANY(ceiling.providers) ELSE selected.provider_id IS NOT NULL END,
+                    'serverAllowed',cardinality(ceiling.providers)=0 OR candidate.id=ANY(ceiling.providers))
+                    ORDER BY candidate.id)
                 FROM provider candidate LEFT JOIN organization_provider selected
                     ON selected.provider_id=candidate.id AND selected.organization_id=$2
             ),'[]'::jsonb))
         FROM current_platform_session s JOIN account_administrator a ON a.account_id=s.user_id
+        CROSS JOIN server_auth_policy ceiling
         LEFT JOIN organization_auth_policy p ON p.organization_id=$2
-        WHERE s.digest=$1 AND clock_timestamp()<$3 AND NOT pg_is_in_recovery()")
-        .bind(handle.as_slice()).bind(&org).bind(expires).fetch_optional(&app.db).await;
+        WHERE s.digest=$1 AND clock_timestamp()<$3 AND NOT pg_is_in_recovery() AND ceiling.singleton
+            AND (NOT coalesce(p.restricted,false) OR EXISTS (SELECT FROM organization_provider
+                WHERE organization_id=$2 AND provider_id=s.provider_id))")
+        .bind(handle.as_slice()).bind(&org).bind(expires).bind(server).fetch_optional(&app.db).await;
     match result {
         Ok(Some((provider,mut policy))) => {
             policy["currentProvider"] = json!(provider);
