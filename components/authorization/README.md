@@ -60,4 +60,18 @@ The service rereads the operator file and checks membership and route access aga
 
 Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`. An organization administrator needs the latter two on their own organization. Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
 
-Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged. Application-specific delegation, additional administrator provisioning and settings endpoints remain separate PRD 0066 work.
+Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged.
+
+Applications call `POST /api/v1/authorization/settings/check` with the Gateway's interactive route delegation and the exact route check. [The contract](../../contracts/authorization/v1.openapi.json) accepts three permission selectors.
+
+| Selector | Additional entitlement | Target |
+| --- | --- | --- |
+| `server` | `platform.settings.server.manage` | Installation, from the configured administrative organization only |
+| `organization` | `platform.settings.organization.manage` | Delegated organization |
+| `diagnose` | `platform.settings.diagnose` | Required `memberId` in the delegated organization |
+
+Set Authorization's `FP_DELEGATION_ISSUER` to Identity's admitted delegation issuer. Compose and Helm set this for the suite. Without it, application settings checks are refused. Only server checks also require `FP_SETTINGS_ADMIN_ORGANIZATION`. Workload and device proofs cannot authorize these operations.
+
+In Rust, pass `SettingsPermissionCheck { check, permission: SettingsPermission::Server, member_id: None }` and the route proof to `Client::check_settings_permission`. Use `Organization` for organization management or `Diagnose` with a target member. Continue only on a successful `Decision::Allow`. Repeat on every request, including replay. The check reads the current route grant, separate settings grant and diagnostic membership together. It conveys no platform mutation authority. The application still enforces the [settings contract](../../contracts/settings/README.md#settings-v1-http-contract), including audit and privacy.
+
+An application compatibility run with the pinned platform and its built Authorization image can run `(cd "$FP_PLATFORM_DIR" && bash components/authorization/tests/run.sh)` with `FP_TEST_AUTHORIZATION_IMAGE` exported. The fixture uses disposable PostgreSQL and HTTPS. `bash contracts/conformance/run-sdk-https.sh` also exercises the generated clients.

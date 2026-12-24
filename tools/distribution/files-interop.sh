@@ -18,6 +18,10 @@ python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa
 postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 browser_image=${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:controlled-0004}
 export FP_QUAL_TAG=${FP_MX_QUAL_TAG:-$(git rev-parse --short HEAD)}
+# Select the same native OCI platform in the CLI and the running Registry.
+export FP_QUAL_ARCH
+FP_QUAL_ARCH=$(docker version --format '{{.Server.Arch}}')
+case "$FP_QUAL_ARCH" in amd64|arm64) ;; *) echo "Unsupported architecture $FP_QUAL_ARCH" >&2; exit 1 ;; esac
 export FP_DOCKER_GROUP
 FP_DOCKER_GROUP=$(stat -c '%g' /var/run/docker.sock)
 if [[ "${1:-}" == down ]]; then state=${2:?Supply the state directory}; else state=${FP_MX_QUAL_STATE:-$(mktemp -d /tmp/fp-mx-qual.XXXXXXXX)}; fi
@@ -192,7 +196,7 @@ stage() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" "$python_image" sh -ec '
         chown -R "$1:999" /owner/operator/$2-manifest.json /owner/operator/$2-approval.json /owner/packages
         chmod 0640 /owner/operator/$2-manifest.json /owner/operator/$2-approval.json' sh "$(id -u)" "$app"
-    operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages amd64 | jq -er .candidate
+    operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages "$FP_QUAL_ARCH" | jq -er .candidate
 }
 declare -A candidate
 for app in "${office_apps[@]}" files mail; do
@@ -229,7 +233,7 @@ operator authorization authorization install-policy qualification "$org" 0 "/boo
 admit_registry_keys "$org"
 generation=0
 for app in "${office_apps[@]}" files mail; do
-    generation=$(operator registry registry catalog approve "$org" "${candidate[$app]}" amd64 "$generation" "/bootstrap/$app-approval.json" | jq -er .generation)
+    generation=$(operator registry registry catalog approve "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "/bootstrap/$app-approval.json" | jq -er .generation)
 done
 declare -A fence host principal scope
 for app in files mail; do
@@ -251,7 +255,7 @@ mail_configure inputs "${scope[mail]}" "$(id -u)"
 files_configure inputs "${scope[files]}" "$(id -u)"
 # Consumers activate with no providers, then discover them as they become eligible.
 for app in mail files "${office_apps[@]}"; do
-    operator registry registry catalog intent "$org" "${candidate[$app]}" amd64 "$generation" "$app-interop" >"$state/intent-$app.json"
+    operator registry registry catalog intent "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "$app-interop" >"$state/intent-$app.json"
     fence[$app]=$(operator registry registry catalog prepare-execution "$org" "$app-interop" /packages | jq -er .fence)
     handoff compose "$org" "$app-interop" "${fence[$app]}" >"$state/handoff-$app.json"
     principal[$app]=$(jq -er .workloadIdentities.api "$state/handoff-$app.json")
@@ -309,11 +313,13 @@ pass "seeded a message with a 3 MB attachment over SMTPS"
 
 step "Chromium through the signed Shell"
 cp "$FP_SECRETS_DIR/credentials/enrollment-invitation" "$state/enrollment-invitation"
+# Keep Chromium off the host network while the controller adds and removes links.
+source tools/installer/tests/browser.sh
 browser() {
-    docker run --rm --network host --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    browser_app_port=48443 browser_admin_port=48444 browser_run \
         -e MAIL_APP_ORIGIN=https://fp-app.localhost:48443 -e MAIL_ADMIN_ORIGIN=https://fp-admin.localhost:48444 \
         -e MAIL_ORGANIZATION="$org" -v "$state:/state" -v "$evidence:/evidence" \
-        -v "$here/$1:/fixture-test/test.mjs:ro" --entrypoint node "$browser_image" /fixture-test/test.mjs "$2" |
+        -v "$here/$1:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
 # A host network change during the first navigation can interrupt Chromium after

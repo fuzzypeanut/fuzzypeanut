@@ -83,6 +83,7 @@ services:
     environment:
       <<: *db
       FP_WORKLOAD_TRUST_FILE: /run/fp/trust.json
+      FP_DELEGATION_ISSUER: owner-delegate
       FP_INSTALLATION_CEILING_FILE: /run/fp/ceiling.json
       FP_GROUP_CHECK_POLICY_FILE: /run/fp/group-admission.json
     volumes: ["${FP_SECRETS_DIR}/authorization:/run/fp:ro"]

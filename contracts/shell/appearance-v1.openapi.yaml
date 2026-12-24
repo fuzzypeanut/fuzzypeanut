@@ -37,15 +37,62 @@ paths:
     parameters: [{$ref: '#/components/parameters/Organization'}]
     get:
       operationId: readOrganizationAppearance
+      parameters:
+        - name: view
+          in: query
+          description: Request the source of the effective branding and any lock. Omit for the original two-field response.
+          schema: {type: string, enum: [sources]}
       security: [{session: []}]
       responses:
         '200':
           description: Appearance policy for a current organization member
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/OrganizationAppearance'}
+              schema: {$ref: '#/components/schemas/EffectiveAppearance'}
+        '400': {description: Unsupported appearance view}
         '401': {description: Active session required}
         '403': {description: Organization access denied}
+  /api/v1/admin/server-appearance:
+    parameters: [{$ref: '#/components/parameters/Organization'}]
+    description: Requires platform.settings.server.manage in the installation administration organization.
+    get:
+      operationId: readServerAppearance
+      security: [{session: []}]
+      responses:
+        '200':
+          description: Server policy with its own revision
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerAppearance'}
+        '401': {description: Active session required}
+        '403': {description: Server settings access denied}
+    put:
+      operationId: updateServerAppearance
+      security: [{session: []}]
+      description: Send the Administration origin and current ETag. A JSON null clears the server policy.
+      parameters:
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServerPolicy'}
+      responses:
+        '200':
+          description: Server policy with its own revision
+          headers:
+            ETag: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerAppearance'}
+        '400': {description: Invalid policy or headers}
+        '401': {description: Active session required}
+        '403': {description: Origin or server settings access denied}
+        '409': {description: Revision or request conflict}
+        '428': {description: If-Match required}
   /api/v1/admin/organization-appearance:
     parameters: [{$ref: '#/components/parameters/Organization'}]
     get:
@@ -125,6 +172,31 @@ components:
       properties:
         revision: {type: integer, minimum: 0, maximum: 9007199254740990}
         preferences: {$ref: '#/components/schemas/Preferences'}
+    ServerAppearance:
+      type: object
+      required: [revision, appearance]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        appearance: {$ref: '#/components/schemas/ServerPolicy'}
+    ServerPolicy:
+      anyOf:
+        - {type: 'null'}
+        - type: object
+          additionalProperties: false
+          required: [branding, allowOverrides]
+          properties:
+            branding: {$ref: '#/components/schemas/Theme'}
+            allowOverrides: {type: boolean}
+    EffectiveAppearance:
+      type: object
+      additionalProperties: false
+      required: [branding, allowOverrides]
+      properties:
+        branding:
+          anyOf: [{$ref: '#/components/schemas/Theme'}, {type: 'null'}]
+        allowOverrides: {type: boolean}
+        brandingSource: {type: string, enum: [default, server, organization]}
+        lockedBy: {type: string, enum: [none, server, organization]}
     OrganizationAppearance:
       type: object
       additionalProperties: false

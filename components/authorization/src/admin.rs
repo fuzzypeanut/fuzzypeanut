@@ -139,8 +139,8 @@ pub async fn groups(State(app): State<Arc<App>>, headers: HeaderMap) -> Response
     };
     if Utc::now().timestamp() >= claims.exp { return unavailable(); }
     let Ok(actor) = Uuid::parse_str(&claims.sub) else { return unavailable() };
-    let can_remove = policy.permits(actor, &group_check(&claims.organization_id, REMOVE), &app.ceiling);
-    let can_manage = policy.permits(actor, &group_check(&claims.organization_id, MANAGE_MEMBERS), &app.ceiling);
+    let can_remove = policy.permits(actor, &organization_check(&claims.organization_id, REMOVE), &app.ceiling);
+    let can_manage = policy.permits(actor, &organization_check(&claims.organization_id, MANAGE_MEMBERS), &app.ceiling);
     response(StatusCode::OK, json!({"revision":revision,"groups":policy.group_ids(),
         "canRemove":can_remove,"removable":if can_remove { policy.removable_groups() } else { Vec::new() },
         "membershipGroups":if can_manage { policy.neutral_groups() } else { Vec::new() }}))
@@ -192,7 +192,7 @@ fn valid_mutation(group_id: &str, revision: i64) -> bool {
         && group_id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn group_check(org: &str, action: &str) -> Check {
+pub(super) fn organization_check(org: &str, action: &str) -> Check {
     Check {organization_id:org.into(), action:action.into(), resource:policy::Resource {
         organization_id:org.into(), owner:"fp.authorization".into(), r#type:"platform.organization".into(),
         id:org.into(), capability_version:"1.0.0".into(),
@@ -215,7 +215,7 @@ async fn authorized(app: &App, headers: &HeaderMap, action: &str)
     let (revision, DbJson(policy)) = sqlx::query_as::<_, (i64, DbJson<Policy>)>(
         "SELECT revision,snapshot FROM organization_policy WHERE organization_id=$1 AND NOT pg_is_in_recovery()")
         .bind(&org).fetch_optional(&app.db).await.map_err(|_| unavailable())?.ok_or_else(denied)?;
-    if !policy.valid(&org) || !policy.permits(actor, &group_check(&org, action), &app.ceiling) { return Err(denied()); }
+    if !policy.valid(&org) || !policy.permits(actor, &organization_check(&org, action), &app.ceiling) { return Err(denied()); }
     Ok((claims, revision, policy))
 }
 

@@ -17,8 +17,10 @@
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
+  import ServerSettings from './ServerSettings.svelte'
   import AppearanceSettings from './Appearance.svelte'
-  import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme, type ThemePolicy } from '../../design-system/src/theme'
+  import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
+  import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme } from '../../design-system/src/theme'
   import StylingReference from './StylingReference.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Groups from './Groups.svelte'
@@ -52,7 +54,7 @@
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'authentication' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -67,7 +69,8 @@
   let customTheme = $state<PaletteTheme | null>(null)
   let typography = $state<Font>('system')
   let systemDark = $state(false)
-  let organizationAppearance = $state<ThemePolicy>({branding:null,allowOverrides:false})
+  let policy = $state<EffectiveAppearance | null>()
+  const organizationAppearance = $derived(policy ?? {branding:null,allowOverrides:false})
   let appearanceRevision = $state<number | null>(null)
   let appearanceStatus = $state('')
   let appearanceWrites = Promise.resolve()
@@ -180,26 +183,9 @@
   $effect(() => {
     const org = organization
     const actor = session?.actorId
-    organizationAppearance = {branding:null,allowOverrides:false}
+    policy = undefined
     if (!org || !actor || methods?.administration) return
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
-    async function refresh() {
-      try {
-        const value = await request<ThemePolicy>('/api/v1/session/organization-appearance', {
-          headers:{'X-FP-Organization':org}, signal:refreshSignal(controller.signal)
-        })
-        if (controller.signal.aborted) return
-        organizationAppearance = {branding:value.branding ? parseTheme(value.branding) : null,
-          allowOverrides:value.allowOverrides === true}
-      } catch {
-        if (controller.signal.aborted) return
-        organizationAppearance = {branding:null,allowOverrides:false}
-      }
-      timer = setTimeout(refresh, refreshInterval)
-    }
-    void refresh()
-    return () => {controller.abort(); clearTimeout(timer)}
+    return watchAppearance(org, value => {policy = value})
   })
 
   let catalog = $state<ApplicationSummary[]>([])
@@ -801,6 +787,7 @@
           {#if methods.accountAdministration}
             <NavItem label="Manage accounts" icon="account" active={view === 'accounts'} onclick={() => view = 'accounts'} />
           {/if}
+          <NavItem label="Server settings" icon="applications" active={view === 'serverSettings'} onclick={() => view = 'serverSettings'} />
           <NavItem label="Organization profile" icon="groups" active={view === 'organization'} onclick={() => view = 'organization'} />
           <NavItem label="Membership" icon="groups" active={view === 'members'} onclick={() => view = 'members'} />
           <NavItem label="Groups" icon="groups" active={view === 'groups'} onclick={() => view = 'groups'} />
@@ -909,7 +896,7 @@
         <section class="fp-panel" aria-label="Appearance">
           <h2>Appearance</h2>
           {#if appearanceStatus}<Status>{appearanceStatus}</Status>{/if}
-          <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography} allowed={organizationAppearance.allowOverrides} save={saveAppearance} />
+          <AppearanceSettings selected={selectedTheme} custom={customTheme} {typography} {policy} save={saveAppearance} />
           <label class="fp-inline-field">Density
             <select value={density} onchange={event => selectDensity(event.currentTarget.value)}>
               <option value="compact">Compact</option><option value="standard">Standard</option><option value="comfortable">Comfortable</option>
@@ -973,6 +960,8 @@
     {:else if view === 'overview'}
       <Overview accounts={!!methods?.accountAdministration} plugins={!!methods?.pluginAdministration}
         open={next => view = next as View} />
+    {:else if view === 'serverSettings' && methods?.administration}
+      {#key organization}<ServerSettings {organization} />{/key}
     {:else if view === 'organization'}
       {#key organization}<OrganizationProfile {organization} />{/key}
     {:else if view === 'members'}

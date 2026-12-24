@@ -21,3 +21,13 @@ test('theme resolver uses built-ins and enforces organization override policy', 
   assert.equal(resolveTheme('dark', null, {branding,allowOverrides:false}, defaultTheme, 'sans').font, 'Georgia, serif')
   assert.equal(resolveTheme('dark', ocean, {branding,allowOverrides:true}, defaultTheme, 'sans').accent, defaultTheme.dark.accent)
 })
+
+test('a lock with no branding suspends stored palettes and fonts until it is lifted', () => {
+  for (const mode of ['light', 'dark']) {
+    const personal = {...ocean, font:'serif'}
+    const locked = {branding:null,allowOverrides:false}
+    const normal = resolveTheme(mode, null, locked, null, 'system')
+    assert.deepEqual(resolveTheme(mode, personal, locked, ocean, 'sans'), normal)
+    assert.equal(resolveTheme(mode, personal, {...locked,allowOverrides:true}, null, 'system').accent, ocean[mode].accent)
+  }
+})

@@ -386,8 +386,9 @@ def main():
             return check(payload, endpoint=path, base="internal", method="GET" if payload is None else "PUT",
                          **{**claims, **overrides})
 
-        def effective(tenant, member=actor):
-            return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}",
+        def effective(tenant, member=actor, *, sources=False):
+            view = "&view=sources" if sources else ""
+            return check(endpoint=f"/internal/v1/authorization/appearance?organization={tenant}{view}",
                          method="GET", scope="authorization:list-organizations", sub=member)
 
         def mutation(revision, appearance):
@@ -413,6 +414,8 @@ def main():
                 wait_ready(service)
                 assert appearance_api() == (200, {"revision":0,"appearance":None})
                 assert effective(anchor) == (200, {"branding":None,"allowOverrides":True})
+                assert effective(anchor, sources=True) == (200, {"branding":None, "allowOverrides":True,
+                                                                  "brandingSource":"default", "lockedBy":"none"})
                 if previous:
                     assert effective(legacy) == (200, theme)
                     assert appearance_api(tenant=legacy, local=True) == saved_result
@@ -432,15 +435,27 @@ def main():
                 appearance_policy(later)
                 assert effective(later) == (200, base_theme)
                 assert effective(later, foreign_actor)[0] == 403
+                assert effective(later, foreign_actor, sources=True)[0] == 403
+                assert effective(later, sources=True) == (200, dict(base_theme, brandingSource="server", lockedBy="none"))
+                # An organization can keep the server branding while locking individual overrides.
+                inherited = str(uuid4())
+                appearance_policy(inherited, allow_server=False)
+                local_lock = dict(mutation(1, {"branding":None,"allowOverrides":False}), organizationId=inherited)
+                assert appearance_api(local_lock, tenant=inherited, local=True)[0] == 200
+                assert effective(inherited, sources=True) == (
+                    200, dict(base_theme, allowOverrides=False, brandingSource="server", lockedBy="organization"))
                 assert appearance_api(tenant=later)[0] == 403
                 assert appearance_api(mutation(1,locked), tenant=later)[0] == 403
                 assert appearance_api(local_change,local=True) == (200, {"revision":2,"appearance":local_theme})
                 assert effective(anchor) == (200, local_theme)
+                assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
                 assert effective(later) == (200, base_theme)
                 lock = mutation(1, locked)
                 assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
                 assert effective(anchor) == (200, locked)
                 assert effective(later) == (200, locked)
+                for tenant in (anchor, later, inherited):
+                    assert effective(tenant, sources=True) == (200, dict(locked, brandingSource="server", lockedBy="server"))
                 if previous:
                     assert effective(legacy) == (200, locked)
                     assert appearance_api(saved, tenant=legacy, local=True) == saved_result
@@ -462,6 +477,10 @@ def main():
                 assert appearance_api(clear) == (200, {"revision":3,"appearance":None})
                 assert effective(anchor) == (200, local_theme)
                 assert effective(later) == (200, {"branding":None,"allowOverrides":True})
+                assert effective(inherited, sources=True) == (200, {"branding":None, "allowOverrides":False,
+                                                                     "brandingSource":"default", "lockedBy":"organization"})
+                assert effective(anchor, sources=True) == (200, dict(local_theme, brandingSource="organization", lockedBy="none"))
+                print("PASS appearance sources distinguish inherited branding and locks without leaking another policy")
                 if previous:
                     assert effective(legacy) == (200, theme)
                     assert retained_rows() == before
@@ -491,6 +510,106 @@ def main():
                             continue
                         raise AssertionError(sql)
                 print("PASS server appearance across organizations, lock, restart, restoration, CAS, replay and revocation")
+            finally:
+                service.terminate()
+
+        # A plugin receives only the interactive Identity route proof. It cannot choose an
+        # actor, obtain a general platform grant or select a different organization.
+        home, away, target = str(uuid4()), str(uuid4()), str(uuid4())
+        use = "org.example.notes.use"
+        permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
+                       "diagnose": "platform.settings.diagnose"}
+        actions = [use, *permissions.values()]
+        runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller")
+        (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
+        other_signer = "fp.workload." + "b" * 64
+        (folder / "trust.json").write_text(json.dumps({
+            name: {"public_key_file": str(public), "scopes": ["authorization:check"]}
+            for name in ("caller", other_signer)}))
+        subprocess.run([executable, "workload-key", "admit", "fixture", other_signer, str(public)],
+                       env=admin, check=True)
+
+        def route(tenant):
+            return {"organizationId": tenant, "owner": "org.example.notes", "type": "platform.route",
+                    "id": "notes", "capabilityVersion": "1.0.0"}
+
+        def store(tenant, revision, grants, *, usable=True):
+            org_resource = {**organization, "organizationId": tenant, "id": tenant}
+            resources = [(permissions[name], org_resource) for name in grants]
+            if usable:
+                resources.append((use, route(tenant)))
+            members = {actor: {"groupIds": [], "scopes": {"allow": actions}},
+                       target if tenant == home else foreign_actor: {"groupIds": [], "scopes": {}}}
+            snapshot = {"organization": {"allow": actions}, "groups": {}, "members": members,
+                        "entitlements": [{"actorId": actor, "effect": "allow", "action": name, "resource": ref}
+                                         for name, ref in resources]}
+            install(revision, target=tenant, snapshot=snapshot)
+
+        def authorize(name, tenant=home, *, extra=None, **changes):
+            request = {"check": {"organizationId": tenant, "action": use, "resource": route(tenant)},
+                       "permission": name}
+            if name == "diagnose":
+                request["memberId"] = target
+            signed = dict(organization_id=tenant, action=use, resource_owner="org.example.notes",
+                          resource_type="platform.route", resource_id="notes", delegated_by="gateway")
+            return check({**request, **(extra or {})}, endpoint="settings/check", **{**signed, **changes})
+
+        store(home, 0, permissions)
+        store(away, 0, permissions)
+        for missing in ("FP_DELEGATION_ISSUER", "FP_SETTINGS_ADMIN_ORGANIZATION"):
+            env = {k: v for k, v in runtime.items() if k != missing}
+            with subprocess.Popen([executable], env=env) as service:
+                try:
+                    wait_ready(service)
+                    assert authorize("server")[0] == 403
+                    assert authorize("organization")[0] == (200 if missing == "FP_SETTINGS_ADMIN_ORGANIZATION" else 403)
+                finally:
+                    service.terminate()
+
+        with subprocess.Popen([executable], env=runtime) as service:
+            try:
+                wait_ready(service)
+                for mask in range(8):
+                    grants = [name for i, name in enumerate(permissions) if mask & (1 << i)]
+                    store(home, mask + 1, grants)
+                    for name in permissions:
+                        status, result = authorize(name)
+                        assert status == 200 and result["policyRevision"] == mask + 2, (status, result)
+                        assert set(result) == {"decision", "policyRevision", "validUntil"}
+                        assert result["decision"] == ("allow" if name in grants else "deny")
+                print("PASS interactive settings route with every subset of independently revocable permissions")
+                assert authorize("server", away)[0] == 403
+                assert authorize("organization", away)[1]["decision"] == "allow"
+                assert authorize("diagnose", away)[1]["decision"] == "deny"
+                assert authorize("diagnose", away, extra={"memberId": foreign_actor})[1]["decision"] == "allow"
+                for member in (foreign_actor, str(uuid4())):
+                    assert authorize("diagnose", extra={"memberId": member})[1]["decision"] == "deny"
+                assert authorize("diagnose", extra={"memberId": None})[0] == 400
+                assert authorize("diagnose", extra={"memberId": "bad"})[0] == 400
+                for extra in ({"actorId": actor}, {"organizationId": away}, {"memberId": target},
+                              {"memberId": None}, {"permission": "platform.plugins.install"}):
+                    assert authorize("server", extra=extra)[0] == 400
+                print("PASS server anchor, organization isolation, diagnostic membership and actor override refusal")
+                for invalid in (dict(organization_id=away), dict(action=server_action), dict(resource_owner="org.other"),
+                                dict(resource_type="platform.organization"), dict(resource_id="other"),
+                                dict(capability_version="2.0.0"), dict(delegated_by=None), dict(delegated_by=other_signer),
+                                dict(iss=other_signer), dict(device_protocol="carddav"), dict(device_books=[]),
+                                dict(delegation_id=str(uuid4()))):
+                    assert authorize("server", **invalid)[0] == 403, invalid
+                assert authorize("server", sub=foreign_actor)[1]["decision"] == "deny"
+                assert authorize("server", exp=int(time.time()) - 1)[0] == 401
+                assert authorize("server", iss="unknown")[0] == 401
+                store(home, 9, permissions, usable=False)
+                assert all(authorize(name)[1]["decision"] == "deny" for name in permissions)
+                store(home, 10, permissions)
+                with psycopg.connect(urls["migration"]) as db:
+                    db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE")
+                    assert authorize("server")[0] == 503
+                assert authorize("server")[1]["decision"] == "allow"
+                subprocess.run([executable, "workload-key", "withdraw", "fixture", "caller", str(public)],
+                               env=admin, check=True)
+                assert authorize("server")[0] == 401
+                print("PASS settings checks reject device, workload and mismatched proofs, revoked access and outages")
             finally:
                 service.terminate()
 

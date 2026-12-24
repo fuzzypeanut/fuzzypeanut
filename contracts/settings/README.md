@@ -88,6 +88,9 @@ no permissions. Existing configuration v1 clients continue to work during adopti
 | effective | Read-only for that same member |
 | diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
 
+Use the [application settings permission check](../../components/authorization/README.md#settings-permissions)
+for server, organization and diagnostic requests. Verify the result on every
+request before reading values, replaying a response or making a change.
 Resolve organization and acting member from the verified delegation. Never
 accept a tenant or actor override in a request body. Verify the diagnostic target
 belongs to that organization before retrieving values. Apply the same checks
@@ -122,3 +125,45 @@ to 30,000 distinct sourced entries. For a private diagnostic result return only
 source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
+
+## Personal resource values
+
+A signed `referenceType` identifies the kind of application record named by a
+personal text value or an ordered list of IDs. Read and edit the records through
+the existing application API. There is one authoritative copy. Changing the
+selection or order grants no access and does not delete a record.
+
+For a signed `perResource` declaration, use a `byResource` object at the
+personal level. Keys are opaque IDs of the declared application resource.
+The following change stores seven days for one collection and clears the
+choice on another. Other collections keep their choices.
+
+```json
+{
+  "revision": 4,
+  "requestId": "93d7497d-ac2b-4090-a250-c6afc1909382",
+  "values": {
+    "org.fuzzypeanut.calendar.history": {
+      "byResource": {"collection-1": 7, "collection-2": null}
+    }
+  }
+}
+```
+
+- A write names at least one resource. Clear individual choices explicitly.
+  Reject a whole-setting null for a resource map, unknown keys, duplicate
+  JSON keys, mismatched types and nested maps. Stored snapshots omit cleared
+  entries. Omit the setting when no personal choice is stored.
+- Check every resource and referenced record against the authenticated member,
+  organization and application before reading or committing, including on
+  retries. Check that a referenced record belongs to the selected resource.
+  Refuse the whole request generically if any check fails. Use existing
+  revision and replay rules for the complete change.
+- For a numeric limit, store server and organization bounds once. Apply the
+  existing limit helpers independently for each resource, including those
+  without a personal choice. Effective results use the same `byResource`
+  keys with each resolved value and its sources.
+- Diagnosis requires the target member's resource access and the caller's
+  separate diagnostic permission. For a private declaration, return **one**
+  `{"private":true,"set":true}` or `{"private":true,"set":false}` across the
+  setting. Never include the map, record IDs, resource IDs or counts.

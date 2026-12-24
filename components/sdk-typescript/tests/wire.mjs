@@ -161,6 +161,17 @@ test('generated operations require and forward idempotency keys', async () => {
     }
     assert.deepEqual(await shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}),
       {accountId: '00000000-0000-4000-8000-000000000002'})
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/v1/admin/server-appearance')
+      assert.equal(options.method, 'PUT')
+      assert.equal(options.headers.get('X-FP-Organization'), 'admin-org')
+      assert.equal(options.headers.get('Idempotency-Key'), key)
+      assert.equal(options.headers.get('If-Match'), '"3"')
+      assert.equal(options.body, 'null')
+      return Response.json({revision: 4, appearance: null})
+    }
+    assert.deepEqual(await appearance.updateServerAppearance({organization: 'admin-org',
+      ifMatch: '"3"', idempotencyKey: key, body: null}), {revision: 4, appearance: null})
     globalThis.fetch = async () => respond(replayConflict.status, replayConflict.body)
     await assert.rejects(shell.createManagedAccount({idempotencyKey: key, body: {displayName: 'A'}}), error =>
       error instanceof ApiError && error.status === 409 && error.code === 'IDEMPOTENCY_CONFLICT' && error.requestId === 'request-replay')
@@ -171,7 +182,7 @@ test('generated operations require and forward idempotency keys', async () => {
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 79, appearance: 5, pluginConfigurationContract: 2}
+  const counts = {shell: 79, appearance: 7, pluginConfigurationContract: 2}
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
