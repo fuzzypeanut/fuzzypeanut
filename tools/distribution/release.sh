@@ -266,8 +266,18 @@ stage() {
     mkdir -p "$out/installer-release/tools/installer"
     cp "$official" "$out/installer-release/tools/installer/official-release.json"
     printf '%s\n' "$suite_version" >"$out/installer-release/tools/installer/RELEASE"
+    # A chart packaged on its own must retain the installer's attributions.
+    # Select the chart directories and both originals from the same Git archive.
+    local chart extra=(tools/installer/official-release.json tools/installer/RELEASE)
+    tar -xf "$out/installer.tar" -C "$out/installer-release" --wildcards LICENSE NOTICE 'components/deploy/helm/*/Chart.yaml'
+    for chart in "$out"/installer-release/components/deploy/helm/*/Chart.yaml; do
+        chart=${chart%/Chart.yaml}
+        cp "$out"/installer-release/{LICENSE,NOTICE} "$chart/"
+        chart=${chart#"$out/installer-release/"}
+        extra+=("$chart"/{LICENSE,NOTICE})
+    done
     tar -rf "$out/installer.tar" -C "$out/installer-release" --owner=0 --group=0 --numeric-owner --mode=0644 \
-        --mtime="@$(git log -1 --format=%ct HEAD)" tools/installer/official-release.json tools/installer/RELEASE
+        --mtime="@$(git log -1 --format=%ct HEAD)" "${extra[@]}"
     gzip -9n <"$out/installer.tar" >"$out/site/fuzzypeanut-installer.tar.gz"
     rm -rf "$out/installer.tar" "$out/installer-release"
     py -c 'import sys; from pathlib import Path
