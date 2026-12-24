@@ -2771,6 +2771,7 @@ components:
         referenceType: {type: string}
         perResource: {type: string}
         readOnly: {type: boolean}
+        editor: {type: string, const: application}
         choices:
           type: array
           minItems: 1
