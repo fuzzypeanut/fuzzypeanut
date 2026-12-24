@@ -81,6 +81,14 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
             return Err("NAMESPACE_VIOLATION");
         }
     }
+    // Settings can refer to private application records without publishing a resource capability.
+    for setting in items(&value["settings"]) {
+        for field in ["perResource", "referenceType"] {
+            if setting.get(field).is_some() && !text(setting, field).starts_with(&owned) {
+                return Err("NAMESPACE_VIOLATION");
+            }
+        }
+    }
     for direction in ["published", "subscribed"] {
         let mut names = BTreeSet::new();
         for event in items(&value["events"][direction]) {
