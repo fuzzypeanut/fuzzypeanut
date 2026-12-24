@@ -1698,6 +1698,12 @@ try {
     await theme.getByRole('alert').waitFor()
     assert.equal(await orgInput.inputValue(),'{"draft":true}')
     await inheritedTheme.click()
+    // Start the save check with a fresh organization snapshot. Grant changes
+    // in other scenarios also advance the shared policy revision.
+    await profile.goto(origin)
+    await showNavigation(profile)
+    await profile.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Organization settings',exact:true}).click()
+    assert.equal(await profile.getByLabel('Organization display name',{exact:true}).inputValue(),'Household Workspace')
     await custom.click()
     await theme.getByText('Saving sets this theme and font for the workspace', {exact:false}).waitFor()
     const selectOcean = theme.getByRole('button',{name:'Use Ocean'})
