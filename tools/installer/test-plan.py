@@ -34,6 +34,17 @@ class SuitePlan(unittest.TestCase):
         self.assertIn("contacts", DEPENDENCIES["calendar"])
         self.assertLess(order.index("contacts"), order.index("calendar"))
 
+    def test_files_precedes_each_office_editor(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(architecture=arch):
+                activation = resolve(self.suite, arch)["activation"]
+                order = [entry["application"] for entry in activation]
+                providers = {entry["application"]: entry["providers"] for entry in activation}
+                self.assertEqual(providers["files"], [])
+                for editor in ("documents", "spreadsheets", "presentations"):
+                    self.assertIn("files", providers[editor])
+                    self.assertLess(order.index("files"), order.index(editor))
+
     def test_published_release_fields(self):
         digest = "sha256:" + "b" * 64
         self.suite.update(channel="development", revision="c" * 40,

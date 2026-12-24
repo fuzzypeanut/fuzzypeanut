@@ -2,6 +2,8 @@
 
 These are planning baselines. Each milestone must be refined into independently reviewable component PRDs, API schemas and fixtures before implementation. Evidence and open choices must be linked from the traceability matrix. Scope is cumulative and the full specification remains binding.
 
+Office application requirements live in [Documents](https://github.com/fuzzypeanut/documents/tree/main/prds), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/tree/main/prds), [Presentations](https://github.com/fuzzypeanut/presentations/tree/main/prds). Shared Files integration and settings requirements remain here under 0043 and 0071.
+
 ## Phase 0 — architecture and contracts
 - Scope: repository boundaries, data ownership, threat model, capability and event conventions, schema, visual direction, PRDs and traceability.
 - Non-goals: claim working services or select unreviewed identity/crypto.
@@ -96,7 +98,7 @@ All extracted application changes and application-specific regression tests land
 
 ### C. Waiting for the owner to lift a feature freeze
 
-[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
 
 ### D. Release qualification
 

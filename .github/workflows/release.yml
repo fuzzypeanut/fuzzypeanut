@@ -47,7 +47,6 @@ on:
       - 'components/deploy/compose.yaml'
       - 'components/deploy/owner-dev.compose.yaml'
       - 'tools/installer/official-release.json'
-      - 'tools/installer/web.Dockerfile'
       - 'components/*/package.py'
 # One release at a time, never cancelled; a superseded pending release is covered by the next (P-2).
 concurrency:
