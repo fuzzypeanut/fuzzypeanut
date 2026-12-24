@@ -8,7 +8,7 @@ Nothing here changes the platform manifest schema, the Registry, the Gateway or 
 
 | Capability | Version | Provider (route) | Consumers | Authoritative OpenAPI |
 | --- | --- | --- | --- | --- |
-| `org.example.files.resources` | 1.0.0 | Files (`workspace`) | Mail, Documents, Spreadsheets, Presentations (optional) | [`components/files/files-resources.openapi.json`](../../components/files/files-resources.openapi.json) |
+| `org.example.files.resources` | 1.0.0 | Files (`workspace`) | Mail, Documents, Spreadsheets, Presentations (optional) | [`components/files/files-resources.openapi.json`](https://github.com/fuzzypeanut/files/blob/main/files-resources.openapi.json) |
 | `org.example.documents.resources` | 1.0.0 | Documents (`personal`) | Files, Mail (optional) | [`contracts/capabilities/office-resources.openapi.json`](../../contracts/capabilities/office-resources.openapi.json) |
 | `org.example.spreadsheets.resources` | 1.0.0 | Spreadsheets (`personal`) | Files, Mail (optional) | same document |
 | `org.example.presentations.resources` | 1.0.0 | Presentations (`personal`) | Files, Mail (optional) | same document |
