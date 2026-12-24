@@ -32,8 +32,6 @@ staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
 official_registry=ghcr.io/fuzzypeanut
 # Install order of suite.sh: capability providers before their consumers.
 apps=(contacts documents spreadsheets presentations files mail calendar)
-declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
-    [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 notices_type=application/vnd.fuzzypeanut.notices.v1+tar
 trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
 mounts=(-v "$repo:$repo:ro")
@@ -179,7 +177,7 @@ stage() {
         # The artifact receipt binds the suite build. The OCI labels bind each component's own source.
         repository=https://github.com/fuzzypeanut/fuzzypeanut
         source_revision=$revision
-        if [[ "$name" == fp-auth ]] || component_pin "$name" commit >/dev/null; then
+        if [[ "$name" == fp-auth || " ${apps[*]} " == *" $name "* ]]; then
             repository=$(component_pin "$name" repository) || fail "Missing repository for $name"
             source_revision=$(component_pin "$name" commit) || fail "Missing revision for $name"
         fi
@@ -201,31 +199,20 @@ stage() {
     docker pull -q "$registry_image" >/dev/null
 
     say 'Signing the seven packages with the publisher key'
-    local root="$out/publisher" incoming packagers=() pinned
+    local root="$out/publisher" incoming
     mkdir -p "$root/operator" "$root/sources" "$root/ca"
     cp "$out/trust.json" "$root/operator/publisher-trust.json"
-    # Each packager runs from the source its image was built from: an application that moved to its own repository
-    # from the commit compat/suite.json pins (PRD 0052 R-6), the others from components/.
-    for app in "${apps[@]}"; do
-        if component_pin "$app" commit >/dev/null; then
-            unset "FP_COMPONENT_DIR_${app^^}"
-            pinned=$(component_source "$app")
-            packagers+=(-v "$pinned:/components/${source_dir[$app]}:ro")
-        else
-            packagers+=(-v "$repo/components/${source_dir[$app]}:/components/${source_dir[$app]}:ro")
-        fi
-    done
+    # Always package the verified suite pins, independent of any local contributor override or cache.
+    for app in "${apps[@]}"; do unset "FP_COMPONENT_DIR_${app^^}"; done
+    mkdir "$out/pins"
     for app in "${apps[@]}"; do
         digest=$(awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt")
         incoming="$root/sources/.incoming-$app"
         mkdir -p "$incoming/blobs"
         cp "$out/layouts/$app/blobs/sha256/${digest#sha256:}" "$incoming/blobs/"
         cp "$artifacts/amd64/$app.main.js" "$incoming/main.js"
-        # The key directory is the packagers' ca/, where some write their signing payload; nothing else is in it.
-        docker run --rm --network none -v "$root:/owner" -v "$keys/publisher:/owner/ca" \
-            "${packagers[@]}" -v "$repo/tools/installer/publish.py:/publish.py:ro" \
-            -e "FP_PUBLISHER_KEY_ID=$key_id" "$python_image" python -B /publish.py package "$app" "${source_dir[$app]}" \
-            "$(base_version "$app")-dev.$n" "$official_registry/$app@$digest" amd64,arm64 "$(id -u)"
+        XDG_CACHE_HOME="$out/pins" publish_component "$app" "$(base_version "$app")-dev.$n" \
+            "$official_registry/$app@$digest" amd64,arm64 "$root" "$keys/publisher/publisher.key" "$key_id"
         rm -rf "$incoming"
     done
     docker run --rm --network none -v "$root:/owner" -v "$official:/official.json:ro" \

@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # The components that moved to repositories of their own (PRD 0052 R-6). compat/suite.json is the pinned suite
 # manifest, in the D-5 format the application repositories use: each component's plugin id, repository, the version
-# this checkout publishes it as, and the exact commit qualified with this platform revision. An application it does
-# not list (Documents, Spreadsheets, Presentations) is still built from components/.
+# this checkout publishes it as, and the exact commit qualified with this platform revision. Missing suite inputs fail the build.
 #
 # Sourced from the repository root by suite.sh and the release scripts (tools/distribution). Needs git, jq and tar.
 #
@@ -51,8 +50,8 @@ component_source() {
         { echo "$components_manifest: $app needs an https repository and a full commit hash." >&2; return 1; }
     cache=${XDG_CACHE_HOME:-$HOME/.cache}/fuzzypeanut/components
     if [[ ! -f "$cache/$app-$commit/Dockerfile" ]]; then
-        mkdir -p "$cache"
-        partial=$(mktemp -d "$cache/.$app.XXXXXXXX")
+        mkdir -p "$cache" || return 1
+        partial=$(mktemp -d "$cache/.$app.XXXXXXXX") || return 1
         # Git checks every fetched object against its hash, so the tree is exactly the pinned commit's.
         if ! git init -q "$partial/git" ||
             ! fetch_component_commit "$partial/git" "$repository" "$commit" ||
@@ -61,12 +60,43 @@ component_source() {
             echo "Could not fetch $app from $repository at $commit." >&2
             return 1
         fi
-        mkdir "$partial/tree"
-        git -C "$partial/git" archive FETCH_HEAD | tar -x -C "$partial/tree"
-        rm -rf -- "${cache:?}/$app-$commit"
-        mv "$partial/tree" "$cache/$app-$commit"
+        # Command substitution can disable errexit. Never return a partial archive.
+        if ! mkdir "$partial/tree" ||
+            ! (set -o pipefail; git -C "$partial/git" archive FETCH_HEAD | tar -x -C "$partial/tree") ||
+            [[ ! -f "$partial/tree/Dockerfile" ]] ||
+            ! rm -rf -- "${cache:?}/$app-$commit" ||
+            ! mv "$partial/tree" "$cache/$app-$commit"; then
+            rm -rf -- "$partial"
+            echo "Could not extract $app at $commit." >&2
+            return 1
+        fi
         rm -rf -- "$partial"
         printf '    %s: fetched %s at %s and checked the commit\n' "$app" "$repository" "$commit" >&2
     fi
     printf '%s\n' "$cache/$app-$commit"
+}
+
+# Only the selected packager, its inputs and its signing key enter the first container.
+# The platform alone updates the local source, approvals and index in the second.
+publish_component() {
+    local app=$1 version=$2 image=$3 arches=$4 owner=$5 key=$6 key_id=$7
+    local incoming="$owner/sources/.incoming-$app" directory contacts mounts=()
+    directory=$(component_source "$app") || return 1
+    if [[ "$app" == calendar ]]; then
+        contacts=$(component_source contacts) || return 1
+        local contract="$contacts/contact-suggestions.openapi.json"
+        [[ -f "$contract" && ! -L "$contract" ]] || { echo 'Expected the public Contacts contract.' >&2; return 1; }
+        mounts+=(--mount "type=bind,source=$contract,target=/contacts.json,readonly")
+    fi
+    docker run --rm --network none --read-only --security-opt no-new-privileges \
+        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m -e "FP_PUBLISHER_KEY_ID=$key_id" \
+        --mount "type=bind,source=$directory,target=/app,readonly" "${mounts[@]}" \
+        --mount "type=bind,source=$key,target=/publisher.key,readonly" \
+        --mount "type=bind,source=$owner/operator/publisher-trust.json,target=/trust.json,readonly" \
+        --mount "type=bind,source=$incoming/main.js,target=/main.js,readonly" \
+        --mount "type=bind,source=$incoming/blobs,target=/blobs" \
+        -v "$PWD/tools/installer/publish.py:/publish.py:ro" "$python_image" \
+        python -B /publish.py stage "$app" "$version" "$image" >"$incoming/manifest.json" || return 1
+    docker run --rm --network none -v "$owner:/owner" -v "$PWD/tools/installer/publish.py:/publish.py:ro" \
+        "$python_image" python -B /publish.py package "$app" "$version" "$image" "$arches" "$(id -u)"
 }

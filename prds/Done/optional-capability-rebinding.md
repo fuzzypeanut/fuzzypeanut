@@ -24,7 +24,7 @@ An installed consumer discovers a newly activated compatible provider of an opti
 
 ## Workaround for older Registry releases
 
-Activate providers before consumers. The signed qualification at `components/mail/tests/signed/files-interop.sh` does this and asserts each intent's bindings.
+Activate providers before consumers. The signed qualification at [`tools/distribution/files-interop.sh`](../../tools/distribution/files-interop.sh) does this and asserts each intent's bindings.
 
 An existing consumer also needs a refresh after a provider replacement. For example, the unified owner-dev Calendar consumes Mail scheduling through a binding pinned to the former Mail candidate. A Mail replacement needs a verified reconciliation or a retained-data reinstall of the same Calendar release after Mail activation to keep meeting delivery available. Check the resulting Registry binding against the successor candidate and verify scheduling end to end. Leave unrelated Calendar organizations and Contacts activations intact.
 

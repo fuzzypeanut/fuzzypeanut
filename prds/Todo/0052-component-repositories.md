@@ -25,7 +25,7 @@ The components are already independent at runtime: separate builds, data, migrat
 
 - Application Dockerfiles build from the repository root.
 - Their Rust crates take path dependencies on `components/sdk-rust` (and `sdk-rust/office-provider` for the three office applications).
-- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../../tools/installer/web.Dockerfile)).
+- Their frontends copy `components/design-system/src` at build time ([original web.Dockerfile](https://github.com/fuzzypeanut/fuzzypeanut/blob/f66e04b9e221d668262a9145a49ba1249e3d9f59/tools/installer/web.Dockerfile)).
 
 A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
 
@@ -50,8 +50,8 @@ Each in-scope component is built, tested, versioned, signed and released from it
 
 For each component, satisfy R-7 before deleting its directory. Check these consumers against the exact standalone revision and retain the test evidence.
 
-- Switch native provider image builds to the standalone pin and qualify verified bootstrap. Exercise the external OIDC selection independently.
-- Update the Mail pin beyond `51808aba` to include 0063–0065. Verify the signed migration target and retained-data upgrade.
+- Qualify verified bootstrap with the pinned standalone native provider. Exercise the external OIDC selection independently.
+- Verify the standalone Mail pin, signed migration target and retained-data upgrade for 0063–0065.
 - Repoint `.github/workflows/qualification.yml` and `tools/distribution/qualify-ci.sh` to standalone artifacts and owning tests. Verify that the build contexts in `tools/distribution/images.tsv` and package mounts in `tools/installer/publish.py` resolve without the internal tree.
 - Replace `components/deploy/owner-dev-*` source consumers and the signed Mail `files-interop.sh` fixture with standalone inputs. Exercise Mail with Files and the Office providers.
 - Preserve `components/contacts-starter/tests/scaffold.sh` in the Contacts repository and run its isolated backend and frontend builds there.
@@ -139,7 +139,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - This is the first ARM64 run of the fp_auth conformance suite. It needed the aarch64 wheel hashes in `tests/rust-requirements.lock`, because this repository runs that suite on AMD64 only.
 - The weekly latest-platform workflow runs once fp-auth#1 is merged.
 
-**Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). At this checkpoint `components/fp-auth` and `fuzzypeanut/fp-auth` both existed. The standalone repository is authoritative; the internal copy is frozen pending R-7 cleanup.
+**Interim, until releases exist.** [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns the credential provider, its migrations and its tests. Conformance still needs Identity and deployment fixtures from a pinned platform checkout. Publication remains gated by PRD 0040 and D-3.
 
 **TypeScript and Python templates (R-1 complete).** The `kind` option and the D-5 harness are ported:
 - [plugin-template-typescript#2](https://github.com/fuzzypeanut/plugin-template-typescript/pull/2), merged at `4d47cc1`. Nothing is published before the beta (D-3), so the template has no SDK package dependency. Instead, `tests/compat.sh` builds the platform's TypeScript SDK at the pinned commit and type-checks the template's `AuthorizationCheck` and `MountContext` (applications only) against it, in both directions.
@@ -151,7 +151,6 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - R-2 publication at the beta (D-3).
 - R-5: `fp-auth` signed releases once the PRD 0040 owner setup is done.
 - R-6: the installer bootstraps `fp-auth` from its release.
-- R-7: `components/fp-auth` stays here until R-6 passes.
 - Steps 4 and 5 for the applications.
 
 **Owner actions.**
@@ -178,15 +177,9 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Files service and browser suites; this repository runs them on AMD64 only.
 - The weekly latest-platform run starts once files#1 is merged.
 
-**Interim, until releases exist.**
-- The fp-auth limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- `tests/signed/` and `tests/owner-dev.mjs` run only from `components/files` here. Mail's `files-interop.sh` also uses `components/files` here.
-- The standalone Files repository is authoritative; the internal copy is frozen pending removal under R-7.
+**Files R-7 candidate, 2026-12-23.** Files changes land only in [fuzzypeanut/files](https://github.com/fuzzypeanut/files). The suite pins `80ebbd6` with its standalone dev.8 version and retention race fix. The standalone repository contains counterparts for all 65 removed files. All seven migrations and the public OpenAPI files retain their Git blob IDs. The platform keeps its qualification jobs and runs the standalone tests. Signed interoperability uses the pinned Files packager and fixtures.
 
-**Remaining.**
-- R-5: Files signed releases, after the PRD 0040 owner setup.
-- R-6: Files in the official source index, and `suite.sh` installing it from there.
-- R-7: remove `components/files` and its `frontend`, `service`, `files-browser` and `unit` jobs and owner-dev paths once R-6 passes.
+The [standalone dry run](https://github.com/fuzzypeanut/files/actions/runs/51408482758) and [compatibility tests](https://github.com/fuzzypeanut/files/actions/runs/51408482608) passed. Require platform Compose and Helm qualification, retained-data upgrade checks and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
 **Pattern for the remaining applications (Contacts, Mail, Calendar).** Where Files differs from the fp-auth pilot:
 1. Keep the component's source layout. The template's `backend/` and `web/` directories are not adopted, to preserve existing history and layout during extraction; subsequent changes belong only in the standalone repository. Only the Dockerfiles, test entry points and documentation links change: platform links become absolute URLs.
@@ -248,15 +241,9 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Calendar service and browser suites; this repository runs them on AMD64 only, and the browser target not in CI at all.
 - The weekly latest-platform run starts once calendar#1 is merged.
 
-**Interim, until releases exist.**
-- The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
-- The standalone Calendar repository is authoritative; the internal copy is frozen pending removal under R-7.
+**Calendar R-7 candidate, 2026-12-23.** Calendar changes land only in [fuzzypeanut/calendar](https://github.com/fuzzypeanut/calendar). The dev.18 suite pin advances to `7929ccf` for the standalone Contacts lookup contract. This change leaves the dev.18 application source and manifest template unchanged from the previous suite pin. All 65 files from the removed directory have standalone counterparts, including the signed browser suites. All twelve migration files and the public contracts have identical Git blob IDs.
 
-**Remaining.**
-- R-5: Calendar signed releases, after the PRD 0040 owner setup.
-- R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
-- R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
+The platform runs frontend and service qualification against the standalone pin. Require complete-suite Compose and Helm, retained-data upgrades and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
 ### 2026-12-18: Mail repository (step 4)
 
@@ -277,15 +264,11 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 
 **Interim, until releases exist.**
 - The Files limits apply. Authorization, the deployment fixtures, the design system and the Shell's browser fixture come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- `tests/signed/` runs only from `components/mail` here: the signed Compose and K3s qualification, `owner-dev.mjs`, and `files-interop.sh` (CI job `signed-compose`). `files-interop.sh` installs signed Files (from `components/files`), Documents, Spreadsheets and Presentations next to Mail, so it needs the full signed platform and other applications. It stays here until R-6, when it can install Files and the others from their releases.
-- Mail checks its PRD 0042 "Compose email" contribution to Contacts only in the manifest. The run across applications stays in this repository's complete-suite browser test (`tools/installer/tests/suite-browser.mjs`).
-- The standalone Mail repository is authoritative; the internal copy is frozen pending removal under R-7.
-- The owner intends to design mail hosting (PRD 0058) in `fuzzypeanut/mail`. No PRD 0058 work has started.
+- [Mail](https://github.com/fuzzypeanut/mail) owns its sources, including migrations, manifests, qualification fixtures and application PRDs. The installer and CI resolve its pinned commit in `compat/suite.json`.
+- The platform runs [signed integration with Files and Office](../../tools/distribution/files-interop.sh) against standalone Mail and covers the Mail contribution to Contacts in the complete-suite browser tests.
 
 **Remaining.**
-- R-5: Mail signed releases, after the PRD 0040 owner setup.
-- R-6: Mail in the official source index, and `suite.sh` installing it from there.
-- R-7: remove `components/mail` and its `frontend`, `service`, `mail` and `signed-compose` jobs and owner-dev paths once R-6 passes. Remove `signed-compose` only after the interop qualification has moved.
+- R-5 and R-6 still require the independently signed release and official source index under the existing publication gates.
 
 ### 2026-12-19: release workflows (R-5 dry run) and cargo-auditable
 
@@ -352,4 +335,11 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 release and offline paths | `build-image.sh`, `build-frontend.sh`, `release.sh`, `images.tsv` | `release.yml` dry run and `release-install` (Compose, K3s, mirror) |
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
-**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. Until then `fp-auth` is built from `components/fp-auth`, and the moved applications are built locally from their pinned commits and signed with the installation's local publisher key. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The pins move only in a pull request whose complete-suite workflows pass.
+
+
+### 2026-12-23 Office history splits (R-3)
+
+The [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) and [Presentations](https://github.com/fuzzypeanut/presentations) repositories start with the public histories of their component directories at platform `8c82ea4`. Each initial tree matched its source Git tree and had one public snapshot root. The initial splits contained 14, 8 and 8 commits respectively.
+
+The standalone build branches pin the SDK, Office provider and design system to that platform commit under the R-2 interim provision. Application PRDs belong in those repositories. The platform still builds the internal Office directories until suite input migration. Independent release qualification, signed installation, upgrades and R-7 removal remain open.
