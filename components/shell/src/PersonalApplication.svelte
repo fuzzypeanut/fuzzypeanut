@@ -26,7 +26,7 @@
   let pending = $state.raw<pluginSettings.Write>()
   const field = $derived(fields.find(item=>item.id === selected))
   const current = $derived.by(()=>{
-    if (!field || !editable(field) || !effective) return null
+    if (!field || (!editable(field) && !field.readOnly) || !effective) return null
     try { return checkedEffective(field,effective.values[field.id]) }
     catch { return null }
   })
@@ -109,7 +109,7 @@
         info.settings.some(item=>!item.id.startsWith(plugin+'.'))) throw new Error()
       path = info.path
       fields = info.settings.filter(f=>f.levels.includes('personal'))
-      if (!fields.some(editable)) { select(fields[0]?.id ?? ''); return }
+      if (!fields.some(item=>editable(item) || item.readOnly)) { select(fields[0]?.id ?? ''); return }
       const [mine, applied] = await Promise.all([
         pluginSettings.readPersonalSettings({organization,path},{signal}),
         pluginSettings.readEffectiveSettings({organization,path},{signal})])
@@ -189,7 +189,13 @@
           </select>
         </label>
         <p>{field.description}</p>
-        {#if readOnly}
+        {#if field.readOnly}
+          {#if current && 'source' in current}
+            <p>Calculated for your account · {current.value}</p>
+          {:else}
+            <p>Current value unavailable.</p>
+          {/if}
+        {:else if readOnly}
           <p>Manage this setting in {application.label}.</p>
         {:else if effective}
           {#if Array.isArray(current)}
@@ -203,10 +209,16 @@
               {/if}
             {/each}
           {:else if current && 'source' in current}
-            <p>Current value from {levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
+            <p>{current.source === null ? 'Built-in default' : 'Current value from ' + levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
               current.value === true ? 'On' : current.value === false ? 'Off' : current.value}</p>
           {:else if bounds}
-            <p>Current value · {bounds.value}</p>
+            {#if bounds.valueSource === null}
+              <p>Built-in default · {bounds.value}</p>
+            {:else if bounds.valueSource}
+              <p>Current value from {levelName[bounds.valueSource]} · {bounds.value}</p>
+            {:else}
+              <p>Current value · {bounds.value}</p>
+            {/if}
             {#if bounds.minSource}<p>Minimum from {levelName[bounds.minSource]} · {bounds.min}</p>{/if}
             {#if bounds.maxSource}<p>Maximum from {levelName[bounds.maxSource]} · {bounds.max}</p>{/if}
           {/if}

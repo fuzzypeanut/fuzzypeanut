@@ -216,13 +216,22 @@ test('managed application settings use only the administrative path and the sele
     assert.deepEqual(calls,[[base,'GET',undefined],[base+'/'+params.plugin,'GET',undefined],[base+'/'+params.plugin,'PUT',body]])
     await assert.rejects(shell.writeManagedSettings({...params,plugin:'../other',body}),TypeError)
     await assert.rejects(shell.readManagedSettings({...params,level:'..'}),TypeError)
+    const member = '1cb8dfc7-bfba-45f3-8ec4-e705cfc156a0'
+    const diagnostic = '/api/v1/admin/application-diagnosis/' + member
+    await shell.listDiagnosticApplications({organization:params.organization,member})
+    await shell.listDiagnosticApplications({...params,member})
+    await shell.readApplicationDiagnosis({...params,member})
+    assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],
+      [diagnostic+'?plugin='+params.plugin,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member:'../other'}),TypeError)
+    await assert.rejects(shell.readApplicationDiagnosis({...params,member,plugin:'../other'}),TypeError)
   } finally { globalThis.fetch = previous }
 })
 
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 85,
+    shell: 87,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2
@@ -271,6 +280,25 @@ test('settings v1 uses the discovered path and the active organization for every
       assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
     }
   } finally { globalThis.fetch=previous }
+})
+
+test('deletion confirmation carries only safe counts and cannot become an ordinary limit review', async () => {
+  const previous = globalThis.fetch
+  const impact = {confirmation:'opaque',members:3,items:0,graceDays:7}
+  const code = 'DELETION_CONFIRMATION_REQUIRED'
+  try {
+    for (const patch of [{},{organizations:['elsewhere']},{members:-1},{items:0.5},{items:2**53},
+      {graceDays:0},{organizations:['x','x']},{names:['private']},{confirmation:''}]) {
+      globalThis.fetch = async ()=>Response.json({code,...impact,...patch},{status:409})
+      await assert.rejects(request('/api/v1/test',{method:'PUT'}),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.equal(error.limitConfirmation,undefined)
+        const valid = !Object.keys(patch).length || patch.organizations?.length===1
+        assert.deepEqual(error.deletionConfirmation,valid ? {...impact,...patch} : undefined)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
 })
 
 test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {

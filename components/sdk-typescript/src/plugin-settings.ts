@@ -27,7 +27,7 @@ export type Resolved = ResolvedItem | {
 
 export type ResolvedItem = {
   value: Value
-  source: 'server' | 'organization' | 'personal'
+  source: 'server' | 'organization' | 'personal' | null
   locked?: boolean
 } | ({
   value: string
@@ -38,6 +38,7 @@ export type ResolvedItem = {
   minSource: 'server' | 'organization' | 'personal' | null
   maxSource: 'server' | 'organization' | 'personal' | null
   value: number
+  valueSource?: 'server' | 'organization' | 'personal' | null
 } | null
 
 export type ManagedValues = Record<string, Layer>
@@ -71,16 +72,27 @@ export type Diagnosis = {
   }>
 }
 
-export type Conflict = {
+export type PersonalConflict = {
   code: 'STALE_REVISION' | 'REQUEST_ID_REUSED'
 } | {
   code: 'LIMIT_CONFLICT'
   min: number | null
   max: number | null
+}
+
+export type Conflict = PersonalConflict | {
+  code: 'STALE_CONFIRMATION'
 } | {
   code: 'LIMIT_CONFIRMATION_REQUIRED'
   confirmation: string
   organizations: string[]
+} | {
+  code: 'DELETION_CONFIRMATION_REQUIRED'
+  confirmation: string
+  members: number
+  items: number
+  graceDays: number
+  organizations?: string[]
 }
 
 export type ReadServerSettingsResponse = Snapshot

@@ -764,6 +764,8 @@ async fn serve() -> Result<()> {
         .route("/api/v1/ui/{organization}/{plugin}/{digest}", axum::routing::get(browser::module_asset))
         .route("/api/v1/registry/contributions", axum::routing::get(browser::applications))
         .route("/api/v1/registry/settings/{plugin}", axum::routing::get(browser::application_settings))
+        .route("/api/v1/admin/application-diagnosis/{member}", axum::routing::get(browser::settings::diagnostic_apps))
+        .route("/api/v1/admin/application-diagnosis/{member}/{plugin}", axum::routing::get(browser::settings::diagnose))
         .route("/api/v1/admin/application-settings/{level}", axum::routing::get(browser::settings::list))
         .route("/api/v1/admin/application-settings/{level}/{plugin}",
             axum::routing::get(browser::settings::manage).put(browser::settings::manage))
