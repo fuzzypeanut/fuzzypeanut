@@ -72,6 +72,11 @@ The Shell draws a design-system menu into `element`, which must be inside the ho
 actions for points the mounted host declares, ordered by `order` and then by ID, and draws nothing when none applies.
 It redraws the menu on every catalog refresh (every 2 s).
 
+A host can also call `actions.subscribeProviders(point, listener)` to follow the authorized contributors to one of
+its points. The listener receives an immutable list of provider IDs immediately and on changes, in menu order without
+duplicates. An absent point or unavailable action contributes nothing. The returned function stops delivery, as does
+unmounting. This carries no context and grants no permission. Calls to a provider still require its authorized route.
+
 When the member chooses an action, the Shell fetches the catalog again and looks the action up there. If the action is
 gone it shows "This action is no longer available." and stays in the host. Otherwise it calls `values()`, keeps only
 the contribution's `context` fields and checks each against the point's constraints; any invalid value refuses the

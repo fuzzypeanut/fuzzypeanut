@@ -70,6 +70,15 @@ export async function mount(container, context) {
     // PRD 0042 test host: one honest menu with extra options the Shell must ignore, and anchors that try to name
     // a destination, another point, a plugin or a node outside the host; the Shell must draw nothing in those.
     const values = () => JSON.parse(sessionStorage.getItem('fixture.action-values') ?? '{}');
+    const pointId = 'org.fuzzypeanut.calendar.event-actions';
+    window.fixtureProviders = [];
+    window.fixtureStopped = 0;
+    const stop = context.actions.subscribeProviders(pointId, () => { window.fixtureStopped++; });
+    stop();
+    context.actions.subscribeProviders(pointId, ids => {
+      if (!Object.isFrozen(ids)) throw new Error('mutable provider list');
+      window.fixtureProviders.push(ids);
+    });
     const honest = document.createElement('div');
     honest.className = 'fixture-actions';
     container.append(honest);
