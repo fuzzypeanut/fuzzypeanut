@@ -245,11 +245,11 @@ pub(crate) async fn access(
     let result: Result<Option<(Uuid,String,Vec<String>)>,sqlx::Error> = async {
         let mut tx = app.db.begin().await?;
         let row: Option<(Uuid,String,Vec<String>)> = sqlx::query_as("SELECT d.account,d.organization,d.books
-            FROM device_credential d JOIN canonical_user u ON u.id=d.account JOIN provider p ON p.id=d.provider
+            FROM device_credential d JOIN canonical_user u ON u.id=d.account JOIN sign_in_provider p ON p.id=d.provider
             JOIN identity_binding b ON b.user_id=d.account AND b.provider_id=d.provider AND b.issuer=d.issuer AND b.subject=d.subject
             WHERE d.id=$1 AND d.secret_digest=$2 AND d.protocol=$3 AND d.revoked_at IS NULL
               AND ($4::text IS NULL OR $4=ANY(d.books)) AND NOT pg_is_in_recovery()
-              AND u.enabled AND u.session_generation=d.account_generation AND p.enabled AND p.revision=d.provider_revision AND b.enabled
+              AND u.enabled AND u.session_generation=d.account_generation AND p.revision=d.provider_revision AND b.enabled
               AND (NOT EXISTS (SELECT FROM organization_auth_policy WHERE organization_id=d.organization AND restricted)
                    OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
             FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())

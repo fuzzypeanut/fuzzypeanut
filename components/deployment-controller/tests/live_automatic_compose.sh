@@ -64,6 +64,11 @@ cleanup() {
     if [[ -n "$owner" ]]; then
         docker ps -aq --filter "label=fuzzypeanut.io/execution=$owner" |
             xargs -r docker rm -f >/dev/null
+    elif [[ "$enrollment" == 1 && -n "$connected_network" ]]; then
+        # A watcher may already have launched this fixture's workload when the
+        # fence check fails, before the harness can compute the execution label.
+        docker ps -aq --filter "network=$connected_network" --filter "label=fuzzypeanut.io/execution" |
+            xargs -r docker rm -f >/dev/null
     fi
     if [[ -n "$node" ]]; then
         docker rm -fv "$node" >/dev/null || true
@@ -272,6 +277,8 @@ if [[ "$native_watch" == 1 ]]; then
         activate_from_queue "$2"
     }
     activate_from_queue 1
+    # Exercise the empty-queue proof even when the first read won the race.
+    if [[ "$enrollment" == 1 ]]; then fixture native-install-fence "$native_target"; fi
     if [[ -n "${FP_LIFECYCLE_SCREENSHOTS_DIR:-}" ]]; then native_install_browser activation; fi
     if [[ "$enrollment" == 1 && "$native_target" == kubernetes ]]; then verify_kube_enrollment "$principal"
     elif [[ "$enrollment" == 1 ]]; then verify_enrollment "$principal"; verify_dynamic_route
