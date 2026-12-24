@@ -1654,7 +1654,10 @@ try {
       await signIn.getByRole('button',{name:'Review server sign-in policy'}).click()
       const saved = tab.waitForResponse(r=>r.url()===admin+signInPath && r.request().method()==='PUT')
       await tab.getByRole('button',{name:'Confirm server sign-in policy'}).click()
-      assert.equal((await saved).status(),200)
+      const response = await saved
+      assert.equal(response.status(),200)
+      assert.equal(response.request().postDataJSON().restricted,restricted)
+      assert.equal(response.request().headers()['if-match'],restricted ? '"0"' : '"1"')
       const check = await context.request.get(admin+signInPath,{headers})
       assert.equal(check.status(),200)
       const current = await check.json()

@@ -107,10 +107,11 @@
       {/each}
     {/if}
     <form class="fp-form" onsubmit={prepare}>
-      <label><input type="checkbox" bind:checked={restricted}>
+      <!-- Keep edits frozen until the write and its authoritative reload both finish. -->
+      <label><input type="checkbox" bind:checked={restricted} disabled={busy}>
         {server ? 'Restrict server sign-in to selected providers' : 'Restrict sign-in to selected providers'}</label>
       {#if restricted}
-        <fieldset>
+        <fieldset disabled={busy}>
           <legend>Allowed sign-in providers</legend>
           {#each current.providers as provider (provider.id)}
             <label>

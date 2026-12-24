@@ -443,9 +443,33 @@ try {
       await current.getByRole('button',{name:'Confirm server sign-in policy'}).click()
       return sent
     }
+    // Hold only the read after the first successful write. A quick next edit would
+    // otherwise be accepted briefly and then erased by the arriving policy.
+    const reload = Promise.withResolvers()
+    let submittedPolicy = false
+    const delayReload = async route=>{
+      if (route.request().method()==='PUT') submittedPolicy = true
+      else if (submittedPolicy && route.request().method()==='GET') await reload.promise
+      await route.continue()
+    }
+    await page.route(serverPath,delayReload)
     const submitted = await startReview(page)
     assert.deepEqual(submitted.postDataJSON(),restricted)
-    await page.getByText('Server sign-in policy updated.',{exact:true}).waitFor()
+    const serverPanel = page.getByRole('region',{name:'Server sign-in',exact:true})
+    const restrictServer = serverPanel.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    const otherProvider = serverPanel.getByRole('checkbox',{name:'fixture-oidc',exact:true})
+    try {
+      await page.getByText('Server sign-in policy updated.',{exact:true}).waitFor()
+      assert.equal(await restrictServer.isDisabled(),true,'do not lose a change while reloading the saved limit')
+      assert.equal(await otherProvider.isDisabled(),true,'do not lose a provider edit while reloading')
+    } finally {
+      reload.resolve()
+    }
+    await restrictServer.and(page.locator(':enabled')).waitFor()
+    await page.unroute(serverPath,delayReload)
+    assert.equal(await restrictServer.isChecked(),true)
+    assert.equal(await otherProvider.isEnabled(),true)
+    console.log('PASS server sign-in controls stayed read-only until the saved policy arrived')
     const replay = {...changeHeaders,'Idempotency-Key':submitted.headers()['idempotency-key']}
     assert.deepEqual(await (await putServer(replay,restricted)).json(),{revision:1})
     assert.equal((await putServer(replay,unrestricted)).status(),409)
