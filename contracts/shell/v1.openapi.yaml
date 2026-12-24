@@ -2456,13 +2456,14 @@ paths:
       parameters:
         - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
         - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: plugin, description: Limit the permission check to this application ID, schema: {type: string, minLength: 1, maxLength: 128}}
       responses:
         '200':
           description: Authorized applications and whether the list is incomplete
           content:
             application/json:
               schema: {$ref: '#/components/schemas/SettingsApplications'}
-        '400': {description: Invalid organization or member}
+        '400': {description: Invalid organization, member or filter}
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}

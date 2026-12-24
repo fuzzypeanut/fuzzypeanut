@@ -1530,6 +1530,14 @@ try {
     const diagnosis = origin + '/api/v1/admin/application-diagnosis/' + credentials.ordinary.actor
     const detail = diagnosis + '/' + appId
     assert.deepEqual((await managed(diagnosis)).applications,[{id:appId,label:'Calendar'}])
+    const recheck = diagnosis+'?plugin='+appId
+    assert.deepEqual((await managed(recheck)).applications,[{id:appId,label:'Calendar'}])
+    assert.deepEqual(await managed(diagnosis+'?plugin=org.example.other'),{applications:[],unavailable:false})
+    await managed(diagnosis+'?plugin=',400)
+    await managed(recheck+'&plugin='+appId,400)
+    await managed(diagnosis+'?organization=org-work',400)
+    await managed(detail+'?plugin='+appId,400)
+    await managed(appSettings+'server?plugin='+appId,400)
     const diagnostic = await managed(detail)
     assert.equal(diagnostic.settings.length,4)
     assert.deepEqual(diagnostic.diagnosis.values[appId+'.note'],{private:true,set:true})
@@ -1848,6 +1856,7 @@ try {
     await writeFile('/fixture-ready/withdraw-during-diagnosis','')
     await managed(detail,403)
     assert.deepEqual((await managed(diagnosis)).applications,[])
+    assert.deepEqual((await managed(recheck)).applications,[])
     await managed(detail,403)
     await managed(local)
     console.log('PASS diagnosis checks organization, target membership and a separate grant before and after the read, and rejects private content')
