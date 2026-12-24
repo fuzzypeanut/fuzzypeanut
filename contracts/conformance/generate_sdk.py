@@ -21,14 +21,14 @@ FOUNDATION = json.loads((ROOT / "contracts/foundation/v1.schema.json").read_text
 # "replace" means the discovered route replaces the single documented path.
 CONTRACTS = {
     "authorization": {"spec": "contracts/authorization/v1.openapi.json", "sdks": ("rs", "py", "ts"),
-                      "base": "absolute", "operations": 2},
+                      "base": "absolute", "operations": 4},
     "office_resources": {"spec": "contracts/capabilities/office-resources.openapi.json", "sdks": ("rs", "py"),
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
                             "base": "absolute", "operations": 0},
-    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 79},
+    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 82},
     "appearance": {"spec": "contracts/shell/appearance-v1.openapi.yaml", "sdks": ("ts",), "base": "absolute",
-                   "operations": 5},
+                   "operations": 9},
     "plugin_configuration": {"spec": "contracts/plugin-configuration/v1.openapi.yaml", "sdks": ("ts",),
                              "base": "replace", "operations": 2},
 }
@@ -137,6 +137,8 @@ class Models:
 
     def enum_name(self, owner, field):
         if self.module == "authorization":
+            if owner == "SettingsPermissionCheck" and field == "permission":
+                return "SettingsPermission"
             return "CapabilityAvailability" if field == "availability" else field.title()
         return owner + pascal(field)
 
@@ -393,8 +395,26 @@ impl Client {
     pub async fn check_authorization(&self, check: &AuthorizationCheck, proof: &str)
         -> Result<AuthorizationDecision, Error>
     {
+        self.authorization_decision(PATH_CHECK, check, proof).await
+    }
+
+    pub async fn check_settings_permission(&self, check: &SettingsPermissionCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_SETTINGS, check, proof).await
+    }
+
+    pub async fn check_diagnosis_group_access(&self, check: &DiagnosisGroupAccessCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_DIAGNOSIS_GROUPS, check, proof).await
+    }
+
+    async fn authorization_decision(&self, path: &str, check: &impl Serialize, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
         let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
-        let decision: AuthorizationDecision = self.request(Method::POST, PATH_CHECK, proof, Some(&payload), None).await?;
+        let decision: AuthorizationDecision = self.request(Method::POST, path, proof, Some(&payload), None).await?;
         if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision) {
             return Err(Error::InvalidDecision);
         }
@@ -422,7 +442,17 @@ def _revision(result):
 
 
 def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecision:
-    result = send(PATH_CHECK, method="POST", body=check.to_wire())
+    return _decision(send(PATH_CHECK, method="POST", body=check.to_wire()))
+
+
+def check_settings_permission(send, check: SettingsPermissionCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_SETTINGS, method="POST", body=check.to_wire()))
+
+def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
+
+
+def _decision(result) -> AuthorizationDecision:
     if (not isinstance(result, dict) or result.get("decision") not in ("allow", "deny")
             or not isinstance(result.get("validUntil"), str)):
         raise ValueError("Invalid authorization decision")
@@ -448,7 +478,18 @@ export interface WorkloadTransport {
 }
 
 export async function checkAuthorization(send: WorkloadTransport, check: AuthorizationCheck): Promise<AuthorizationDecision> {
-  const result = await send(PATH_CHECK, {method: "POST", body: JSON.stringify(check)})
+  return authorizationDecision(await send(PATH_CHECK, {method: "POST", body: JSON.stringify(check)}))
+}
+
+export async function checkSettingsPermission(send: WorkloadTransport, check: SettingsPermissionCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_SETTINGS, {method: "POST", body: JSON.stringify(check)}))
+}
+
+export async function checkDiagnosisGroupAccess(send: WorkloadTransport, check: DiagnosisGroupAccessCheck): Promise<AuthorizationDecision> {
+  return authorizationDecision(await send(PATH_DIAGNOSIS_GROUPS, {method: "POST", body: JSON.stringify(check)}))
+}
+
+function authorizationDecision(result: unknown): AuthorizationDecision {
   if (!result || typeof result !== 'object') throw new TypeError('Invalid authorization decision')
   const {decision, policyRevision, validUntil} = result as Partial<AuthorizationDecision>
   if ((decision !== 'allow' && decision !== 'deny') || typeof policyRevision !== 'number' ||
@@ -465,11 +506,17 @@ def authorization_paths(found, language):
     assert all(operation.method == "POST" for operation in found)
     if language == "rs":
         return (f'pub const PATH_CHECK: &str = {json.dumps(paths["checkAuthorization"])};\n'
+                f'pub const PATH_SETTINGS: &str = {json.dumps(paths["checkSettingsPermission"])};\n'
+                f'pub const PATH_DIAGNOSIS_GROUPS: &str = {json.dumps(paths["checkDiagnosisGroupAccess"])};\n'
                 f'pub const PATH_GROUPS: &str = {json.dumps(paths["checkCurrentGroupMembership"])};')
     if language == "py":
         return (f'PATH_CHECK = {paths["checkAuthorization"]!r}\n'
+                f'PATH_SETTINGS = {paths["checkSettingsPermission"]!r}\n'
+                f'PATH_DIAGNOSIS_GROUPS = {paths["checkDiagnosisGroupAccess"]!r}\n'
                 f'PATH_GROUPS = {paths["checkCurrentGroupMembership"]!r}')
-    return f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}'
+    return (f'const PATH_CHECK = {json.dumps(paths["checkAuthorization"])}\n'
+            f'const PATH_SETTINGS = {json.dumps(paths["checkSettingsPermission"])}\n'
+            f'const PATH_DIAGNOSIS_GROUPS = {json.dumps(paths["checkDiagnosisGroupAccess"])}')
 
 
 def operation_list(language, ids):

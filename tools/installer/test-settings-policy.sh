@@ -6,6 +6,7 @@ python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404
 for target in compose helm; do
     docker run --rm -i --network none --tmpfs /owner -e FP_TARGET="$target" -e FP_BOOTSTRAP_GATEWAY_CLIENT=1 \
         -v "$PWD/components/deploy/owner-dev-secrets.py:/generate.py:ro" \
+        -v "$PWD/tools/installer/certificates.py:/certificates.py:ro" \
         -v "$PWD/tools/installer/configure.py:/configure.py:ro" "$python" python - <<'CHECK'
 import json
 import os
@@ -27,5 +28,74 @@ for rule in rules:
     assert rule["resource"] == dict(organizationId="home", owner="fp.authorization",
                                     type="platform.organization", id="home", capabilityVersion="1.0.0")
 print("PASS", os.environ["FP_TARGET"], "initial settings grants")
+
+# Restore the previous shape and verify both upgrade paths without a live credential.
+files = [Path("/owner",role,"gateway.json") for role in ("app","admin")]
+trust = Path("/owner/identity/trust.json")
+server = "identity:administer-server-provider-policy"
+save = {f:json.loads(f.read_text()) for f in [*files,trust]}
+def upgrade():
+    subprocess.run(["python","/generate.py","upgrade-sign-in-policy"],check=True)
+for path in files:
+    prior = json.loads(path.read_text())
+    assert prior.pop("localProviderId") == "fp_auth"
+    path.write_text(json.dumps(prior))
+prior = json.loads(trust.read_text())
+assert [who for who,entry in prior.items() if server in entry["scopes"]] == ["owner-accounts"]
+prior["owner-accounts"]["scopes"].remove(server)
+trust.write_text(json.dumps(prior))
+attrs = {f:(f.stat().st_uid,f.stat().st_gid,f.stat().st_mode) for f in save}
+upgrade()
+upgrade()
+for f,expected in save.items():
+    assert json.loads(f.read_text())==expected
+    assert (f.stat().st_uid,f.stat().st_gid,f.stat().st_mode)==attrs[f]
+prior["owner-accounts"]["scopes"].remove("identity:administer-provider-policy")
+trust.write_text(json.dumps(prior))
+upgrade()
+assert json.loads(trust.read_text())==prior
+print("PASS",os.environ["FP_TARGET"],"sign-in upgrade preserves the provider configuration, file permissions and withdrawn authority")
+trust.write_text(json.dumps(save[trust]))
+
+# The same step provisions new installations and those whose administrative
+# Gateway previously had no workload client. It grants no user permissions.
+admin = Path("/owner/admin")
+app = Path("/owner/app")
+original = json.loads((admin / "gateway.json").read_text())
+client = admin / "settings-client.pem"
+workspace = (app / "client.pem").read_bytes()
+def configure():
+    subprocess.run(["python","/configure.py","settings-gateway"],check=True)
+configure()
+transport = {"workloadCaFile":"/run/fp/ca.crt","workloadClientIdentityFile":"/run/fp/settings-client.pem"}
+if os.environ["FP_TARGET"] == "helm":
+    transport["workloadDomain"] = "fp-workloads.svc.cluster.local"
+assert json.loads((admin / "gateway.json").read_text()) == original | transport
+assert (client.stat().st_uid,client.stat().st_gid,client.stat().st_mode & 0o777) == (1000,999,0o640)
+def public(path):
+    return subprocess.check_output(["openssl","pkey","-in",path,"-pubout"],stderr=subprocess.DEVNULL)
+assert public(client) != public(app / "client.pem")
+verify = ["openssl","verify","-CAfile",str(admin/"ca.crt"),"-purpose"]
+subprocess.run([*verify,"sslclient",client],capture_output=True,check=True)
+assert subprocess.run([*verify,"sslserver",client],capture_output=True).returncode != 0
+installed = client.read_bytes()
+configure()
+assert client.read_bytes() == installed and (app / "client.pem").read_bytes() == workspace
+assert json.loads(Path("/owner/operator/policy.json").read_text()) == policy
+print("PASS", os.environ["FP_TARGET"], "independent administrative client, client-only certificate and repeat startup")
+
+# A long-lived installation must be able to renew this client along with the other leaves.
+key = public(client)
+check = subprocess.check_output(["python", "/certificates.py", "check", "1"], text=True)
+assert "ca/admin-client/tls.crt" in check
+subprocess.run(["python", "/certificates.py", "reissue", "91"], check=True)
+renewed = client.read_bytes()
+assert installed != renewed and public(client) == key
+assert (client.stat().st_uid,client.stat().st_gid,client.stat().st_mode & 0o777) == (1000,999,0o640)
+subprocess.run([*verify,"sslclient",client],capture_output=True,check=True)
+assert subprocess.run([*verify,"sslserver",client],capture_output=True).returncode != 0
+configure()
+assert client.read_bytes() == renewed
+print("PASS", os.environ["FP_TARGET"], "renewed administrative certificate with existing private key and client-only usage")
 CHECK
 done

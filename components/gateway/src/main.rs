@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     env, fs, io,
-    net::SocketAddr,
+    net::{SocketAddr, ToSocketAddrs},
     process::ExitCode,
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -116,6 +116,7 @@ struct Config {
     /// DNS suffix of workload service names, such as `fp-workloads.svc.cluster.local` on Kubernetes.
     workload_domain: Option<String>,
     local_auth: Option<AuthorityConfig>,
+    local_provider_id: Option<String>,
     federation: Option<FederationConfig>,
     audit: Option<AuditConfig>,
     session_key: Option<KeyConfig>,
@@ -276,6 +277,7 @@ struct App {
     dynamic: Option<DynamicWorkloads>,
     slots: Arc<Semaphore>,
     local_auth: Option<Peer>,
+    local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
     federation: BTreeMap<String, (Peer, Url)>,
     federated_account_linking: bool,
@@ -355,6 +357,8 @@ impl App {
             Ok::<_, StatusCode>((Peer::new(&config.origin, &config.ca_file, None)?, Signer::load(config.key)?))
         }).transpose()?;
         let session_key = config.session_key.map(Signer::load).transpose()?;
+        if config.local_provider_id.as_ref().is_some_and(|id| local_auth.is_none() || session_key.is_none()
+            || !identifier(id) || federation.contains_key(id)) { return Err(INVALID); }
         let session_revocation_key = config.session_revocation_key.map(Signer::load).transpose()?;
         let membership_key = config.membership_key.map(Signer::load).transpose()?;
         if !config.administration_only && (config.account_administration_key.is_some() || config.registry_catalog_key.is_some()) {
@@ -376,6 +380,7 @@ impl App {
         }
         if config.authentication_policy_administration && account_administration_key.is_none() { return Err(INVALID); }
         Ok(Self { public_origin, administration_only:config.administration_only, registry, identity, authorization, registry_key, identity_key, local_auth, federation, audit, session_key, session_revocation_key, membership_key,
+            local_provider_id:config.local_provider_id,
             account_administration_key, local_enrollment:config.local_enrollment,
             account_role_administration:config.account_role_administration,
             authentication_policy_administration:config.authentication_policy_administration,
@@ -422,6 +427,10 @@ fn session(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
+    bounded_json_reply(request, PROOF_REPLY_LIMIT).await
+}
+
+async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
     let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
@@ -431,7 +440,7 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
-        if body.len() + chunk.len() > PROOF_REPLY_LIMIT {
+        if body.len() + chunk.len() > limit {
             return Err(UNAVAILABLE);
         }
         body.extend_from_slice(&chunk);
@@ -721,13 +730,27 @@ async fn proxy(State(app): State<Arc<App>>, request: Request) -> Response {
     }
 }
 
+// The suite can name a single ingress interface by its Compose network alias.
+// Never fall back to a wildcard listener on a missing or ambiguous interface.
+fn listener(address: impl ToSocketAddrs) -> std::result::Result<SocketAddr, &'static str> {
+    let mut resolved = address.to_socket_addrs().map_err(|_| "could not be resolved as a host and port")?;
+    let first = resolved.next().ok_or("resolved to no addresses")?;
+    if resolved.any(|next| next != first) {
+        return Err("resolved to multiple addresses. Select a single ingress address and port");
+    }
+    Ok(first)
+}
+
 async fn serve() -> Result<()> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| UNAVAILABLE)?;
     let file = env::var("FP_GATEWAY_CONFIG_FILE").map_err(|_| INVALID)?;
     let bytes = fs::read(file).map_err(|_| UNAVAILABLE)?;
     let app = App::load(serde_json::from_slice(&bytes).map_err(|_| INVALID)?)?;
-    let addr: SocketAddr = env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into())
-        .parse().map_err(|_| INVALID)?;
+    let addr = listener(env::var("FP_GATEWAY_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()))
+        .map_err(|reason| {
+            eprintln!("FP_GATEWAY_LISTEN {reason}");
+            INVALID
+        })?;
     let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await.map_err(|_| INVALID)?;
     let router = Router::new()
         .route("/", axum::routing::get(browser::shell))
@@ -736,17 +759,21 @@ async fn serve() -> Result<()> {
         .route("/assets/{asset}", axum::routing::get(browser::shell))
         .route("/api/v1/ui/{organization}/{plugin}/{digest}", axum::routing::get(browser::module_asset))
         .route("/api/v1/registry/contributions", axum::routing::get(browser::applications))
+        .route("/api/v1/registry/settings/{plugin}", axum::routing::get(browser::application_settings))
         .route("/api/v1/session/organizations", axum::routing::get(browser::organizations))
         .route("/api/v1/session", axum::routing::get(browser::current))
         .route("/api/v1/session/appearance", axum::routing::get(browser::appearance).put(browser::appearance))
+        .route("/api/v1/session/personal-appearance", axum::routing::get(browser::appearance).put(browser::appearance))
         .route("/api/v1/admin/organization-members/addition", axum::routing::get(browser::admin_policy).post(browser::admin_policy))
         .route("/api/v1/admin/organization-members", axum::routing::get(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/session/organization-appearance", axum::routing::get(browser::organization_appearance))
+        .route("/api/v1/admin/server-appearance", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/organization-appearance", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/organization-profile", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/groups", axum::routing::get(browser::admin_policy).post(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
         .route("/api/v1/admin/group-permissions", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/application-access", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
+        .route("/api/v1/admin/server-authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-policy", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/authentication-providers", axum::routing::get(browser::admin_policy))
         .route("/api/v1/admin/authentication-providers/{provider}", axum::routing::put(browser::admin_policy))
@@ -830,12 +857,33 @@ async fn main() -> ExitCode {
 
 #[cfg(test)]
 mod dynamic_tests {
-    use super::{DynamicWorkloads, workload_host};
+    use super::{DynamicWorkloads, listener, workload_host};
     use serde_json::json;
     use std::{collections::BTreeMap, sync::Mutex};
 
     const CANDIDATE: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
     const IMAGE: &str = "registry.example/plugin@sha256:81db34b9582d1915398680a246fbe6c9f9c6dcb6ddc362cefe43f9f1ccafb5e2";
+
+    #[test]
+    fn listener_preserves_explicit_addresses_and_requires_a_port() {
+        for address in ["0.0.0.0:8443", "127.0.0.1:443", "[::1]:8443"] {
+            assert_eq!(listener(address).unwrap().to_string(), address);
+        }
+        for address in ["", "fp-admin-ingress", "127.0.0.1:65536"] {
+            assert!(listener(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn listener_distinguishes_missing_and_ambiguous_ingress_without_falling_back() {
+        let ipv4 = "192.0.2.1:8443".parse::<std::net::SocketAddr>().unwrap();
+        let ipv6 = "[2001:db8::1]:8443".parse().unwrap();
+        assert_eq!(listener(&[ipv4, ipv4][..]).unwrap(), ipv4);
+        assert_eq!(listener(&[][..]).unwrap_err(), "resolved to no addresses");
+        for pair in [[ipv4, ipv6], [ipv6, ipv4]] {
+            assert!(listener(&pair[..]).unwrap_err().contains("multiple addresses"));
+        }
+    }
 
     #[test]
     fn workload_hosts_are_controller_service_names_only() {

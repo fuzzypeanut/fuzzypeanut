@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
   import {administration, ApiError, type RetainedUninstallCatalog} from '../../sdk-typescript/src/index'
+  import {retryTransportOnce} from './catalog-refresh'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -8,6 +9,7 @@
 
   let {organization}: {organization:string} = $props()
   let catalog = $state<RetainedUninstallCatalog>()
+  let loadFailed = $state(false)
   let pending = $state<{pluginId:string; generation:number; requestId:string}>()
   let open = $state(false)
   let busy = $state(false)
@@ -17,13 +19,14 @@
   onDestroy(() => scope.abort())
 
   async function load(org: string) {
+    loadFailed = false
     try {
-      const result = await administration.retainedUninstallCatalog(org,scope.signal)
+      const result = await retryTransportOnce(signal => administration.retainedUninstallCatalog(org,signal), scope.signal)
       if (!scope.signal.aborted) catalog = result
     } catch (failure) {
       if (scope.signal.aborted) return
       catalog = undefined
-      if (!(failure instanceof ApiError && failure.status===403)) error = 'Disabled plugins could not be loaded.'
+      loadFailed = !(failure instanceof ApiError && failure.status===403)
     }
   }
 
@@ -68,7 +71,10 @@
 
 {#if error && !open}<Status kind="error">{error}</Status>{/if}
 {#if message}<Status kind="success">{message}</Status>{/if}
-{#if catalog?.plugins.length}
+{#if loadFailed}
+  <Status kind="error">Disabled plugins could not be loaded.</Status>
+  <Button disabled={busy} onclick={() => load(organization)}>Reload disabled plugins</Button>
+{:else if catalog?.plugins.length}
   <Table caption="Disabled and uninstalled plugins" columns={['Plugin','Status','Actions']} rows={catalog.plugins}>
     {#snippet row(plugin)}
       <th scope="row">{plugin.pluginId}</th>
@@ -78,7 +84,7 @@
           <Button disabled={busy} aria-label={`Uninstall ${plugin.pluginId}`} onclick={() => prepare(plugin.pluginId)}>Uninstall</Button>
         {:else if plugin.request}
           {@const command = {...plugin.request,pluginId:plugin.pluginId}}
-          <Button disabled={busy} aria-label={`Check uninstall for ${plugin.pluginId}`} onclick={() => uninstall(command)}>Check cleanup</Button>
+          <Button aria-disabled={busy} aria-label={`Check uninstall for ${plugin.pluginId}`} onclick={() => uninstall(command)}>Check cleanup</Button>
         {/if}
       </td>
     {/snippet}

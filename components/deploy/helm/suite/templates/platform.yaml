@@ -62,6 +62,8 @@
   (dict "name" "admin-auth" "image" "fp-auth" "env" (merge (dict "FP_BROWSER_ORIGIN" .Values.adminOrigin
       "FP_AUDIT_ISSUER" "owner-auth") $audit $auth))
   (dict "name" "authorization" "env" (merge (dict "FP_WORKLOAD_TRUST_FILE" "/run/fp/trust.json"
+      "FP_DELEGATION_ISSUER" "owner-delegate"
+      "FP_SETTINGS_GATEWAY_ISSUER" "owner-admin"
       "FP_SETTINGS_ADMIN_ORGANIZATION" .Values.organization
       "FP_INSTALLATION_CEILING_FILE" "/run/fp/ceiling.json" "FP_GROUP_CHECK_POLICY_FILE" "/run/fp/group-admission.json"
       "FP_SHARING_DIRECTORY_ADMISSION_FILE" "/run/fp/sharing-admission.json"
@@ -75,7 +77,7 @@
   (dict "name" "app" "image" "shell" "component" "gateway" "packages" true "env" (dict
       "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
       "FP_CARDDAV_ENABLED" "1" "FP_CALDAV_ENABLED" "1" "FP_WEBDAV_ENABLED" "1"))
-  (dict "name" "admin" "image" "shell" "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
+  (dict "name" "admin" "image" "shell" "component" "gateway" "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
   (dict "name" "controller" "image" "deployment-controller" "serviceAccount" "controller" "noPort" true
       "args" (list "watch-native-installs" "kubernetes" .Values.organization)
       "env" (merge (dict "FP_CONNECTED_GATEWAY_NAMESPACE" "fuzzypeanut-system"

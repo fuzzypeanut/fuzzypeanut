@@ -286,9 +286,31 @@ try:
         # The second key is trusted only for the org.example.calendar namespace.
         trust.write_text(json.dumps({KEY_ID: trust_entry(PUBLISHER),
                                      "org.example.bound-key": trust_entry(BOUND_PUBLISHER, "org.example.calendar")}))
-        with connect(urls["migration"]) as db:
-            current = db.execute("SELECT generation FROM registry_authority").fetchone()[0]
-        catalog("trust", current, trust)
+        # A lost installer marker may replay part or all of initial key admission.
+        admitted = WORK / "bootstrap.pem"
+        admitted.write_bytes(Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        different = WORK / "different.pem"
+        different.write_bytes(Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo))
+        for action in ("admit", "admit-activator", "admit-gateway", "admit-admin"):
+            issuer = "bootstrap-" + action
+            admission = ("controller-key", action, issuer, "org-a", "default", admitted)
+            catalog(*admission)
+            catalog(*admission, "--resume")
+            catalog(*admission, error="CONTROLLER_KEY_CONFLICT")
+            catalog(*admission[:-1], different, "--resume", error="CONTROLLER_KEY_CONFLICT")
+            other = "admit-gateway" if action == "admit" else "admit"
+            catalog("controller-key", other, *admission[2:], "--resume", error="CONTROLLER_KEY_CONFLICT")
+            catalog("controller-key", "withdraw", issuer, "org-a", "default")
+            catalog(*admission, "--resume", error="CONTROLLER_KEY_CONFLICT")
+            catalog(*admission[:-2], "new", admitted, "--resume", error="CONTROLLER_KEY_CONFLICT")
+        assert catalog("trust", 0, trust, "--resume") == {"trustGeneration": 1}
+        assert catalog("trust", 0, trust, "--resume") == {"trustGeneration": 1}
+        catalog("trust", 0, trust, error="STALE_GENERATION")
+        other_trust = WORK / "different-trust.json"
+        other_trust.write_text("{}")
+        catalog("trust", 0, other_trust, "--resume", error="STALE_GENERATION")
+        assert catalog("trust-generation") == {"trustGeneration": 1}
+        print("PASS exact initial trust and controller key replay, role and material conflicts, permanent withdrawal")
         # The runtime role reaches sources only through the fetcher's functions.
         with connect(urls["runtime"]) as db:
             for table in ("registry_source", "registry_source_index", "registry_fetch_job"):
@@ -551,6 +573,7 @@ try:
         trust = dict(current[1], **{key_id: trust_entry(PUBLISHER)})
         (WORK / "trust-offline.json").write_text(json.dumps(trust))
         catalog("trust", current[0], WORK / "trust-offline.json")
+        catalog("trust", 0, WORK / "trust-offline.json", "--resume", error="STALE_GENERATION")
         offline = Package(version(), mutate=lambda manifest: manifest["integrity"].__setitem__("keyId", key_id))
         write_source(SOURCES / "offline", [offline])
         add_source("offline", "file:///work/sources/offline/", private=False)

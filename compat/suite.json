@@ -5,7 +5,7 @@
       "image": "fp-auth",
       "repository": "https://github.com/fuzzypeanut/fp-auth",
       "version": "0.1.0",
-      "commit": "519e8f4059a0df0d877095bd33bfb5c6333431db"
+      "commit": "808a44e544aa3bd9e239b5dd02bbabfad03b8aa1"
     },
     {
       "id": "org.fuzzypeanut.contacts",
@@ -22,8 +22,8 @@
     {
       "id": "org.fuzzypeanut.mail",
       "repository": "https://github.com/fuzzypeanut/mail",
-      "version": "1.0.0-dev.10",
-      "commit": "51808abaafb5c2034679c628d573b4b371476217"
+      "version": "1.0.0-dev.12",
+      "commit": "96942a491738c2193c2ac012c5b377c7e7235fab"
     },
     {
       "id": "org.fuzzypeanut.calendar",

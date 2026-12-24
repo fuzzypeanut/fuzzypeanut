@@ -4,11 +4,11 @@ This guide is the starting point for working on FuzzyPeanut, or for building an 
 
 ## Repository organization
 
-FuzzyPeanut is one monorepo of **independently built components**. Components never import each other's internal code or query each other's databases.
+This repository owns the platform. Use the [application and provider repositories](traceability.md#application-and-provider-repositories) for their source, migrations, packaging and tests. Any remaining application directories here are frozen during extraction. Components never import one another's internal code or query one another's databases.
 
 | Path | Contents |
 | --- | --- |
-| `components/identity`, `fp-auth`, `authorization`, `audit` | Rust platform authorities: accounts and sessions, native credentials (password, TOTP, recovery codes, passkeys), permissions and groups, append-only audit |
+| `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
 | [Contacts](https://github.com/fuzzypeanut/contacts), `components/calendar`, `components/mail`, `components/documents`, `components/spreadsheets`, `components/presentations`, `components/files` | Native applications. Contacts is consumed from its standalone repository; the remaining transitional directories are removed separately under PRD 0052 R-7. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. |
@@ -74,6 +74,8 @@ A good model to copy is a recent app such as [Files](../components/files) or [Ma
 
 Applications cannot grant themselves network access, secrets or permissions. An operator approves each of these per organization.
 
+The workspace and administrative Gateways present different TLS client certificates issued by the same workload CA. A plugin that accepts requests from both must authenticate both clients. The certificate identifies the transport peer. For each request, verify the signed, route-scoped delegation and check the caller's permission for the requested action and organization. For [managed settings](../contracts/settings/README.md), use Authorization's settings check, which also requires the administrative Gateway signer. Never infer administrative access from a certificate or a caller-supplied header.
+
 **Licensing your plugin.** FuzzyPeanut, its SDKs and its contracts are Apache-2.0, so you may license your own plugin however you choose, including under a proprietary or commercial license. Declare that license in the manifest's `license` field. The FuzzyPeanut name and logo are covered by [TRADEMARKS.md](../TRADEMARKS.md).
 
 ## Styling and components
@@ -109,8 +111,10 @@ Each component's README and VERIFICATION document list its exact commands.
 
 - Test suites create their own uniquely named Compose projects, networks and volumes, and remove only what they created. Never run global Docker cleanup, and never touch containers or volumes you did not create.
 - Use fixture certificates and generated credentials only for tests. Never reuse them in a deployment.
-- Signed qualification runs (`components/<app>/tests/signed/qualify.sh` and `k3s.sh`) bootstrap a complete isolated platform on Compose or in a disposable K3s cluster with Restricted Pod Security.
+- [Mail](https://github.com/fuzzypeanut/mail/tree/main/tests/signed) and [Files](https://github.com/fuzzypeanut/files/tree/main/tests/signed) maintain their signed qualification harnesses in their own repositories. They use isolated Compose projects or disposable K3s clusters with Restricted Pod Security.
 - Limit build parallelism on shared machines (for example `CARGO_BUILD_JOBS=2`).
+
+For a shared change, run the affected services against the same platform revision and identify the tested commits in the pull request. Give each run its own ports, secrets, package staging, volumes and Compose project or Kubernetes namespace. Keep test images and workloads separate from persistent owner-dev.
 
 ## Git worktree development
 

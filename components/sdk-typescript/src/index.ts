@@ -78,7 +78,7 @@ export const localSession = {
   logout: () => shell.localLogout()
 }
 
-export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
+export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; hasSettings?: boolean; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
 /** A contextual action this member may use (contracts/contextual-actions-v1.md). */
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
@@ -223,12 +223,7 @@ export interface ManagedAccount extends AccountStatus {
   canManageAdministrators?: boolean
   administratorEligible?: boolean
 }
-export interface AuthenticationPolicy {
-  revision: number
-  restricted: boolean
-  currentProvider: string
-  providers: {id:string; enabled:boolean; allowed:boolean}[]
-}
+export type AuthenticationPolicy = shell.ReadOrganizationAuthenticationPolicyResponse
 export interface PluginAdministrationCatalog {
   generation: number
   plugins: {pluginId:string; name?:string; publisher?:string; candidate:string; architecture:string}[]
@@ -476,6 +471,11 @@ export const administration = {
     shell.readPluginAdministrationCatalog({organization}, {signal}),
   disablePlugin: (organization: string, pluginId: string, generation: number, requestId: string, signal?: AbortSignal) =>
     shell.disablePlugin({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: {pluginId}}, {signal}),
+  serverAuthenticationPolicy: (organization: string, signal?: AbortSignal) =>
+    shell.readServerAuthenticationPolicy({organization}, {signal}),
+  setServerAuthenticationPolicy: (organization: string, body: shell.UpdateServerAuthenticationPolicyRequest,
+    revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.updateServerAuthenticationPolicy({organization, ifMatch: etag(revision), idempotencyKey: requestId, body}, {signal}),
   authenticationPolicy: (organization: string, signal?: AbortSignal): Promise<AuthenticationPolicy> =>
     shell.readOrganizationAuthenticationPolicy({organization}, {signal}),
   beginProviderSignInTest: (organization: string, providerId: string, signal?: AbortSignal) =>
