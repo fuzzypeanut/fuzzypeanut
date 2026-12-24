@@ -37,13 +37,19 @@ paths:
     parameters: [{$ref: '#/components/parameters/Organization'}]
     get:
       operationId: readOrganizationAppearance
+      parameters:
+        - name: view
+          in: query
+          description: Request the source of the effective branding and any lock. Omit for the original two-field response.
+          schema: {type: string, enum: [sources]}
       security: [{session: []}]
       responses:
         '200':
           description: Appearance policy for a current organization member
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/OrganizationAppearance'}
+              schema: {$ref: '#/components/schemas/EffectiveAppearance'}
+        '400': {description: Unsupported appearance view}
         '401': {description: Active session required}
         '403': {description: Organization access denied}
   /api/v1/admin/server-appearance:
@@ -181,6 +187,16 @@ components:
           properties:
             branding: {$ref: '#/components/schemas/Theme'}
             allowOverrides: {type: boolean}
+    EffectiveAppearance:
+      type: object
+      additionalProperties: false
+      required: [branding, allowOverrides]
+      properties:
+        branding:
+          anyOf: [{$ref: '#/components/schemas/Theme'}, {type: 'null'}]
+        allowOverrides: {type: boolean}
+        brandingSource: {type: string, enum: [default, server, organization]}
+        lockedBy: {type: string, enum: [none, server, organization]}
     OrganizationAppearance:
       type: object
       additionalProperties: false
