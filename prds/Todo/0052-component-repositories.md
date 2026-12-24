@@ -121,7 +121,7 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - This is the first ARM64 run of the fp_auth conformance suite. It needed the aarch64 wheel hashes in `tests/rust-requirements.lock`, because this repository runs that suite on AMD64 only.
 - The weekly latest-platform workflow runs once fp-auth#1 is merged.
 
-**Interim, until releases exist.** Identity and the deployment fixtures come from the platform source at the commit pinned in `compat/suite.json`, so R-4's "without checking out this repository's source" is not met yet. No release workflow exists in `fp-auth` yet. Signed releases (R-5) follow PRD 0040's release-trust setup, and nothing is pushed to GHCR or any package registry (D-3). Until R-7, `components/fp-auth` here and `fuzzypeanut/fp-auth` both exist. A change to fp_auth must land in both, in the same form, so that the later cleanup loses nothing.
+**Interim, until releases exist.** [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns the credential provider, its migrations and its tests. Conformance still needs Identity and deployment fixtures from a pinned platform checkout. Publication remains gated by PRD 0040 and D-3.
 
 **TypeScript and Python templates (R-1 complete).** The `kind` option and the D-5 harness are ported:
 - [plugin-template-typescript#2](https://github.com/fuzzypeanut/plugin-template-typescript/pull/2), merged at `4d47cc1`. Nothing is published before the beta (D-3), so the template has no SDK package dependency. Instead, `tests/compat.sh` builds the platform's TypeScript SDK at the pinned commit and type-checks the template's `AuthorizationCheck` and `MountContext` (applications only) against it, in both directions.
@@ -133,7 +133,6 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - R-2 publication at the beta (D-3).
 - R-5: `fp-auth` signed releases once the PRD 0040 owner setup is done.
 - R-6: the installer bootstraps `fp-auth` from its release.
-- R-7: `components/fp-auth` stays here until R-6 passes.
 - Steps 4 and 5 for the applications.
 
 **Owner actions.**
@@ -334,4 +333,4 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 release and offline paths | `build-image.sh`, `build-frontend.sh`, `release.sh`, `images.tsv` | `release.yml` dry run and `release-install` (Compose, K3s, mirror) |
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
-**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. Until then `fp-auth` is built from `components/fp-auth`, and the moved applications are built locally from their pinned commits and signed with the installation's local publisher key. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.

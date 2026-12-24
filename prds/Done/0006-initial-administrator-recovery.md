@@ -37,11 +37,11 @@ Each criterion is met only by a named check that ran and passed. "Reused" means 
 
 | Requirement | Criteria | Implementation | Evidence |
 | --- | --- | --- | --- |
-| AR-1 | AC-1, AC-2 | `components/fp-auth/src/authenticator.rs` and `main.rs` (`/api/v1/auth/local/authenticator/replace`, `/confirm`, `/cancel`); Gateway allow-list in `components/gateway/src/browser.rs` and `main.rs`; Shell `components/shell/src/RecoveryCodes.svelte` | `platform-auth`; installer `members` phase |
-| AR-2 | AC-3, AC-2 | `components/fp-auth/src/authenticator.rs` | `platform-auth`; installer `members` phase |
-| AR-3 | AC-4, AC-5 | Identity `recover-account` in `components/identity/src/operator.rs`; fp_auth `retire-account` in `components/fp-auth/src/credentials.rs`; `recover-administrator` in `tools/installer/suite.sh` (Helm through `operator_file` and `operator` in `tools/installer/kubernetes.sh`); [INSTALL.md](../../INSTALL.md#recovering-the-first-administrator) | `platform-auth`; `qualify.sh`; `helm.sh` |
+| AR-1 | AC-1, AC-2 | [`fp-auth/src/authenticator.rs`](https://github.com/fuzzypeanut/fp-auth/blob/main/src/authenticator.rs) and `main.rs` (`/api/v1/auth/local/authenticator/replace`, `/confirm`, `/cancel`); Gateway allow-list in `components/gateway/src/browser.rs` and `main.rs`; Shell `components/shell/src/RecoveryCodes.svelte` | `platform-auth`; installer `members` phase |
+| AR-2 | AC-3, AC-2 | [`fp-auth/src/authenticator.rs`](https://github.com/fuzzypeanut/fp-auth/blob/main/src/authenticator.rs) | `platform-auth`; installer `members` phase |
+| AR-3 | AC-4, AC-5 | Identity `recover-account` in `components/identity/src/operator.rs`; fp_auth `retire-account` in [`fp-auth/src/credentials.rs`](https://github.com/fuzzypeanut/fp-auth/blob/main/src/credentials.rs); `recover-administrator` in `tools/installer/suite.sh` (Helm through `operator_file` and `operator` in `tools/installer/kubernetes.sh`); [INSTALL.md](../../INSTALL.md#recovering-the-first-administrator) | `platform-auth`; `qualify.sh`; `helm.sh` |
 | AR-4 | AC-6, AC-7, AC-4 | Identity `sessions/revoke-others` and the session generation in `recover-account` | Installer `recover` phase; PRD 0002 I4 (reused) |
-| AR-5 | AC-8, AC-9, AC-10 | `components/identity/src/audit.rs` (`identity_audit_outbox`, writer `owner-identity`); `components/fp-auth/src/audit.rs` (writer `owner-auth`); Helm delivery in `components/deploy/helm/suite/templates/platform.yaml` (PR #66) | Installer `recover` phase on Compose and Helm; `platform-auth` |
+| AR-5 | AC-8, AC-9, AC-10 | `components/identity/src/audit.rs` (`identity_audit_outbox`, writer `owner-identity`); [`fp-auth/src/audit.rs`](https://github.com/fuzzypeanut/fp-auth/blob/main/src/audit.rs) (writer `owner-auth`); Helm delivery in `components/deploy/helm/suite/templates/platform.yaml` (PR #66) | Installer `recover` phase on Compose and Helm; `platform-auth` |
 
 ## Implementation status
 
