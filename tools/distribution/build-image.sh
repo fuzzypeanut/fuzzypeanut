@@ -39,25 +39,9 @@ configs=()
 [[ "$frontend" == - ]] || IFS=, read -ra configs <<<"$frontend"
 bash tools/distribution/notices.sh "${notice_args[@]}" "$tree" "$component" "$arch" "$work/notices" \
     "${configs[@]}"
-awk '
-    /^RUN .*cargo |^RUN target=/ {
-        sub(/^RUN /, "RUN --mount=type=cache,id=fp-cargo-registry,target=/usr/local/cargo/registry,sharing=locked ")
-    }
-    {print}
-    /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}
-'  "$tree/$dockerfile" >"$work/Dockerfile"
-# The bundle is added to the final stage as files; the runtime image gains no tooling.
-printf 'COPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/%s/\n' "$image" >>"$work/Dockerfile"
-# Verify the archive in isolation, with only that image and the inspector mounted.
-describe_image() {
-    local archive=$1
-    shift
-    docker run --rm --network none -v "$archive:/image.tar:ro" \
-        -v "$PWD/tools/distribution/describe_image.py:/describe_image.py:ro" \
-        python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
-        python -I /describe_image.py /image.tar "$@"
-}
-args=(--build-context "fp-notices=$work/notices")
+# shellcheck source=tools/distribution/oci.sh
+source tools/distribution/oci.sh
+args=()
 if [[ "$image" == shell ]]; then
     [[ "$(cat "$output/gateway.revision")" == "$revision" ]] || {
         echo 'Build Gateway from the same source revision before building Shell.' >&2
@@ -70,16 +54,7 @@ if [[ "$image" == shell ]]; then
 fi
 export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
-# Every image says what it is (PRD 0040 R-7): no image of this repository is a production release.
-docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
-    --label "org.opencontainers.image.description=FuzzyPeanut $image: development release, not for production" \
-    --label "org.opencontainers.image.source=$source_url" \
-    --label "org.opencontainers.image.revision=$source_revision" --label org.opencontainers.image.licenses=Apache-2.0 \
-    --tag "ghcr.io/fuzzypeanut/$image:git-$revision" \
-    --output "type=oci,dest=$work/$image.oci.tar,rewrite-timestamp=true" \
-    "${args[@]}" --file "$work/Dockerfile" "$tree/$context"
-describe_image "$work/$image.oci.tar" "$arch" "$source_revision" >"$work/$image.digest"
+build_oci "$work" "$arch" "$image" "$tree/$context" "$tree/$dockerfile" "$source_url" "$source_revision" \
+    --label org.opencontainers.image.licenses=Apache-2.0 --tag "ghcr.io/fuzzypeanut/$image:git-$revision" "${args[@]}"
 printf '%s\n' "$revision" >"$work/$image.revision"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -cf "$work/$image.notices.tar" \
-    -C "$work/notices" .
 mv "$work/$image.oci.tar" "$work/$image.digest" "$work/$image.revision" "$work/$image.notices.tar" "$output/"

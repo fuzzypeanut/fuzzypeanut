@@ -53,3 +53,27 @@ if log=$(bash tools/distribution/notices.sh --standalone "$app" example amd64 "$
 fi
 grep -q 'Cargo.lock' <<<"$log"
 echo 'PASS standalone and core inventory, independent notices and required Rust lockfile'
+
+# The developer path reads the plugin's own commit and cannot silently omit its web inventory.
+builder=$PWD/tools/distribution/build-plugin.sh
+cp tools/distribution/tests/notice-policy/components/seeded/{Dockerfile,Cargo.lock} "$app/"
+cp "$app/Dockerfile" "$app/Web.Dockerfile"
+(
+    cd "$app"
+    git init -q
+    git add .
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -q -s -m 'Web plugin fixture'
+    # Neither an uncommitted config nor a missing config is part of the signed source.
+    printf 'export default {}\n' >vite.config.ts
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" 2>&1); then
+        echo 'FAIL: accepted a Web.Dockerfile without a notice configuration' >&2
+        exit 1
+    fi
+    grep -q 'Web.Dockerfile and its Vite' <<<"$log"
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" vite.config.ts 2>&1); then
+        echo 'FAIL: accepted an uncommitted Vite configuration' >&2
+        exit 1
+    fi
+    grep -q 'configuration in the committed tree' <<<"$log"
+)
+echo 'PASS standalone image builds require the committed web notice inputs'
