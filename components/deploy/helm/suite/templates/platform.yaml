@@ -76,7 +76,7 @@
   (dict "name" "app" "image" "shell" "component" "gateway" "packages" true "env" (dict
       "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json" "FP_FRONTEND_BLOBS" "/packages"
       "FP_CARDDAV_ENABLED" "1" "FP_CALDAV_ENABLED" "1" "FP_WEBDAV_ENABLED" "1"))
-  (dict "name" "admin" "image" "shell" "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
+  (dict "name" "admin" "image" "shell" "component" "gateway" "env" (dict "FP_GATEWAY_CONFIG_FILE" "/run/fp/gateway.json"))
   (dict "name" "controller" "image" "deployment-controller" "serviceAccount" "controller" "noPort" true
       "args" (list "watch-native-installs" "kubernetes" .Values.organization)
       "env" (merge (dict "FP_CONNECTED_GATEWAY_NAMESPACE" "fuzzypeanut-system"

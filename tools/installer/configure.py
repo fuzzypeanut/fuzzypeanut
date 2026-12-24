@@ -11,6 +11,7 @@ interruption converges on the same state. Nothing here prints a secret.
                                 every member of GROUP holds every application route
   directory ORG GROUP APP ...   recipient-directory and group-check admissions for these applications' routes; each
                                 admits the workloads the controller enrolls for the application's plugin
+  settings-gateway              administrative Gateway client identity for approved workloads
   authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
                                 to its plugin for the recipient directory
   inputs APP SCOPE UID          the operator inputs of Mail, Files or Calendar: Files' storage credential, and on
@@ -92,14 +93,44 @@ def keep(path, factory, mode=0o640):
     return path.read_bytes()
 
 
-def certificate(name, hosts, directory, days=90):
+def certificate(name, hosts, directory, days=90, purpose='serverAuth'):
     names = ",".join(f"DNS:{host}" for host in hosts)
     extension = root / "ca" / f"{name}.ext"
-    extension.write_text(f"subjectAltName={names}\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n")
+    extension.write_text(f"subjectAltName={names}\nextendedKeyUsage={purpose}\nbasicConstraints=critical,CA:FALSE\n")
     openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={hosts[0][:60]}",
             "-keyout", directory / "tls.key", "-out", root / "ca" / f"{name}.csr")
     openssl("x509", "-req", "-in", root / "ca" / f"{name}.csr", "-CA", "ca/cert.crt", "-CAkey", "ca/private.key",
             "-CAcreateserial", "-days", days, "-extfile", extension, "-out", directory / "tls.crt")
+
+
+def settings_gateway():
+    """Administrative Gateway mTLS, on initial install and when upgrading an existing suite."""
+    directory = root / "admin"
+    path = directory / "gateway.json"
+    config = json.loads(path.read_text())
+    if config.get("administrationOnly") is not True:
+        raise SystemExit("Expected the administrative Gateway configuration")
+    transport = {"workloadCaFile": "/run/fp/ca.crt", "workloadClientIdentityFile": "/run/fp/settings-client.pem"}
+    if KUBERNETES:
+        transport["workloadDomain"] = "fp-workloads.svc.cluster.local"
+    if any(key in config and config[key] != value for key, value in transport.items()):
+        raise SystemExit("Existing administrative workload transport differs from this installation")
+    client = directory / "settings-client.pem"
+    owner = path.stat().st_uid
+    # Keep the renewable leaf beside the workspace client's, outside either Gateway mount.
+    # Only the administrative Gateway gets this bundle.
+    folder = root / "ca" / "admin-client"
+    if not (folder / "tls.crt").exists():
+        if client.exists():
+            raise SystemExit("Missing administrative workload certificate for an existing client")
+        folder.mkdir(mode=0o700, exist_ok=True)
+        certificate("settings-client", ["owner-admin-probe"], folder, purpose="clientAuth")
+    identity = (folder / "tls.crt").read_bytes() + (folder / "tls.key").read_bytes()
+    if not client.exists() or client.read_bytes() != identity:
+        secure(client, identity, owner=owner)
+    updated = config | transport
+    if config != updated:
+        secure(path, updated, owner=owner)
 
 
 def trust(service, principal, public, scope):
@@ -472,7 +503,8 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
-                   "audit-writers": audit_writers, "authorization-controller": authorization_controller})
+                   "audit-writers": audit_writers, "authorization-controller": authorization_controller,
+                   "settings-gateway": settings_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]](*sys.argv[2:])
