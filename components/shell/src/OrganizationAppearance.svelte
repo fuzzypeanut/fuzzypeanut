@@ -6,10 +6,11 @@
   import { themeFromJson, type ThemePolicy } from '../../design-system/src/theme'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
-  let {organization}: {organization:string} = $props()
+  let {organization, revision = $bindable(), onsaved}: {
+    organization:string; revision:number | null; onsaved:(previous:number, next:number)=>void
+  } = $props()
   let policy = $state<EffectiveAppearance | null>()
   const locked = $derived(!policy || policy.lockedBy === 'server')
-  let revision = $state<number | null>(null)
   let palette = $state('')
   let allowOverrides = $state(true)
   let error = $state('')
@@ -62,6 +63,7 @@
       const result = await request<{revision:number}>(path, {method:'PUT', headers:{'X-FP-Organization':org,
         'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal})
       if (signal.aborted) return
+      onsaved(attempt.revision, result.revision)
       revision = result.revision
       attempt = undefined
       notice = 'Organization appearance saved.'
