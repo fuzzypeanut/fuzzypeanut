@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Generates the license notice bundle of one artifact (PRD 0061 N-1 to N-5) from its locked dependency graph.
 #
-#   notices.sh SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]
+#   notices.sh [--standalone] SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]
 #
-# SOURCE is the source tree the artifact is built from, COMPONENT the directory under SOURCE/components.
+# For core, COMPONENT is a directory under SOURCE/components. With --standalone,
+# SOURCE is the component repository itself and supplies its own LICENSE and NOTICE.
 # Rust: cargo-about resolves the crates compiled for the target from Cargo.lock and applies the policy in
 # notices/about.toml; `cargo tree` independently lists the same graph, and the two must agree. The Rust standard
 # library notice and the musl package copyright come from the toolchain image the Dockerfile builds with.
@@ -14,11 +15,29 @@
 # assemble.py applies the policy, writes the notices and a CycloneDX inventory of the same components, which the
 # BuildKit SBOM scanner reads from the image. Every step runs in a digest-pinned container.
 set -euo pipefail
-[[ $# -ge 4 ]] || { echo 'Usage: notices.sh SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]' >&2; exit 2; }
+standalone=false
+if [[ ${1:-} == --standalone ]]; then standalone=true; shift; fi
+[[ $# -ge 4 ]] || { echo 'Usage: notices.sh [--standalone] SOURCE COMPONENT amd64|arm64 OUTPUT_DIRECTORY [VITE_CONFIG...]' >&2; exit 2; }
 source=$(cd "$1" && pwd -P) component=$2 arch=$3
 shift 3
 case "$arch" in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; *) exit 2 ;; esac
-[[ "$component" =~ ^[a-z0-9-]+$ && -d "$source/components/$component" ]] || { echo "Unknown component $component" >&2; exit 2; }
+dir="$source/components/$component"
+manifest="components/$component/Cargo.toml"
+if $standalone; then
+    dir="$source"
+    manifest=Cargo.toml
+    for file in LICENSE NOTICE; do
+        if [[ ! -f "$dir/$file" || ! -s "$dir/$file" || -L "$dir/$file" ]]; then
+            echo "$component: expected a nonempty $file in the standalone repository." >&2
+            exit 1
+        fi
+    done
+    if [[ -f "$dir/Cargo.toml" && ( ! -f "$dir/Cargo.lock" || ! -s "$dir/Cargo.lock" || -L "$dir/Cargo.lock" ) ]]; then
+        echo "$component: standalone Rust builds require Cargo.lock." >&2
+        exit 1
+    fi
+fi
+[[ "$component" =~ ^[a-z0-9-]+$ && -d "$dir" ]] || { echo "Unknown component $component" >&2; exit 2; }
 mkdir -p "$1"
 output=$(cd "$1" && pwd -P)
 shift
@@ -35,12 +54,11 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/in" "$work/cargo"
 uid="$(id -u):$(id -g)"
 
-dir="$source/components/$component"
 if [[ -f "$dir/Cargo.lock" ]]; then
     # The same toolchain image and musl package the Dockerfile builds with.
     rust=$(grep -om1 'rust@sha256:[0-9a-f]\{64\}' "$dir/Dockerfile")
     musl=$(grep -om1 'musl-tools=[^ ]*' "$dir/Dockerfile")
-    docker run --rm -e CARGO_HOME=/cargo -e "ABOUT=$about_version" -e "COMPONENT=$component" -e "TARGET=$target" \
+    docker run --rm -e CARGO_HOME=/cargo -e "ABOUT=$about_version" -e "MANIFEST=$manifest" -e "TARGET=$target" \
         -e "MUSL=$musl" -e "OWNER=$uid" -e "SUM_x86_64=$about_x86_64" -e "SUM_aarch64=$about_aarch64" \
         -v "$work/cargo:/cargo" -v "$source:/src:ro" -v "$tools:/tools:ro" -v "$work/in:/out" "$rust" sh -ec '
         export DEBIAN_FRONTEND=noninteractive
@@ -51,7 +69,7 @@ if [[ -f "$dir/Cargo.lock" ]]; then
             "https://github.com/EmbarkStudios/cargo-about/releases/download/$ABOUT/cargo-about-$ABOUT-$arch-unknown-linux-musl.tar.gz"
         echo "$sum  /tmp/about.tgz" | sha256sum -c - >/dev/null
         tar -xzf /tmp/about.tgz -C /tmp --strip-components 1
-        manifest="/src/components/$COMPONENT/Cargo.toml"
+        manifest="/src/$MANIFEST"
         if ! /tmp/cargo-about generate --locked --format json -c /tools/about.toml --target "$TARGET" -m "$manifest" \
             -o /out/cargo-about.json 2>/tmp/about.log; then
             cat /tmp/about.log >&2
@@ -70,9 +88,22 @@ fi
 
 if [[ $# -gt 0 ]]; then
     mkdir -p "$work/tree"
-    cp -a "$source/components" "$work/tree/"
+    if $standalone; then
+        # Collect rendered modules beside the design system pinned by this application's Web.Dockerfile.
+        platform=$(jq -er '.platform | select(.repository == "https://github.com/fuzzypeanut/fuzzypeanut") | .commit' "$source/compat/suite.json")
+        [[ "$platform" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid platform pin for $component" >&2; exit 1; }
+        git init -q "$work/platform"
+        git -C "$work/platform" -c transfer.fsckObjects=true fetch -q --depth 1 https://github.com/fuzzypeanut/fuzzypeanut "$platform"
+        [[ $(git -C "$work/platform" rev-parse --verify 'FETCH_HEAD^{commit}') == "$platform" ]]
+        git -C "$work/platform" archive FETCH_HEAD components/design-system/src | tar --strip-components=1 -xf - -C "$work/tree"
+        cp -a "$source" "$work/tree/$component"
+        web="/work/$component"
+    else
+        cp -a "$source/components" "$work/tree/"
+        web="/work/components/$component"
+    fi
     docker run --rm --user "$uid" -e HOME=/tmp -e npm_config_cache=/tmp/npm -v "$work/tree:/work" \
-        -v "$tools:/tools:ro" -v "$work/in:/out" -w "/work/components/$component" "$node" sh -ec '
+        -v "$tools:/tools:ro" -v "$work/in:/out" -w "$web" "$node" sh -ec '
         npm ci --no-audit --no-fund --loglevel=error
         [ -e ../node_modules ] || ln -s "$(basename "$PWD")/node_modules" ../node_modules
         node /tools/vite-modules.mjs /out/npm-modules.json "$@"
