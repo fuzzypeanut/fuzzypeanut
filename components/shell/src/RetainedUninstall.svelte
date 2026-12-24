@@ -60,7 +60,9 @@
       if (failure instanceof ApiError && [400,401,403,409,428].includes(failure.status)) {
         open = false
         pending = undefined
-        error = 'Uninstall was rejected. Review the current plugin status.'
+        error = failure.code === 'DEPENDENCY_IN_USE'
+          ? 'Another installed plugin requires this plugin. Uninstall the dependent plugin first.'
+          : 'Uninstall was rejected. Review the current plugin status.'
         await load(organization)
       } else {
         error = 'Uninstall could not be confirmed. Retry to check the same request.'

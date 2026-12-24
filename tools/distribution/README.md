@@ -1,6 +1,6 @@
 # Container candidate builds
 
-The candidate workflow builds AMD64 and ARM64 OCI archives using native GitHub runners. It uses the existing component Dockerfiles, pins the target platform, limits Cargo to four jobs, and requests BuildKit provenance and SPDX SBOMs. The verifier checks artifact digests, platform and the SBOM and provenance subjects. Naming follows the intended GHCR repository layout. The workflow records verified digests in CI and keeps all OCI archives on the ephemeral runner. It has GitHub contents read access only.
+The candidate workflow builds Linux AMD64 OCI archives using native GitHub runners. It uses the existing component Dockerfiles, pins the target platform, limits Cargo to four jobs, and requests BuildKit provenance and SPDX SBOMs. The verifier checks artifact digests, platform and the SBOM and provenance subjects. Naming follows the intended GHCR repository layout. The workflow records verified digests in CI and keeps all OCI archives on the ephemeral runner. It has GitHub contents read access only.
 
 For a local candidate, use a Docker Buildx builder with the docker-container driver. For Shell, first build Gateway into the same output directory. For example:
 
@@ -51,12 +51,19 @@ in the job logs does not include the private fixture state.
 
 ## Release workflow
 
+During [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246), the workflow sets
+`FP_RELEASE_ARCHITECTURES=amd64` for development releases. The signed suite, image indexes and package
+metadata name only the platforms present. The installer refuses an unsupported host. Outside this explicit
+scope the release tools require both architectures. After stable 1.0, restore the native ARM64 runner
+matrices, remove that override and repeat qualification on both platforms before advertising ARM64 support.
+Keep [the retained-uninstall investigation](https://github.com/fuzzypeanut/fuzzypeanut/issues/227) open.
+
 `.github/workflows/release.yml` publishes development releases (PRD 0040 increment 3). Its build matrix runs
-`build-image.sh`, `build-frontend.sh` and `scan-image.sh` on both architectures; `release.sh` holds the publish logic
+`build-image.sh`, `build-frontend.sh` and `scan-image.sh` on each selected architecture. `release.sh` holds the publish logic
 that the `publish` job runs with the official keys and that pull requests run as a dry-run with test-only keys and
 throwaway local registries:
 
-- `release.sh stage` combines each image's two archives into a two-platform index (`release-image.py merge`),
+- `release.sh stage` assembles each image's verified archives into an OCI index (`release-image.py merge`),
   attaches notice bundles and Trivy reports as referrers with ORAS, signs the packages through
   `tools/installer/publish.py`, signs and verifies the index, admits every package with `verify-packages.sh`,
   builds and signs the installer bundle and `install.sh`, and assembles and signs `suite.json`;
