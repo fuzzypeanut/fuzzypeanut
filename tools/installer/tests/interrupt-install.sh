@@ -22,7 +22,7 @@ stage_started() {
       postgres) logged 'Starting PostgreSQL' && [[ -n $(service_container postgres -a) ]] ;;
       databases) logged 'Creating databases and running migrations' && database_work ;;
       storage) logged 'Starting the platform' && [[ -n $(service_container storage) ]] ;;
-      staging) [[ -e $FP_HOME/state/published/contacts ]] && compgen -G "$FP_HOME/runtime/sources/.incoming-*" >/dev/null ;;
+      staging) [[ -s $FP_HOME/state/published/files && -d $FP_HOME/runtime/sources/.incoming-documents ]] ;;
       activation) [[ -e $FP_HOME/state/request/spreadsheets ]] ;;
     esac
 }
@@ -61,5 +61,10 @@ interrupt_install() {
         cat "$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
     fi
     ! stage_finished "$1" || { echo "$name finished after the kill" >&2; exit 1; }
+    if [[ "$1" == activation ]]; then
+        [[ -s "$FP_HOME/state/active/files" && -s "$FP_HOME/state/active/documents" ]] ||
+            { echo 'Files and Documents must be active before Spreadsheets is submitted' >&2; exit 1; }
+        pass 'Files and Documents were active when Spreadsheets was interrupted'
+    fi
     pass "install was killed by SIGKILL (status 137) during $name, before it finished"
 }

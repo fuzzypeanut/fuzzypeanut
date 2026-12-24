@@ -28,14 +28,14 @@ COMPOSE_IMAGES = {
     "controller": "deployment-controller",
     "activator": "deployment-controller",
 }
-# Each application's capability providers, which are activated before it. Calendar requires Contacts (its manifest
-# declares a required dependency, and the Registry refuses Calendar without it); the other edges are optional.
+# Providers to activate first in the complete suite. Files works without editors.
+# The Registry enforces required dependencies from each signed manifest.
 DEPENDENCIES = {
     "contacts": (),
-    "documents": (),
-    "spreadsheets": (),
-    "presentations": (),
-    "files": ("documents", "spreadsheets", "presentations"),
+    "files": (),
+    "documents": ("files",),
+    "spreadsheets": ("files",),
+    "presentations": ("files",),
     "mail": ("contacts", "files", "documents", "spreadsheets", "presentations"),
     "calendar": ("contacts", "mail"),
 }
