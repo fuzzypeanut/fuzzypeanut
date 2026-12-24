@@ -10,13 +10,13 @@
     {
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
-      "version": "1.0.0-dev.28",
+      "version": "1.0.0-dev.29",
       "commit": "b7e50324355da4f0d7bbd98a6212ea035712c60b"
     },
     {
       "id": "org.fuzzypeanut.files",
       "repository": "https://github.com/fuzzypeanut/files",
-      "version": "1.0.0-dev.16",
+      "version": "1.0.0-dev.17",
       "commit": "971ea8f8130780c9fb640fc1eebeb5548ab391ae"
     },
     {
