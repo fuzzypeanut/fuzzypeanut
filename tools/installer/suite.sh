@@ -166,7 +166,7 @@ mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/
 auth_overlay=
 if [[ "$FP_IDENTITY" == oidc ]]; then auth_overlay=$installer/oidc.compose.yaml; fi
 dc() (
-    local pinned=() images
+    local pinned=() images=''
     if [[ "$fp_source" == release ]]; then
         images=$(mktemp "$home/.compose-images.XXXXXXXX") || exit 1
         trap 'rm -f -- "$images"' EXIT
