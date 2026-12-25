@@ -166,7 +166,7 @@ mark() { mkdir -p "$(dirname "$state/$1")"; printf '%s\n' "${2:-done}" >"$state/
 auth_overlay=
 if [[ "$FP_IDENTITY" == oidc ]]; then auth_overlay=$installer/oidc.compose.yaml; fi
 dc() (
-    local pinned=() images
+    local pinned=() images=''
     if [[ "$fp_source" == release ]]; then
         images=$(mktemp "$home/.compose-images.XXXXXXXX") || exit 1
         trap 'rm -f -- "$images"' EXIT
@@ -216,7 +216,6 @@ publisher() {
 }
 fp_target=compose
 controller() { dc exec -T controller /usr/local/bin/fp-deployment-controller "$@"; }
-activator() { dc exec -T activator /usr/local/bin/fp-deployment-controller "$@"; }
 # Runs an operator command like operator, with FILE readable at /enrollment/invitation.
 operator_file() {
     local file=$1 service=$2 database=$3
@@ -241,7 +240,6 @@ restore_cluster() { :; }
 platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
 observe_running() { :; }
-workload_logs() { docker logs --tail 30 "$1" >&2 || true; }
 # Package blobs are read by the Registry and Shell (group 999) and by no other user; the fetcher (group 999) adds
 # the blobs it verifies.
 secure_packages() {
@@ -608,14 +606,37 @@ publish_app() {
     mark "published/$app" "$(source_version "$app") $image"
 }
 
-# Publishes every application whose build is not yet in the source, then signs a new index when its entries changed.
+# Publish a local version once. Rebuilding the same source can change the image index digest. Replacing a
+# signed version with those bytes would make an unchanged consumer impossible to reinstall (VERSION_CONFLICT).
 # Equal serials are accepted, so a rerun after an interruption between signing and recording re-signs harmlessly.
 publish() {
     say 'Publishing the seven applications to the local source'
-    local app image digest serial=0 recorded='' signer='' key
+    local app version image digest serial=0 recorded='' signer='' key plan=${1:-} original
     for app in "${apps[@]}"; do
-        image=$(image_reference "$app")
-        [[ "$(cat "$state/published/$app" 2>/dev/null)" == "$(source_version "$app") $image" ]] || publish_app "$app"
+        if [[ -n "$plan" ]]; then
+            version=$(source_version "$app")
+            original=$(jq -r --arg plugin "org.fuzzypeanut.$app" --arg version "$version" '
+                .retire[] | select(.pluginId == $plugin and .version == $version and .source == "local") |
+                .manifestDigest // empty' <<<"$plan")
+            if [[ -n "$original" ]]; then
+                image=$(publisher retain "$app" "$version" "$original" "$(architecture)" "$(id -u)") ||
+                    fail "$app: cannot recover the original signed package from the local source."
+                mark "published/$app" "$version $image"
+                continue
+            fi
+        fi
+        if [[ -f "$state/published/$app" ]]; then
+            read -r version image <"$state/published/$app"
+            if [[ "$version" == "$(source_version "$app")" ]]; then
+                jq -e --arg version "$version" --arg image "$image" '
+                    .version.version == $version and
+                    (.version.images[0] | (.repository + "@" + .index.digest) == $image)
+                ' "$FP_SECRETS_DIR/operator/source-entries/$app.json" >/dev/null ||
+                    fail "$app: missing or inconsistent signed source entry for $version."
+                continue
+            fi
+        fi
+        publish_app "$app"
     done
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
     key=$(cat "$state/index-fingerprint")
@@ -666,12 +687,13 @@ operator_inputs() {
 # and starts the workload, which the activator activates once ready.
 source_install() {
     local app=$1 plugin="org.fuzzypeanut.$1" request status outcome fence attempt
+    shift
     if ! done_stage "request/$app"; then mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"; fi
     request=$(cat "$state/request/$app")
     operator_inputs "$app"
     prepare_image "$app"
     registry source-install "$FP_ORGANIZATION" "$(cat "$state/administrator")" owner-registry default "$request" "$source_name" \
-        "$plugin" "$(source_version "$app")" "$(architecture)" >/dev/null || fail "The Registry refused to install $app."
+        "$plugin" "$(source_version "$app")" "$(architecture)" "$@" >/dev/null || fail "The Registry refused to install $app."
     say "Submitted installation of $app to the Registry" >&2
     for attempt in $(seq 1 300); do
         status=$(registry source-install-status "$FP_ORGANIZATION" "$request")
@@ -1008,73 +1030,85 @@ installed_version() {
     if [[ "$fp_source" == release ]]; then cat "$state/active/$1"; else jq -er .version "$FP_SECRETS_DIR/operator/$1-manifest.json"; fi
 }
 
-# Replaces APP's workload with this checkout's signed release, keeping its data: the new release is
-# fetched from the source and verified like any download, and the controller migrates its existing database when it
-# provisions the new fence. The Registry refuses an in-place upgrade of a plugin with a database
-# (STATEFUL_RELEASE_CHANGE_REQUIRES_RECOVERY), so the installer retires the old fence with its data retained instead.
-source_upgrade_app() {
-    local app=$1 plugin="org.fuzzypeanut.$1" version fetch status attempt candidate generation fence host request retirement outcome
-    version=$(source_version "$app")
-    { read -r fence; read -r host; read -r request; } <"$state/workload-$app"
-    printf '    %s -> %s\n' "$app" "$version"
-    fetch=$(cat /proc/sys/kernel/random/uuid)
-    for attempt in $(seq 1 300); do
-        status=$(sources source-fetch "$source_name" "$plugin" "$version" "$(architecture)" "$fetch")
-        case $(jq -r .state <<<"$status") in
-          staged) break ;;
-          refused) fail "$app $version was refused by the source: $(jq -r .code <<<"$status")" ;;
-        esac
-        sleep 2
+# Read the current approvals and controller fences before changing the trust or source.
+# Refuse to manage third-party installations or silently replace a different installed version.
+replacement_plan() {
+    local plan plugin app version
+    plan=$(registry replacement-plan "$FP_ORGANIZATION" "$fp_target" "$(architecture)" "${@/#/org.fuzzypeanut.}") ||
+        fail 'Cannot safely replace these applications. Check their activations, permissions and operator inputs.'
+    while read -r plugin version <&3; do
+        app=${plugin#org.fuzzypeanut.}
+        [[ "$plugin" == "org.fuzzypeanut.$app" && " ${apps[*]} " == *" $app "* ]] ||
+            fail "$plugin depends on a release being updated. Manage it separately before updating."
+        [[ "$(installed_version "$app")" == "$version" ]] ||
+            fail "$app: the installed release differs from the last suite installation."
+    done 3< <(jq -r '.retire[] | "\(.pluginId) \(.version)"' <<<"$plan")
+    printf '%s\n' "$plan"
+}
+
+# Stateful releases cannot be upgraded in place. Stage the whole affected group
+# before withdrawing anything, retire consumers first, then install in suite order.
+replace_applications() {
+    local plan=$1 plugin app previous original request fence generation version fetch status attempt retirement outcome
+    local -A staged=() approved=()
+    local -a retiring=()
+    generation=$(jq -er '.generation' <<<"$plan")
+    while read -r plugin previous original <&3; do
+        app=${plugin#org.fuzzypeanut.}
+        approved[$app]=$(jq -cer --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .grants' <<<"$plan")
+        retiring+=("$app")
+        version=$(source_version "$app")
+        printf '    %s -> %s\n' "$app" "$version"
+        fetch=$(cat /proc/sys/kernel/random/uuid)
+        for attempt in $(seq 1 300); do
+            status=$(sources source-fetch "$source_name" "$plugin" "$version" "$(architecture)" "$fetch")
+            case $(jq -r .state <<<"$status") in
+              staged) break ;;
+              refused) fail "$app $version was refused by the source: $(jq -r .code <<<"$status")" ;;
+            esac
+            sleep 2
+        done
+        staged[$app]=$(jq -er 'select(.state == "staged") | .candidate' <<<"$status") ||
+            fail "$app $version was not fetched in time."
+        [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
+            fail "$app: the signed package changed without a new version."
+        registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation" >/dev/null ||
+            fail "$app $version cannot be installed with the existing approval. No applications have been retired."
+        operator_inputs "$app"
+        prepare_image "$app"
+    done 3< <(jq -r '.retire[] | "\(.pluginId) \(.version) \(.candidate)"' <<<"$plan")
+    (( ${#retiring[@]} == $(jq -er '.retire | length' <<<"$plan") && ${#retiring[@]} > 0 )) ||
+        fail 'Incomplete application replacement plan.'
+    for app in "${retiring[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")
+        fence=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .fence' <<<"$plan")
+        generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
+        retirement=$(cat /proc/sys/kernel/random/uuid)
+        registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
+        # On Kubernetes cleanup is complete only once the deleted Deployment's Pods have terminated.
+        for attempt in $(seq 1 90); do
+            if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
+                fail "$app: the retired workload was still allowed to run."
+            fi
+            [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
+            registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
+                jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null && break
+            (( attempt < 90 )) || fail "$app: uninstall did not retain its data."
+            sleep 2
+        done
     done
-    candidate=$(jq -er 'select(.state == "staged") | .candidate' <<<"$status") || fail "$app $version was not fetched in time."
-    # A release may declare operator inputs its predecessor did not (Files' external storage, PRD 0048); existing
-    # values are kept.
-    operator_inputs "$app"
-    prepare_image "$app"
-    generation=$(registry generation "$FP_ORGANIZATION" | jq -er .generation)
-    generation=$(registry revoke-approval "$FP_ORGANIZATION" "$plugin" "$generation" | jq -er .generation)
-    retirement=$(cat /proc/sys/kernel/random/uuid)
-    registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" >/dev/null
-    # The withdrawn handoff makes the controller remove the old runtime and record its cleanup. On Kubernetes a pass
-    # records it only once the deleted Deployment's Pods have terminated, so the pass repeats until it has.
-    for attempt in $(seq 1 90); do
-        if outcome=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then
-            fail "$app: the retired workload was still allowed to run."
-        fi
-        [[ "$outcome" == *HANDOFF_DENIED* ]] || fail "$app: the retired workload did not stop: $outcome"
-        registry uninstall-retain "$FP_ORGANIZATION" "$plugin" "$retirement" "$fp_target" "$generation" |
-            jq -e '.state == "uninstalled" and .data == "retained"' >/dev/null && break
-        (( attempt < 90 )) || fail "$app: uninstall did not retain its data."
-        sleep 2
+    say 'Retired the affected applications and retained their data'
+    for app in "${apps[@]}"; do
+        [[ -n "${staged[$app]:-}" ]] || continue
+        # Use the normal signed-source receipt so later controller cleanup follows the new fence.
+        mark "request/$app" "$(cat /proc/sys/kernel/random/uuid)"
+        source_install "$app" --replacement "${staged[$app]}" "${approved[$app]}"
+        { read -r fence; read -r _; read -r request; } <"$state/workload-$app"
+        registry inspect-execution "$FP_ORGANIZATION" "$request" "$fence" |
+            jq -e --arg candidate "${staged[$app]}" '.candidate == $candidate' >/dev/null ||
+            fail "$app: the activated release differs from the one staged before retirement."
     done
-    generation=$(registry approve "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" \
-        "/bootstrap/$app-approval.json" | jq -er .generation)
-    request=$(cat /proc/sys/kernel/random/uuid)
-    registry intent "$FP_ORGANIZATION" "$candidate" "$(architecture)" "$generation" "$request" >/dev/null
-    fence=$(registry prepare-execution "$FP_ORGANIZATION" "$request" /packages | jq -er .fence)
-    # Retiring a stateful workload can outlast the node's image cache. The
-    # migration Pod needs the replacement image before its Deployment exists.
-    prepare_image "$app"
-    controller provision "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail "$app $version could not be provisioned."
-    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
-        fail "$app $version did not start."
-    # A newly submitted Deployment has no running observation yet. Use the
-    # replacement fence, never the retired workload's host, for the second pass.
-    host=$(workload_host "$FP_ORGANIZATION" "$request" "$fence")
-    observe_running "$host" "$request" "$fence" "$app" ||
-        fail "$app $version did not reach running state."
-    for attempt in $(seq 1 60); do
-        if outcome=$(activator activate-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1); then break; fi
-        outcome="FAILED $outcome"
-        sleep 2
-    done
-    if [[ "$outcome" == FAILED* ]]; then
-        workload_logs "$host"
-        fail "$app $version did not become ready: ${outcome#FAILED }"
-    fi
-    record_workload "$app" "$request" "$fence"
-    mark "active/$app" "$version"
 }
 
 # Update to this checkout. Build the new images while the installation still serves, then stop every writer, take
@@ -1158,6 +1192,9 @@ update() {
         for app in "${apps[@]}"; do
             [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
         done
+        if (( ${#changed[@]} )); then
+            replacements=$(replacement_plan "${changed[@]}")
+        fi
         secure_packages
         # A new index key (R-11, docs/release-keys.md) re-signs the index and is configured for the source here.
         index_fingerprint
@@ -1172,11 +1209,11 @@ update() {
             release_py source "$(id -u)" "$(architecture)"
             release_py approvals "$(id -u)"
         else
-            publish
+            publish "${replacements:-}"
         fi
         secure_sources
         configure_source
-        for app in "${changed[@]}"; do source_upgrade_app "$app"; done
+        if (( ${#changed[@]} )); then replace_applications "$replacements"; fi
         rm -f "$state/directory"
         directory
     )
