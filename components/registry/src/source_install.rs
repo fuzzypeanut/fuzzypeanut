@@ -216,7 +216,8 @@ fn check_inputs(manifest: &Value, egress: &BTreeMap<String, String>, secrets: &B
 }
 
 /// What the install review shows: requested permissions, frontend consent, egress profiles with the operator
-/// profile of the same name preselected, secret references, audit declarations and database use.
+/// profile of the same name preselected, secret references, audit, storage and declared provider limits.
+/// The provider contract version comes from the matching offer checked by manifest validation.
 fn review(manifest: &Value) -> Value {
     let definitions: BTreeMap<&str, &Value> = items(&manifest["permissions"]["definitions"])
         .filter_map(|definition| Some((definition["id"].as_str()?, &definition["description"]))).collect();
@@ -227,6 +228,13 @@ fn review(manifest: &Value) -> Value {
             "id": request["id"], "optional": request["optional"],
             "description": request["id"].as_str().and_then(|id| definitions.get(id)).copied().cloned(),
         })).collect::<Vec<_>>(),
+        "providers": items(&manifest["providerDeclarations"]).map(|provider| {
+            let offer = items(&manifest["capabilities"]["provided"])
+                .find(|item| item["id"] == provider["capability"]);
+            let mut declaration = provider.clone();
+            declaration["version"] = json!(offer.map(|item| &item["version"]));
+            declaration
+        }).collect::<Vec<_>>(),
         "frontend": !manifest["frontend"].is_null(),
         "routes": items(&manifest["registrations"]["routes"]).map(|route| json!({
             "routeId": route["id"], "action": route["permission"]})).collect::<Vec<_>>(),
@@ -894,6 +902,25 @@ mod tests {
         let mut other = egress.clone();
         other.insert("undeclared".into(), "outbound".into());
         assert_eq!(check_inputs(&manifest, &other, &secrets, &[sealed("api-token", 48)]), Err("INVALID_INPUTS"));
+    }
+
+    #[test]
+    fn provider_review_uses_each_offered_version_and_preserves_migration_contracts() {
+        let mut manifest = json!({"capabilities": {"provided": [
+            {"id": "org.example.search", "version": "1.4.1"},
+            {"id": "org.example.store", "version": "2.0.0"}
+        ]}});
+        assert_eq!(review(&manifest)["providers"], json!([]));
+        manifest["providerDeclarations"] = json!([
+            {"capability": "org.example.store", "migration": "stateful",
+                "exportContract": {"path": "/export.json"}, "importContract": {"path": "/import.json"}},
+            {"capability": "org.example.search", "migration": "configuration-only"}
+        ]);
+        let summary = review(&manifest);
+        let mut expected = manifest["providerDeclarations"].clone();
+        expected[0]["version"] = json!("2.0.0");
+        expected[1]["version"] = json!("1.4.1");
+        assert_eq!(summary["providers"], expected);
     }
 
     #[test]
