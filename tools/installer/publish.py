@@ -194,6 +194,8 @@ def retain(app, version, digest, arch, uid):
     manifest = json.loads(blob.read_bytes())
     if manifest["id"] != f"org.fuzzypeanut.{app}" or manifest["version"] != version:
         raise SystemExit(f"{app}: the retained manifest does not match the installed release")
+    if len(manifest.get("services", [])) != 1:
+        raise SystemExit(f"{app}: retaining a local suite package requires exactly one service")
     image = manifest["services"][0]["image"]
     descriptor = {"digest": digest, "size": blob.stat().st_size}
     entry = package_entry(app, manifest, descriptor, store, image["digest"], arch)

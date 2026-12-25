@@ -3,8 +3,8 @@
 # and seeds synthetic data with that revision's own browser test, then qualifies on that one installation:
 #   1. an update that fails after its backup (a new image withdrawn once the backup exists) rolls back automatically,
 #      keeping a write acknowledged while the new images were building, before maintenance began;
-#   2. an update killed after its platform migrations leaves the installation stopped, start refuses, and rerunning
-#      update restores it;
+#   2. an update interrupted during maintenance (after retirement for the Contacts bump) blocks start,
+#      and rerunning update restores the prior installation;
 #   3. an update to this checkout keeps the account and every write, and every application opens, after the
 #      installation's index key was replaced: the update configures the new index key's fingerprint (PRD 0040 R-11);
 #   4. rollback and restore refuse before stopping or deleting anything when an image they need is missing or the
@@ -177,11 +177,16 @@ browser "$earlier" signin
 verify_all "$earlier"
 pass "an update that failed after its backup rolled back to $old automatically with every write acknowledged before maintenance"
 
-# 2. An update killed after the platform migrations, while the new platform starts.
+# 2. Stop after the provider and consumer have both been retired in the controlled
+# Contacts upgrade. An arbitrary earlier revision need not require any replacement.
 log="$evidence/update-interrupted.out"
 setsid bash "$suite" update >"$log" 2>&1 &
 updating=$!
-await 3600 'the platform migrations' grep -qx "$new" "$FP_HOME/tag"
+if [[ "$current" == "$target" ]]; then
+    await 3600 'the retirement of Calendar and Contacts' grep -q 'Retired the affected applications and retained their data' "$log"
+else
+    await 3600 'the platform migrations' grep -qx "$new" "$FP_HOME/tag"
+fi
 kill -KILL -- "-$updating"
 wait "$updating" || true
 cat "$log"
@@ -228,6 +233,9 @@ pass 'an index signed with a new index key is refused with INDEX_KEY_MISMATCH ag
 
 # 3. The update. The Contacts-only bump must preserve Calendar's exact signed package.
 if [[ "$current" == "$target" ]]; then
+    bash "$earlier/tools/installer/suite.sh" status >/dev/null
+    mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
+    [[ -n "$mail_fence" ]]
     calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
 fi
 started=$(date +%s)
@@ -249,6 +257,8 @@ grep -q "The local source has a new index key: trusting $(cat "$FP_HOME/state/in
 pass 'A-44: update recorded the new index key, re-signed the source index with it and configured its fingerprint, and the applications installed from the re-keyed source'
 bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_image=//p" "$suite")" | tee -a "$results"
 if [[ "$current" == "$target" ]]; then
+    bash "$suite" status >/dev/null
+    [[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
     [[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
     grep -q '^    contacts -> ' "$evidence/update.out"
     grep -q '^    calendar -> ' "$evidence/update.out"

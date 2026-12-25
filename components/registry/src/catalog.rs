@@ -614,7 +614,10 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
     let mut retire = Vec::new();
     for plugin in dependency::retirement_order(current.iter().map(|row| &row.manifest), changes)? {
         let row = by_id.get(plugin).ok_or("OPERATION_UNKNOWN")?;
-        let (Some(request), Some(fence)) = (&row.request, &row.fence) else { return Err("ACTIVATION_REQUIRED"); };
+        let (Some(request), Some(fence)) = (&row.request, &row.fence) else {
+            eprintln!("{plugin} has no eligible activation on {target} ({arch})");
+            return Err("ACTIVATION_REQUIRED");
+        };
         if !crate::source_install::matches_unattended(&row.manifest, &row.approval) {
             return Err("APPROVAL_REQUIRED");
         }
@@ -623,6 +626,26 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             "source":row.source, "manifestDigest":row.manifest_digest}));
     }
     Ok(json!({"generation":generation, "retire":retire}))
+}
+
+/// Check the staged candidate against the live approval before the first revocation.
+/// The generation is checked again by revoke-approval. This read grants no authority.
+async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str, expected: i64) -> Result<Value> {
+    id(org)?;
+    id(plugin)?;
+    let (generation, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, sqlx::types::Json<Approval>, Value)>("
+        SELECT o.generation,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
+        FROM registry_approval p JOIN registry_organization o USING (organization)
+        JOIN registry_candidate c ON c.plugin=p.plugin AND c.architecture=p.architecture
+        CROSS JOIN registry_authority a
+        WHERE p.organization=$1 AND p.plugin=$2 AND c.digest=$3 AND c.architecture=$4 AND NOT pg_is_in_recovery()")
+        .bind(org).bind(plugin).bind(digest).bind(arch).fetch_optional(db).await.map_err(unavailable)?
+        .ok_or("CANDIDATE_UNKNOWN")?;
+    if generation != expected { return Err("STALE_GENERATION"); }
+    if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
+    version::check_sdks(&manifest)?;
+    crate::source_install::check_replacement(&manifest, approval.0)?;
+    Ok(json!({"candidate":digest}))
 }
 
 /// The native installations of ORG for TARGET whose fence may still run, activated or not: what an operator
@@ -735,12 +758,14 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             Ok(json!({"generation": generation.unwrap_or(0)}))
         }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
+        ["check-replacement", org, plugin, digest, arch, expected] =>
+            check_replacement(&db, org, plugin, digest, arch, generation(expected)?).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|generation"),
     }
 }
 

@@ -1072,6 +1072,8 @@ replace_applications() {
             fail "$app $version was not fetched in time."
         [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
             fail "$app: the signed package changed without a new version."
+        registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation" >/dev/null ||
+            fail "$app $version cannot be installed with the existing approval. No applications have been retired."
         operator_inputs "$app"
         prepare_image "$app"
     done 3< <(jq -r '.retire[] | "\(.pluginId) \(.version) \(.candidate)"' <<<"$plan")
@@ -1096,6 +1098,7 @@ replace_applications() {
             sleep 2
         done
     done
+    say 'Retired the affected applications and retained their data'
     for app in "${apps[@]}"; do
         [[ -n "${staged[$app]:-}" ]] || continue
         # Use the normal signed-source receipt so later controller cleanup follows the new fence.

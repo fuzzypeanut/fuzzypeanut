@@ -696,6 +696,16 @@ pub(crate) fn matches_unattended(manifest: &Value, approval: &Approval) -> bool 
         && approval.inputs == approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}))
 }
 
+/// Preflight uses only the portion of the old approval still requested. In
+/// particular, a new mandatory permission cannot be discovered after retirement.
+pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval) -> Result<()> {
+    let (grants, ..) = unattended(manifest);
+    approval.grants.retain(|grant| grants.contains(grant));
+    catalog::check_grants(manifest, &approval)?;
+    if !matches_unattended(manifest, &approval) { return Err("APPROVAL_REQUIRED"); }
+    Ok(())
+}
+
 /// Pin an installer replacement to the exact staged candidate and keep only
 /// previously approved requests. The ordinary admission checks still require
 /// all mandatory permissions, including any added by a new version.
@@ -939,6 +949,20 @@ mod tests {
         assert_eq!(summary["provisioning"], json!({"required": true, "available": true}));
         let plain = json!({"services": [{"id": "api", "storage": {"database": false}}]});
         assert!(!needs_provisioning(&plain));
+    }
+
+    #[test]
+    fn preflight_refuses_new_mandatory_access_before_retiring_any_consumer() {
+        let prior = || Approval { grants: BTreeSet::from(["read".to_owned(), "obsolete".to_owned()]),
+            frontend: false, inputs: None };
+        let mut release = json!({"version":"1.1.0","permissions":{"requests":[
+            {"id":"read","optional":false},{"id":"write","optional":false}
+        ]}});
+        assert_eq!(check_replacement(&release, prior()), Err("GRANT_REQUIRED"));
+        release["permissions"]["requests"][1]["optional"] = json!(true);
+        assert_eq!(check_replacement(&release, prior()), Ok(()));
+        release["frontend"] = json!({"digest":"module"});
+        assert_eq!(check_replacement(&release, prior()), Err("FRONTEND_UNAPPROVED"));
     }
 
     #[test]
