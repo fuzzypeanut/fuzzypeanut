@@ -229,10 +229,7 @@ export interface ManagedAccount extends AccountStatus {
   administratorEligible?: boolean
 }
 export type AuthenticationPolicy = shell.ReadOrganizationAuthenticationPolicyResponse
-export interface PluginAdministrationCatalog {
-  generation: number
-  plugins: {pluginId:string; name?:string; publisher?:string; candidate:string; architecture:string}[]
-}
+export type PluginAdministrationCatalog = shell.ReadPluginAdministrationCatalogResponse
 
 export interface RetainedUninstallCatalog {
   generation: number
