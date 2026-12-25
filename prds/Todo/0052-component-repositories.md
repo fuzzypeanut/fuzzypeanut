@@ -2,6 +2,8 @@
 
 Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
+
 ## Decision
 
 The owner directed on 2026-12-10 that each first-party application and the native credential provider move out of this repository into a repository of its own, built from the plugin template. In scope:
@@ -248,15 +250,9 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Calendar service and browser suites; this repository runs them on AMD64 only, and the browser target not in CI at all.
 - The weekly latest-platform run starts once calendar#1 is merged.
 
-**Interim, until releases exist.**
-- The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
-- The standalone Calendar repository is authoritative; the internal copy is frozen pending removal under R-7.
+**Calendar R-7 candidate, 2026-12-23.** Calendar changes land only in [fuzzypeanut/calendar](https://github.com/fuzzypeanut/calendar). The dev.18 suite pin advances to `7929ccf` for the standalone Contacts lookup contract. This change leaves the dev.18 application source and manifest template unchanged from the previous suite pin. All 65 files from the removed directory have standalone counterparts, including the signed browser suites. All twelve migration files and the public contracts have identical Git blob IDs.
 
-**Remaining.**
-- R-5: Calendar signed releases, after the PRD 0040 owner setup.
-- R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
-- R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
+The platform runs frontend and service qualification against the standalone pin. Require complete-suite Compose and Helm, retained-data upgrades and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
 ### 2026-12-18: Mail repository (step 4)
 

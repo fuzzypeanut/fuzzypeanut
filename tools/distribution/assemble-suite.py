@@ -1,4 +1,4 @@
-"""Assemble an unsigned suite candidate from both OCI sets and signed-package metadata.
+"""Assemble an unsigned suite candidate from the requested OCI sets and signed-package metadata.
 
 With `installer` digests in the inputs (the release workflow, PRD 0040 R-4, R-14), the result is a published
 development release: it also records `"channel": "development"`, the source revision and the installer files."""
@@ -21,7 +21,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path, help="Suite version and per-architecture infrastructure and Registry package metadata")
     parser.add_argument("artifacts", type=Path, help="Directory containing amd64 and arm64 OCI archive directories")
+    parser.add_argument("--amd64-only", action="store_true", help="Pre-1.0 AMD64 development release (#246)")
     args = parser.parse_args()
+    architectures = ("amd64",) if args.amd64_only else ARCHITECTURES
     metadata = json.loads(args.inputs.read_text())
     if set(metadata) - {"installer"} != {"version", "platforms"} or not VERSION.fullmatch(metadata["version"]):
         parser.error("Expected a valid suite version and platform map")
@@ -29,13 +31,15 @@ def main():
     if installer is not None and (set(installer) != INSTALLER_FILES
                                   or not all(DIGEST.fullmatch(str(value)) for value in installer.values())):
         parser.error("Expected the digests of the installer bundle and install.sh")
-    if set(metadata["platforms"]) != set(ARCHITECTURES):
-        parser.error("Both supported architectures are required")
+    if args.amd64_only and (installer is None or not re.fullmatch(r"0\.[0-9]+\.[0-9]+-dev\.[0-9]+", metadata["version"])):
+        parser.error("AMD64-only scope requires a pre-1.0 development release with its installer")
+    if set(metadata["platforms"]) != set(architectures):
+        parser.error(f"Expected release platforms {architectures}")
     inventory = {line.split()[0] for line in Path(__file__).with_name("images.tsv").read_text().splitlines()
                  if line.strip() and not line.lstrip().startswith("#")}
     result = {"schemaVersion": 1, "version": metadata["version"], "platforms": {}}
     revisions = set()
-    for arch in ARCHITECTURES:
+    for arch in architectures:
         source = metadata["platforms"][arch]
         if set(source) != {"infrastructure", "packages"} or set(source["infrastructure"]) != set(INFRASTRUCTURE):
             parser.error(f"Incomplete infrastructure metadata for {arch}")
@@ -63,7 +67,7 @@ def main():
     if installer is not None:
         result.update(channel="development", revision=revisions.pop(), installer=installer)
     for app in APPLICATIONS:
-        if len({result["platforms"][arch]["packages"][app]["version"] for arch in ARCHITECTURES}) != 1:
+        if len({result["platforms"][arch]["packages"][app]["version"] for arch in architectures}) != 1:
             parser.error(f"Application versions differ by architecture for {app}")
     print(json.dumps(result, sort_keys=True, indent=2))
 
