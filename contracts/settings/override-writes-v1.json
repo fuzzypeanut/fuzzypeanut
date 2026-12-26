@@ -1,0 +1,56 @@
+[
+  {
+    "declared": ["personal", "organization", "server"],
+    "levels": {"server": {"value": false, "locked": true}},
+    "target": "organization", "proposal": {"value": true}, "expected": false
+  },
+  {
+    "declared": ["server", "personal"],
+    "levels": {"server": {"value": 0, "locked": true}, "personal": {"value": 8}},
+    "target": "personal", "proposal": null, "expected": false
+  },
+  {
+    "declared": ["organization", "personal"],
+    "levels": {"organization": {"value": "", "locked": true}},
+    "target": "personal", "proposal": {"value": "mine"}, "expected": false
+  },
+  {
+    "declared": ["server", "organization", "personal"],
+    "levels": {"organization": {"value": 1, "locked": true}},
+    "target": "organization", "proposal": {"value": 1, "locked": false}, "expected": true
+  },
+  {
+    "declared": ["server", "organization"],
+    "levels": {"server": {"value": 1, "locked": true}},
+    "target": "server", "proposal": null, "expected": true
+  },
+  {
+    "declared": ["personal", "server", "organization"],
+    "levels": {"organization": {"value": 1, "locked": true}},
+    "target": "server", "proposal": {"value": 2, "locked": true}, "expected": true
+  },
+  {
+    "declared": ["organization", "server"], "levels": {},
+    "target": "organization", "proposal": {"value": 1, "locked": true}, "expected": false
+  },
+  {
+    "declared": ["server", "personal"], "levels": {},
+    "target": "personal", "proposal": {"value": 0, "locked": true}, "expected": false
+  },
+  {
+    "declared": ["server", "personal"], "levels": {},
+    "target": "organization", "proposal": null, "expected": false
+  },
+  {
+    "declared": ["organization", "personal"], "levels": {"organization": {"value": 7}},
+    "target": "personal", "proposal": {"value": 0}, "expected": true
+  },
+  {
+    "declared": ["personal", "organization"], "levels": {"personal": {"value": "saved"}},
+    "target": "organization", "proposal": {"value": "policy", "locked": true}, "expected": true
+  },
+  {
+    "declared": ["server", "personal"], "levels": {"server": null, "personal": {"value": false}},
+    "target": "personal", "proposal": null, "expected": true
+  }
+]

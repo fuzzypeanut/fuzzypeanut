@@ -125,6 +125,16 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 - S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
 
+- S-3, S-7 and S-12 use [shared override write checks](../../contracts/settings/README.md#checking-an-override-write) for declared scopes, inherited locks and resets. Application adoption and transactional enforcement remain open.
+
+- [Personal route schemas](../../contracts/settings/README.md#personal-route-constraints) distinguish a member’s numeric choice from a managed bound and exclude personal locks from snapshots, writes and effective results (S-3, S-7 and S-8).
+
+- The [personal settings refresh](../../contracts/settings/README.md#personal-settings-refresh) updates a clean editor from a separate session and retains the original revision while a member is typing (S-3, S-6, S-7 and S-10). Application and background-worker timing still require separate verification.
+
+### Personal choices outside current bounds
+
+For S-7 and S-15, a member whose saved number falls outside a tightened range can read the stored choice, effective number and sources of the bounds on the input. The editor keeps the saved choice until the member explicitly changes or clears it. The signed Shell fixture checks the accessible description and the SDK checks new choices against the inherited range.
+
 ## Order
 
 1. Settings v1 contract, manifest declaration, SDK rules and permissions.

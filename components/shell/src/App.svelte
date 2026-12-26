@@ -19,6 +19,8 @@
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
   import ServerSettings from './ServerSettings.svelte'
+  import ManagedApplications from './ManagedApplications.svelte'
+  import MemberSettings from './MemberSettings.svelte'
   import AppearanceSettings from './Appearance.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
   import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme } from '../../design-system/src/theme'
@@ -1069,7 +1071,7 @@
     {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
       {#key organization}
         {#if view === 'serverSettings'}
-          <ServerSettings {organization} single={singleOrganization} />
+          {#key session.actorId}<ServerSettings {organization} single={singleOrganization} signIn={!!methods.authenticationPolicyAdministration} />{/key}
           {#if methods.authenticationPolicyAdministration && organization}
             {#key providerRevision}
               <AuthenticationPolicy {organization} server single={singleOrganization} onchanged={refreshProviderChoices} />
@@ -1090,6 +1092,17 @@
             {#key methods}
               <AuthenticationPolicy {organization} single={singleOrganization} testProviders={signInProviders}
                 providerAdministration={methods.providerAdministration} />
+            {/key}
+          {/if}
+        {/if}
+        {#if organization}
+          {#if view === 'serverSettings'}
+            <ManagedApplications {organization} level="server" />
+          {/if}
+          {#if view === 'organization' || singleOrganization}
+            {#key singleOrganization}
+              <ManagedApplications {organization} level="organization" single={singleOrganization} />
+              {#key session.actorId}<MemberSettings {organization} actor={session.actorId} />{/key}
             {/key}
           {/if}
         {/if}

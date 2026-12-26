@@ -1,5 +1,7 @@
 # FuzzyPeanut v2 status
 
+PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Audit visibility, standalone adoption, omission refusal and hosted qualification are still open.
+
 PRD 0052 R-6 standalone source transfers retry twice with the same repository and commit. The offline Docker check `bash tools/installer/tests/component-fetch.sh` passed on AMD64 for recovery, cache reuse, persistent failure and a mismatched commit. Extraction and suite qualification remain open.
 
 **PRD 0003 is integrated into local main at `b481a70` for controlled AMD64 development. PRD 0004 integrated into local main at `8863807` for private controlled development. PRD 0005 is integrated into local main at `5783f4c` for private controlled development. Production release remains blocked.** Checkpoint `7e46e7a` preserves the superseded Python prototypes and their verification evidence.

@@ -11,6 +11,19 @@ export type Layer = Value | {
   max?: number
 }
 
+export type PersonalLayer = Value | {
+  value: Value
+  locked?: false
+}
+
+export type PersonalSnapshot = Snapshot & {
+  values: Record<string, PersonalLayer | ResourceValues>
+}
+
+export type PersonalWrite = Write & {
+  values: Record<string, PersonalLayer | ResourceChanges | null>
+}
+
 export type ResourceId = string
 
 export type ResourceValues = {
@@ -27,7 +40,7 @@ export type Resolved = ResolvedItem | {
 
 export type ResolvedItem = {
   value: Value
-  source: 'server' | 'organization' | 'personal'
+  source: 'server' | 'organization' | 'personal' | null
   locked?: boolean
 } | ({
   value: string
@@ -38,7 +51,17 @@ export type ResolvedItem = {
   minSource: 'server' | 'organization' | 'personal' | null
   maxSource: 'server' | 'organization' | 'personal' | null
   value: number
+  valueSource?: 'server' | 'organization' | 'personal' | null
 } | null
+
+export type ManagedValues = Record<string, Layer>
+
+export type OrganizationSnapshot = {
+  revision: number
+  values: ManagedValues
+  existingSharedBooks?: number
+  inherited?: ManagedValues
+}
 
 export type Snapshot = {
   revision: number
@@ -63,16 +86,27 @@ export type Diagnosis = {
   }>
 }
 
-export type Conflict = {
+export type PersonalConflict = {
   code: 'STALE_REVISION' | 'REQUEST_ID_REUSED'
 } | {
   code: 'LIMIT_CONFLICT'
   min: number | null
   max: number | null
+}
+
+export type Conflict = PersonalConflict | {
+  code: 'STALE_CONFIRMATION'
 } | {
   code: 'LIMIT_CONFIRMATION_REQUIRED'
   confirmation: string
   organizations: string[]
+} | {
+  code: 'DELETION_CONFIRMATION_REQUIRED'
+  confirmation: string
+  members: number
+  items: number
+  graceDays: number
+  organizations?: string[]
 }
 
 export type ReadServerSettingsResponse = Snapshot
@@ -81,17 +115,17 @@ export type WriteServerSettingsRequest = Write
 
 export type WriteServerSettingsResponse = Snapshot
 
-export type ReadOrganizationSettingsResponse = Snapshot
+export type ReadOrganizationSettingsResponse = OrganizationSnapshot
 
 export type WriteOrganizationSettingsRequest = Write
 
 export type WriteOrganizationSettingsResponse = Snapshot
 
-export type ReadPersonalSettingsResponse = Snapshot
+export type ReadPersonalSettingsResponse = PersonalSnapshot
 
-export type WritePersonalSettingsRequest = Write
+export type WritePersonalSettingsRequest = PersonalWrite
 
-export type WritePersonalSettingsResponse = Snapshot
+export type WritePersonalSettingsResponse = PersonalSnapshot
 
 export type ReadEffectiveSettingsResponse = Effective
 
@@ -116,8 +150,8 @@ export function writeServerSettings(params: {path: string; organization: string;
   return operation<WriteServerSettingsResponse>(`${applicationSettingsPath(params.path)}/server`, {method: 'PUT', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }
 
-export function readOrganizationSettings(params: {path: string; organization: string}, options: OperationOptions = {}): Promise<ReadOrganizationSettingsResponse> {
-  return operation<ReadOrganizationSettingsResponse>(`${applicationSettingsPath(params.path)}/organization`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+export function readOrganizationSettings(params: {path: string; organization: string; includeInherited?: 'server'; includeSharedBooks?: 'count'}, options: OperationOptions = {}): Promise<ReadOrganizationSettingsResponse> {
+  return operation<ReadOrganizationSettingsResponse>(`${applicationSettingsPath(params.path)}/organization`, {method: 'GET', headers: {'X-FP-Organization': params.organization, 'X-FP-Include-Inherited': params.includeInherited, 'X-FP-Include-Shared-Books': params.includeSharedBooks}}, options)
 }
 
 export function writeOrganizationSettings(params: {path: string; organization: string; body: WriteOrganizationSettingsRequest}, options: OperationOptions = {}): Promise<WriteOrganizationSettingsResponse> {
