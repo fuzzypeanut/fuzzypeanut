@@ -11,7 +11,7 @@ This repository owns the platform. Use the [application and provider repositorie
 | `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| [Contacts](https://github.com/fuzzypeanut/contacts), [Calendar](https://github.com/fuzzypeanut/calendar), `components/mail`, `components/documents`, `components/spreadsheets`, `components/presentations`, `components/files` | The platform uses standalone Contacts and Calendar revisions pinned in `compat/suite.json`. PRD 0052 R-7 tracks removal of the other transitional copies. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. |
+| [Standalone suite components](../compat/suite.json) | The suite manifest selects the application revisions used by the installer. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. Transitional in-tree copies, where still present, are tracked by PRD 0052 R-7. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -101,7 +101,7 @@ Other entry points include:
 - `components/mail/tests/run.sh`
 - `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
 - `bash tools/distribution/qualify-ci.sh service calendar`
-- `components/documents/tests/run-backend.sh`
+- `bash tools/distribution/qualify-ci.sh service documents` invokes the tests from the selected Documents revision.
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`
 

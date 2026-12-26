@@ -17,10 +17,10 @@ The complete inventory and compatibility review is in [docs/licenses/](docs/lice
 
 | Component | Record |
 | --- | --- |
-| Documents frontend | [components/documents/THIRD_PARTY_FRONTEND.txt](components/documents/THIRD_PARTY_FRONTEND.txt), [LICENSING.md](components/documents/LICENSING.md) |
-| Documents backend (including rquickjs/QuickJS) | [components/documents/BACKEND_LICENSE_INVENTORY.tsv](components/documents/BACKEND_LICENSE_INVENTORY.tsv) |
-| Spreadsheets | [components/spreadsheets/docs/LICENSES.md](components/spreadsheets/docs/LICENSES.md), [DEPENDENCY_LICENSES.tsv](components/spreadsheets/DEPENDENCY_LICENSES.tsv), [THIRD_PARTY_FRONTEND.md](components/spreadsheets/THIRD_PARTY_FRONTEND.md) |
-| Presentations | [components/presentations/docs/LICENSES.md](components/presentations/docs/LICENSES.md), [THIRD_PARTY_FRONTEND.md](components/presentations/THIRD_PARTY_FRONTEND.md) |
+| Documents frontend | [components/documents/THIRD_PARTY_FRONTEND.txt](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/THIRD_PARTY_FRONTEND.txt), [LICENSING.md](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/LICENSING.md) |
+| Documents backend (including rquickjs/QuickJS) | [components/documents/BACKEND_LICENSE_INVENTORY.tsv](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/BACKEND_LICENSE_INVENTORY.tsv) |
+| Spreadsheets | [components/spreadsheets/docs/LICENSES.md](https://github.com/fuzzypeanut/spreadsheets/blob/a1d606e3f8221e2e0e9061394d608127c9e425d7/docs/LICENSES.md), [DEPENDENCY_LICENSES.tsv](https://github.com/fuzzypeanut/spreadsheets/blob/a1d606e3f8221e2e0e9061394d608127c9e425d7/DEPENDENCY_LICENSES.tsv), [THIRD_PARTY_FRONTEND.md](https://github.com/fuzzypeanut/spreadsheets/blob/a1d606e3f8221e2e0e9061394d608127c9e425d7/THIRD_PARTY_FRONTEND.md) |
+| Presentations | [components/presentations/docs/LICENSES.md](https://github.com/fuzzypeanut/presentations/blob/798b7e1edced8d5ed655d7e56ec29e7f6127377c/docs/LICENSES.md), [THIRD_PARTY_FRONTEND.md](https://github.com/fuzzypeanut/presentations/blob/798b7e1edced8d5ed655d7e56ec29e7f6127377c/THIRD_PARTY_FRONTEND.md) |
 | Container image SBOMs (SPDX) | `docs/evidence/**/*.spdx.json.gz` |
 
 ## Before binary releases
