@@ -1,16 +1,16 @@
 """OCI helpers of the release workflow (PRD 0040 R-2, R-3, R-6, R-7).
 
-  merge NAME TAG REVISION AMD64_ARCHIVE ARM64_ARCHIVE LAYOUT
-      Combine the two single-platform OCI archives of build-image.sh into one OCI image layout whose image index
-      lists both platforms with their BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
+  [--amd64-only] merge NAME TAG SOURCE REVISION AMD64_ARCHIVE [ARM64_ARCHIVE] LAYOUT
+      Combine the requested single-platform OCI archives of build-image.sh into one OCI image layout whose image index
+      lists each platform with its BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
       without exactly one linux image for its architecture, without both attestations, or whose image is not
-      labelled as a development release. Prints the multi-architecture index digest.
+      labelled as a development release from the expected repository and revision. Prints the multi-architecture index digest.
   reindex INDEX SERIAL DAYS
       Print INDEX unsigned, with a new serial, generatedAt now and expiresAt DAYS later (the weekly re-signing).
   revoked UNSIGNED PREVIOUS TRUST
       Print the unsigned index with the previous release's revoked versions carried forward, and the versions it
       lists that a publisher key no longer in TRUST signed marked revoked (R-11). PREVIOUS is its verified tree.
-  referrers DISCOVERED
+  [--amd64-only] referrers DISCOVERED
       Check `oras discover --format json` output: per platform, one notice bundle and one Trivy report.
 """
 from datetime import datetime, timedelta, timezone
@@ -23,7 +23,6 @@ import tarfile
 ARCHITECTURES = ("amd64", "arm64")
 INDEX = "application/vnd.oci.image.index.v1+json"
 NOTICE = "development release, not for production"
-SOURCE = "https://github.com/fuzzypeanut/fuzzypeanut"
 NOTICES_TYPE = "application/vnd.fuzzypeanut.notices.v1+tar"
 TRIVY_TYPE = "application/vnd.fuzzypeanut.trivy.v1+json"
 PLATFORM = "org.fuzzypeanut.platform"
@@ -42,7 +41,7 @@ def put(layout, content):
     return "sha256:" + digest, len(content)
 
 
-def platform_children(layout, archive, name, arch):
+def platform_children(layout, archive, name, arch, repository, revision):
     with tarfile.open(archive) as source:
         top = json.loads(source.extractfile("index.json").read())
         for member in source.getmembers():
@@ -59,7 +58,11 @@ def platform_children(layout, archive, name, arch):
         raise SystemExit(f"{name} {arch}: expected exactly one linux/{arch} image")
     image = images[0]
     config = json.loads(blob(layout, json.loads(blob(layout, image))["config"]))
-    if NOTICE not in config.get("config", {}).get("Labels", {}).get("org.opencontainers.image.description", ""):
+    labels = config.get("config", {}).get("Labels", {})
+    if (labels.get("org.opencontainers.image.source") != repository or
+            labels.get("org.opencontainers.image.revision") != revision):
+        raise SystemExit(f"{name} {arch}: expected {repository} at {revision}")
+    if NOTICE not in labels.get("org.opencontainers.image.description", ""):
         raise SystemExit(f"{name} {arch}: the image is not labelled as a {NOTICE}")
     predicates = set()
     for child in children:
@@ -76,17 +79,18 @@ def platform_children(layout, archive, name, arch):
     return children
 
 
-def merge(name, tag, revision, amd64, arm64, layout):
+def merge(name, tag, repository, revision, *paths):
+    *archives, layout = paths
     layout = Path(layout)
     (layout / "blobs" / "sha256").mkdir(parents=True)
     children = []
-    for arch, archive in zip(ARCHITECTURES, (amd64, arm64)):
-        children += platform_children(layout, archive, name, arch)
+    for arch, archive in zip(ARCHITECTURES, archives, strict=True):
+        children += platform_children(layout, archive, name, arch, repository, revision)
     index = {"schemaVersion": 2, "mediaType": INDEX, "manifests": children,
              "annotations": {"org.opencontainers.image.description": f"FuzzyPeanut {name}: {NOTICE}",
                              "org.opencontainers.image.version": tag,
                              "org.opencontainers.image.revision": revision,
-                             "org.opencontainers.image.source": SOURCE}}
+                             "org.opencontainers.image.source": repository}}
     digest, size = put(layout, json.dumps(index, separators=(",", ":")).encode())
     (layout / "oci-layout").write_text('{"imageLayoutVersion":"1.0.0"}')
     (layout / "index.json").write_text(json.dumps({
@@ -143,7 +147,12 @@ def referrers(path):
         raise SystemExit(f"Expected referrers {expected}, found {seen}")
 
 
-COMMANDS = {"merge": (merge, 6), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
+# Only an explicit qualification scope may reduce the archive or referrer set.
+if sys.argv[1:2] == ["--amd64-only"]:
+    ARCHITECTURES = ("amd64",)
+    del sys.argv[1]
+
+COMMANDS = {"merge": (merge, 5 + len(ARCHITECTURES)), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

@@ -25,7 +25,7 @@ browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # suite.sh forward follows the Services' current Pods only from when it starts, so restart it after Pods change.
 forwarder=
@@ -118,6 +118,9 @@ jq -e --arg operator "fp-application-$(scope_hash org.fuzzypeanut.mail)" '[.spec
     (map(select(.name | startswith("fp-generated-")) | .keys) == [["secret.mail-credential-key"]])' <<<"$mail" >/dev/null
 pass 'Files runs with its operator Secret and approved egress label, and Mail with its generated sealing key projected beside its operator Secret'
 postgres_evidence 'after install'
+kubectl -n fuzzypeanut-system get deployment admin -o json |
+    jq -e '.spec.template.metadata.labels["fuzzypeanut.io/component"] == "gateway"' >/dev/null
+pass 'the administrative Gateway is a permitted client of enrolled workloads'
 agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i get secrets || true)" == no ]]
 [[ "$(kubectl --as="$agent" -n fuzzypeanut-system auth can-i get secrets || true)" == no ]]
@@ -128,6 +131,7 @@ forward
 bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
+browser settings
 browser apps
 # PRD 0031 acceptance 1 (IN-8) on Kubernetes: a second local source offers a plugin that needs a database and an
 # administrator secret; the administrator adds and installs it in the Shells only. The operator copies the source into
@@ -233,6 +237,35 @@ pass 'rerunning install on a finished Helm installation changed nothing'
 
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
+# Simulate kubelet image garbage collection while a workload is stopped.
+# Remove only this test's locally built Contacts tag and approved digest alias.
+contacts_image=$(sed -n '5p' "$FP_HOME/state/workload-contacts")
+[[ "$contacts_image" =~ ^docker[.]io/fuzzypeanut-contacts@sha256:[0-9a-f]{64}$ ]]
+contacts_reference=docker.io/library/${contacts_image#docker.io/}
+$FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$contacts_reference") ]]
+# Also check the window between submission and readiness. The rollout client
+# here reports a miss until the real node has the exact alias again.
+(
+    home=$FP_HOME
+    auth_services=()
+    check_shells() { :; }
+    source tools/installer/kubernetes.sh
+    fp_source=local
+    FP_SECRETS_DIR=$FP_HOME/runtime
+    FP_SUITE_TAG=$(cat "$FP_HOME/tag")
+    kubectl() {
+        [[ "$*" == *" rollout status deployment/$contacts_host "* ]] || exit 1
+        node_ctr images ls -q "name==$contacts_reference" | grep -Fx "$contacts_reference" >/dev/null
+    }
+    contacts_host=$(sed -n '2p' "$FP_HOME/state/workload-contacts")
+    workload_ready "$contacts_host" contacts "$contacts_image" "$FP_SUITE_TAG"
+)
+# Restart also needs the platform images, before application reconciliation.
+controller_image="docker.io/library/fuzzypeanut-deployment-controller:$(cat "$FP_HOME/tag")"
+$FP_CTR -n k8s.io images rm "$controller_image" >/dev/null
+[[ -z $($FP_CTR -n k8s.io images ls -q "name==$controller_image") ]]
+$FP_CTR -n k8s.io images rm "$contacts_reference" "docker.io/library/fuzzypeanut-contacts:$(cat "$FP_HOME/tag")" >/dev/null
 bash "$suite" start
 workloads_running 'after stop and start'
 forward
@@ -298,8 +331,13 @@ old=$(git rev-parse --short=12 HEAD)
 git worktree add --detach "$work/newer" HEAD >/dev/null
 sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
     "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
+# Bump the provider alone. The updater must retain and restore its unchanged required consumer too.
+manifest="$work/newer/compat/suite.json"
+jq '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) |=
+    (split(".") | .[-1] |= (tonumber + 1 | tostring) | join("."))' "$manifest" >"$work/suite.json"
+cp "$work/suite.json" "$manifest"
 git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
-    commit -q -am 'Qualification: a chart change'
+    commit -q -sam 'Qualification of a chart change and Contacts replacement with Calendar installed'
 new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
 marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
 [[ -z "$(marker)" ]]
@@ -307,16 +345,15 @@ marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.
 setsid bash "$work/newer/$suite" update >"$work/interrupted.out" 2>&1 &
 updater=$!
 for _ in $(seq 1 3600); do
-    [[ "$(cat "$FP_HOME/tag")" == "$new" ]] && break
+    grep -q 'Retired the affected applications and retained their data' "$work/interrupted.out" && break
     kill -0 "$updater" 2>/dev/null || { cat "$work/interrupted.out"; echo 'The update ended before it could be interrupted.' >&2; exit 1; }
     sleep 1
 done
-[[ "$(cat "$FP_HOME/tag")" == "$new" ]]
-sleep 5
+grep -q 'Retired the affected applications and retained their data' "$work/interrupted.out"
 kill -KILL -- "-$updater"
 wait "$updater" 2>/dev/null || true
 [[ -f "$FP_HOME/update-in-progress" ]]
-pass "killed update $old -> $new after the platform was migrated, while it was starting"
+pass "killed update $old -> $new after Calendar and Contacts were retired"
 if bash "$work/newer/$suite" update >"$work/recovery.out" 2>&1; then cat "$work/recovery.out"; exit 1; fi
 cat "$work/recovery.out" | tee -a "$results"
 [[ $(cat "$FP_HOME/tag") == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
@@ -328,6 +365,10 @@ browser verify
 foreign_intact
 pass 'the next update rolled the interrupted update back to the earlier revision and its chart, with the account and data'
 
+bash "$suite" status >/dev/null
+mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
+[[ -n "$mail_fence" ]]
+calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
 started=$(date +%s)
 bash "$work/newer/$suite" update | tee "$work/update.out"
 measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
@@ -336,6 +377,13 @@ forward
 bash "$work/newer/$suite" health
 browser signin
 browser apps
+bash "$work/newer/$suite" status >/dev/null
+[[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
+[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
+grep -q '^    contacts -> ' "$work/update.out"
+grep -q '^    calendar -> ' "$work/update.out"
+[[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]
+browser replaced calendar
 browser verify
 pass "update to $new applied its chart and kept the account and data, and every application opens"
 started=$(date +%s)
@@ -468,14 +516,9 @@ forward
 # Issue #124: Ledger reinstalls from Available plugins after a retained uninstall and after a purge (reinstall.sh).
 # The Registry's operator CLI runs as suite.sh's operator does: a one-off Pod of the Registry's own spec with the
 # operator Secret, which completes before its output is read.
-registry_catalog() {
-    local pod phase input="" status=0
-    pod="fp-test-op-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
-    if [[ "$1" == --input ]]; then
-        input=$2
-        shift 2
-        kubectl -n fuzzypeanut-system create secret generic "$pod" --from-file=file="$input" >/dev/null
-    fi
+registry_catalog_manifest() {
+    local pod=$1 input=$2
+    shift 2
     kubectl -n fuzzypeanut-system get deployment registry -o json | jq -c --arg pod "$pod" --arg input "$input" '
         {apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: {"app.kubernetes.io/name": "operator",
             "app.kubernetes.io/part-of": "fuzzypeanut"}}, spec: (.spec.template.spec
@@ -487,7 +530,23 @@ registry_catalog() {
                 + if $input == "" then [] else [{name: "input", mountPath: "/input", readOnly: true}] end)
         | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]
             + if $input == "" then [] else [{name: "input", secret: {secretName: $pod, defaultMode: 288}}] end
-        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' --args "$@" |
+        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' --args -- "$@"
+}
+
+# Base64url public keys can start with a dash. Without an option terminator,
+# jq treats -V as a version request and kubectl receives text instead of a Pod.
+registry_catalog_manifest fp-test-render "" purge bind-owner household registration net.example.ledger ledger-retained -V |
+    jq -e '.kind == "Pod" and .spec.containers[0].args[-1] == "-V"' >/dev/null
+
+registry_catalog() {
+    local pod phase input="" status=0
+    pod="fp-test-op-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+    if [[ "$1" == --input ]]; then
+        input=$2
+        shift 2
+        kubectl -n fuzzypeanut-system create secret generic "$pod" --from-file=file="$input" >/dev/null
+    fi
+    registry_catalog_manifest "$pod" "$input" "$@" |
         kubectl -n fuzzypeanut-system create -f - >/dev/null
     for _ in $(seq 1 180); do
         phase=$(kubectl -n fuzzypeanut-system get pod "$pod" -o jsonpath='{.status.phase}')

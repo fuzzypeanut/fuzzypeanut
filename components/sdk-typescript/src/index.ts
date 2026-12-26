@@ -13,6 +13,7 @@ import * as appearance from './appearance.js'
 import * as configuration from './plugin-configuration.js'
 export {shell, appearance}
 export * as settings from './settings.js'
+export * as pluginSettings from './plugin-settings.js'
 export {configuration as pluginConfigurationContract}
 
 export interface AuthenticationMethods {
@@ -78,7 +79,7 @@ export const localSession = {
   logout: () => shell.localLogout()
 }
 
-export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
+export interface ApplicationSummary { pluginId: string; label: string; entryDigest: string | null; navigationParent?: string; hasSettings?: boolean; configurationPath?: string | null; optionalCapabilities?: Record<string, string> }
 /** A contextual action this member may use (contracts/contextual-actions-v1.md). */
 export interface ContextualAction { id: string; host: string; point: string; pointVersion: string; provider: string; label: string; order: number; handler: string; context: string[] }
 /** Field constraints of a served point, from its signed version 1 contract. */
@@ -130,7 +131,11 @@ export interface MountContext {
    * own extension points into `element`, and keeps them current. `values` is called at the moment of a click. Returns
    * the function that removes the menu. Absent when the Shell offers no contextual actions.
    */
-  actions?: {mount(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}): () => void}
+  actions?: {
+    mount(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}): () => void
+    /** Current member-authorized contributors to this host's point, once per provider. Returns an unsubscribe function. */
+    subscribeProviders?: (point: string, listener: (providers: readonly string[]) => void) => () => void
+  }
   /** A one-shot contextual action this application contributed and the member chose. The values are untrusted input. */
   action?: Readonly<{handler: string; values: Readonly<Record<string, string>>}>
   signal: AbortSignal
@@ -223,12 +228,7 @@ export interface ManagedAccount extends AccountStatus {
   canManageAdministrators?: boolean
   administratorEligible?: boolean
 }
-export interface AuthenticationPolicy {
-  revision: number
-  restricted: boolean
-  currentProvider: string
-  providers: {id:string; enabled:boolean; allowed:boolean}[]
-}
+export type AuthenticationPolicy = shell.ReadOrganizationAuthenticationPolicyResponse
 export interface PluginAdministrationCatalog {
   generation: number
   plugins: {pluginId:string; name?:string; publisher?:string; candidate:string; architecture:string}[]
@@ -363,6 +363,7 @@ export interface InstallReview {
   publisher?: string | null
   description?: string | null
   permissions: {id: string; optional: boolean; description?: string | null}[]
+  providers?: shell.ChangeAvailablePluginsResponse['providers']
   frontend: boolean
   routes: {routeId: string; action: string}[]
   services: {id: string; audit: boolean; database: boolean}[]
@@ -476,6 +477,11 @@ export const administration = {
     shell.readPluginAdministrationCatalog({organization}, {signal}),
   disablePlugin: (organization: string, pluginId: string, generation: number, requestId: string, signal?: AbortSignal) =>
     shell.disablePlugin({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: {pluginId}}, {signal}),
+  serverAuthenticationPolicy: (organization: string, signal?: AbortSignal) =>
+    shell.readServerAuthenticationPolicy({organization}, {signal}),
+  setServerAuthenticationPolicy: (organization: string, body: shell.UpdateServerAuthenticationPolicyRequest,
+    revision: number, requestId: string, signal?: AbortSignal) =>
+    shell.updateServerAuthenticationPolicy({organization, ifMatch: etag(revision), idempotencyKey: requestId, body}, {signal}),
   authenticationPolicy: (organization: string, signal?: AbortSignal): Promise<AuthenticationPolicy> =>
     shell.readOrganizationAuthenticationPolicy({organization}, {signal}),
   beginProviderSignInTest: (organization: string, providerId: string, signal?: AbortSignal) =>

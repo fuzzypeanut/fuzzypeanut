@@ -95,9 +95,9 @@ async fn establish_session(db: &PgPool, claims: Claims) -> Result<Establishment>
     }
     let binding = sqlx::query_as::<_, (Uuid, i64, i64)>("
         SELECT u.id,p.revision,u.session_generation FROM identity_binding b
-        JOIN canonical_user u ON u.id=b.user_id JOIN provider p ON p.id=b.provider_id
+        JOIN canonical_user u ON u.id=b.user_id JOIN sign_in_provider p ON p.id=b.provider_id
         WHERE b.issuer=$1 AND b.subject=$2 AND p.id=$3 AND p.asserting_workload=$4
-          AND p.enabled AND b.enabled AND u.enabled")
+          AND b.enabled AND u.enabled")
         .bind(issuer).bind(&claims.sub).bind(provider).bind(&claims.iss)
         .fetch_optional(&mut *tx).await?;
     let Some((actor, revision, account_generation)) = binding else {
@@ -178,7 +178,7 @@ async fn enabled_providers(State(app): State<Arc<App>>, headers: HeaderMap) -> R
         Err(_) => return unavailable(),
     }
     let enabled: Result<Vec<String>,_> = sqlx::query_scalar(
-        "SELECT coalesce(array_agg(id::text ORDER BY id),'{}') FROM provider WHERE enabled").fetch_one(&app.db).await;
+        "SELECT coalesce(array_agg(id::text ORDER BY id),'{}') FROM sign_in_provider").fetch_one(&app.db).await;
     match enabled {
         Ok(providers) => response(StatusCode::OK,json!({"providers":providers})),
         Err(_) => unavailable(),
@@ -397,6 +397,9 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         }
     }
     let Some((issuer,key,key_id)) = &app.delegation else { return unavailable() };
+    // Start the revocation window before reading session state. Leave a second
+    // of the five-second bound for the downstream check and its response.
+    let checked_at = Utc::now().timestamp();
     let (actor,expires,_) = match current_session(&app.db,digest,Some(&body.organization_id)).await {
         Ok(Some(actor)) => actor,
         Ok(None) => return unauthorized(),
@@ -415,7 +418,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
         json!({"accountId":target.account_id,"requestId":target.request_id,"revision":target.revision,"eligible":eligible})
     } else { serde_json::Value::Null };
     let now = Utc::now().timestamp();
-    let expiry = (now+5).min(claims.exp).min(expires.timestamp());
+    let expiry = (checked_at+4).min(claims.exp).min(expires.timestamp());
     if expiry <= now {
         return unauthorized();
     }
@@ -423,7 +426,7 @@ async fn delegate(State(app): State<Arc<App>>, headers: HeaderMap,
     header.kid = key_id.clone();
     let token = encode(&header,&json!({
         "iss":issuer,"aud":"fp.authorization","sub":actor,"jti":Uuid::new_v4(),
-        "iat":now,"nbf":now,"exp":expiry,"scope":"authorization:check",
+        "iat":checked_at,"nbf":checked_at,"exp":expiry,"scope":"authorization:check",
         "organization_id":body.organization_id,"action":body.action,"resource_owner":body.resource_owner,
         "resource_type":body.resource_type,"resource_id":body.resource_id,"capability_version":body.capability_version,
         "delegated_by":claims.iss,"membership":membership,"command_digest":body.command_digest
@@ -536,7 +539,7 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/bindings/migrate-federated", post(change_federated_binding))
                 .route("/internal/v1/identity/providers/enabled", post(enabled_providers))
                 .route("/internal/v1/identity/sessions/lookup", post(lookup))
-                .route("/internal/v1/identity/appearance", post(appearance::preferences))
+                .route("/internal/v1/identity/appearance", post(appearance::preferences).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/sessions/revoke", post(revoke))
                 .route("/internal/v1/identity/sessions/verify-provider", post(verify_provider_session))
                 .route("/internal/v1/identity/sessions/revoke-others", post(revoke_other_sessions))
@@ -553,6 +556,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/identity/provider-administration",
                     post(accounts::provider_administration).layer(DefaultBodyLimit::max(4096)))
                 .route("/internal/v1/identity/provider-test",post(record_provider_test))
+                .route("/internal/v1/identity/server-authentication",
+                    post(accounts::server_authentication).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/organization-authentication",
                     post(accounts::organization_authentication).layer(DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/identity/delegations", post(delegate))

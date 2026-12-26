@@ -17,19 +17,33 @@ struct Admission {
     action: String,
     resource: policy::Resource,
     group_ids: HashSet<String>,
+    // A current-member admission alone never authorizes a diagnostic target.
+    #[serde(default)]
+    settings_diagnosis: bool,
 }
 
-fn admitted(path: &Path, request: &GroupCheck) -> Result<bool> {
+pub(super) enum Purpose { CurrentMember, SettingsDiagnosis }
+
+pub(super) fn requested(groups: &[String]) -> Option<HashSet<String>> {
+    if groups.is_empty() || groups.len() > 32 || !groups.iter().all(|group| policy::bounded(group, 128)) {
+        return None;
+    }
+    let unique: HashSet<_> = groups.iter().cloned().collect();
+    (unique.len() == groups.len()).then_some(unique)
+}
+
+pub(super) fn admitted(path: &Path, check: &Check, groups: &HashSet<String>, purpose: Purpose) -> Result<bool> {
     let mut bytes = Vec::new();
     fs::File::open(path)?.take(128 * 1024 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 128 * 1024, "group check policy too large");
     let entries: Vec<Admission> = serde_json::from_slice(&bytes)?;
     ensure!(entries.len() <= 128, "too many group check admissions");
     Ok(entries.iter().any(|entry| {
-        entry.organization_id == request.check.organization_id
-            && entry.action == request.check.action
-            && entry.resource == request.check.resource
-            && request.group_ids.iter().all(|id| entry.group_ids.contains(id))
+        (matches!(purpose, Purpose::CurrentMember) || entry.settings_diagnosis)
+            && entry.organization_id == check.organization_id
+            && entry.action == check.action
+            && entry.resource == check.resource
+            && groups.is_subset(&entry.group_ids)
     }))
 }
 
@@ -50,25 +64,17 @@ pub(super) async fn check(
     let Ok(Json(request)) = supplied else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };
-    let unique: HashSet<_> = request.group_ids.iter().cloned().collect();
     let check = &request.check;
-    if !check.valid() || request.group_ids.is_empty() || request.group_ids.len() > 32
-        || unique.len() != request.group_ids.len()
-        || !request.group_ids.iter().all(|group| policy::bounded(group, 128))
-    {
+    let Some(unique) = requested(&request.group_ids).filter(|_| check.valid()) else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
-    }
-    if claims.organization_id != check.organization_id || check.resource.organization_id != check.organization_id
-        || claims.action != check.action || claims.resource_owner != check.resource.owner
-        || claims.resource_type != "platform.route" || claims.resource_type != check.resource.r#type
-        || claims.resource_id != check.resource.id || claims.capability_version != check.resource.capability_version
-    {
+    };
+    if !claims.matches_route(check) {
         return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
     }
     let Some(path) = &app.group_check_policy else {
         return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED");
     };
-    match admitted(path, &request) {
+    match admitted(path, check, &unique, Purpose::CurrentMember) {
         Ok(true) => {}
         Ok(false) => return failure(StatusCode::FORBIDDEN, "ACCESS_DENIED"),
         Err(_) => return unavailable(),

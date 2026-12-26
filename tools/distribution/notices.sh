@@ -71,6 +71,9 @@ fi
 if [[ $# -gt 0 ]]; then
     mkdir -p "$work/tree"
     cp -a "$source/components" "$work/tree/"
+    if [[ "$component" == shell ]]; then
+        install -D -m 0644 "$source/contracts/settings/core-appearance-v1.json" "$work/tree/contracts/settings/core-appearance-v1.json"
+    fi
     docker run --rm --user "$uid" -e HOME=/tmp -e npm_config_cache=/tmp/npm -v "$work/tree:/work" \
         -v "$tools:/tools:ro" -v "$work/in:/out" -w "/work/components/$component" "$node" sh -ec '
         npm ci --no-audit --no-fund --loglevel=error

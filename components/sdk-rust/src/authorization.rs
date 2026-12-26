@@ -88,20 +88,67 @@ pub struct GroupMembershipDecision {
     pub policy_revision: u64,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsPermission {
+    Server,
+    Organization,
+    Diagnose,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsPermissionCheck {
+    pub check: AuthorizationCheck,
+    pub permission: SettingsPermission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosisGroupAccessCheck {
+    pub check: AuthorizationCheck,
+    pub member_id: String,
+    pub group_ids: Vec<String>,
+}
+
 pub const OPERATIONS: &[&str] = &[
     "checkCurrentGroupMembership",
+    "checkSettingsPermission",
+    "checkDiagnosisGroupAccess",
     "checkAuthorization",
 ];
 
 pub const PATH_CHECK: &str = "/api/v1/authorization/check";
+pub const PATH_SETTINGS: &str = "/api/v1/authorization/settings/check";
+pub const PATH_DIAGNOSIS_GROUPS: &str = "/api/v1/authorization/settings/diagnosis/group-access";
 pub const PATH_GROUPS: &str = "/api/v1/authorization/group-membership/check";
 
 impl Client {
     pub async fn check_authorization(&self, check: &AuthorizationCheck, proof: &str)
         -> Result<AuthorizationDecision, Error>
     {
+        self.authorization_decision(PATH_CHECK, check, proof).await
+    }
+
+    pub async fn check_settings_permission(&self, check: &SettingsPermissionCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_SETTINGS, check, proof).await
+    }
+
+    pub async fn check_diagnosis_group_access(&self, check: &DiagnosisGroupAccessCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_DIAGNOSIS_GROUPS, check, proof).await
+    }
+
+    async fn authorization_decision(&self, path: &str, check: &impl Serialize, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
         let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
-        let decision: AuthorizationDecision = self.request(Method::POST, PATH_CHECK, proof, Some(&payload), None).await?;
+        let decision: AuthorizationDecision = self.request(Method::POST, path, proof, Some(&payload), None).await?;
         if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision) {
             return Err(Error::InvalidDecision);
         }
