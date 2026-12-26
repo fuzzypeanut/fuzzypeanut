@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
@@ -37,7 +37,10 @@ jobs:
             if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
               jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
             sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
-            sudo systemctl restart docker
+            sudo systemctl restart docker || {
+              sudo journalctl -u docker.service -n 50 --no-pager
+              exit 1
+            }
           fi
       - name: Build the browser test image before applying the cap
         run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
@@ -53,9 +56,22 @@ jobs:
             jq '.["cgroup-parent"] = "fpsmall.slice"' > "$RUNNER_TEMP/fp-daemon.json"
           sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
           sudo systemctl daemon-reload
-          sudo systemctl restart containerd docker
-          systemctl show -p ControlGroup containerd docker
-          cat /sys/fs/cgroup/fpsmall.slice/memory.max /sys/fs/cgroup/fpsmall.slice/memory.swap.max
+          # The image-store switch above may already have restarted Docker on a freshly booted runner.
+          # Clear the unit start counters before the planned restart. Fail on any actual restart error.
+          sudo systemctl reset-failed containerd.service docker.service
+          sudo systemctl restart containerd docker || {
+            sudo journalctl -u containerd.service -u docker.service -n 50 --no-pager
+            exit 1
+          }
+          for unit in containerd docker; do
+            group=$(systemctl show -p ControlGroup --value "$unit")
+            echo "$unit: $group"
+            [[ "$group" == "/fpsmall.slice/$unit.service" ]]
+          done
+          slice=/sys/fs/cgroup/fpsmall.slice
+          cat "$slice/memory.max" "$slice/memory.swap.max"
+          [[ $(cat "$slice/memory.max") == 4294967296 ]]
+          [[ $(cat "$slice/memory.swap.max") == 0 ]]
           # Prove a container lands under the cap and the prepared browser image survived the restart.
           probe=$(docker run -d --entrypoint sleep fp-ci-browser:local 60)
           ls -d /sys/fs/cgroup/fpsmall.slice/docker-"$probe".scope

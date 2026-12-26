@@ -210,10 +210,20 @@ mod settings_declaration_tests {
             (3, "private", json!("true")),
             (3, "choices", json!(["week", "week"])),
             (4, "value", json!(false)),
+            (5, "type", json!("number")),
+            (6, "levels", json!(["organization"])),
+            (7, "perResource", json!("not a type")),
+            (8, "levels", json!(["server", "organization"])),
+            (8, "rule", json!("override")),
         ] {
             let mut invalid = app.clone();
             invalid["settings"][index][key] = value;
             assert_eq!(validate_manifest(&schema, invalid).err(), Some("INVALID_MANIFEST"), "{index} {key}");
+        }
+        for key in ["referenceType", "perResource"] {
+            let mut foreign = app.clone();
+            foreign["settings"][7][key] = json!("org.fuzzypeanut.calendarx.other");
+            assert_eq!(validate_manifest(&schema, foreign).err(), Some("NAMESPACE_VIOLATION"), "{key}");
         }
         let mut duplicate = app.clone();
         duplicate["settings"][1]["id"] = settings[0]["id"].clone();

@@ -1,0 +1,37 @@
+{
+  "palette": {
+    "id": "fp.shell.palette", "title": "Workspace palette",
+    "description": "Choose a built-in palette or supply a custom theme as JSON.",
+    "levels": ["server", "organization", "personal"], "type": "text", "rule": "override"
+  },
+  "font": {
+    "id": "fp.shell.font", "title": "Interface typography",
+    "description": "Select the font for the workspace.",
+    "levels": ["server", "organization", "personal"], "type": "choice", "choices": ["system", "sans", "serif"], "rule": "override"
+  },
+  "mode": {
+    "id": "fp.shell.appearance", "title": "Color mode",
+    "description": "Follow the device preference or use a light or dark interface.",
+    "levels": ["personal"], "type": "choice", "choices": ["system", "light", "dark"]
+  },
+  "density": {
+    "id": "fp.shell.density", "title": "Density",
+    "description": "Choose how much space appears between controls.",
+    "levels": ["personal"], "type": "choice", "choices": ["compact", "standard", "comfortable"]
+  },
+  "navigation": {
+    "id": "fp.shell.navigation.expanded", "title": "Expand workspace navigation",
+    "description": "Open the navigation pane when entering this workspace.",
+    "levels": ["personal"], "type": "boolean"
+  },
+  "signIn": {
+    "id": "fp.identity.sign-in.providers", "title": "Allowed sign-in providers",
+    "description": "The server limits which enabled providers can be used for sign-in. Each organization can narrow this list further.",
+    "levels": ["server", "organization"], "type": "list", "rule": "limit"
+  },
+  "organizationName": {
+    "id": "fp.authorization.organization.name", "title": "Organization display name",
+    "description": "Set the name members see in the workspace selector.",
+    "levels": ["organization"], "type": "text"
+  }
+}

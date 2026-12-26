@@ -9,6 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 default_app=${2:-}
 # Use the installer pins and each repository's own test entry points.
 source tools/installer/components.sh
+source tools/distribution/qualification-images.sh
 export FP_PLATFORM_DIR="$PWD"
 app=
 case "${1:-}:$default_app" in
@@ -25,6 +26,7 @@ case "$default_app" in
 esac
 build() {
     local context=$1 dockerfile=$2 tag=$3
+    qualification_bases "$dockerfile"
     awk '{print} /^FROM .* AS .*$/ {print "ENV CARGO_BUILD_JOBS=4"}' "$dockerfile" >"$work/Dockerfile"
     docker build -f "$work/Dockerfile" -t "$tag" "${@:4}" "$context"
 }
@@ -37,6 +39,7 @@ build_provider() {
 }
 # Checks, tests and builds an application frontend into $work/tree/app/dist.
 build_frontend() {
+    qualification_bases "$app_source/Web.Dockerfile"
     mkdir -p "$work/tree/app/dist"
     docker build -f "$app_source/Web.Dockerfile" -t fp-ci-web:local "$app_source"
     local cid
@@ -128,6 +131,7 @@ case "${1:-}" in
     # Rust unit tests of one component, in its pinned build image.
     case "$default_app" in deployment-controller|authorization|gateway|registry|contacts-starter|identity|files) ;; *) echo "No unit suite for $default_app" >&2; exit 2 ;; esac
     if [[ -n "$app" ]]; then
+      qualification_bases "$app_source/Dockerfile"
       docker build --target test "$app_source"
       exit 0
     fi
@@ -171,14 +175,16 @@ case "${1:-}" in
         npm run build
         node --test tests/wire.mjs
         npm pack --pack-destination /packages
-        tar -tzf /packages/fuzzypeanut-sdk-*.tgz | grep -qx package/LICENSE
+        for file in LICENSE NOTICE; do
+            tar -xOzf /packages/fuzzypeanut-sdk-*.tgz "package/$file" | cmp "/work/$file" -
+        done
         cp -R /work/components/design-system /tmp/w/components/
         cd /tmp/w/components/design-system
         npm pack --pack-destination /packages
         mkdir /tmp/consumer
         cd /tmp/consumer
         tar -xzf /packages/fuzzypeanut-design-system-*.tgz
-        cmp /work/LICENSE package/LICENSE
+        for file in LICENSE NOTICE; do cmp "/work/$file" "package/$file"; done
         cp -R /work/components/design-system/tests package/
         node --test package/tests/theme.mjs
         node --input-type=module < /work/tools/distribution/check-design-exports.mjs
@@ -189,17 +195,22 @@ case "${1:-}" in
       "$rust" sh -ec '
         cargo test --locked -j 4
         cargo package --locked --allow-dirty -j 4
-        tar -tzf /target/package/fuzzypeanut-sdk-*.crate | grep -q "^fuzzypeanut-sdk-[0-9.]*/LICENSE$"
         cd office-provider
         cargo package --locked --allow-dirty -j 4
-        tar -tzf /target/package/fp-office-provider-*.crate | grep -q "^fp-office-provider-[0-9.]*/LICENSE$"
+        for crate in fuzzypeanut-sdk fp-office-provider; do
+            for file in LICENSE NOTICE; do
+                tar -xOzf /target/package/"$crate"-*.crate --wildcards "$crate-*/$file" | cmp "/work/$file" -
+            done
+        done
       '
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/sdk-python:/source:ro" \
-      -v "$work/packages:/packages" "$python" sh -ec '
+      -v "$work/packages:/packages" -v "$PWD/LICENSE:/LICENSE:ro" -v "$PWD/NOTICE:/NOTICE:ro" "$python" sh -ec '
         cp -R /source /tmp/sdk-python
         python -m pip wheel --disable-pip-version-check --no-cache-dir --no-deps /tmp/sdk-python -w /packages
-        python -m zipfile -l /packages/fuzzypeanut_sdk-*.whl | grep -q "dist-info/licenses/LICENSE"
+        python -m zipfile -e /packages/fuzzypeanut_sdk-*.whl /tmp/wheel
+        for file in LICENSE NOTICE; do cmp "/$file" /tmp/wheel/*.dist-info/licenses/"$file"; done
       '
+    echo "PASS packaged LICENSE and NOTICE match the project in both npm packages, both crates and the wheel"
     ls -l "$work/packages" "$work/target/package"
     ;;
   browser)
@@ -222,11 +233,13 @@ case "${1:-}" in
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
     failed=()
-    for modes in '' \
+    for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
         'FP_TEST_CONTEXTUAL_ACTIONS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_SERVER_SETTINGS=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PLUGIN_DISABLE=1 FP_TEST_PLUGIN_UNINSTALL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1' \

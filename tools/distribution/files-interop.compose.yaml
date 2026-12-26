@@ -13,7 +13,9 @@ services:
   audit:
     image: "fp-mx-qual-audit:${FP_QUAL_TAG}"
     networks: [postgres, connected]
-  registry: {image: "fp-mx-qual-registry:${FP_QUAL_TAG}"}
+  registry:
+    image: "fp-mx-qual-registry:${FP_QUAL_TAG}"
+    environment: {FP_REGISTRY_PACKAGE_ARCH: "${FP_QUAL_ARCH:?}"}
   app:
     image: "fp-mx-qual-shell:${FP_QUAL_TAG}"
     ports: !override ["127.0.0.1:48443:8443"]

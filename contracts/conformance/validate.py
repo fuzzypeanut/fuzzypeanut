@@ -72,6 +72,25 @@ def main():
         manifest.validate(mutate(examples[case["base"]], case["patch"]))
     print(f"PASS structural eligibility of {len(vectors)} registry vectors")
 
+    core = read("settings/core-appearance-v1.json")
+    if len({entry["id"] for entry in core.values()}) != len(core):
+        raise ValueError("duplicate core setting ID")
+    # Identity limits an existing list of providers by intersection. The
+    # application settings API continues to accept only numeric limits.
+    sign_in = core.pop("signIn")
+    manifest.validate(dict(examples["application"], settings=list(core.values())))
+    properties = manifest.schema["$defs"]["setting"]["properties"]
+    for field in ("title", "description"):
+        Draft202012Validator(properties[field]).validate(sign_in[field])
+    if {k: v for k, v in sign_in.items() if k not in ("title", "description")} != {
+        "id": "fp.identity.sign-in.providers", "type": "list", "rule": "limit",
+        "levels": ["server", "organization"],
+    }:
+        raise ValueError("invalid Identity sign-in declaration")
+    if manifest.is_valid(dict(examples["application"], settings=[sign_in])):
+        raise ValueError("application manifest accepted a nonnumeric limit")
+    print(f"PASS {len(core) + 1} core appearance, profile and sign-in declarations")
+
     settings = read("fixtures/settings-declarations.json")
     application = dict(examples["application"], settings=settings)
     manifest.validate(application)
@@ -92,6 +111,14 @@ def main():
         [["replace", "/settings/2/type", "boolean"]],
         [["replace", "/settings/3/choices", []]],
         [["replace", "/settings/3/private", "false"]],
+        [["replace", "/settings/5/referenceType", ""]],
+        [["replace", "/settings/5/type", "boolean"]],
+        [["replace", "/settings/6/levels", ["organization"]]],
+        [["replace", "/settings/6/levels", ["organization", "personal"]], ["add", "/settings/6/rule", "merge"]],
+        [["replace", "/settings/7/perResource", "not a type"]],
+        [["replace", "/settings/8/levels", ["server", "organization"]]],
+        [["replace", "/settings/8/rule", "override"]],
+        [["add", "/settings/8/referenceType", "org.fuzzypeanut.calendar.item"]],
         [["replace", "/settings", None]],
     ]
     for patch in invalid_settings:

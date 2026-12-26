@@ -1,5 +1,18 @@
 # FuzzyPeanut Gateway
 
+The Administration origin exposes [server appearance](../../contracts/shell/appearance-v1.openapi.yaml)
+at `/api/v1/admin/server-appearance`. GET returns the server revision as an ETag.
+PUT takes that ETag in `If-Match`, a UUID in `Idempotency-Key` and a policy or JSON
+null to clear it. Both requests require a session and `X-FP-Organization`.
+Authorization checks `platform.settings.server.manage` in the installation
+administration organization. Identity signs the digest of each write command.
+
+The workspace reads and writes personal appearance and navigation at
+`/api/v1/session/personal-appearance`. Both requests require a current session
+and membership in the organization named by `X-FP-Organization`. PUT takes the
+revision in the body and a UUID in `Idempotency-Key`. A locked palette or font
+cannot be changed here. The account-wide endpoint remains available to older clients.
+
 The private gateway listens on HTTPS with a dedicated Registry key, a
 dedicated Identity delegation key and no deployment API credentials. Mount
 the listener key and certificate at `/run/fp/tls.key` and `/run/fp/tls.crt`.
@@ -22,6 +35,8 @@ an `accountAdministrationKey` signer entry using the same format as
 Gateway secret for Compose or Helm. Admit the public key in Identity for
 `identity:administer-accounts` and provision account administrators through
 the protected Identity operator path.
+
+For server sign-in limits, enable authentication policy administration, grant `platform.settings.server.manage` in Authorization's `FP_SETTINGS_ADMIN_ORGANIZATION` and admit the administrative signer for `identity:administer-server-provider-policy`. Identity also checks current installation account administration. Set `localProviderId` alongside `localAuth` on both Gateways to the local provider ID configured in Identity. Without this ID a legacy Gateway skips the local provider check before submitting credentials and refuses to configure a server restriction. Identity still enforces the policy when establishing a session. The complete-suite installer sets this on both deployment targets. Provider enrollment, activation and multi-factor requirements are unchanged.
 
 Enable native organization sign-in policy with `authenticationPolicyAdministration: true` on the administrative origin. Admit the dedicated administrative signer for `identity:administer-provider-policy` and provision the scoped `platform.organizations.authentication.manage` grant in Authorization. The Identity service requires current installation account administration for this workflow.
 

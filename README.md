@@ -120,7 +120,7 @@ A reproducible one-command installation of the complete suite is the top-priorit
 
 The only qualified environment so far is a **development** environment:
 
-- Linux on **AMD64**. ARM64 builds exist for some components and have been tested only under emulation.
+- Linux on **AMD64**. [ARM64 builds and qualification are paused until stable 1.0](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).
 - Docker Engine with the Compose v2 plugin, run by a user who can use Docker.
 - Kubernetes testing used disposable K3s clusters with the **Restricted** Pod Security Standard and Helm.
 - A current Chromium- or Firefox-based browser.
