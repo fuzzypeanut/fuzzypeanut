@@ -250,6 +250,7 @@ export interface InstallablePackage {
   publisher: string
   version: string
   activeVersion: string | null
+  providers?: shell.ProviderReview[]
   architecture: 'amd64' | 'arm64'
   permissions: {id:string; optional:boolean; description:string | null}[]
   frontend: boolean

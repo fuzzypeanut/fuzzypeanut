@@ -287,7 +287,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append(disable_plugin)
     if test_uninstall:
         actions.append("platform.plugins.uninstall")
-    if test_admission:
+    if test_admission or test_source_install:
         actions.append("platform.plugins.admit")
     if test_sources:
         actions.append(manage_sources)
@@ -353,7 +353,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.uninstall",
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
-        if test_admission and organization == "org-household":
+        if (test_admission or test_source_install) and organization == "org-household":
             scopes.append("platform.plugins.admit")
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.admit",
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
@@ -466,7 +466,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         (folder/"source-blobs").mkdir()
         # The catalog commands, the fetcher and the serving Registry resolve local sources under one root.
         os.environ["FP_SOURCES_ROOT"] = str(folder/"sources")
-        publish_second, activate_source, unstaged = prepare_source(folder, admin,
+        publish_second, activate_source, unstaged, prepare_admission = prepare_source(folder, admin,
             Path(database("registry","third","migration")).read_text(), folder/"sources")
         fetcher = stack.enter_context(subprocess.Popen(["/app/fp-registry", "watch-fetches"], env=dict(os.environ,
             FP_DATABASE_URL_FILE=database("registry","third","runtime"), FP_SOURCES_ROOT=str(folder/"sources"),
@@ -542,8 +542,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
 
     registry = stack.enter_context(subprocess.Popen(["/app/fp-registry", "serve-handoff"], env=dict(os.environ,
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
-        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission or test_actions else "",
-        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "",
+        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"source-blobs") if test_source_install else
+            str(folder/"blobs") if test_admission or test_actions else "",
+        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission or test_source_install else "",
         FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
         FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
         FP_AUDIT_ISSUER="fixture-registry-audit", FP_AUDIT_KEY_FILE=str(folder/"registry-audit.pem"))))
@@ -751,7 +752,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                 pending.unlink()
                 execute()
         if test_source_install:
-            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source)):
+            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source),
+                                     ("source-prepare-provider", prepare_admission)):
                 if (state/command).exists():
                     (state/command).unlink()
                     execute()
