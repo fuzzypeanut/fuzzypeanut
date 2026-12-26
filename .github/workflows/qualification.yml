@@ -115,6 +115,7 @@ jobs:
       enrollment: ${{ steps.paths.outputs.enrollment }}
       provisioning: ${{ steps.paths.outputs.provisioning }}
       mail: ${{ steps.paths.outputs.mail }}
+      mail_extracted: ${{ steps.paths.outputs.mail_extracted }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -152,6 +153,15 @@ jobs:
           choose enrollment 'deployment-controller|registry|identity|gateway|shell'
           choose provisioning 'deployment-controller|registry'
           choose mail 'mail|authorization|design-system|shell'
+          # R-7 removes the frozen Mail tree only once. Qualify the signed interop
+          # on that merge result, not on every Mail-related platform change.
+          mail_extracted=false
+          if [[ "$EVENT" == pull_request ]] &&
+             [[ "$(git cat-file -t HEAD^1:components/mail 2>/dev/null || true)" == tree ]] &&
+             ! git cat-file -e HEAD:components/mail 2>/dev/null; then
+            mail_extracted=true
+          fi
+          echo "mail_extracted=$mail_extracted" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
   sdk:
     needs: changes
@@ -339,7 +349,8 @@ jobs:
           persist-credentials: false
       - run: bash tools/distribution/qualify-ci.sh unit ${{ matrix.component }}
   signed-compose:
-    if: github.event_name == 'workflow_dispatch'
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.mail_extracted == 'true'
     strategy:
       fail-fast: false
       matrix:

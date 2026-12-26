@@ -6,7 +6,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import {defaultTheme, parseTheme, type Theme} from '../../design-system/src/theme'
 
-  let {organization}: {organization: string} = $props()
+  let {organization, single}: {organization: string; single: boolean} = $props()
   let current = $state<appearance.ServerAppearance | null>(null)
   let draft = $state<Theme>(structuredClone(defaultTheme))
   let allowOverrides = $state(true)
@@ -84,7 +84,9 @@
   }
 </script>
 
-<PageHeader title="Server settings" description="These settings apply to everyone on this server." />
+<PageHeader title="Server settings" description={single
+  ? 'New workspaces inherit the server defaults. You can set separate choices for this workspace below.'
+  : 'These settings apply to everyone on this server.'} />
 <section class="fp-panel" aria-label="Core settings">
   <h2>Theme and font</h2>
   {#if error}<Status kind="error">{error}</Status>{/if}
@@ -93,7 +95,9 @@
     <p class="fp-hint">{current.appearance ? 'Current server theme · ' + current.appearance.branding.name : 'No server theme is set.'}</p>
     <form class="fp-form" onsubmit={event => {event.preventDefault(); void save(false)}}>
       <ThemeFields bind:draft disabled={busy} fontLabel="Server font" />
-      <label><input type="checkbox" disabled={busy} bind:checked={allowOverrides}> Allow organizations and members to change the theme and font</label>
+      <label><input type="checkbox" disabled={busy} bind:checked={allowOverrides}>
+        {single ? 'Allow this workspace and its members to change the theme and font' : 'Allow organizations and members to change the theme and font'}
+      </label>
       <p class="fp-hint">Turning this off enforces the server theme. Clearing it restores previous choices.</p>
       <div class="fp-actions">
         <Button type="submit" primary disabled={busy}>Save server theme</Button>
