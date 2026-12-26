@@ -1,7 +1,7 @@
 //! Administrative access to the two managed levels of settings v1.
 //! This origin never proxies application paths, modules, cookies or headers.
 use super::*;
-use crate::{Access, canonical_path, identifier};
+use crate::{Access, ForwardFailure, canonical_path, identifier};
 use axum::{extract::Path, http::Method};
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -182,16 +182,39 @@ async fn exchange(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value
 }
 
 pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Path<(String,String)>,
-    request: Request) -> Result<Response>
+    request: Request) -> Response
+{
+    let write = request.method() == Method::PUT;
+    managed_response(write, manage_request(app, level, plugin, request).await)
+}
+
+fn managed_response(write: bool, result: std::result::Result<Response, ForwardFailure>) -> Response {
+    match result {
+        Ok(response) => response,
+        // Preserve the ordinary read failures and the absence of this route on
+        // the workspace origin. A PUT elsewhere follows the proxy's mutation
+        // outcome contract without returning any upstream error or snapshot.
+        Err(failure) if !write || (!failure.dispatched && failure.status == StatusCode::NOT_FOUND) =>
+            failure.status.into_response(),
+        Err(failure) => {
+            let mut response = failure.response(true);
+            response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+            response
+        }
+    }
+}
+
+async fn manage_request(app: Arc<App>, level: String, plugin: String, request: Request)
+    -> std::result::Result<Response, ForwardFailure>
 {
     let scope = Scope::new(app, level, &request)?;
-    if !identifier(&plugin) { return Err(INVALID); }
+    if !identifier(&plugin) { return Err(INVALID.into()); }
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
     let write = request.method() == Method::PUT;
     let input = if write {
         if unique_header(request.headers(),"content-type")
             .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
-        { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE); }
+        { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into()); }
         let bytes = timeout(std::time::Duration::from_secs(30), to_bytes(request.into_body(), REQUEST_LIMIT))
             .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
         Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| INVALID)?)
@@ -212,25 +235,56 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let mut upstream = peer.client.request(target.access.method.clone(), peer.url(&target.access.path, None))
         .bearer_auth(proof);
     if let Some(body) = input {
-        if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
+        if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID.into()); }
         upstream = upstream.json(&body);
     }
-    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
+    // Once a request has been dispatched the application may have committed it
+    // even if the response is lost. Keep the transport status but never imply
+    // that a mutation was refused before dispatch.
+    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await
+        .map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))?;
     // Do not disclose a snapshot or conflict after a grant, session or candidate changed.
-    if let Some(target) = &change { target.permission(&scope.level).await?; }
-    read.permission(&scope.level).await?;
-    let (status, body) = result?;
+    if let Some(target) = &change {
+        target.permission(&scope.level).await.map_err(ForwardFailure::after_dispatch)?;
+    }
+    read.permission(&scope.level).await.map_err(ForwardFailure::after_dispatch)?;
+    let (status, body) = result.map_err(ForwardFailure::after_dispatch)?;
     match status {
         StatusCode::OK if valid_document(&body, &read.settings, false, &scope.level) =>
             Ok(reply(status, json!({"settings":read.settings,"snapshot":body}))),
         StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level) => Ok(reply(status, body)),
-        _ => Err(UNAVAILABLE),
+        _ => Err(ForwardFailure::after_dispatch(UNAVAILABLE)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn managed_write_failures_distinguish_dispatch_without_disclosing_values() {
+        for (status, dispatched, expected) in [
+            (UNAVAILABLE, false, "OPERATION_NOT_DISPATCHED"),
+            (DENIED, false, "OPERATION_DENIED"),
+            (INVALID, false, "OPERATION_NOT_DISPATCHED"),
+            (UNAVAILABLE, true, "OPERATION_OUTCOME_UNKNOWN"),
+            (DENIED, true, "OPERATION_OUTCOME_UNKNOWN"),
+            (INVALID, true, "OPERATION_OUTCOME_UNKNOWN"),
+        ] {
+            let failure = if dispatched { ForwardFailure::after_dispatch(status) } else { status.into() };
+            let response = managed_response(true, Err(failure));
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"code":expected}));
+        }
+        for (write, status, dispatched) in [(false, DENIED, true), (true, StatusCode::NOT_FOUND, false)] {
+            let failure = if dispatched { ForwardFailure::after_dispatch(status) } else { status.into() };
+            let response = managed_response(write, Err(failure));
+            assert_eq!(response.status(), status);
+            assert!(to_bytes(response.into_body(), 1024).await.unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn managed_layers_match_the_signed_types() {
