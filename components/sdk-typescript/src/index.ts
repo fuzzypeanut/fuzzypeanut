@@ -142,6 +142,56 @@ export interface MountContext {
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }
 export interface MountHandle { unmount(): void | Promise<void> }
+/** Reserved optional bindings in contracts/ai/v1.md. No inference API is implied. */
+export const aiCapabilities = Object.freeze([
+  'fp.ai.text-generation', 'fp.ai.conversation', 'fp.ai.structured-output', 'fp.ai.embeddings',
+  'fp.ai.reranking', 'fp.ai.classification', 'fp.ai.translation', 'fp.ai.vision',
+  'fp.ai.document-understanding', 'fp.ai.ocr', 'fp.ai.speech-recognition',
+  'fp.ai.speech-synthesis', 'fp.ai.image-generation', 'fp.ai.tool-calling'
+] as const)
+export type AiCapability = typeof aiCapabilities[number]
+
+/** Register a contribution for the exact capability versions verified by the host.
+ * Release the contribution when its signal aborts. This never authorizes an operation. */
+export function registerWorkWithAI(
+  context: Pick<MountContext, 'signal' | 'subscribeOptionalCapabilities'>,
+  required: Readonly<Partial<Record<AiCapability, string>>>,
+  show: (label: 'Work with AI', signal: AbortSignal) => void
+): () => void {
+  const entries = Object.entries(required)
+  if (!context.subscribeOptionalCapabilities || context.signal.aborted || !entries.length ||
+      entries.some(([key, version]) => !aiCapabilities.includes(key as AiCapability) ||
+        typeof version !== 'string' || !version.trim())) return () => {}
+
+  let active: AbortController | undefined
+  let closed = false
+  function withdraw() {
+    const previous = active
+    active = undefined
+    previous?.abort()
+  }
+  const unsubscribe = context.subscribeOptionalCapabilities(bindings => {
+    if (closed || context.signal.aborted) return
+    if (!entries.every(([name, version]) => Object.hasOwn(bindings, name) && bindings[name] === version)) {
+      withdraw()
+    } else if (!active) {
+      active = new AbortController()
+      try { show('Work with AI', active.signal) }
+      catch (error) { withdraw(); throw error }
+    }
+  })
+  function dispose() {
+    if (closed) return
+    closed = true
+    context.signal.removeEventListener('abort', dispose)
+    withdraw()
+    unsubscribe()
+  }
+  if (context.signal.aborted) dispose()
+  else context.signal.addEventListener('abort', dispose, {once: true})
+  return dispose
+}
+
 export interface ApplicationModule {
   mount(container: HTMLElement, context: MountContext): Promise<MountHandle>
 }

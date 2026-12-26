@@ -34,3 +34,9 @@ Reactive contribution withdrawal and shared capability status passed. Broader na
 The [provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) document package validation, activation and conformance. The PostgreSQL catalog fixture changes the signed release and OCI workload under a single provider namespace. Approval alone leaves discovery empty. After a simulated activation, the new candidate appears with the original consumer candidate and activation request. Withdrawal removes the binding. An incompatible successor stays unavailable. The SDK job passed the shared availability cases and Chromium confirmed matching signed provider reviews before and after admission.
 
 This fixture exercises Registry decisions. Separate provider implementations still need behavioral qualification and live cutover evidence. The manifest currently requires capability IDs to belong to the package namespace. Allowing unrelated packages to claim an existing capability needs a trusted binding policy. Native configuration, testing, audit and stateful migration approval remain open. AI interaction remains gated by AI-08.
+
+### Work with AI reservation
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Optional Work with AI | Offer a host registration hook for the preliminary AI capability IDs. Only exact verified versions enable the contribution. Withdraw on disable, workspace teardown and explicit disposal. No prompt or requests before AI-08. | SDK tests exercise missing support, unsupported versions, repeated callbacks, withdrawal and resubscription. |

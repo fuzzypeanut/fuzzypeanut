@@ -388,3 +388,45 @@ test('settings limit writes and impact match the shared vectors', async () => {
     assert.throws(() => settings.limitConflict({}, proposal), RangeError)
   }
 })
+
+test('Work with AI follows exact optional bindings and releases each contribution', async () => {
+  const {registerWorkWithAI, aiCapabilities} = await import('../dist/index.js')
+  const contract = readFileSync(new URL('../../../contracts/ai/v1.md', import.meta.url), 'utf8')
+  assert.deepEqual(aiCapabilities, [...new Set(contract.match(/fp\.ai\.[a-z-]+/g))])
+  const host = new AbortController()
+  const required = {'fp.ai.translation':'1.0.0', 'fp.ai.ocr':'1.0.0'}
+  const signals = []
+  const show = (label, signal) => { assert.equal(label, 'Work with AI'); signals.push(signal) }
+  let notify, removed = 0
+  const context = {signal:host.signal, subscribeOptionalCapabilities(listener) {
+    notify = listener
+    listener({})
+    return () => { removed++ }
+  }}
+  registerWorkWithAI({signal:host.signal}, required, show)()
+  registerWorkWithAI(context, {}, show)()
+  registerWorkWithAI(context, {'fp.ai.unknown':'1.0.0'}, show)()
+  assert.equal(notify, undefined)
+  const dispose = registerWorkWithAI(context, required, show)
+  notify({'fp.ai.translation':'1.0.0'})
+  notify({...required, 'fp.ai.ocr':'2.0.0'})
+  assert.equal(signals.length, 0)
+  notify(required)
+  notify({...required, other:'1.0.0'})
+  assert.equal(signals.length, 1)
+  assert.equal(signals[0].aborted, false)
+  notify({})
+  assert.equal(signals[0].aborted, true)
+  notify(required)
+  dispose()
+  dispose()
+  notify(required)
+  assert.equal(signals[1].aborted, true)
+  assert.equal(removed, 1)
+  registerWorkWithAI(context, required, show)
+  notify(required)
+  host.abort()
+  assert.equal(signals.length, 3)
+  assert.equal(signals[2].aborted, true)
+  assert.equal(removed, 2)
+})
