@@ -328,14 +328,18 @@ release_fetch() {
     summary=$(verify_index) ||
         fail "Refused: the source index from $tree is not signed by the official index key, or has expired ($(cat "$store/index.refusal")). Nothing was installed."
     release_keys trust >"$store/trust.json" || fail 'Refused: invalid release publisher trust.'
-    local selection
+    local selection raw
+    local -a manifests=()
     for plugin in "${apps[@]}"; do
         version=$(jq -er --arg app "$plugin" '.activation[] | select(.application == $app) | .version' "$plan") ||
             fail "Refused: the signed plan lacks $plugin."
         selection=$(verify_index --select "org.fuzzypeanut.$plugin" "$version") ||
             fail "Refused: the source index does not offer $plugin $version, which suite.json pins ($(cat "$store/index.refusal")). Nothing was installed."
         release_check_package "fuzzypeanut-registry@${reference#*@}" "$plan" "$plugin" "$selection" "$arch"
+        raw=$(jq -er .version.manifest.digest <<<"$selection")
+        manifests+=("$store/blobs/sha256/${raw#sha256:}")
     done
+    check_suite_dependencies "fuzzypeanut-registry@${reference#*@}" "${manifests[@]}"
     printf '    source index serial %s, verified\n' "$(jq -r .serial <<<"$summary")"
 
     say 'Loading the platform and infrastructure images by digest'

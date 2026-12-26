@@ -70,3 +70,30 @@ component_source() {
     fi
     printf '%s\n' "$cache/$app-$commit"
 }
+
+# Validate required versions as a set before submitting a single installation.
+# The Registry may choose another valid order among independent plugins, so
+# compare only required edges with the order the installer will actually use.
+check_suite_dependencies() {
+    local registry=$1 app manifest
+    shift
+    local -a mounts=() paths=() files=("$@")
+    (( $# == ${#apps[@]} )) || fail 'Incomplete suite manifest inventory.'
+    for app in "${apps[@]}"; do
+        manifest=$1
+        shift
+        [[ -f "$manifest" ]] || fail "Missing $app package manifest."
+        mounts+=(-v "$manifest:/manifests/$app.json:ro")
+        paths+=("/manifests/$app.json")
+    done
+    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --user "$(id -u):$(id -g)" "${mounts[@]}" "$registry" resolve-dependencies "${paths[@]}" >/dev/null ||
+        fail 'Registry could not resolve the complete suite dependencies.'
+    jq -se --arg apps "${apps[*]}" '
+        ($apps | split(" ") | map("org.fuzzypeanut." + .)) as $order |
+        map(.id) == $order and
+        all(to_entries[]; .key as $position |
+            all(.value.dependencies[]? | select(.optional == false);
+                .id as $provider | ($order[:$position] | index($provider)) != null))' "${files[@]}" >/dev/null ||
+        fail 'A suite manifest is out of order or a required provider would activate after its consumer.'
+}

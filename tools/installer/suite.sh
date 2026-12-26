@@ -638,6 +638,9 @@ publish() {
         fi
         publish_app "$app"
     done
+    local -a manifests=()
+    for app in "${apps[@]}"; do manifests+=("$FP_SECRETS_DIR/operator/$app-manifest.json"); done
+    check_suite_dependencies "fuzzypeanut-registry:$FP_SUITE_TAG" "${manifests[@]}"
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
     key=$(cat "$state/index-fingerprint")
     [[ -f "$state/source-index" ]] && read -r serial recorded signer <"$state/source-index"
