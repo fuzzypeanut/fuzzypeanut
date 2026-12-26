@@ -216,7 +216,8 @@ fn check_inputs(manifest: &Value, egress: &BTreeMap<String, String>, secrets: &B
 }
 
 /// What the install review shows: requested permissions, frontend consent, egress profiles with the operator
-/// profile of the same name preselected, secret references, audit declarations and database use.
+/// profile of the same name preselected, secret references, audit, storage and declared provider limits.
+/// The provider contract version comes from the matching offer checked by manifest validation.
 fn review(manifest: &Value) -> Value {
     let definitions: BTreeMap<&str, &Value> = items(&manifest["permissions"]["definitions"])
         .filter_map(|definition| Some((definition["id"].as_str()?, &definition["description"]))).collect();
@@ -227,6 +228,13 @@ fn review(manifest: &Value) -> Value {
             "id": request["id"], "optional": request["optional"],
             "description": request["id"].as_str().and_then(|id| definitions.get(id)).copied().cloned(),
         })).collect::<Vec<_>>(),
+        "providers": items(&manifest["providerDeclarations"]).map(|provider| {
+            let offer = items(&manifest["capabilities"]["provided"])
+                .find(|item| item["id"] == provider["capability"]);
+            let mut declaration = provider.clone();
+            declaration["version"] = json!(offer.map(|item| &item["version"]));
+            declaration
+        }).collect::<Vec<_>>(),
         "frontend": !manifest["frontend"].is_null(),
         "routes": items(&manifest["registrations"]["routes"]).map(|route| json!({
             "routeId": route["id"], "action": route["permission"]})).collect::<Vec<_>>(),
@@ -666,7 +674,7 @@ pub async fn work(db: &PgPool, settings: &Settings) -> bool {
 // configured source through the same review and confirmation the Shell sends, unattended.
 
 const INSTALL_USAGE: &str =
-    "USAGE: fp-registry catalog source-install ORG ACTOR ISSUER KEY_ID REQUEST SOURCE PLUGIN VERSION ARCH";
+    "USAGE: fp-registry catalog source-install ORG ACTOR ISSUER KEY_ID REQUEST SOURCE PLUGIN VERSION ARCH [--replacement CANDIDATE GRANTS_JSON]";
 /// How long the installer waits for the fetcher to download the manifest for review, in seconds.
 const REVIEW_SECONDS: u32 = 300;
 
@@ -685,6 +693,41 @@ fn unattended(manifest: &Value) -> (Vec<String>, bool, BTreeMap<String, String>,
             if generated.contains(reference) { "generated" } else { "operator" }.to_owned()))
         .collect();
     (grants, !manifest["frontend"].is_null(), egress, secrets)
+}
+
+/// Replaying an unattended confirmation must not widen an administrator's
+/// grant or replace a secret or egress profile they chose in the Shell.
+pub(crate) fn matches_unattended(manifest: &Value, approval: &Approval) -> bool {
+    let (_, frontend, egress, secrets) = unattended(manifest);
+    catalog::check_grants(manifest, approval).is_ok()
+        && approval.frontend == frontend
+        && approval.inputs == approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}))
+}
+
+/// Preflight uses only the portion of the old approval still requested. In
+/// particular, a new mandatory permission cannot be discovered after retirement.
+pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval) -> Result<()> {
+    let (grants, ..) = unattended(manifest);
+    approval.grants.retain(|grant| grants.contains(grant));
+    catalog::check_grants(manifest, &approval)?;
+    if !matches_unattended(manifest, &approval) { return Err("APPROVAL_REQUIRED"); }
+    Ok(())
+}
+
+/// Pin an installer replacement to the exact staged candidate and keep only
+/// previously approved requests. The ordinary admission checks still require
+/// all mandatory permissions, including any added by a new version.
+fn replacement_grants(args: &[&str], candidate: &str, grants: &mut Vec<String>) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        ["--replacement", expected, previous] => {
+            if candidate != *expected { return Err("CANDIDATE_CHANGED"); }
+            let approved: BTreeSet<String> = serde_json::from_str(previous).map_err(|_| "INVALID_REQUEST")?;
+            grants.retain(|grant| approved.contains(grant));
+            Ok(())
+        }
+        _ => Err(INSTALL_USAGE),
+    }
 }
 
 /// The status and JSON body of a response the Shell's handlers built.
@@ -706,7 +749,7 @@ fn refusal(body: &Value) -> &'static str {
 /// Shell. The fetcher then fetches, stages and approves it, and the deployment controller provisions, enrolls and
 /// activates it. A request already recorded is reported rather than confirmed again, so a rerun is safe.
 pub async fn install_command(db: &PgPool, args: &[&str]) -> Result<Value> {
-    let [org, actor, issuer, key_id, request, source_name, plugin, release, arch] = args else {
+    let [org, actor, issuer, key_id, request, source_name, plugin, release, arch, options @ ..] = args else {
         return Err(INSTALL_USAGE);
     };
     id(org)?;
@@ -743,7 +786,8 @@ pub async fn install_command(db: &PgPool, args: &[&str]) -> Result<Value> {
             Err(response) => return Err(refusal(&answer(response).await.1)),
             Ok(Reviewed::Pending) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
             Ok(Reviewed::Ready { manifest, candidate, digest }) => {
-                let (grants, frontend, egress, secrets) = unattended(&manifest);
+                let (mut grants, frontend, egress, secrets) = unattended(&manifest);
+                replacement_grants(options, &candidate, &mut grants)?;
                 change = Change { operation: "install".into(), manifest_digest: Some(digest.clone()),
                     grants: Some(grants), frontend: Some(frontend), egress, secrets, ..change };
                 let (status, body) = answer(confirm(db, org, actor, &signer, expiry, &change, &manifest, &candidate,
@@ -897,6 +941,25 @@ mod tests {
     }
 
     #[test]
+    fn provider_review_uses_each_offered_version_and_preserves_migration_contracts() {
+        let mut manifest = json!({"capabilities": {"provided": [
+            {"id": "org.example.search", "version": "1.4.1"},
+            {"id": "org.example.store", "version": "2.0.0"}
+        ]}});
+        assert_eq!(review(&manifest)["providers"], json!([]));
+        manifest["providerDeclarations"] = json!([
+            {"capability": "org.example.store", "migration": "stateful",
+                "exportContract": {"path": "/export.json"}, "importContract": {"path": "/import.json"}},
+            {"capability": "org.example.search", "migration": "configuration-only"}
+        ]);
+        let summary = review(&manifest);
+        let mut expected = manifest["providerDeclarations"].clone();
+        expected[0]["version"] = json!("2.0.0");
+        expected[1]["version"] = json!("1.4.1");
+        assert_eq!(summary["providers"], expected);
+    }
+
+    #[test]
     fn the_review_shows_every_declaration_and_whether_provisioning_is_needed() {
         let manifest = json!({"name": "Notes", "publisher": "org.example", "frontend": {"entrypoint": "/main.js"},
             "permissions": {"definitions": [{"id": "org.example.notes.open", "description": "Open notes"}],
@@ -913,6 +976,49 @@ mod tests {
         assert_eq!(summary["provisioning"], json!({"required": true, "available": true}));
         let plain = json!({"services": [{"id": "api", "storage": {"database": false}}]});
         assert!(!needs_provisioning(&plain));
+    }
+
+    #[test]
+    fn preflight_refuses_new_mandatory_access_before_retiring_any_consumer() {
+        let prior = || Approval { grants: BTreeSet::from(["read".to_owned(), "obsolete".to_owned()]),
+            frontend: false, inputs: None };
+        let mut release = json!({"version":"1.1.0","permissions":{"requests":[
+            {"id":"read","optional":false},{"id":"write","optional":false}
+        ]}});
+        assert_eq!(check_replacement(&release, prior()), Err("GRANT_REQUIRED"));
+        release["permissions"]["requests"][1]["optional"] = json!(true);
+        assert_eq!(check_replacement(&release, prior()), Ok(()));
+        release["frontend"] = json!({"digest":"module"});
+        assert_eq!(check_replacement(&release, prior()), Err("FRONTEND_UNAPPROVED"));
+    }
+
+    #[test]
+    fn a_replacement_preserves_the_original_confirmation() {
+        let manifest = json!({
+            "permissions":{"requests":[{"id":"read","optional":false}, {"id":"write","optional":true}]},
+            "frontend":{"digest":"module"},
+            "services":[{"id":"api","secretRefs":["token"],"egressProfiles":["network"]}]
+        });
+        let mut approval = Approval {
+            grants: BTreeSet::from(["read".to_owned(), "write".to_owned()]), frontend: true,
+            inputs: Some(json!({"egress":{"network":"network"},"secrets":{"token":"operator"}})),
+        };
+        assert!(matches_unattended(&manifest, &approval));
+        approval.grants.remove("write");
+        assert!(matches_unattended(&manifest, &approval));
+        let (mut grants, ..) = unattended(&manifest);
+        let options = ["--replacement", "staged", r#"["read","old"]"#];
+        assert_eq!(replacement_grants(&options, "different", &mut grants), Err("CANDIDATE_CHANGED"));
+        replacement_grants(&options, "staged", &mut grants).unwrap();
+        assert_eq!(grants, ["read"]);
+        approval.grants.remove("read");
+        assert!(!matches_unattended(&manifest, &approval));
+        approval.grants.insert("read".to_owned());
+        approval.frontend = false;
+        assert!(!matches_unattended(&manifest, &approval));
+        approval.frontend = true;
+        approval.inputs.as_mut().unwrap()["secrets"]["token"] = json!("administrator");
+        assert!(!matches_unattended(&manifest, &approval));
     }
 
     #[test]

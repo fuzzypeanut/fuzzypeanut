@@ -14,6 +14,19 @@ Role-definition editing covers groups whose rules concern only application permi
 
 ## Server appearance
 
+Before creating an organization, run
+`fp-authorization install-policy --preview ACTOR ORG 0 FILE [DISPLAY_NAME]`
+at the same operator boundary. It validates the proposed policy and lists the
+inherited server appearance, including the theme, font and override lock.
+An unset default appears as `null`. The preview creates no membership, policy
+or journal entry. An existing organization or a nonzero revision is refused.
+
+Run the command without `--preview` to create the organization. Creation prints
+the current inheritance and server appearance revision before the write, even
+if the default changed since the preview. Check the command's exit status for
+success. The new organization inherits the live policy without storing a copy.
+Updates to existing organizations keep their previous output.
+
 Authorization stores an optional installation-wide appearance default. A new
 installation or upgrade starts at revision zero with no default. The internal
 `GET` and `PUT /internal/v1/authorization/server-appearance` operations require
@@ -67,11 +80,31 @@ Applications call `POST /api/v1/authorization/settings/check` with the Gateway's
 | Selector | Additional entitlement | Target |
 | --- | --- | --- |
 | `server` | `platform.settings.server.manage` | Installation, from the configured administrative organization only |
-| `organization` | `platform.settings.organization.manage` | Delegated organization |
+| `organization` | `platform.settings.organization.manage` or a bound application administration permission | Delegated organization, limited to the bound application for the latter |
 | `diagnose` | `platform.settings.diagnose` | Required `memberId` in the delegated organization |
 
-Set Authorization's `FP_DELEGATION_ISSUER` to Identity's admitted delegation issuer. Compose and Helm set this for the suite. Without it, application settings checks are refused. Only server checks also require `FP_SETTINGS_ADMIN_ORGANIZATION`. Workload and device proofs cannot authorize these operations.
+An operator can preserve an application's existing administration grants when moving to settings v1. In that organization's policy, name the exact settings and administration routes from the approved manifest. This example binds an existing Notes grant.
+
+```json
+{
+  "organization_settings_grants": [{
+    "plugin": "org.example.notes",
+    "settings": {"routeId": "notes", "action": "org.example.notes.use"},
+    "administration": {"routeId": "manage", "action": "org.example.notes.administer"}
+  }]
+}
+```
+
+Use `install-policy` with the current revision and the full policy. The installation and organization ceilings must permit the organization settings action and both routes. Preserve the existing route entitlements. The binding grants no platform action. It requires both live route permissions in this organization and the administrative Gateway. An explicit denial of the organization settings permission still wins. The binding never applies to another application, server administration or diagnosis.
+
+Enable a binding only after all Authorization replicas support it. Before rolling back to an older binary, remove the field through the same policy command. Older binaries reject unknown policy fields. Removing a binding or withdrawing the administration route immediately ends access through that binding. A separate organization-wide grant remains independent.
+
+Set Authorization's `FP_DELEGATION_ISSUER` to Identity's admitted delegation issuer and `FP_SETTINGS_GATEWAY_ISSUER` to the administrative Gateway's Identity signer. The two must be distinct. Compose and Helm use `owner-delegate` and `owner-admin` respectively. Without both, server sign-in policy access, application settings administration and diagnosis are refused. A workspace delegation for the same actor and route cannot exercise these grants. Ordinary application and personal requests continue to use their existing route checks. Only server checks also require `FP_SETTINGS_ADMIN_ORGANIZATION`. Workload and device proofs cannot authorize these operations.
 
 In Rust, pass `SettingsPermissionCheck { check, permission: SettingsPermission::Server, member_id: None }` and the route proof to `Client::check_settings_permission`. Use `Organization` for organization management or `Diagnose` with a target member. Continue only on a successful `Decision::Allow`. Repeat on every request, including replay. The check reads the current route grant, separate settings grant and diagnostic membership together. It conveys no platform mutation authority. The application still enforces the [settings contract](../../contracts/settings/README.md#settings-v1-http-contract), including audit and privacy.
+
+For a settings reference that depends on a group grant, first authorize the diagnostic view as above. Then call `POST /api/v1/authorization/settings/diagnosis/group-access` with the same proof, route `check`, target `memberId` and the 1 to 32 distinct `groupIds` that grant access to this reference. In Rust use `Client::check_diagnosis_group_access`. In the operator's `FP_GROUP_CHECK_POLICY_FILE`, one matching route entry must admit every candidate ID and explicitly set `"settingsDiagnosis": true`. With a single candidate, an allowed result tells the application that the target belongs to that group. Enable this only for groups whose membership may be disclosed for diagnosis. An authorized diagnostic caller can also distinguish unadmitted candidates (403) from an admitted check (200). Existing entries allow only current-member lookup.
+
+The check requires the administrative Gateway, the administrator's diagnosis permission and both members' current route access. It returns an authorization decision with the policy revision and expiry. Only `allow` confirms that at least one candidate grant applies. Keep the reference hidden on denial or error. Never send the administrator's own groups for another member, cache a decision, or use it to access the underlying resource. The application still audits the diagnostic view.
 
 An application compatibility run with the pinned platform and its built Authorization image can run `(cd "$FP_PLATFORM_DIR" && bash components/authorization/tests/run.sh)` with `FP_TEST_AUTHORIZATION_IMAGE` exported. The fixture uses disposable PostgreSQL and HTTPS. `bash contracts/conformance/run-sdk-https.sh` also exercises the generated clients.

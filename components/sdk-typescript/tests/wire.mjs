@@ -180,9 +180,30 @@ test('generated operations require and forward idempotency keys', async () => {
   }
 })
 
+test('signed application declarations are fetched for one plugin in the selected organization', async () => {
+  const {shell} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/v1/registry/settings/org.example.notes')
+    assert.equal(options.headers.get('X-FP-Organization'), 'org-work')
+    assert.equal(options.method, 'GET')
+    assert.equal(options.cache, 'no-store')
+    return Response.json({path:'/api/v1/plugins/org.example.notes/settings',settings:[]})
+  }
+  try {
+    await shell.readApplicationSettings({organization:'org-work',plugin:'org.example.notes'})
+    await assert.rejects(shell.readApplicationSettings({organization:'org-work',plugin:'..'}),TypeError)
+  } finally { globalThis.fetch = previous }
+})
+
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
-  const counts = {shell: 79, appearance: 7, pluginConfigurationContract: 2}
+  const counts = {
+    shell: 82,
+    appearance: 9,
+    pluginSettings: 8,
+    pluginConfigurationContract: 2
+  }
   for (const [name, count] of Object.entries(counts)) {
     const module = sdk[name]
     assert.equal(module.OPERATIONS.length, count, name)
@@ -192,6 +213,88 @@ test('generated clients cover every in-scope operation', async () => {
     `/api/v1/ui/org%20household/org.fuzzypeanut.files/${'a'.repeat(64)}`)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '/api/v1/plugins/x/settings?y'}), TypeError)
   assert.throws(() => sdk.pluginConfigurationContract.readPluginConfiguration({path: '//other.example/api/v1/plugins/x'}), TypeError)
+})
+
+test('settings v1 uses the discovered path and the active organization for every operation', async () => {
+  const {pluginSettings} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers.get('X-FP-Organization'),'org-work')
+    seen.push([path,options.method,options.body ? JSON.parse(options.body) : null])
+    return Response.json({})
+  }
+  try {
+    const path='/api/v1/plugins/org.example.notes/editor/settings'
+    const params={path,organization:'org-work'}
+    const member='927464a1-9d44-4014-a964-ce97eb790ea4'
+    const body={revision:2,requestId:member,values:{'org.example.notes.topic':null}}
+    for (const level of ['Server','Organization','Personal']) {
+      await pluginSettings['read'+level+'Settings'](params)
+      await pluginSettings['write'+level+'Settings']({...params,body})
+      assert.deepEqual(seen.splice(0),[[path+'/'+level.toLowerCase(),'GET',null],[path+'/'+level.toLowerCase(),'PUT',body]])
+    }
+    await pluginSettings.readEffectiveSettings(params)
+    await pluginSettings.readDiagnosisSettings({...params,member})
+    assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null]])
+    for (const invalid of [path+'?actor=other',path+'/',path+'/../settings','/api/v1/admin/settings',
+      '/api/v1/plugins/org.example.notes/export','//other.invalid/settings']) {
+      assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)
+    }
+  } finally { globalThis.fetch=previous }
+})
+
+test('server sign-in changes bind a revision and retain only well formed limit confirmations', async () => {
+  const {administration, ApiError} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const path = '/api/v1/admin/server-authentication-policy'
+  const proposed = {restricted:true,allowedProviders:['example']}
+  const challenge = {confirmation:'a'.repeat(64),organizations:['elsewhere']}
+  let response = {}
+  globalThis.fetch = async (url,options)=>{
+    assert.equal(url,path)
+    assert.equal(options.headers.get('X-FP-Organization'),'home')
+    if (options.method==='GET') return Response.json({revision:2})
+    assert.equal(options.method,'PUT')
+    assert.equal(options.headers.get('If-Match'),'"2"')
+    assert.equal(options.headers.get('Idempotency-Key'),'replay')
+    assert.deepEqual(JSON.parse(options.body),proposed)
+    return Response.json(response,{status:409})
+  }
+  try {
+    assert.deepEqual(await administration.serverAuthenticationPolicy('home'),{revision:2})
+    for (const patch of [{},{organizations:[]},{organizations:['x','x']},{organizations:[null]},
+                          {confirmation:''},{code:'SIGN_IN_LOCKOUT'}]) {
+      response={code:'LIMIT_CONFIRMATION_REQUIRED',...challenge,...patch}
+      await assert.rejects(administration.setServerAuthenticationPolicy('home',proposed,2,'replay'),error=>{
+        assert.ok(error instanceof ApiError)
+        assert.deepEqual(error.limitConfirmation,Object.keys(patch).length ? undefined : challenge)
+        return true
+      })
+    }
+  } finally { globalThis.fetch = previous }
+})
+
+test('personal appearance uses the organization on both methods and binds the write receipt', async () => {
+  const {appearance} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const seen = []
+  globalThis.fetch = async (path, options) => {
+    seen.push([path, options.method, options.headers.get('X-FP-Organization'),
+      options.headers.get('Idempotency-Key'), options.body ? JSON.parse(options.body) : null])
+    return Response.json({revision:1,preferences:null})
+  }
+  try {
+    const organization = 'org-work'
+    const path = '/api/v1/session/personal-appearance'
+    const key = '0717846e-1eeb-4ac7-b2bb-bc2c8efa4459'
+    const body = {revision:0,preferences:{appearance:'dark',density:'standard',selected:'default',custom:null,
+      font:'system',navigation:{collapsed:false,expanded:['org.example.parent']}}}
+    await appearance.readPersonalAppearance({organization})
+    await appearance.writePersonalAppearance({organization,idempotencyKey:key,body})
+    assert.deepEqual(seen, [[path,'GET',organization,null,null],[path,'PUT',organization,key,body]])
+    assert.throws(()=>appearance.writePersonalAppearance({organization,body}),TypeError)
+  } finally { globalThis.fetch = previous }
 })
 
 test('facades keep their established wire requests', async () => {

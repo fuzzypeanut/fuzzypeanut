@@ -196,15 +196,38 @@ class SettingsPermissionCheck:
         )
 
 
+@dataclass(frozen=True)
+class DiagnosisGroupAccessCheck:
+    check: AuthorizationCheck
+    memberId: str
+    groupIds: list[str]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "DiagnosisGroupAccessCheck":
+        value = _wire.mapping(value)
+        return cls(
+            AuthorizationCheck.from_wire(_wire.field(value, 'check')),
+            _wire.string(_wire.field(value, 'memberId')),
+            _wire.array(_wire.string)(_wire.field(value, 'groupIds')),
+        )
+
+
 OPERATIONS = (
     'checkCurrentGroupMembership',
     'checkSettingsPermission',
+    'checkDiagnosisGroupAccess',
     'checkAuthorization',
 )
 
 
 PATH_CHECK = '/api/v1/authorization/check'
 PATH_SETTINGS = '/api/v1/authorization/settings/check'
+PATH_DIAGNOSIS_GROUPS = '/api/v1/authorization/settings/diagnosis/group-access'
 PATH_GROUPS = '/api/v1/authorization/group-membership/check'
 
 
@@ -220,6 +243,9 @@ def check_authorization(send, check: AuthorizationCheck) -> AuthorizationDecisio
 
 def check_settings_permission(send, check: SettingsPermissionCheck) -> AuthorizationDecision:
     return _decision(send(PATH_SETTINGS, method="POST", body=check.to_wire()))
+
+def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
+    return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
 
 
 def _decision(result) -> AuthorizationDecision:

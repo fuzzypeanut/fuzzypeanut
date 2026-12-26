@@ -57,6 +57,13 @@ fn live_wire_conformance() {
         assert_eq!((result.decision, result.policy_revision), (Decision::Allow, 7));
         assert!(matches!(client.check_settings_permission(&settings, "invalid-proof").await,
             Err(Error::Api {status:403, ..})));
+        let grant = fuzzypeanut_sdk::DiagnosisGroupAccessCheck {
+            check: check.clone(), member_id: settings.member_id.unwrap(), group_ids: vec!["family".into(), "guests".into()],
+        };
+        let result = client.check_diagnosis_group_access(&grant, proof).await.unwrap();
+        assert_eq!((result.decision, result.policy_revision), (Decision::Allow, 8));
+        assert!(matches!(client.check_diagnosis_group_access(&grant, "invalid-proof").await,
+            Err(Error::Api {status:403, ..})));
         let membership = client.check_current_group_membership(&GroupMembershipCheck {
             check: check.clone(), group_ids: vec!["family".into(), "guests".into()] }, proof).await.unwrap();
         assert_eq!((membership.matched_group_ids, membership.policy_revision), (vec!["family".to_owned()], 7));

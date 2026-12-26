@@ -61,6 +61,20 @@ try {
   await notes.getByText('org.example', {exact:true}).waitFor()
   console.log('PASS the Available view lists the verified index of the enabled source after refreshing on open')
 
+  await table.getByRole('button', {name:'Install Search 1.0.0'}).click()
+  const provider = page.getByRole('group', {name:'Capability provider'})
+  await provider.getByText('org.example.search.events · 1.0.0').waitFor({timeout:30_000})
+  await provider.getByText('Declared support org.example.search.read').waitFor()
+  await provider.getByText('Unsupported features org.example.search.archive').waitFor()
+  await provider.getByText('Available scopes installation, organization').waitFor()
+  await provider.getByText('Deployment targets Compose, Helm').waitFor()
+  await provider.getByText('Migration covers configuration only').waitFor()
+  await provider.getByText('Provider contracts').click()
+  await provider.getByText('Contract range >=1.0.0 <2.0.0').waitFor()
+  await provider.getByText(/Configuration .*configuration\.schema\.json .*sha256:[a-f0-9]{64}/).waitFor()
+  await page.keyboard.press('Escape')
+  console.log('PASS signed provider review lists the contract, features, limitations, targets, scopes and migration')
+
   // Acceptance 2: refusals carry stable codes and nothing is recorded, fetched or staged.
   await table.getByRole('button', {name:'Install Forged notes 1.0.0'}).click()
   let dialog = page.getByRole('dialog', {name:'Review plugin installation'})
@@ -110,6 +124,7 @@ try {
   await notes.getByRole('button', {name:'Install Notes 1.0.0'}).click()
   dialog = page.getByRole('dialog', {name:'Review plugin installation'})
   await dialog.getByText('org.example.notes.read', {exact:true}).waitFor({timeout:30_000})
+  assert.equal(await provider.count(), 0, 'provider declarations must not leak into another package review')
   const confirm = dialog.getByRole('button', {name:'Confirm installation'})
   assert.equal(await confirm.isDisabled(), true, 'the frontend needs consent')
   await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
