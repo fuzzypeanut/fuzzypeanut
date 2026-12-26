@@ -16,7 +16,10 @@
   let revision = $state(0)
   let admissionRevision = $state(0)
   let catalog = $state<PluginAdministrationCatalog>()
-  let pending = $state<{pluginId:string;name:string;generation:number;requestId:string}>()
+  let pending = $state<{
+    pluginId:string;name:string;generation:number;requestId:string
+    dependents: {id:string; name?:string}[]
+  }>()
   let open = $state(false)
   let busy = $state(false)
   let error = $state('')
@@ -41,7 +44,10 @@
 
   function prepare(plugin: PluginAdministrationCatalog['plugins'][number]) {
     if (!catalog || busy) return
-    pending = {pluginId:plugin.pluginId,name:plugin.name ?? plugin.pluginId,generation:catalog.generation,requestId:crypto.randomUUID()}
+    const names = new Map(catalog.plugins.map(item => [item.pluginId, item.name]))
+    const dependents = (plugin.requiredBy ?? []).map(id => ({id, name:names.get(id)}))
+    pending = {pluginId:plugin.pluginId,name:plugin.name ?? plugin.pluginId,generation:catalog.generation,
+      requestId:crypto.randomUUID(),dependents}
     error = ''
     message = ''
     open = true
@@ -101,6 +107,14 @@
   {#if pending}
     <div class="fp-form">
       <p>Disable {pending.name} for this organization? Disablement retains its data.</p>
+      {#if pending.dependents.length}
+        <p>These plugins require {pending.name} and will also be unavailable while it is disabled.</p>
+        <ul aria-label="Affected plugins">
+          {#each pending.dependents as item (item.id)}
+            <li>{#if item.name}{item.name} {/if}<code>{item.id}</code></li>
+          {/each}
+        </ul>
+      {/if}
       {#if error}<Status kind="error">{error}</Status>{/if}
       <div class="fp-actions"><Button primary disabled={busy} onclick={disable}>Confirm plugin disablement</Button></div>
     </div>

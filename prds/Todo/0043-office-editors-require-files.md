@@ -1,6 +1,6 @@
 # PRD 0043 — Office editors require Files
 
-Status: **Not started.** This PRD gathers the identical amendments that were added on 2026-12-13 to the [Documents](../Done/0014-documents-native.md#amendment-2026-12-13-documents-requires-files), [Spreadsheets](../Done/0015-spreadsheets-native.md#amendment-2026-12-13-spreadsheets-requires-files) and [Presentations](../Done/0016-presentations-native.md#amendment-2026-12-13-presentations-requires-files) PRDs. It closes divergence D-3 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md#2-divergences-verified).
+Status **In implementation.** This PRD gathers the identical amendments that were added on 2026-12-13 to the [Documents](../Done/0014-documents-native.md#amendment-2026-12-13-documents-requires-files), [Spreadsheets](../Done/0015-spreadsheets-native.md#amendment-2026-12-13-spreadsheets-requires-files) and [Presentations](../Done/0016-presentations-native.md#amendment-2026-12-13-presentations-requires-files) PRDs. It closes divergence D-3 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md#2-divergences-verified).
 
 ## Decision
 
@@ -12,7 +12,7 @@ From now on, for each of the three editors:
 - Its files are kept in Files and shared through Files' sharing. The application itself is the editor.
 - Files keeps working with no editor installed.
 
-## Changes needed
+## Original gaps
 
 - **Manifests.** `components/documents/package.py`, `components/spreadsheets/package.py` and `components/presentations/package.py` declare `"dependencies": []` and only provide `org.fuzzypeanut.<editor>.resources`. Each needs a required dependency on Files (`optional: false`). The `navigation` parent stays Files.
 - **Cycle.** The manifest contract adds an optional binding only where it is acyclic ([`DEPENDENCY_CYCLE`](../../contracts/plugin-manifest.md)). Once an editor requires Files, Files' optional consumption of that editor's resources would close a cycle, which the contract resolves by dropping the optional binding, so Files would lose that editor's view. The Files-side entry points (create, open with) should become contributions from each editor to a Files extension point under [PRD 0042](../Done/0042-cross-app-contextual-actions.md). A contribution adds no dependency edge.
@@ -23,3 +23,25 @@ From now on, for each of the three editors:
 
 - [PRD 0042](../Done/0042-cross-app-contextual-actions.md) for the Files-side entry points.
 - The owner's answer to the data-ownership question above, before any data moves.
+
+## Qualification of the standalone editors
+
+| Requirement | Acceptance | Evidence |
+| --- | --- | --- |
+| Editor prerequisite | Each independently signed Office release must require Files. No intent may be created for an editor before Files activates. A compatible Files release allows all three. | Signed package set, Registry dependency resolution and Files interoperability driver |
+| Independent Files | Files works with no installed editor. Each activated editor contributes one action to the Files extension point without a reverse capability dependency. | Registry catalog snapshots before and after each activation, Files browser checks |
+| Administration | An administrator sees the three required consumers before disabling Files. Source and admitted installation failures explain missing dependencies. Removal stays blocked while an editor remains installed. | Shell tests, administrative Chromium and Registry PostgreSQL lifecycle checks |
+| Upgrade | Restore the unchanged editors after replacing Files and the unchanged Calendar after replacing Contacts. | PRD 0051 installer and controlled upgrade drivers on both targets |
+| Ownership | Preserve existing editor content and permissions until the owner decides which service owns editable data. | No storage migration in this integration |
+
+## Local integration evidence
+
+The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`, Spreadsheets `1.0.0-dev.18` and Presentations `1.0.0-dev.15`. The checks below ran locally with test signing keys and fixture artifacts. No production release was signed.
+
+- `tools/installer/tests/check-office-packages.sh` passed on the four independent manifests and rejected the earlier Files package without the extension point. `check-suite-dependencies.sh` passed on both seven-package sets, including the replacement Files and Contacts releases with unchanged consumers. `packager-inputs.sh` passed.
+- Registry with isolated PostgreSQL refused a signed consumer before provider activation with `DEPENDENCY_MISSING`. Its approval and intent remained absent and the generation stayed unchanged. After activation the same consumer installed and the signed route lookup returned HTTP 200 in 98.6 ms.
+- A separate Registry source lifecycle run with ten mandatory consumers rejected an incompatible provider upgrade while retaining the live routes. Withdrawing the provider returned HTTP 404 on direct and indirect routes and HTTP 200 for the optional consumer. The five signed route lookups took 105.7–133.9 ms. Both uninstall interfaces blocked removal until the required consumers were uninstalled.
+- All 27 Shell tests and the production build passed. Svelte reported three warnings. Chromium through the Gateway showed three required editor fixtures in the Files disable dialog and excluded an optional fixture. Cancellation and disable replay passed. This targeted run used temporary signed fixtures and a prebuilt Registry with migration 0040 applied separately to the test database.
+- The deployed checks in `tools/distribution/files-interop.sh` and `tools/installer/tests/suite-browser.mjs` still need CI with the pinned workloads and both installer targets. Local fixtures do not establish end-to-end application compatibility.
+
+The owner still needs to decide whether editable content moves to Files or the editors keep their data and expose links through Files. This integration leaves content and sharing records untouched.

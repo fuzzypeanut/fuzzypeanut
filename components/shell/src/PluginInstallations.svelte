@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
+  import {dependencyError} from './dependency-error'
   import {administration, ApiError, type InstallablePackage, type PluginInstallationCatalog,
     type PluginReleaseOperation} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
@@ -78,7 +79,7 @@
       if (failure instanceof ApiError && [400,401,403,409,428].includes(failure.status)) {
         open = false
         pending = undefined
-        error = 'The release change was rejected. Review the available packages.'
+        error = dependencyError(failure.code) ?? 'The release change was rejected. Review the available packages.'
         await load()
       } else error = 'The release change could not be confirmed. Retry the same request.'
     } finally { busy = false }

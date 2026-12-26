@@ -94,3 +94,26 @@ Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3
 The Compose and Helm jobs share [the interruption driver](../../tools/installer/tests/interrupt-install.sh). Helm observes PostgreSQL startup after chart installation, partial database migration, platform rollout, Documents staging and a submitted Spreadsheets installation. Each run must exit from SIGKILL before the stage completes. The final rerun must reuse the recorded request and pass enrollment, all seven application checks and the existing completed-install rerun check. This exercises interruptions between Helm operations. It does not certify recovery from an interrupted Helm release transaction.
 
 Docker process fixtures verified the signal handling at each observation point. Acceptance still requires the real Restricted K3s jobs on both architectures.
+
+### Verified package selection and provider order
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| I-4, I-8 | Before installation or update, compare each Registry-verified package candidate and its Linux platform image with the corresponding signed suite entries. Reject a mismatch even when both signed inputs agree on the version. | Offline fixture checks and the release refusal scenarios for both targets |
+| I-5, I-7, I-10 | Install Files before all three editors and Contacts before Calendar. The release builder, plan and both targets agree. An interrupted Spreadsheets submission leaves Files and Documents active. | Plan and order checks, shared interruption driver |
+
+The installer checks the raw manifest blob against the verified index, then uses the pinned Registry image and the release publisher trust to verify its canonical candidate. It compares the declared service image to the index and the architecture-specific image to the signed plan. Both Compose and Helm use this path for installation and update. Registry still verifies the complete artifacts before admission.
+
+Local AMD64 evidence from the pinned containers in `.github/workflows/installer.yml` includes `test-plan.py` (9), `test-publish.py` (1), `test-identity.py` (8), `bash tools/installer/test-settings-policy.sh`, namespace checks and strict suite chart lint. The interruption driver passed both target paths with the disposable process in `bash tools/installer/tests/provider-order.sh`. A separately signed Calendar fixture using the Registry executable passed its exact canonical candidate and rejected a changed candidate, platform image and version.
+
+The release workflow builds signed same-version mismatch fixtures for `release-smoke.sh` on both targets. Hosted dry-run and clean-host lifecycle evidence remain pending for this revision. Published verification needs the owner's publisher key and source-index fingerprint in `official-release.json`. The fixture checks do not qualify an official installation.
+
+Before activating any application, Registry must resolve all seven manifests together for the selected suite. Reject a missing provider, incompatible range, or required provider ordered after its consumer. Optional edges may point forward. Run the same check for local publication and the signed release, including updates.
+
+`bash tools/installer/tests/check-suite-dependencies.sh REGISTRY_IMAGE OPERATOR_DIRECTORY` passed with two sets of seven locally signed manifests from the standalone packagers. The second set included all three Office releases requiring Files 1.0.0-dev.16. Registry also refused a substitution of Files 1.0.0-dev.7 and the order check refused Documents ahead of Files. Both sets used synthetic frontend and OCI descriptors to exercise manifest handling. These checks do not claim workload activation.
+
+### Standalone integration rehearsal
+
+This integration worktree combines the pending Files and Office dependency revisions from PRD 0043 with the current platform's Calendar 1.0.0-dev.22 and Contacts 1.0.0-dev.28. It uses the standalone packaging inputs from PRD 0052 and preserves the AMD64-only development release path. These pins are for joint verification before release. All seven locally signed declarations passed Registry signature validation and the published-package comparison with synthetic frontend and image descriptors. The isolated packager test passed for Calendar and Documents. No hosted release, live migration, or deployed workload is implied.
+
+The controlled upgrade drivers now bump Contacts and Files together. Both require the original Calendar and all three Office package digests, replacements of only the six affected applications and the unchanged Mail fence. A local fixture resolved the same consumers with signed Contacts 1.0.0-dev.29 and Files 1.0.0-dev.17, and the shared checker rejected a changed consumer and a seventh replacement in synthetic logs. Real interruption and rollback of this combination remain hosted checks.

@@ -346,6 +346,7 @@ export type ReadPluginAdministrationCatalogResponse = {
     publisher?: string
     candidate: string
     architecture: 'amd64' | 'arm64'
+    requiredBy?: string[]
   })[]
 }
 

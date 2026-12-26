@@ -193,6 +193,8 @@ browser verify
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
 pass 'rerunning install on a finished installation changed nothing'
+bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
+bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 bash "$suite" stop
 bash "$suite" start

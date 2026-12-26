@@ -64,9 +64,10 @@ teardown() {
 if [[ "${1:-}" == down ]]; then teardown; exit 0; fi
 source tools/installer/components.sh
 unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES FP_COMPONENT_DIR_FP_AUTH
+unset FP_COMPONENT_DIR_DOCUMENTS FP_COMPONENT_DIR_SPREADSHEETS FP_COMPONENT_DIR_PRESENTATIONS
 export XDG_CACHE_HOME="$state/cache"
 declare -A plugin_root
-for app in fp-auth mail files; do
+for app in fp-auth mail files "${office_apps[@]}"; do
     plugin_root[$app]=$(component_source "$app")
 done
 here=${plugin_root[mail]}/tests/signed
@@ -81,31 +82,10 @@ for component in identity authorization audit gateway deployment-controller; do
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .
 build "fp-mx-qual-shell:$FP_QUAL_TAG" components/shell/Dockerfile . --build-arg "FP_GATEWAY_IMAGE=fp-mx-qual-gateway:$FP_QUAL_TAG"
-# Spreadsheets and Presentations have no frontend image of their own; build their signed native module the same way
-# Documents' Web.Dockerfile does, from the same pinned Node image.
-cat >"$state/office-web.Dockerfile" <<'WEB'
-FROM node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS build
-ARG APP
-WORKDIR /work/components/$APP
-COPY components/$APP/package.json components/$APP/package-lock.json ./
-RUN npm ci
-COPY components/$APP .
-COPY components/design-system/src ../design-system/src
-RUN npm run build:native
-FROM scratch
-ARG APP
-COPY --from=build /work/components/$APP/dist-native /dist
-WEB
 for app in mail files "${office_apps[@]}"; do
-    if [[ -n ${plugin_root[$app]:-} ]]; then
-        directory=${plugin_root[$app]}
-        build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
-        build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
-        continue
-    fi
-    build "fp-mx-qual-$app:$FP_QUAL_TAG" "components/$app/Dockerfile" .
-    if [[ -f "components/$app/Web.Dockerfile" ]]; then build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "components/$app/Web.Dockerfile" .
-    else docker build -q --build-arg "APP=$app" -f "$state/office-web.Dockerfile" -t "fp-mx-qual-$app-web:$FP_QUAL_TAG" . >/dev/null; fi
+    directory=${plugin_root[$app]}
+    build "fp-mx-qual-$app:$FP_QUAL_TAG" "$directory/Dockerfile" "$directory"
+    build "fp-mx-qual-$app-web:$FP_QUAL_TAG" "$directory/Web.Dockerfile" "$directory"
 done
 reference() { local r; r="docker.io/$(docker image inspect "fp-mx-qual-$1:$FP_QUAL_TAG" --format '{{index .RepoDigests 0}}')"; [[ "$r" == *@sha256:* ]]; echo "$r"; }
 declare -A image
@@ -207,7 +187,7 @@ stage() {
             python -B /app/package.py /owner "$1" /artifacts/main.js /owner/operator/publisher-trust.json "$3" >/dev/null' sh "$image" "$(id -u)" "$version"
     else
         # The Office packagers take the blob directory, image, module, signing key and output manifest.
-        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "$PWD/components/$app:/app:ro" "$python_image" sh -ec '
+        docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$artifact:/artifacts:ro" -v "${plugin_root[$app]}:/app:ro" "$python_image" sh -ec '
             rm -f "/owner/operator/$3-manifest.json"
             python -B /app/package.py /owner/packages "$1" /artifacts/main.js /owner/ca/publisher.key "/owner/operator/$3-manifest.json" \
                 --version "$2" --key-id org.fuzzypeanut.fixture-key >/dev/null
@@ -219,19 +199,24 @@ stage() {
     operator registry registry catalog stage "/bootstrap/$app-manifest.json" /packages "$FP_QUAL_ARCH" | jq -er .candidate
 }
 declare -A candidate
-declare -A version=([documents]=1.0.0-dev.20 [spreadsheets]=1.0.0-dev.20 [presentations]=1.0.0-dev.20)
 for app in "${office_apps[@]}" files mail; do
-    if [[ -n ${plugin_root[$app]:-} ]]; then version[$app]=$(component_pin "$app" version); fi
-    candidate[$app]=$(stage "$app" "${image[$app]}" "${version[$app]}")
+    version=$(component_pin "$app" version)
+    candidate[$app]=$(stage "$app" "${image[$app]}" "$version")
     echo "$app candidate ${candidate[$app]}" | tee -a "$evidence/candidates.txt"
 done
 for app in files "${office_apps[@]}"; do
-    jq -e --arg c "org.fuzzypeanut.$app.resources" '.capabilities.provided | map(.id) | index($c)' "$FP_SECRETS_DIR/operator/$app-manifest.json" >/dev/null
+    contract=contracts/capabilities/office-resources.openapi.json
+    if [[ "$app" == files ]]; then contract="${plugin_root[files]}/files-resources.openapi.json"; fi
+    version=$(jq -er '.info.version' "$contract")
+    digest=$(sha256sum "$contract")
+    jq -se --arg c "org.fuzzypeanut.$app.resources" --arg version "$version" --arg digest "sha256:${digest%% *}" '
+        (.[0].capabilities.provided | any(.id == $c and .version == $version and .contract.digest == $digest)) and
+        (.[1].capabilities.consumed | any(.id == $c and .optional == true and .contract.digest == $digest))' \
+        "$FP_SECRETS_DIR/operator/$app-manifest.json" "$FP_SECRETS_DIR/operator/mail-manifest.json" >/dev/null ||
+        { echo "$app and Mail must agree on the signed resources contract for $version." >&2; exit 1; }
 done
-for capability in files documents spreadsheets presentations; do
-    jq -e --arg c "org.fuzzypeanut.$capability.resources" '[.capabilities.consumed[] | select(.optional) | .id] | index($c)' "$FP_SECRETS_DIR/operator/mail-manifest.json" >/dev/null
-done
-pass "Registry verified five publisher signatures and staged Documents, Spreadsheets, Presentations and Files (each providing its resources capability) and Mail (optionally consuming all four)"
+pass "Registry verified five publisher signatures. The four provider versions and their optional Mail bindings match the resource contracts."
+bash tools/installer/tests/check-office-packages.sh "$FP_SECRETS_DIR/operator"
 
 step "Provision the application databases"
 mail_configure database
@@ -274,7 +259,23 @@ path.write_text(json.dumps({"egressProfiles": {"mail-destinations": {"composeNet
 os.chown(path, -1, 999); path.chmod(0o640)' "$mailnet" "$storagenet" "$externalnet" "$org"
 mail_configure inputs "${scope[mail]}" "$(id -u)"
 files_configure inputs "${scope[files]}" "$(id -u)"
-# Consumers activate with no providers, then discover them as they become eligible.
+# Each signed editor must fail before Files is available, without leaving an intent.
+for app in "${office_apps[@]}"; do
+    if operator registry registry catalog intent "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "$app-without-files" \
+        >"$state/$app-refusal.log" 2>&1 || ! grep -Fxq DEPENDENCY_MISSING "$state/$app-refusal.log"; then
+        echo "Expected DEPENDENCY_MISSING from $app before Files" >&2
+        exit 1
+    fi
+    if operator registry registry catalog inspect-intent "$org" "$app-without-files" \
+        >"$state/$app-intent.log" 2>&1 || ! grep -Fxq OPERATION_UNKNOWN "$state/$app-intent.log"; then
+        echo "$app left an intent after Registry refused its missing dependency" >&2
+        exit 1
+    fi
+done
+pass "Registry refused each signed editor before Files was active"
+
+# Files has no reverse dependency on its contributors. Mail discovers all four resource providers.
+editors='[]'
 for app in mail files "${office_apps[@]}"; do
     operator registry registry catalog intent "$org" "${candidate[$app]}" "$FP_QUAL_ARCH" "$generation" "$app-interop" >"$state/intent-$app.json"
     fence[$app]=$(operator registry registry catalog prepare-execution "$org" "$app-interop" /packages | jq -er .fence)
@@ -298,19 +299,37 @@ for app in mail files "${office_apps[@]}"; do
         [[ "$attempt" == 30 ]] && { docker logs --tail 40 "${host[$app]}"; exit 1; }
         sleep 1
     done
+    # Registry advertises Files as a resource provider without an editor.
+    # Every subsequent activation adds only that editor's contribution.
+    if [[ "$app" != mail ]]; then
+        if [[ "$app" != files ]]; then
+            editors=$(jq -c --arg action "org.fuzzypeanut.$app/open-editor" '. + [$action] | sort' <<<"$editors")
+        fi
+        snapshot="$evidence/after-$app.json"
+        operator registry registry catalog optional-capabilities "$org" >"$snapshot"
+        jq -e --argjson expected "$editors" '
+            (.bindings | any(.consumer=="org.fuzzypeanut.mail" and .capability=="org.fuzzypeanut.files.resources")) and
+            (.bindings | all(.consumer!="org.fuzzypeanut.files")) and
+            ([.actions[] | select(.point=="org.fuzzypeanut.files.office-editors" and .status=="served") |
+                .action] | sort) == $expected' "$snapshot" >/dev/null ||
+            { echo "Unexpected editor availability after activating $app" >&2; exit 1; }
+    fi
 done
 jq -e '.workloadSecrets == {"api":["mail-credential-key"]} and .workloadEgress == {"api":["mail-destinations"]}' "$state/intent-mail.json" >/dev/null
 jq -e '(.workloadSecrets.api | sort) == ["files-external-storage-credential","files-storage-credential"]
     and (.workloadEgress.api | sort) == ["files-external-storage","files-object-storage"]' "$state/intent-files.json" >/dev/null
 jq -e '.bindings == {}' "$state/intent-files.json" "$state/intent-mail.json" >/dev/null
 operator registry registry catalog optional-capabilities "$org" >"$evidence/bindings.json"
-for capability in documents spreadsheets presentations; do
-    jq -e --arg c "org.fuzzypeanut.$capability.resources" '.bindings | any(.consumer=="org.fuzzypeanut.files" and .capability==$c)' "$evidence/bindings.json" >/dev/null
+jq -e '.bindings | all(.consumer!="org.fuzzypeanut.files")' "$evidence/bindings.json" >/dev/null
+for app in "${office_apps[@]}"; do
+    jq -e --arg action "org.fuzzypeanut.$app/open-editor" '
+        .actions | any(.point=="org.fuzzypeanut.files.office-editors" and .action==$action and .status=="served")
+    ' "$evidence/bindings.json" >/dev/null
 done
 for capability in files documents spreadsheets presentations; do
     jq -e --arg c "org.fuzzypeanut.$capability.resources" '.bindings | any(.consumer=="org.fuzzypeanut.mail" and .capability==$c)' "$evidence/bindings.json" >/dev/null
 done
-pass "Mail and Files installed before their providers and gained compatible bindings without consumer reinstallation"
+pass "Files received all three editor contributions without reverse bindings and Mail gained all four optional capabilities"
 
 step "Enable the recipient directory for Files and the Office providers"
 office_configure directory "$org" office-team \
@@ -343,7 +362,15 @@ browser() {
         -v "$here/$1:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$2" |
         tee -a "$evidence/qualification.txt"
 }
-browser browser.mjs enroll
+# A host network change during the first navigation can interrupt Chromium after
+# Compose restarts. Only retry the initial admin GET, before invitation redemption.
+if ! browser browser.mjs enroll 2>"$state/enroll.err"; then
+    cat "$state/enroll.err" >&2
+    grep -Fxq 'page.goto: net::ERR_NETWORK_CHANGED at https://fp-admin.localhost:48444/' "$state/enroll.err" || exit 1
+    [[ ! -e "$state/session-48443.json" ]] || exit 1
+    echo 'Initial admin navigation interrupted by a network change. Retrying once.' >&2
+    browser browser.mjs enroll
+fi
 browser files-interop.mjs interop | tee "$state/interop.out"
 sent=$(grep -o '"sentSha256":"[0-9a-f]*"' "$state/interop.out" | cut -d'"' -f4)
 smtp attachment "Signed Files attachment" interop.bin "$sent"
