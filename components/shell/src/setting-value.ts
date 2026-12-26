@@ -120,7 +120,9 @@ export function managedDraft(field:Declaration, level:ManagedLevel,
     draft.min = stored.min === undefined ? '' : String(stored.min)
     draft.max = stored.max === undefined ? '' : String(stored.max)
   } else if (field.rule==='override') {
-    if (!stored || typeof stored!=='object' || !('value' in stored)) throw new Error('Invalid override')
+    if (!stored || typeof stored!=='object' || !('value' in stored) ||
+      (stored.locked !== undefined && typeof stored.locked !== 'boolean') ||
+      !canWriteOverride(field.levels,{},level,stored)) throw new Error('Invalid override')
     draft.locked = stored.locked ?? false
     draft.input = displayInput(field,stored.value)
   } else {

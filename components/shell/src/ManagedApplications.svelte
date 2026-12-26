@@ -68,7 +68,7 @@
     draft = undefined
     const item = snapshot?.settings.find(f=>f.id===id)
     if (!item || !snapshot || item.editor) return
-    try { draft = managedDraft(item,level,locked ? inherited : snapshot.snapshot.values[item.id]) }
+    try { draft = managedDraft(item,locked ? 'server' : level,locked ? inherited : snapshot.snapshot.values[item.id]) }
     catch { error = 'Use the application to manage this setting.' }
   }
 

@@ -155,3 +155,9 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 | --- | --- | --- |
 | Record a diagnostic disclosure | Before releasing a report the Gateway must obtain a durable Audit receipt identifying the actor, member, organization, application and time. No settings payload enters Audit. | Signed report, scope denial, Audit outage and ledger content checks |
 | Member access | The selected workspace's member sees their own retained history in Account, newest first. No target selector or broad audit grant is needed. | Chromium and raw responses for member, administrator, other organization and pagination |
+
+### Scope of override locks (S-3, S-7, S-8)
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Override lock | Only an explicitly declared level with a lower level can lock an override. An inherited lock remains visible to the last level. | Gateway checks organization and server documents, write requests and diagnostics. Shell checks stored and inherited drafts. |

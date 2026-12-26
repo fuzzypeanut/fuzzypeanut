@@ -123,6 +123,9 @@ test('changed application policies retain their signed kind and only higher leve
     assert.throws(()=>managedValue({...view,referenceType:'calendar'},level,draft))
   }
   const twoLevels = {...view,levels:['server','organization']}
+  assert.deepEqual(managedDraft(twoLevels,'server',{value:'List',locked:true}).input,'List')
+  assert.throws(()=>managedDraft(twoLevels,'organization',{value:'List',locked:true}))
+  assert.throws(()=>managedDraft(twoLevels,'server',{value:'List',locked:0}))
   assert.equal(mayLock(twoLevels,'server'),true)
   assert.equal(mayLock(twoLevels,'organization'),false)
   assert.throws(()=>managedValue(twoLevels,'organization',{input:'List',locked:true}))

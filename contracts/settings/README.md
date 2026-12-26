@@ -452,3 +452,23 @@ independent grants, a different workspace, duplicate recording, paging and
 an ordinary member's view. The policy script tested fresh and upgraded
 Compose and Helm configurations in containers. A full deployed upgrade,
 hosted CI and production approval remain separate.
+
+### Last-level override locks
+
+The Gateway rejects a lock in a stored layer, a proposal or a diagnostic
+result if its signed declaration has no lower level. The declaration's array
+order is immaterial. Organization editors still display a server lock when
+organization is the last level. The editor checks this as a server layer
+before disabling its controls.
+
+Local AMD64 checks passed with 46 Gateway tests, 59 Registry tests, 16
+Authorization tests, the Authorization PostgreSQL suite, 35 Shell tests
+and the isolated Chromium Contacts editor under a server lock. The personal
+settings Chromium suite also passed with the S-9 Audit build.
+
+```sh
+for service in gateway registry authorization; do bash tools/distribution/qualify-ci.sh unit "$service"; done
+FP_TEST_AUTHORIZATION_IMAGE=fuzzypeanut-authorization:6f7f1b24ff3c bash components/authorization/tests/run.sh
+docker build --target web --build-arg FP_GATEWAY_IMAGE=scratch -t fp-0066-validation-web:local -f components/shell/Dockerfile .
+FP_TEST_WEB_IMAGE=fp-0066-validation-web:local FP_TEST_BROWSER_IMAGE=fp-0066-history-browser:local bash components/shell/tests/run-contacts-sharing-count.sh ../contacts-import-and-settings/plugin.json
+```

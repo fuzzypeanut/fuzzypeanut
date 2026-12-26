@@ -164,6 +164,17 @@ fn layer(setting: &Value, value: &Value) -> bool {
     }
 }
 
+// Never trust declaration order. The final declared level has no lower
+// scope to lock, including a two-level server and organization policy.
+fn can_lock(field:&Value, source:&str) -> bool {
+    field["rule"] == "override" && field["levels"].as_array().is_some_and(|levels|
+        levels.iter().any(|v| v == source) && match source {
+            "server" => levels.iter().any(|v| v == "organization" || v == "personal"),
+            "organization" => levels.iter().any(|v| v == "personal"),
+            _ => false,
+        })
+}
+
 fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) -> bool {
     let (Some(map), Some(values)) = (body.as_object(), body["values"].as_object()) else { return false };
     if !body["revision"].as_u64().is_some_and(|r| r <= 9_007_199_254_740_991) { return false; }
@@ -178,7 +189,8 @@ fn valid_document(body: &Value, settings: &[Value], write: bool, level: &str) ->
     // Application editors own entire records, including their permissions.
     // No IDs, values or clears cross the generic settings boundary.
     values.iter().all(|(id, value)| settings.iter().any(|s| s["id"] == id.as_str()
-        && s.get("editor").is_none() && (write && value.is_null() || layer(s, value))))
+        && s.get("editor").is_none() && (write && value.is_null() || layer(s, value)
+            && (value.get("locked") != Some(&Value::Bool(true)) || can_lock(s,level)))))
 }
 
 // This aggregate belongs only to the signed Contacts organization-sharing policy.
@@ -252,6 +264,7 @@ fn resolved_item(field: &Value, item: &Value) -> bool {
             m.keys().all(|key| matches!(key.as_str(),"source"|"value"|"locked"))
                 && m.get("locked").is_none_or(Value::is_boolean)
                 && m.get("source").is_some_and(|v| if v.is_null() { item["locked"] != true } else { source(v) })
+                && (item["locked"] != true || item["source"].as_str().is_some_and(|level| can_lock(field,level)))
                 && scalar(field,&item["value"])
         }),
         _ => false,
@@ -633,6 +646,27 @@ mod tests {
         ] {
             assert_eq!(managed_reply(read(invalid),&fields,"organization",false),Err(UNAVAILABLE));
         }
+    }
+
+    #[test]
+    fn locks_apply_only_above_a_declared_lower_level() {
+        let mut field = json!({"id":"a.option","type":"boolean","rule":"override","levels":["organization","server"]});
+        let stored = json!({"revision":1,"values":{"a.option":{"value":false,"locked":true}}});
+        let mut write = stored.clone();
+        write["requestId"] = json!(Uuid::new_v4().to_string());
+        for personal in [false,true] {
+            if personal { field["levels"] = json!(["personal","organization","server"]); }
+            let fields = std::slice::from_ref(&field);
+            for (level, allowed) in [("server",true),("organization",personal),("personal",false)] {
+                assert_eq!(valid_document(&stored,fields,false,level), allowed);
+                assert_eq!(valid_document(&write,fields,true,level), allowed);
+                assert_eq!(diagnostic_value(&field,&json!({"value":false,"source":level,"locked":true})),allowed);
+            }
+            let view = json!({"revision":1,"values":{},"inherited":stored["values"]});
+            assert!(managed_reply(view,fields,"organization",false).is_ok());
+        }
+        let single = json!({"type":"boolean","levels":["personal"]});
+        assert!(!diagnostic_value(&single,&json!({"value":true,"source":"personal","locked":true})));
     }
 
     #[test]
