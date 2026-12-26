@@ -161,3 +161,19 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 | Requirement | Acceptance | Verification |
 | --- | --- | --- |
 | Override lock | Only an explicitly declared level with a lower level can lock an override. An inherited lock remains visible to the last level. | Gateway checks organization and server documents, write requests and diagnostics. Shell checks stored and inherited drafts. |
+
+### Adoption preflight (S-2)
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Rehearse declaration enforcement on the signed suite | A strict preflight must fail on a missing declaration, accept an explicit empty array, and still check trust, signatures, SDK compatibility and artifacts. Ordinary installs remain compatible until all seven applications adopt settings. | Signed Registry conformance fixtures and the installer preflight option |
+
+### Local integration evidence and release gates
+
+| Requirements | Local evidence | Remaining verification |
+| --- | --- | --- |
+| S-1, S-2 | Registry validates declarations. To check a signed suite before rollout, append `--require-settings` to the normal `fp.sh preflight` command with a Registry image supporting the option. | The pinned Contacts release at `b7e5032` has no declaration. Rehearse all seven signed releases together before enforcing the check by default or retiring application configuration v1. |
+| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. Provision organization administrators with explicit organization and diagnosis grants. A role name alone confers no access. |
+| S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. Verify the preview in the actual second-organization provisioning flow. |
+| S-10 | Applications own the read path for requests and background work. | Measure propagation within five seconds in each service, including background consumers. |
+| S-12, S-15 | The SDK qualification job checks shared vectors. Gateway and Shell tests cover inherited limits and locks. | Check the template examples against the released SDK versions. |

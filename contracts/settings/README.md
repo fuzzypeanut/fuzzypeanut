@@ -1,11 +1,10 @@
 # Settings v1: combining rules
 
-PRD [0066](../../prds/Todo/0066-settings-levels.md), first SDK increment. The
-same pure algorithm is used in Rust, TypeScript and Python. This is not a
-settings service, permission grant, admission change or UI implementation.
-Applications must validate declared types, authorize each read/write, persist
-the stored values separately and audit diagnostics under the eventual settings
-API. A caller must never pass a private value to an unauthorized diagnostic.
+PRD [0066](../../prds/Todo/0066-settings-levels.md) defines how the Rust,
+TypeScript and Python SDKs combine settings. Applications validate declared
+types, authorize each read and write, and persist the stored values separately.
+The Gateway records a diagnostic disclosure in Audit before returning a report.
+Keep private values out of diagnostics and Audit.
 
 ## Wire-shaped inputs and results
 
