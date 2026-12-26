@@ -409,3 +409,46 @@ FP_TEST_PLUGIN_CONFIGURATION=1 bash components/shell/tests/run-browser.sh
 
 Local builds limited Rust parallelism to three jobs per service. Set
 `FP_TEST_WHEELS` to the pinned test wheel cache when it is outside the default path.
+
+### Settings diagnosis history (0066 S-9)
+
+The administrative Gateway requires a valid report, a fresh grant and a
+durable Audit receipt before returning a diagnosis. It checks permission
+again after recording. The entry records authorization to disclose, even if
+the final permission check or network delivery fails. The catalog and periodic
+permission checks do not create views. Audit receives identifiers and a signed
+instant, never the report or its values.
+
+Account → Settings access reads retained records for the active member of
+the selected workspace. The Gateway checks the session and active membership
+before and after fetching. No diagnostic permission or Audit reader role is
+required. A page has at most 20 entries. Its `before` cursor requests older
+records in reverse ledger order. Neither the administrator nor the application
+can select a different target on this self route.
+
+The issuer's short-lived proof binds the account, workspace and, when
+recording, the target and application. The application Gateway has only
+`audit:own-diagnoses`. The administrative Gateway also uses `audit:diagnosis`.
+Ordinary workload writers cannot create a diagnostic record. Member history
+uses the ledger directly and follows its retention policy.
+
+Local AMD64 verification used the integrated platform commands above,
+rebuilding the amended services and browser with the following tags.
+
+```sh
+docker build -t fp-0066-history-audit:local components/audit
+docker build -t fp-0066-history-gateway:local components/gateway
+docker build --build-arg FP_GATEWAY_IMAGE=fp-0066-history-gateway:local -t fp-0066-history-shell:local -f components/shell/Dockerfile .
+docker build -t fp-0066-history-browser:local -f components/shell/tests/Dockerfile components/shell
+export FP_TEST_AUDIT_IMAGE=fp-0066-history-audit:local FP_TEST_BROWSER_IMAGE=fp-0066-history-browser:local FP_TEST_SHELL_IMAGE=fp-0066-history-shell:local
+bash components/audit/tests/run.sh
+bash tools/installer/test-settings-policy.sh
+bash tools/distribution/qualify-ci.sh sdk
+FP_TEST_ADMIN_SHELL=1 FP_TEST_SERVER_SETTINGS=1 bash components/shell/tests/run-browser.sh
+```
+
+All four passed. Tests include disabled recording, malformed reports,
+independent grants, a different workspace, duplicate recording, paging and
+an ordinary member's view. The policy script tested fresh and upgraded
+Compose and Helm configurations in containers. A full deployed upgrade,
+hosted CI and production approval remain separate.

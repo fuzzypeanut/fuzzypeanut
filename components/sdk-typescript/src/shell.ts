@@ -56,6 +56,7 @@ export type AuditRecord = {
   outcome: 'success' | 'denied' | 'failure'
   target: string
   occurredAt: string
+  applicationId?: string
   requestId: string
 }
 
@@ -1036,6 +1037,15 @@ export type RemoveAdministrativeGroupResponse = {
   groupId: string
 }
 
+export type ReadSettingsAccessResponse = {
+  before: number | null
+  items: {
+    actorId: string
+    applicationId: string
+    occurredAt: string
+  }[]
+}
+
 export type InspectAuditAccessResponse = {
   allowed: true
 }
@@ -1171,6 +1181,7 @@ export const OPERATIONS = [
   'createAdministrativeGroup',
   'setAdministrativeGroupMembership',
   'removeAdministrativeGroup',
+  'readSettingsAccess',
   'inspectAuditAccess',
   'readOrganizationAudit',
   'exportOrganizationAudit',
@@ -1487,6 +1498,10 @@ export function setAdministrativeGroupMembership(params: {organization: string; 
 
 export function removeAdministrativeGroup(params: {organization: string; ifMatch: string; idempotencyKey: string; body: RemoveAdministrativeGroupRequest}, options: OperationOptions = {}): Promise<RemoveAdministrativeGroupResponse> {
   return operation<RemoveAdministrativeGroupResponse>('/api/v1/admin/groups', {method: 'DELETE', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readSettingsAccess(params: {organization: string; before?: number}, options: OperationOptions = {}): Promise<ReadSettingsAccessResponse> {
+  return operation<ReadSettingsAccessResponse>('/api/v1/account/settings-access' + queryString({before: integerParameter(params.before, 1, 9007199254740991)}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
 
 export function inspectAuditAccess(params: {organization: string}, options: OperationOptions = {}): Promise<InspectAuditAccessResponse> {

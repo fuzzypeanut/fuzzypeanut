@@ -1,6 +1,8 @@
 # FuzzyPeanut v2 status
 
-PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Audit visibility, standalone adoption, omission refusal and hosted qualification are still open.
+PRD 0066 S-9 [member access history](contracts/settings/README.md#settings-diagnosis-history-0066-s-9) passed local Audit, SDK, signed Chromium and Compose and Helm settings policy checks. It is a proposed owner decision pending confirmation before release.
+
+PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Standalone adoption, omission refusal and hosted qualification are still open.
 
 PRD 0052 R-6 standalone source transfers retry twice with the same repository and commit. The offline Docker check `bash tools/installer/tests/component-fetch.sh` passed on AMD64 for recovery, cache reuse, persistent failure and a mismatched commit. Extraction and suite qualification remain open.
 

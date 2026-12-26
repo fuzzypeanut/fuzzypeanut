@@ -336,6 +336,67 @@ async fn exchange(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value
     Ok((status, serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?))
 }
 
+const HISTORY: &str = "/internal/v1/audit/settings-diagnoses";
+
+async fn current_actor(app:&App, handle:&str, org:&str) -> Result<Uuid> {
+    let current = lookup(app, handle, Some(org)).await?.ok_or(DENIED)?;
+    Uuid::parse_str(current["actorId"].as_str().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)
+}
+
+// A diagnostic result never crosses the administrative boundary until its
+// value-free disclosure record is durable. Catalog and permission probes do
+// not call this path.
+async fn record_access(scope:&Scope, plugin:&str) -> Result<()> {
+    let (audit,signer) = scope.app.audit.as_ref().ok_or(UNAVAILABLE)?;
+    let actor = current_actor(&scope.app,&scope.handle,&scope.organization).await?;
+    let id = Uuid::new_v4().to_string();
+    let proof = signer.proof("fp.audit","audit:diagnosis", json!({
+        "jti":id,"organization_id":scope.organization,"sub":actor.to_string(),
+        "target":scope.member.ok_or(INVALID)?.to_string(),"application_id":plugin
+    }))?;
+    let receipt = crate::json_reply(audit.client.post(audit.url(HISTORY,None)).bearer_auth(proof))
+        .await.map_err(|_| UNAVAILABLE)?;
+    if receipt["id"] != id { return Err(UNAVAILABLE); }
+    Ok(())
+}
+
+async fn active_member(app:&App, handle:&str, org:&str) -> Result<Uuid> {
+    let actor = current_actor(app,handle,org).await?;
+    let signer = app.membership_key.as_ref().ok_or(UNAVAILABLE)?;
+    let proof = signer.proof("fp.authorization", "authorization:list-organizations",
+        json!({"sub":actor.to_string(),"jti":Uuid::new_v4().to_string()}))?;
+    let auth = &app.authorization;
+    let memberships = crate::json_reply(auth.client.get(auth.url("/internal/v1/authorization/organizations",None))
+        .bearer_auth(proof)).await?;
+    if !memberships["organizations"].as_array().is_some_and(|list| list.iter().any(|id| id==org)) {
+        return Err(DENIED);
+    }
+    Ok(actor)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Cursor { before:Option<i64> }
+
+pub(crate) async fn history(State(app):State<Arc<App>>, axum::extract::Query(page):axum::extract::Query<Cursor>,
+    request:Request) -> Result<Response> {
+    if page.before.is_some_and(|n| !(1..=9_007_199_254_740_991).contains(&n)) { return Err(INVALID); }
+    let _slot = app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
+    let org = unique_header(request.headers(),"x-fp-organization").filter(|s| identifier(s)).ok_or(INVALID)?;
+    let (audit,signer) = app.audit.as_ref().ok_or(UNAVAILABLE)?;
+    timeout(CHECK_TIMEOUT, async {
+        let actor = active_member(&app,&handle,org).await?;
+        let proof = signer.proof("fp.audit","audit:own-diagnoses",json!({"sub":actor.to_string(),
+            "jti":Uuid::new_v4().to_string(),"organization_id":org}))?;
+        let mut read = audit.client.get(audit.url(HISTORY,None)).bearer_auth(proof);
+        if let Some(before) = page.before { read = read.query(&[("before",before)]); }
+        let result = crate::json_reply(read).await?;
+        if active_member(&app,&handle,org).await? != actor { return Err(DENIED); }
+        Ok(reply(StatusCode::OK,result))
+    }).await.map_err(|_| UNAVAILABLE)?
+}
+
 pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin)): Path<(String,String)>,
     request: Request) -> Result<Response>
 {
@@ -355,6 +416,8 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
     target.permission(&scope).await?;
     let (StatusCode::OK, body) = result? else { return Err(UNAVAILABLE) };
     let values = diagnostic_reply(body, &target.settings)?;
+    timeout(CHECK_TIMEOUT,record_access(&scope,&plugin)).await.map_err(|_| UNAVAILABLE)??;
+    target.permission(&scope).await?;
     Ok(reply(StatusCode::OK, json!({"settings":target.settings, "diagnosis":values})))
 }
 

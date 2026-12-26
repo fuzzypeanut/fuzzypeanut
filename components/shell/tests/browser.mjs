@@ -1615,6 +1615,60 @@ try {
     assert.equal(unsafe.status(),503)
     assert.doesNotMatch(await unsafe.text(),/hidden-body/)
     await rm('/fixture-ready/unsafe-diagnosis')
+    const history = origin+'/api/v1/account/settings-access'
+    assert.deepEqual(await managed(history),{items:[],before:null})
+    await managed(history+'?member='+credentials.ordinary.actor,400)
+    await managed(history+'?before=0',400)
+    const recording = async command=>{
+      const marker = '/fixture-ready/'+command+'-diagnosis-recording'
+      await writeFile(marker,'')
+      for (let attempt=0;attempt<100;attempt++) {
+        if (await readFile(marker+'-done').then(()=>true,()=>false)) return
+        await page.waitForTimeout(50)
+      }
+      assert.fail('Audit grant did not change')
+    }
+    await recording('pause')
+    const blocked = await context.request.get(detail,{headers})
+    assert.equal(blocked.status(),503)
+    assert.doesNotMatch(await blocked.text(),/diagnosis|settings|private/)
+    await recording('restore')
+    const memberContext = await browser.newContext({ignoreHTTPSErrors:true})
+    try {
+      const {login,password,recovery} = credentials.ordinary
+      assert.equal((await memberContext.request.post(origin+'/api/v1/auth/local/recover',
+        {headers:{Origin:origin},data:{login,password,code:recovery}})).status(),200)
+      const accesses = async (suffix='')=>{
+        const result = await memberContext.request.get(history+suffix,{headers})
+        assert.equal(result.status(),200)
+        assert.equal(result.headers()['cache-control'],'no-store')
+        return result.json()
+      }
+      const first = await accesses()
+      assert.equal(first.items.length,1)
+      const [row] = first.items
+      assert.deepEqual(row,{actorId:credentials.actor,applicationId:appId,occurredAt:row.occurredAt})
+      assert.ok(Number.isFinite(Date.parse(row.occurredAt)))
+      assert.equal((await memberContext.request.get(history,{headers:{...headers,'X-FP-Organization':'org-work'}})).status(),403)
+      const memberPage = await memberContext.newPage()
+      await memberPage.goto(origin)
+      await showNavigation(memberPage)
+      await memberPage.getByRole('navigation',{name:'Workspace'}).getByRole('button',{name:'Account',exact:true}).click()
+      const access = memberPage.getByRole('region',{name:'Settings access'})
+      await access.getByRole('button',{name:'View settings access'}).click()
+      await access.getByText(credentials.actor,{exact:true}).waitFor()
+      await access.getByText(appId,{exact:true}).waitFor()
+      for(let i=0;i<20;i++) await managed(detail)
+      const latest = await accesses()
+      assert.equal(latest.items.length,20)
+      assert.ok(Number.isSafeInteger(latest.before))
+      assert.deepEqual(await accesses('?before='+latest.before),first)
+      await access.getByRole('button',{name:'Show latest access'}).click()
+      await access.getByRole('button',{name:'Show older access'}).click()
+      await access.getByRole('button',{name:'Show older access'}).waitFor({state:'detached'})
+      assert.equal(await access.getByRole('listitem').count(),1)
+      console.log('PASS a durable disclosure is required and only the selected member can browse their value-free access history')
+    } finally { await memberContext.close() }
     const empty = await managed(server)
     assert.deepEqual(empty.settings.map(s=>s.id).sort(),[digest,appId+'.days',appId+'.tags'].sort())
     assert.deepEqual(empty.snapshot,{revision:0,values:{}})

@@ -2390,6 +2390,40 @@ paths:
         '409': {description: 'Group has members or permission rules, or the request conflicts with current state'}
         '428': {description: Revision precondition required}
         '503': {description: Authoritative operation unavailable}
+  /api/v1/account/settings-access:
+    get:
+      operationId: readSettingsAccess
+      description: Retained settings diagnoses of the current member in the selected organization, newest first.
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: before, in: query, schema: {type: integer, minimum: 1, maximum: 9007199254740991}}
+      responses:
+        '200':
+          description: A null cursor means no older entries remain.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, before]
+                properties:
+                  before: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [actorId, applicationId, occurredAt]
+                      properties:
+                        actorId: {type: string, format: uuid}
+                        applicationId: {type: string, maxLength: 128}
+                        occurredAt: {type: string, format: date-time}
+        '400': {description: Invalid cursor or unexpected parameters}
+        '401': {description: Sign in required}
+        '403': {description: No active membership}
+        '503': {description: History unavailable}
   /api/v1/admin/audit/access:
     get:
       operationId: inspectAuditAccess
@@ -2837,4 +2871,5 @@ components:
         outcome: {type: string, enum: [success, denied, failure]}
         target: {type: string}
         occurredAt: {type: string, format: date-time}
+        applicationId: {type: string, description: Signed application ID for a settings disclosure}
         requestId: {type: string}

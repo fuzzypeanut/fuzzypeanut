@@ -20,6 +20,7 @@
   import NavItem from '../../design-system/src/NavItem.svelte'
   import ServerSettings from './ServerSettings.svelte'
   import ManagedApplications from './ManagedApplications.svelte'
+  import SettingsAccess from './SettingsAccess.svelte'
   import MemberSettings from './MemberSettings.svelte'
   import AppearanceSettings from './Appearance.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
@@ -1011,6 +1012,9 @@
             {/each}
           </div>
         </section>
+      {/if}
+      {#if organization}
+        {#key JSON.stringify([session.actorId,organization])}<SettingsAccess {organization} />{/key}
       {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
       {#if methods?.local}

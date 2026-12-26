@@ -489,7 +489,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     writer_file.write_bytes(writer.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
     audit_trust = folder/"audit-trust.json"
     audit_trust.write_text(json.dumps({"fixture-shell-session":{
-        "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read"]},
+        "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read","audit:diagnosis","audit:own-diagnoses"]},
         "fixture-audit-writer":{"public_key_file":str(writer_file),"scopes":["audit:write"]},
         "fixture-registry-audit":{"keys":{"default":str(folder/"registry-audit.pub")},"scopes":["audit:write"]}}))
     admin("audit","second","migrate")
@@ -713,6 +713,17 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for _ in range(600):
         assert gateway.poll() is None
         if test_server_settings:
+            for command in ("pause-diagnosis-recording", "restore-diagnosis-recording"):
+                if (state / command).exists():
+                    (state / command).unlink()
+                    trust = json.loads(audit_trust.read_text())
+                    scopes = trust["fixture-shell-session"]["scopes"]
+                    if command.startswith("pause"):
+                        scopes.remove("audit:diagnosis")
+                    else:
+                        scopes.append("audit:diagnosis")
+                    audit_trust.write_text(json.dumps(trust))
+                    (state / (command+"-done")).touch()
             for marker, action in (("revoke-diagnose",diagnose), ("revoke-managed-settings",manage_organization),
                                    ("revoke-managed-server",manage_server), ("restore-managed-server",None)):
                 trigger = state / marker

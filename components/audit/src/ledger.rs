@@ -26,6 +26,10 @@ pub struct Event {
     pub target: String,
     pub occurred_at: DateTime<Utc>,
     pub request_id: String,
+    // Present only on Gateway settings disclosures. Historical payloads and
+    // their checkpoint bytes remain unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -40,6 +44,7 @@ impl Event {
     pub fn valid(&self) -> bool {
         [&self.organization_id, &self.actor_id, &self.action, &self.target, &self.request_id]
             .into_iter().all(|value| identifier(value))
+            && self.application_id.as_ref().is_none_or(|id| self.action == "settings.diagnosis" && identifier(id))
     }
 
     fn payload(&self) -> Result<Value> {

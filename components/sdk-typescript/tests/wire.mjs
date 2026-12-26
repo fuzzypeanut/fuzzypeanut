@@ -231,7 +231,7 @@ test('managed application settings use only the administrative path and the sele
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 87,
+    shell: 88,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2

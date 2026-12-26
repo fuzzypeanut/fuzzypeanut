@@ -148,3 +148,10 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 - Settings per group or per device.
 - An administrator changing a member's personal settings.
 - Moving the operator's configuration files, such as provider approval and secrets, into the interface.
+
+### S-9 diagnostic history
+
+| Requirement | Acceptance | Check |
+| --- | --- | --- |
+| Record a diagnostic disclosure | Before releasing a report the Gateway must obtain a durable Audit receipt identifying the actor, member, organization, application and time. No settings payload enters Audit. | Signed report, scope denial, Audit outage and ledger content checks |
+| Member access | The selected workspace's member sees their own retained history in Account, newest first. No target selector or broad audit grant is needed. | Chromium and raw responses for member, administrator, other organization and pagination |
