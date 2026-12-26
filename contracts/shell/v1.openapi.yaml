@@ -1750,6 +1750,27 @@ paths:
                         id: {type: string}
                         optional: {type: boolean}
                         description: {type: [string, 'null']}
+                  providers:
+                    type: array
+                    description: Signed provider declarations with the offered capability versions. Review does not select or activate a provider.
+                    items:
+                      type: object
+                      required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]
+                      properties:
+                        id: {type: string}
+                        capability: {type: string}
+                        version: {type: string}
+                        contractRange: {type: string}
+                        service: {type: string}
+                        configurationSchema: {$ref: '#/components/schemas/ProviderContract'}
+                        supportedFeatures: {type: array, items: {type: string}}
+                        unsupportedFeatures: {type: array, items: {type: string}}
+                        permissions: {type: array, items: {type: string}}
+                        scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
+                        deploymentTargets: {type: array, items: {enum: [compose, helm]}}
+                        migration: {enum: [configuration-only, stateful]}
+                        exportContract: {$ref: '#/components/schemas/ProviderContract'}
+                        importContract: {$ref: '#/components/schemas/ProviderContract'}
                   frontend: {type: boolean}
                   routes:
                     type: array
@@ -2687,6 +2708,12 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    ProviderContract:
+      type: object
+      required: [path, digest]
+      properties:
+        path: {type: string}
+        digest: {type: string}
     ManagedSettings:
       type: object
       additionalProperties: false

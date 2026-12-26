@@ -2,6 +2,8 @@
 
 Status: **Open.** Under the definition of done of 2026-12-13 ([decision register](../../docs/decisions.md#definition-of-done-and-sequencing-owner-directed-2026-12-13)), this PRD owns the production release gates of every PRD: security findings, production qualification and owner production approval. Manual owner gates are on the [owner checklist](../../docs/owner-checklist.md).
 
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Qualify Linux AMD64 while the pause applies. Track the outstanding ARM64 retained-uninstall investigation in [#227](https://github.com/fuzzypeanut/fuzzypeanut/issues/227). Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
+
 Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
 
 ## Dependencies
