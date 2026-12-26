@@ -3,7 +3,7 @@
 # `release` environment and, on pull requests, as a dry-run with test-only keys and throwaway local registries.
 #
 #   stage ARTIFACTS N OFFICIAL OUT
-#       From the build matrix's ARTIFACTS (amd64/ and arm64/, as build-image.sh and build-frontend.sh write them):
+#       From the build matrix's ARTIFACTS (one directory per selected architecture):
 #       combine each image into a two-platform OCI index tagged <base>-dev.N, attach its notice bundles and Trivy
 #       reports as referrers, sign the seven packages with the publisher key through publish.py, index them and sign
 #       the index with the index key, pass every package through Registry admission, build and sign the installer
@@ -42,6 +42,15 @@ source tools/installer/components.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+# #246. A partial build must never silently change the release's scope.
+release_arches=${FP_RELEASE_ARCHITECTURES-amd64,arm64}
+scope=()
+case "$release_arches" in
+    amd64,arm64) architectures=(amd64 arm64) ;;
+    amd64) architectures=(amd64); scope=(--amd64-only) ;;
+    *) fail 'FP_RELEASE_ARCHITECTURES must be amd64 or amd64,arm64.' ;;
+esac
+
 py() {
     docker run --rm --network none --user "$(id -u):$(id -g)" "${mounts[@]}" -w "$PWD" "$python_image" python -B "$@"
 }
@@ -109,7 +118,7 @@ check_pushed() {
 }
 check_referrers() {
     oras discover "${@:2}" --format json "$1" >"$out/referrers.json"
-    py tools/distribution/release-image.py referrers "$out/referrers.json"
+    py tools/distribution/release-image.py "${scope[@]}" referrers "$out/referrers.json"
 }
 
 # R-11: the revoked versions of the previous release (FP_PREVIOUS_SOURCE, a directory holding its tree or the
@@ -156,8 +165,8 @@ stage() {
     suite_version=0.1.0-dev.$n
     mapfile -t names < <(awk '!/^#/ && NF { print $1 }' tools/distribution/images.tsv)
 
-    say "Checking both architectures' build outputs ($revision)"
-    for arch in amd64 arm64; do
+    say "Checking build outputs for $release_arches ($revision)"
+    for arch in "${architectures[@]}"; do
         for name in "${names[@]}"; do
             for file in oci.tar revision notices.tar vulnerabilities.json; do
                 [[ -s "$artifacts/$arch/$name.$file" ]] || fail "Missing $arch/$name.$file"
@@ -166,11 +175,15 @@ stage() {
         done
     done
     for app in "${apps[@]}"; do
-        cmp -s "$artifacts/amd64/$app.main.js" "$artifacts/arm64/$app.main.js" ||
-            fail "$app: the AMD64 and ARM64 frontend builds differ"
+        [[ -s "$artifacts/amd64/$app.main.js" ]] || fail "$app: missing AMD64 frontend"
+        if (( ${#architectures[@]} > 1 )); then
+            cmp -s "$artifacts/amd64/$app.main.js" "$artifacts/arm64/$app.main.js" ||
+                fail "$app: the AMD64 and ARM64 frontend builds differ"
+        fi
     done
 
-    say 'Combining each image into a two-platform index and staging it'
+    local -a archives receipts=()
+    say "Staging an OCI index per image for $release_arches"
     mkdir "$out/layouts"
     : >"$out/images.txt"
     for name in "${names[@]}"; do
@@ -183,10 +196,12 @@ stage() {
             repository=$(component_pin "$name" repository) || fail "Missing repository for $name"
             source_revision=$(component_pin "$name" commit) || fail "Missing revision for $name"
         fi
-        digest=$(py tools/distribution/release-image.py merge "$name" "$tag" "$repository" "$source_revision" \
-            "$artifacts/amd64/$name.oci.tar" "$artifacts/arm64/$name.oci.tar" "$out/layouts/$name")
+        archives=()
+        for arch in "${architectures[@]}"; do archives+=("$artifacts/$arch/$name.oci.tar"); done
+        digest=$(py tools/distribution/release-image.py "${scope[@]}" merge "$name" "$tag" "$repository" "$source_revision" \
+            "${archives[@]}" "$out/layouts/$name")
         oras cp --from-oci-layout "$out/layouts/$name:$tag" --to-plain-http "$staging/$name:$tag" >/dev/null
-        for arch in amd64 arm64; do
+        for arch in "${architectures[@]}"; do
             (cd "$artifacts" && oras attach --plain-http --artifact-type "$notices_type" \
                 --annotation "org.fuzzypeanut.platform=linux/$arch" "$staging/$name@$digest" \
                 "$arch/$name.notices.tar:application/x-tar" >/dev/null)
@@ -221,7 +236,7 @@ stage() {
         docker run --rm --network none -v "$root:/owner" -v "$keys/publisher:/owner/ca" \
             "${packagers[@]}" -v "$repo/tools/installer/publish.py:/publish.py:ro" \
             -e "FP_PUBLISHER_KEY_ID=$key_id" "$python_image" python -B /publish.py package "$app" "${source_dir[$app]}" \
-            "$(base_version "$app")-dev.$n" "$official_registry/$app@$digest" amd64,arm64 "$(id -u)"
+            "$(base_version "$app")-dev.$n" "$official_registry/$app@$digest" "$release_arches" "$(id -u)"
         rm -rf "$incoming"
     done
     docker run --rm --network none -v "$root:/owner" -v "$official:/official.json:ro" \
@@ -241,7 +256,7 @@ stage() {
     done
     cp "$root/sources/local/blobs/sha256/"* "$out/site/blobs/sha256/"
 
-    say 'Registry admission of every package on both architectures (verify-packages.sh)'
+    say "Registry admission of every package for $release_arches (verify-packages.sh)"
     local admission="$out/admission"
     mkdir -p "$admission/packages/blobs" "$admission/digests"
     for blob in "$out"/layouts/*/blobs/sha256/* "$out"/site/blobs/sha256/*; do
@@ -252,9 +267,10 @@ stage() {
         awk -v app="$app" '$1 == app { print $3 }' "$out/images.txt" >"$admission/digests/$app.digest"
     done
     chmod -R a+rX "$admission"
-    for arch in amd64 arm64; do
+    for arch in "${architectures[@]}"; do
         bash tools/distribution/verify-packages.sh "$registry_image" "$arch" "$admission/packages" "$out/trust.json" \
             "$admission/digests" >"$out/packages-$arch.json"
+        receipts+=("$out/packages-$arch.json")
     done
     rm -rf "$admission"
 
@@ -295,18 +311,19 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
     done
 
     say "Assembling and signing suite.json $suite_version"
-    jq -n --arg version "$suite_version" \
+    jq -s --arg arches "$release_arches" --arg version "$suite_version" \
         --arg bundle "$(digest_of "$out/site/fuzzypeanut-installer.tar.gz")" --arg bootstrap "$(digest_of "$out/site/install.sh")" \
         --arg postgres "docker.io/library/postgres@$(grep -oPm1 'postgres:[^@\s]*@\Ksha256:[a-f0-9]{64}' components/deploy/compose.yaml)" \
         --arg storage "docker.io/versity/versitygw@$(grep -oPm1 'versitygw@\Ksha256:[a-f0-9]{64}' tools/installer/compose.yaml)" \
-        --slurpfile amd64 "$out/packages-amd64.json" --slurpfile arm64 "$out/packages-arm64.json" '
-        {version: $version, installer: {"fuzzypeanut-installer.tar.gz": $bundle, "install.sh": $bootstrap},
-         platforms: {amd64: {infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: $amd64[0]},
-                     arm64: {infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: $arm64[0]}}}' \
-        >"$out/suite-inputs.json"
-    py tools/distribution/assemble-suite.py "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
+        '($arches | split(",")) as $names |
+         if length != ($names | length) then error("expected one receipt per architecture") else . end |
+         {version: $version, installer: {"fuzzypeanut-installer.tar.gz": $bundle, "install.sh": $bootstrap},
+          platforms: (to_entries | map({key: $names[.key], value: {
+            infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: .value}}) | from_entries)}' \
+        "${receipts[@]}" >"$out/suite-inputs.json"
+    py tools/distribution/assemble-suite.py "${scope[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
     bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
-    for arch in amd64 arm64; do
+    for arch in "${architectures[@]}"; do
         bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" >/dev/null
     done
     [[ "$(jq -r .channel "$out/site/suite.json")" == development ]] || fail 'suite.json is not marked development'

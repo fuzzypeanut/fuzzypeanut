@@ -33,7 +33,7 @@ A client on another device needs an installation it can reach: install with `FP_
 Owner-dev runs from its dedicated checkout ([owner-dev operations](../components/deploy/owner-dev.md#operate-from-the-dedicated-owner-dev-checkout)).
 
 - [ ] Back up and reinstall owner-dev. It was installed before PRD 0031 increment 7, so its databases cannot apply the edited migrations (owner decision 2026-12-12, [decision register](decisions.md)). Take the private backups first. The items below need it.
-- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `components/contacts-starter/tests/browser-sharing.mjs`. [PRD 0017](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0017-contacts-address-book-sharing.md).
+- [ ] Deploy signed Contacts with named address-book sharing (dev.22 or later), add the owner-dev admission entries and collect authenticated browser evidence with `tests/browser-sharing.mjs` from [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts). [PRD 0017](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0017-contacts-address-book-sharing.md).
 - [ ] Deploy signed Contacts with CardDAV protocol conformance (dev.23 or later). [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Sign and deploy Calendar with shared-calendar CalDAV writes (dev.14 or later). [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 
@@ -103,7 +103,7 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
 - [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
-- [ ] After the first publish, check that the run's `release-smoke` jobs (AMD64 and ARM64) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
+- [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
 ## External identity provider (PRD 0041)
 

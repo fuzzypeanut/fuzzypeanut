@@ -105,14 +105,24 @@ pub struct SettingsPermissionCheck {
     pub member_id: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosisGroupAccessCheck {
+    pub check: AuthorizationCheck,
+    pub member_id: String,
+    pub group_ids: Vec<String>,
+}
+
 pub const OPERATIONS: &[&str] = &[
     "checkCurrentGroupMembership",
     "checkSettingsPermission",
+    "checkDiagnosisGroupAccess",
     "checkAuthorization",
 ];
 
 pub const PATH_CHECK: &str = "/api/v1/authorization/check";
 pub const PATH_SETTINGS: &str = "/api/v1/authorization/settings/check";
+pub const PATH_DIAGNOSIS_GROUPS: &str = "/api/v1/authorization/settings/diagnosis/group-access";
 pub const PATH_GROUPS: &str = "/api/v1/authorization/group-membership/check";
 
 impl Client {
@@ -126,6 +136,12 @@ impl Client {
         -> Result<AuthorizationDecision, Error>
     {
         self.authorization_decision(PATH_SETTINGS, check, proof).await
+    }
+
+    pub async fn check_diagnosis_group_access(&self, check: &DiagnosisGroupAccessCheck, proof: &str)
+        -> Result<AuthorizationDecision, Error>
+    {
+        self.authorization_decision(PATH_DIAGNOSIS_GROUPS, check, proof).await
     }
 
     async fn authorization_decision(&self, path: &str, check: &impl Serialize, proof: &str)

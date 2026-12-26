@@ -1,8 +1,8 @@
 """OCI helpers of the release workflow (PRD 0040 R-2, R-3, R-6, R-7).
 
-  merge NAME TAG SOURCE REVISION AMD64_ARCHIVE ARM64_ARCHIVE LAYOUT
-      Combine the two single-platform OCI archives of build-image.sh into one OCI image layout whose image index
-      lists both platforms with their BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
+  [--amd64-only] merge NAME TAG SOURCE REVISION AMD64_ARCHIVE [ARM64_ARCHIVE] LAYOUT
+      Combine the requested single-platform OCI archives of build-image.sh into one OCI image layout whose image index
+      lists each platform with its BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
       without exactly one linux image for its architecture, without both attestations, or whose image is not
       labelled as a development release from the expected repository and revision. Prints the multi-architecture index digest.
   reindex INDEX SERIAL DAYS
@@ -10,7 +10,7 @@
   revoked UNSIGNED PREVIOUS TRUST
       Print the unsigned index with the previous release's revoked versions carried forward, and the versions it
       lists that a publisher key no longer in TRUST signed marked revoked (R-11). PREVIOUS is its verified tree.
-  referrers DISCOVERED
+  [--amd64-only] referrers DISCOVERED
       Check `oras discover --format json` output: per platform, one notice bundle and one Trivy report.
 """
 from datetime import datetime, timedelta, timezone
@@ -79,11 +79,12 @@ def platform_children(layout, archive, name, arch, repository, revision):
     return children
 
 
-def merge(name, tag, repository, revision, amd64, arm64, layout):
+def merge(name, tag, repository, revision, *paths):
+    *archives, layout = paths
     layout = Path(layout)
     (layout / "blobs" / "sha256").mkdir(parents=True)
     children = []
-    for arch, archive in zip(ARCHITECTURES, (amd64, arm64)):
+    for arch, archive in zip(ARCHITECTURES, archives, strict=True):
         children += platform_children(layout, archive, name, arch, repository, revision)
     index = {"schemaVersion": 2, "mediaType": INDEX, "manifests": children,
              "annotations": {"org.opencontainers.image.description": f"FuzzyPeanut {name}: {NOTICE}",
@@ -146,7 +147,12 @@ def referrers(path):
         raise SystemExit(f"Expected referrers {expected}, found {seen}")
 
 
-COMMANDS = {"merge": (merge, 7), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
+# Only an explicit qualification scope may reduce the archive or referrer set.
+if sys.argv[1:2] == ["--amd64-only"]:
+    ARCHITECTURES = ("amd64",)
+    del sys.argv[1]
+
+COMMANDS = {"merge": (merge, 5 + len(ARCHITECTURES)), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

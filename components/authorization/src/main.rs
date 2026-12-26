@@ -222,6 +222,7 @@ async fn main() -> Result<()> {
                 .route("/health/ready", get(ready))
                 .route("/api/v1/authorization/check", post(check))
                 .route("/api/v1/authorization/settings/check", post(settings::check))
+                .route("/api/v1/authorization/settings/diagnosis/group-access", post(settings::group_access))
                 .route("/api/v1/authorization/sharing-directory", post(sharing::discover))
                 .route("/api/v1/authorization/group-membership/check", post(group_membership::check))
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))

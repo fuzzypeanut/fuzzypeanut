@@ -590,9 +590,10 @@ def main():
         permissions = {"server": server_action, "organization": "platform.settings.organization.manage",
                        "diagnose": "platform.settings.diagnose"}
         actions = [use, *permissions.values()]
+        administer = "org.example.notes.administer"
         runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller",
                        FP_SETTINGS_GATEWAY_ISSUER="gateway")
-        (folder / "ceiling.json").write_text(json.dumps({"allow": actions}))
+        (folder / "ceiling.json").write_text(json.dumps({"allow": [*actions, administer]}))
         other_signer = "fp.workload." + "b" * 64
         (folder / "trust.json").write_text(json.dumps({
             name: {"public_key_file": str(public), "scopes": ["authorization:check"]}
@@ -604,7 +605,7 @@ def main():
             return {"organizationId": tenant, "owner": "org.example.notes", "type": "platform.route",
                     "id": "notes", "capabilityVersion": "1.0.0"}
 
-        def store(tenant, revision, grants, *, usable=True):
+        def store(tenant, revision, grants, *, usable=True, target_groups=None, target_route=True):
             org_resource = {**organization, "organizationId": tenant, "id": tenant}
             resources = [(permissions[name], org_resource) for name in grants]
             if usable:
@@ -614,6 +615,13 @@ def main():
             snapshot = {"organization": {"allow": actions}, "groups": {}, "members": members,
                         "entitlements": [{"actorId": actor, "effect": "allow", "action": name, "resource": ref}
                                          for name, ref in resources]}
+            if target_groups is not None:
+                snapshot["groups"] = {"readers": {}, "other": {}, "administrators": {}}
+                members[actor]["groupIds"] = ["administrators"]
+                members[target] = {"groupIds": target_groups, "scopes": {"allow": [use]}}
+                if target_route:
+                    snapshot["entitlements"].append({"actorId": target, "effect": "allow", "action": use,
+                                                     "resource": route(tenant)})
             install(revision, target=tenant, snapshot=snapshot)
 
         def authorize(name, tenant=home, *, extra=None, **changes):
@@ -624,6 +632,13 @@ def main():
             signed = dict(organization_id=tenant, action=use, resource_owner="org.example.notes",
                           resource_type="platform.route", resource_id="notes", delegated_by="gateway")
             return check({**request, **(extra or {})}, endpoint="settings/check", **{**signed, **changes})
+
+        def group_access(ids=("readers",), *, member=target, extra=None, **changes):
+            request = {"check": {"organizationId": home, "action": use, "resource": route(home)},
+                       "memberId": member, "groupIds": list(ids)}
+            signed = dict(organization_id=home, action=use, resource_owner="org.example.notes",
+                          resource_type="platform.route", resource_id="notes", delegated_by="gateway")
+            return check({**request, **(extra or {})}, endpoint="settings/diagnosis/group-access", **{**signed, **changes})
 
         store(home, 0, permissions)
         store(away, 0, permissions)
@@ -678,14 +693,100 @@ def main():
                 assert authorize("server", iss="unknown")[0] == 401
                 store(home, 9, permissions, usable=False)
                 assert all(authorize(name)[1]["decision"] == "deny" for name in permissions)
-                store(home, 10, permissions)
+                store(home, 10, permissions, target_groups=["readers"])
+                # A route admitted for self lookup has no authority over other members.
+                entry = {"organizationId": home, "action": use, "resource": route(home),
+                         "groupIds": ["readers", "other", "administrators"]}
+                admission.write_text(json.dumps([entry]))
+                assert group_access()[0] == 403
+                admission.write_text(json.dumps([{**entry, "settingsDiagnosis": True}]))
+                status, result = group_access(["readers", "other"])
+                assert status == 200 and result["policyRevision"] == 11 and result["decision"] == "allow", (status, result)
+                assert set(result) == {"decision", "policyRevision", "validUntil"}
+                for member in (target, foreign_actor, str(uuid4())):
+                    status, result = group_access(["administrators"], member=member)
+                    assert status == 200 and result["decision"] == "deny"
+                    assert set(result) == {"decision", "policyRevision", "validUntil"}
+                assert group_access(member=foreign_actor)[1]["decision"] == "deny"
+                assert group_access(["readers", "unapproved"])[0] == 403
+                # A check may not combine grants from different admission entries.
+                admission.write_text(json.dumps([{**entry, "groupIds": [name], "settingsDiagnosis": True}
+                                                 for name in ("readers", "other")]))
+                assert group_access(["readers", "other"])[0] == 403
+                admission.write_text(json.dumps([{**entry, "settingsDiagnosis": True}]))
+                for groups in ([], ["readers", "readers"], [""], ["x" * 129], [str(i) for i in range(33)]):
+                    assert group_access(groups)[0] == 400
+                for extra in ({"actorId": actor}, {"permission": "server"}, {"organizationId": away}, {"memberId": None}):
+                    assert group_access(extra=extra)[0] == 400
+                for invalid in (dict(delegated_by="workspace-gateway"), dict(delegated_by=None),
+                                dict(organization_id=away), dict(resource_id="other"), dict(device_protocol="caldav")):
+                    assert group_access(**invalid)[0] == 403
+                assert group_access(exp=int(time.time()) - 1)[0] == 401
+                assert authorize("diagnose", extra={"groupIds": ["readers"]})[0] == 400
+                print("PASS a diagnostic group grant uses only the target's current access and discloses no group IDs")
+
+                store(home, 11, permissions, target_groups=[])
+                assert group_access()[1]["decision"] == "deny"
+                store(home, 12, permissions, target_groups=["readers"], target_route=False)
+                assert group_access()[1]["decision"] == "deny"
+                store(home, 13, ["server", "organization"], target_groups=["readers"])
+                for ids in (["readers"], ["unapproved"]):
+                    status, result = group_access(ids)
+                    assert status == 200 and result["decision"] == "deny"
+                store(home, 14, permissions, target_groups=["readers"], usable=False)
+                assert group_access()[1]["decision"] == "deny"
+                store(home, 15, permissions, target_groups=["readers"])
+                assert group_access()[1]["decision"] == "allow"
+                admission.write_text(json.dumps([entry]))
+                assert group_access()[0] == 403
+                admission.write_text("invalid")
+                assert group_access()[0] == 503
+                admission.write_text(json.dumps([{**entry, "settingsDiagnosis": True}]))
+                print("PASS diagnosis rechecks permission, both route grants, membership and operator admission on each request")
                 with psycopg.connect(urls["migration"]) as db:
                     db.execute("LOCK TABLE organization_policy IN ACCESS EXCLUSIVE MODE")
                     assert authorize("server")[0] == 503
+                    assert group_access()[0] == 503
                 assert authorize("server")[1]["decision"] == "allow"
+
+                # Start with an exact pre-existing application administration grant.
+                # The member has no platform action in their scopes or entitlements.
+                bound = {"plugin": "org.example.notes",
+                         "settings": {"routeId": "notes", "action": use},
+                         "administration": {"routeId": "manage", "action": administer}}
+                grants = [dict(actorId=actor, effect="allow", action=a, resource=r)
+                          for a, r in ((use, route(home)), (administer, dict(route(home), id="manage")))]
+                existing = {"organization": {"allow": [use, administer, permissions["organization"]]},
+                            "members": {actor: {"scopes": {"allow": [use, administer]}}, target: {"scopes": {}}},
+                            "groups": {}, "entitlements": grants}
+                install(16, target=home, snapshot=existing)
+                assert authorize("organization")[1]["decision"] == "deny"
+                configured = dict(existing, organization_settings_grants=[bound])
+                for bad in ([bound, bound], [dict(bound, administration=bound["settings"])],
+                            [dict(bound, administration={"routeId": "manage", "action": "org.example.other.manage"})],
+                            [dict(bound, administration={"routeId": "manage", "action": permissions["server"]})]):
+                    install(17, target=home, snapshot=dict(existing, organization_settings_grants=bad), allowed=False)
+                install(17, target=home, snapshot=configured)
+                assert authorize("organization")[1]["decision"] == "allow"
+                assert authorize("organization", delegated_by="workspace-gateway")[0] == 403
+                assert authorize("organization", extra={"administration": bound["administration"]})[0] == 400
+                for name in ("server", "diagnose"):
+                    assert authorize(name)[1]["decision"] == "deny"
+                refused = dict(actorId=actor, effect="deny", action=permissions["organization"],
+                               resource=dict(organization, organizationId=home, id=home))
+                for expected, rules in enumerate((grants[:1], grants[1:], [*grants, refused],
+                                                  [*grants, dict(grants[1], effect="deny")]), 18):
+                    install(expected, target=home, snapshot=dict(configured, entitlements=rules))
+                    assert authorize("organization")[1]["decision"] == "deny"
+                install(22, target=home, snapshot=configured)
+                assert authorize("organization")[1]["decision"] == "allow"
+                install(23, target=home, snapshot=existing)
+                assert authorize("organization")[1]["decision"] == "deny"
+                print("PASS a live operator binding preserves the exact application grant without server or diagnostic rights")
                 subprocess.run([executable, "workload-key", "withdraw", "fixture", "caller", str(public)],
                                env=admin, check=True)
                 assert authorize("server")[0] == 401
+                assert group_access()[0] == 401
                 print("PASS settings checks reject device, workload and mismatched proofs, revoked access and outages")
             finally:
                 service.terminate()

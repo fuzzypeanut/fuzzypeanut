@@ -1,8 +1,8 @@
 # Development releases (PRD 0040 increment 3, R-1 to R-7 and R-14). Each merge to main builds every image and
-# frontend on AMD64 and ARM64, then the `publish` job in the `release` environment signs and publishes the release
+# frontend on AMD64, then the `publish` job in the `release` environment signs and publishes the release
 # to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/. A weekly run
 # re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
-# logic with test-only keys and throwaway local registries, then install that release on AMD64 and ARM64, on Compose
+# logic with test-only keys and throwaway local registries, then install that release on AMD64, on Compose
 # and on Restricted K3s, with its own installer (`release-install`); they never reach the environment or its secrets.
 # On main, `release-smoke` installs the published release the same way, with images from GHCR, and Pages deploys only
 # if it passes (increments 4 and 5).
@@ -54,6 +54,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions: {}
 env:
+  FP_RELEASE_ARCHITECTURES: amd64  # #246. Default tooling still requires both architectures.
   PYTHON_IMAGE: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
   # Distribution registry 3 (multi-architecture index), the throwaway staging and dry-run registries.
   REGISTRY_IMAGE: registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
@@ -66,7 +67,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
         image: [identity, fp-auth, authorization, audit, registry, deployment-controller, shell, contacts, calendar, mail, documents, spreadsheets, presentations, files]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -133,6 +134,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/artifacts/amd64
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: contains(env.FP_RELEASE_ARCHITECTURES, 'arm64')
         with:
           pattern: release-arm64-*
           merge-multiple: true
@@ -170,7 +172,7 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=128m \
             -v "$PWD:/repo:ro" -w /repo -v "$RUNNER_TEMP/artifacts:/artifacts:ro" \
             -v "$RUNNER_TEMP/release/layouts:/layouts:ro" "$PYTHON_IMAGE" \
-            python -B tools/distribution/tests/image-source.py /artifacts /layouts "$(git rev-parse HEAD)"
+            python -B tools/distribution/tests/image-source.py /artifacts /layouts "$(git rev-parse HEAD)" "$FP_RELEASE_ARCHITECTURES"
       - name: Publish to the stand-in registry, twice, and refuse an existing tag
         env:
           FP_PLAIN_HTTP: '1'
@@ -357,7 +359,7 @@ jobs:
           sudo rm -rf "$RUNNER_TEMP/rotation"
           docker rm -f fp-staging fp-destination fp-pages >/dev/null 2>&1 || true
 
-  # Pull requests (PRD 0040 increments 4 and 5, A-27 to A-35): the dry-run release installed on AMD64 and ARM64, on
+  # Pull requests (PRD 0040 increments 4 and 5, A-27 to A-35): the dry-run release installed on AMD64, on
   # Compose and on a Restricted K3s node (FP_TARGET=helm), by its own install.sh, with no clone. The tree is served
   # from a local HTTPS copy and the images from the stand-in registry the dry-run published to. Only the test harness
   # and the browser test come from a checkout.
@@ -367,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
         # Increment 5: the same release on Restricted K3s with FP_TARGET=helm.
         target: [compose, helm]
     runs-on: ${{ matrix.runner }}
@@ -463,6 +465,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/artifacts/amd64
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: contains(env.FP_RELEASE_ARCHITECTURES, 'arm64')
         with:
           pattern: release-arm64-*
           merge-multiple: true
@@ -548,18 +551,18 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           rm -rf "$RUNNER_TEMP/docker-config"
 
-  # main and manual runs (PRD 0040 A-8, A-11, A-14, A-15): the just-published release installed on fresh AMD64 and
-  # ARM64 hosts, on Compose and on Restricted K3s (FP_TARGET=helm), by its own install.sh, before Pages serves it.
+  # main and manual runs (PRD 0040 A-8, A-11, A-14, A-15): the just-published release installed on fresh AMD64
+  # hosts, on Compose and on Restricted K3s (FP_TARGET=helm), by its own install.sh, before Pages serves it.
   # The verified tree (the Pages artifact) is served from a local HTTPS copy, and every image blob is fetched
-  # anonymously from GHCR. Only the test harness and the browser test come from a checkout. Pages deploys only if all
-  # four pass.
+  # anonymously from GHCR. Only the test harness and the browser test come from a checkout. Pages deploys only if both
+  # targets pass.
   release-smoke:
     needs: publish
     if: needs.publish.result == 'success'
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
         target: [compose, helm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180

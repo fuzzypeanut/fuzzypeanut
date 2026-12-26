@@ -1,6 +1,7 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
 // Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
+//   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   settings  fresh-install server appearance through the administrative and workspace origins
@@ -1423,6 +1424,8 @@ try {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const ledger = 'net.example.ledger'
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    const {lifecycleState, watchLifecycle} = await import('./lifecycle.mjs')
+    const history = watchLifecycle(shellContext, admin)
     try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
@@ -1453,18 +1456,40 @@ try {
         await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
         await shell.getByText('Disabled Ledger.', {exact: true}).waitFor()
         await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
-        await shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
-          .getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+        const uninstallDialog = shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
+        const uncertain = uninstallDialog.getByText('Uninstall could not be confirmed. Retry to check the same request.', {exact: true})
+        const rejected = shell.getByText('Uninstall was rejected. Review the current plugin status.', {exact: true})
+        async function confirmUninstall() {
+          const [request] = await Promise.all([
+            shell.waitForRequest(r => r.method() === 'PUT' && r.url() === `${admin}/api/v1/admin/plugins/uninstall`),
+            uninstallDialog.getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+          ])
+          const headers = request.headers()
+          assert.equal(headers['x-fp-organization'], organization)
+          assert.deepEqual(request.postDataJSON(), {pluginId: ledger})
+          assert.ok(headers['idempotency-key'] && headers['if-match'])
+          return {key: headers['idempotency-key'], generation: headers['if-match']}
+        }
+        const original = await confirmUninstall()
+        let retried = false
         // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
         // view that did not load is opened again.
         const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
         const deadline = Date.now() + 600_000
         while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
           if (Date.now() >= deadline) {
-            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
-            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+            throw new Error('Ledger did not finish uninstalling within the cleanup deadline.')
           }
           await new Promise(resolve => setTimeout(resolve, 3000))
+          assert.equal(await rejected.isVisible(), false, 'uninstall rejected')
+          if (await uncertain.isVisible()) {
+            // Only the still-open dialog holds the command whose acknowledgement was lost.
+            assert.equal(retried, false, 'uninstall still unconfirmed after replay')
+            retried = true
+            assert.deepEqual(await confirmUninstall(), original, 'uninstall retry changed the key or generation')
+            console.log('NOTE Replayed the original uninstall request after an unconfirmed response.')
+            continue
+          }
           const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
           if (await check.count()) await check.click()
           else if (!await row.count()) {
@@ -1530,6 +1555,10 @@ try {
         pass('after the purge completed, Available plugins installed Ledger again as a fresh installation: it serves in '
           + 'the workspace on a newly provisioned database with a new installation ID')
       }
+    } catch (error) {
+      const state = await lifecycleState(shellContext.pages()[0])
+      console.error('Plugin lifecycle', JSON.stringify({state, requests: history()}))
+      throw error
     } finally {
       await shellContext.close()
     }
@@ -1720,6 +1749,39 @@ try {
     await selector.waitFor({timeout: 5000})
     assert.deepEqual(await (await effective()).json(), before)
     pass('clearing the server lock restored the prior effective policy and palette control')
+  } else if (phase === 'replaced') {
+    // A replacement without an install receipt can serve until its first
+    // disablement. The controller then misses cleanup and activation stalls.
+    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const status = async () => {
+      const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
+        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+      const code = response.status()
+      await response.dispose()
+      return code
+    }
+    assert.equal(await status(), 200)
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation', {name: 'Workspace'})
+    const organizations = nav.getByRole('combobox', {name: 'Organization'})
+    if (await organizations.count()) await organizations.selectOption(organization)
+    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+    await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+    await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+    await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+    assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
+    await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+    const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+    await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+    await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+    await dialog.waitFor({state: 'hidden'})
+    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0)
+    const deadline = Date.now() + 180000
+    while (await status() !== 200) {
+      assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+      await tab.waitForTimeout(1000)
+    }
+    pass('the administrator disabled and re-enabled the installer replacement for ' + name)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {
