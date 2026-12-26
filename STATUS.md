@@ -1,5 +1,7 @@
 # FuzzyPeanut v2 status
 
+PRD 0051 verifies each signed release package candidate and platform image against the suite before provisioning. Files now precedes the three Office editors in both installer targets. [Local checks and release gates](prds/Todo/0051-installation-complete-suite.md#verified-package-selection-and-provider-order)
+
 PRD 0052 R-6 standalone source transfers retry twice with the same repository and commit. The offline Docker check `bash tools/installer/tests/component-fetch.sh` passed on AMD64 for recovery, cache reuse, persistent failure and a mismatched commit. Extraction and suite qualification remain open.
 
 **PRD 0003 is integrated into local main at `b481a70` for controlled AMD64 development. PRD 0004 integrated into local main at `8863807` for private controlled development. PRD 0005 is integrated into local main at `5783f4c` for private controlled development. Production release remains blocked.** Checkpoint `7e46e7a` preserves the superseded Python prototypes and their verification evidence.

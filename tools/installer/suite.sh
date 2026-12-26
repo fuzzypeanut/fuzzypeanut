@@ -139,7 +139,7 @@ FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}
 FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 
 # Install order: capability providers before their consumers.
-apps=(contacts documents spreadsheets presentations files mail calendar)
+apps=(contacts files documents spreadsheets presentations mail calendar)
 declare -A source_dir=([contacts]=contacts-starter [calendar]=calendar [mail]=mail [documents]=documents
     [spreadsheets]=spreadsheets [presentations]=presentations [files]=files)
 # Signed release versions of the applications built from components/ (STATUS.md). Contacts, Files, Mail and Calendar
