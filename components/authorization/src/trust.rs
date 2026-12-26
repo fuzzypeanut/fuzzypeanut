@@ -42,10 +42,20 @@ pub struct Claims {
     pub membership: Option<MembershipProof>,
     pub command_digest: Option<String>,
     pub delegation_id: Option<String>,
+    pub delegated_by: Option<String>,
     pub device_protocol: Option<String>,
     pub device_books: Option<Vec<String>>,
     /// SHA-256 (hex) of the exact workload-key admission request body.
     pub workload_key_digest: Option<String>,
+}
+
+impl Claims {
+    pub fn matches_route(&self, check: &crate::policy::Check) -> bool {
+        self.organization_id == check.organization_id && check.resource.organization_id == check.organization_id
+            && self.action == check.action && self.resource_owner == check.resource.owner
+            && self.resource_type == "platform.route" && self.resource_type == check.resource.r#type
+            && self.resource_id == check.resource.id && self.capability_version == check.resource.capability_version
+    }
 }
 
 /// The plugin and organization the deployment controller bound a workload's key to when it enrolled the workload.

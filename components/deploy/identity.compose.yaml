@@ -34,7 +34,7 @@ services:
           create_host_path: false
   fp-auth:
     <<: *identity-service
-    build: ../fp-auth
+    image: "${FP_AUTH_IMAGE_REPOSITORY:?Set the approved provider repository}@sha256:${FP_AUTH_IMAGE_SHA256:?Set the approved provider digest without its sha256 prefix}"
     environment:
       FP_DATABASE_URL_FILE: /run/fp/database-url
       FP_PROOF_PRIVATE_KEY_FILE: /run/fp/proof.key

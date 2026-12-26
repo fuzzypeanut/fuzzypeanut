@@ -17,6 +17,20 @@ component_pin() {
         '.components[] | select((.image // (.id | ltrimstr("org.fuzzypeanut."))) == $image) | .[$field] | select(type == "string")' "$components_manifest" 2>/dev/null
 }
 
+# A runner can lose access during a matrix build. Retry only the same pinned
+# fetch. Verification, extraction and admission failures remain terminal.
+fetch_component_commit() {
+    local checkout=$1 repository=$2 commit=$3 delay
+    for delay in 1 2 0; do
+        if git -C "$checkout" -c transfer.fsckObjects=true fetch -q --depth 1 "$repository" "$commit"; then
+            return 0
+        fi
+        (( delay )) || return 1
+        printf '    Retrying pinned fetch in %ss\n' "$delay" >&2
+        sleep "$delay" || return 1
+    done
+}
+
 component_source() {
     local app=$1 override="FP_COMPONENT_DIR_${1^^}" repository commit cache partial
     override=${override//-/_}
@@ -40,7 +54,7 @@ component_source() {
         partial=$(mktemp -d "$cache/.$app.XXXXXXXX") || return 1
         # Git checks every fetched object against its hash, so the tree is exactly the pinned commit's.
         if ! git init -q "$partial/git" ||
-            ! git -C "$partial/git" -c transfer.fsckObjects=true fetch -q --depth 1 "$repository" "$commit" ||
+            ! fetch_component_commit "$partial/git" "$repository" "$commit" ||
             [[ "$(git -C "$partial/git" rev-parse --verify -q 'FETCH_HEAD^{commit}')" != "$commit" ]]; then
             rm -rf -- "$partial"
             echo "Could not fetch $app from $repository at $commit." >&2

@@ -97,6 +97,26 @@ class Handler(BaseHTTPRequestHandler):
             pass
         elif self.path in IDEMPOTENT and self.headers.get("Authorization") in PROOFS:
             self.idempotent(self.path, body)
+        elif self.path == "/api/v1/authorization/settings/check":
+            if (self.headers.get("Authorization") != "Bearer fixture-proof" or not isinstance(body, dict)
+                    or body.get("check") != FIXTURE["request"]):
+                self.emit(403, ERROR)
+            elif body == {"check": FIXTURE["request"], "permission": "server"}:
+                self.emit(200, {"decision": "deny", "policyRevision": 7, "validUntil": "2026-01-01T00:00:00Z"})
+            elif body == {"check": FIXTURE["request"], "permission": "organization"}:
+                self.emit(200, {"decision": "allow", "policyRevision": 0, "validUntil": "2026-01-01T00:00:00Z"})
+            elif body == {"check": FIXTURE["request"], "permission": "diagnose",
+                          "memberId": "ad15e5ce-660e-46d2-904b-2cc520acbde3"}:
+                self.emit(200, {"decision": "allow", "policyRevision": 7, "validUntil": "2026-01-01T00:00:00Z"})
+            else:
+                self.emit(400, ERROR)
+        elif self.path == "/api/v1/authorization/settings/diagnosis/group-access":
+            if (self.headers.get("Authorization") == "Bearer fixture-proof"
+                    and body == {"check": FIXTURE["request"], "memberId": "ad15e5ce-660e-46d2-904b-2cc520acbde3",
+                                 "groupIds": ["family", "guests"]}):
+                self.emit(200, {"decision": "allow", "policyRevision": 8, "validUntil": "2026-01-01T00:00:00Z"})
+            else:
+                self.emit(403, ERROR)
         elif self.path == "/api/v1/authorization/group-membership/check":
             if (self.headers.get("Authorization") == "Bearer fixture-proof"
                     and body == {"check": FIXTURE["request"], "groupIds": ["family", "guests"]}):

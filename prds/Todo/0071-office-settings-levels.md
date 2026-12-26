@@ -1,6 +1,6 @@
 # PRD 0071 — Documents, Spreadsheets and Presentations: settings levels
 
-Status: **Not started; proposed 2026-12-22.** Applies [PRD 0066](0066-settings-levels.md) to the three Office applications. It moves with them when they get their own repositories ([0052](0052-component-repositories.md)). The Office feature freeze must be lifted, or this work exempted, before it starts.
+Status: **Not started; proposed 2026-12-22.** Applies [PRD 0066](0066-settings-levels.md) to the three Office applications. Implementation lands in each standalone editor repository after extraction, never against an internal copy. The corresponding application requirements move with them when they get their own repositories ([0052](0052-component-repositories.md)). The Office feature freeze must be lifted, or this work exempted, before it starts.
 
 ## Current state
 

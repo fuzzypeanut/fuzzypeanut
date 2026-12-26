@@ -1,8 +1,10 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
+//   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
+//   settings  fresh-install server appearance through the administrative and workspace origins
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
 //           application and appears in each sharing directory (Mail's when FP_TEST_MAIL_PASSWORD names a mailbox on
@@ -26,7 +28,7 @@
 //   webdav_revoke  the tree rclone synchronized is in the Files API with revisions and trash; revocation ends access
 //   external  after suite.sh files-external-storage, an external folder on the approved destination stores and reads
 //           back a file (PRD 0048)
-//   seed    synthetic records in Contacts and Files, recorded for later phases
+//   seed    synthetic records in all seven applications, recorded for later phases
 //   verify  the seeded records are still present (after restart, reboot or restore)
 //   recover after suite.sh recover-administrator: the old session and factors are refused, the administrator
 //           re-enrolls with the recovery invitation in a browser holding nothing, and the same account remains
@@ -50,13 +52,16 @@ const organization = process.env.FP_ORGANIZATION
 assert.ok(origin && admin && organization, 'Supply both Shell origins and the organization')
 const phase = process.argv[2]
 const pass = text => console.log('PASS ' + text)
+const officeLibraries = [
+  ['Documents', 'org.fuzzypeanut.documents', '/library', 'search'],
+  ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', '/workbooks', 'search'],
+  ['Presentations', 'org.fuzzypeanut.presentations', '/decks', 'q'],
+]
 const apps = [
   ['Contacts', 'org.fuzzypeanut.contacts', '/contacts'],
   ['Calendar', 'org.fuzzypeanut.calendar', '/calendars'],
   ['Mail', 'org.fuzzypeanut.mail', '/accounts'],
-  ['Documents', 'org.fuzzypeanut.documents', '/library'],
-  ['Spreadsheets', 'org.fuzzypeanut.spreadsheets', '/workbooks'],
-  ['Presentations', 'org.fuzzypeanut.presentations', '/decks'],
+  ...officeLibraries,
   ['Files', 'org.fuzzypeanut.files', '/recent'],
 ]
 
@@ -1419,6 +1424,8 @@ try {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const ledger = 'net.example.ledger'
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'})
+    const {lifecycleState, watchLifecycle} = await import('./lifecycle.mjs')
+    const history = watchLifecycle(shellContext, admin)
     try {
       const shell = await shellContext.newPage()
       shell.setDefaultTimeout(30000)
@@ -1449,18 +1456,40 @@ try {
         await shell.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
         await shell.getByText('Disabled Ledger.', {exact: true}).waitFor()
         await shell.getByRole('button', {name: `Uninstall ${ledger}`, exact: true}).click()
-        await shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
-          .getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+        const uninstallDialog = shell.getByRole('dialog', {name: 'Uninstall plugin and keep its data'})
+        const uncertain = uninstallDialog.getByText('Uninstall could not be confirmed. Retry to check the same request.', {exact: true})
+        const rejected = shell.getByText('Uninstall was rejected. Review the current plugin status.', {exact: true})
+        async function confirmUninstall() {
+          const [request] = await Promise.all([
+            shell.waitForRequest(r => r.method() === 'PUT' && r.url() === `${admin}/api/v1/admin/plugins/uninstall`),
+            uninstallDialog.getByRole('button', {name: 'Confirm uninstall', exact: true}).click()
+          ])
+          const headers = request.headers()
+          assert.equal(headers['x-fp-organization'], organization)
+          assert.deepEqual(request.postDataJSON(), {pluginId: ledger})
+          assert.ok(headers['idempotency-key'] && headers['if-match'])
+          return {key: headers['idempotency-key'], generation: headers['if-match']}
+        }
+        const original = await confirmUninstall()
+        let retried = false
         // Until the controller has removed the workload, the Registry reports the uninstall's cleanup as pending. A
         // view that did not load is opened again.
         const row = shell.getByRole('table', {name: 'Disabled and uninstalled plugins'}).getByRole('row').filter({hasText: ledger})
         const deadline = Date.now() + 600_000
         while (!await row.getByText('Uninstalled, data retained', {exact: true}).count()) {
           if (Date.now() >= deadline) {
-            await shell.screenshot({path: '/evidence/reinstall-uninstall-failure.png'})
-            throw new Error('Ledger was not uninstalled. Manage plugins shows: ' + await shell.locator('body').innerText())
+            throw new Error('Ledger did not finish uninstalling within the cleanup deadline.')
           }
           await new Promise(resolve => setTimeout(resolve, 3000))
+          assert.equal(await rejected.isVisible(), false, 'uninstall rejected')
+          if (await uncertain.isVisible()) {
+            // Only the still-open dialog holds the command whose acknowledgement was lost.
+            assert.equal(retried, false, 'uninstall still unconfirmed after replay')
+            retried = true
+            assert.deepEqual(await confirmUninstall(), original, 'uninstall retry changed the key or generation')
+            console.log('NOTE Replayed the original uninstall request after an unconfirmed response.')
+            continue
+          }
           const check = row.getByRole('button', {name: `Check uninstall for ${ledger}`, exact: true})
           if (await check.count()) await check.click()
           else if (!await row.count()) {
@@ -1526,6 +1555,10 @@ try {
         pass('after the purge completed, Available plugins installed Ledger again as a fresh installation: it serves in '
           + 'the workspace on a newly provisioned database with a new installation ID')
       }
+    } catch (error) {
+      const state = await lifecycleState(shellContext.pages()[0])
+      console.error('Plugin lifecycle', JSON.stringify({state, requests: history()}))
+      throw error
     } finally {
       await shellContext.close()
     }
@@ -1602,6 +1635,153 @@ try {
         'an Audit event carries more than metadata')
       pass('Audit holds attributed, metadata-only events for the recovery request, containment, session revocation, credential retirement, re-enrollment and completion')
     }
+  } else if (phase === 'settings') {
+    // A fresh installation grants this permission to its first administrator. Do not assume
+    // an installation upgraded from an older policy has granted it to an existing account.
+    const account = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const login = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
+      data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
+    assert.equal(login.status(), 200, await login.text())
+    const path = '/api/v1/admin/server-appearance'
+    const headers = {'X-FP-Organization': organization, Origin: admin}
+    const read = () => context.request.get(admin + path, {headers})
+    const effective = () => context.request.get(origin + '/api/v1/session/organization-appearance',
+      {headers: {...headers, Origin: origin}})
+    const policy = {allowOverrides: false, branding: {schemaVersion: 1, name: 'Suite theme', font: 'serif',
+      light: {accent: '#234e70', onAccent: '#ffffff'}, dark: {accent: '#a8c9ef', onAccent: '#132c46'}}}
+    const write = (value, tag, id = randomUUID(), from = admin) => context.request.put(admin + path, {
+      headers: {...headers, Origin: from, 'Content-Type': 'application/json', 'Idempotency-Key': id,
+        ...(tag ? {'If-Match': tag} : {})}, data: JSON.stringify(value)})
+    const snapshot = async (response, revision, appearance) => {
+      assert.equal(response.status(), 200, await response.text())
+      assert.equal(response.headers()['cache-control'], 'no-store')
+      assert.equal(response.headers().etag, '"' + revision + '"')
+      assert.deepEqual(await response.json(), {revision, appearance})
+      return response.headers().etag
+    }
+    assert.equal((await context.request.get(origin + path, {headers: {...headers, Origin: origin}})).status(), 404)
+    const initial = await snapshot(await read(), 0, null)
+    assert.equal((await write(policy, initial, randomUUID(), origin)).status(), 403)
+    assert.equal((await write(policy, null)).status(), 428)
+    assert.equal((await write({...policy, branding: null}, initial)).status(), 400)
+    await snapshot(await read(), 0, null)
+    pass('only Administration exposes server appearance, and cross-origin, unconditional and malformed writes changed nothing')
+
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation',{name:'Workspace'})
+    await nav.getByRole('button',{name:'Server settings',exact:true}).click()
+    await tab.getByLabel('Organization display name').waitFor()
+    await tab.getByRole('button',{name:'Save server theme'}).waitFor()
+    assert.equal(await nav.getByRole('button',{name:'Organization settings',exact:true}).count(), 0)
+    pass('the first administrator can edit the profile and theme together under Server settings')
+    const signInPath = '/api/v1/admin/server-authentication-policy'
+    assert.equal((await context.request.get(origin + signInPath, {headers:{...headers, Origin:origin}})).status(),404)
+    const signIn = tab.getByRole('region',{name:'Server sign-in',exact:true})
+    const restriction = signIn.getByRole('checkbox',{name:'Restrict server sign-in to selected providers'})
+    for (const restricted of [true,false]) {
+      await restriction.setChecked(restricted)
+      await signIn.getByRole('button',{name:'Review server sign-in policy'}).click()
+      const saved = tab.waitForResponse(r=>r.url()===admin+signInPath && r.request().method()==='PUT')
+      await tab.getByRole('button',{name:'Confirm server sign-in policy'}).click()
+      const response = await saved
+      assert.equal(response.status(),200)
+      assert.equal(response.request().postDataJSON().restricted,restricted)
+      assert.equal(response.request().headers()['if-match'],restricted ? '"0"' : '"1"')
+      const check = await context.request.get(admin+signInPath,{headers})
+      assert.equal(check.status(),200)
+      const current = await check.json()
+      assert.equal(current.restricted,restricted)
+      assert.equal(current.revision,restricted ? 1 : 2)
+      assert.deepEqual(current.providers.filter(p=>p.allowed).map(p=>p.id),restricted ? [current.currentProvider] : [])
+    }
+    pass('server sign-in is administration only and retains the active provider through restriction and clear')
+
+    await tab.emulateMedia({colorScheme: 'light'})
+    await tab.goto(origin)
+    const selector = tab.getByRole('combobox', {name: 'Palette', exact: true})
+    await selector.waitFor()
+    const original = await effective()
+    assert.equal(original.status(), 200)
+    const before = await original.json()
+    const id = randomUUID()
+    const current = await snapshot(await write(policy, initial, id), 1, policy)
+    // Observe the open workspace without reloading it or using the administrative session.
+    await tab.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#234e70',
+      undefined, {timeout: 5000})
+    assert.equal(await selector.count(), 0)
+    assert.deepEqual(await (await effective()).json(), policy)
+    await tab.getByRole('button', {name:'Account',exact:true}).first().click()
+    await tab.getByRole('heading', {name:'Personal settings',exact:true}).waitFor()
+    const editor = tab.getByRole('region', {name:'Appearance'})
+    const palette = editor.getByLabel('Workspace palette')
+    const font = editor.getByLabel('Interface typography')
+    await editor.getByText(/server administrator has locked the theme and font/).waitFor()
+    await editor.getByText(/Server default · Suite theme · Serif/).waitFor()
+    assert.equal(await palette.isDisabled(), true)
+    assert.equal(await font.isDisabled(), true)
+    assert.equal(await palette.locator('option:checked').textContent(), 'Suite theme')
+    assert.equal(await font.inputValue(), 'serif')
+    const personalPath = origin + '/api/v1/session/personal-appearance'
+    const memberHeaders = {...headers, Origin: origin}
+    const personal = async () => {
+      const reply = await context.request.get(personalPath, {headers: memberHeaders})
+      assert.equal(reply.status(), 200)
+      return reply.json()
+    }
+    const saved = await personal()
+    const preferences = saved.preferences ?? {appearance:'system', density:'standard', selected:'default', custom:null, font:'system'}
+    const changed = {...preferences, font:preferences.font === 'sans' ? 'serif' : 'sans'}
+    const refused = await context.request.put(personalPath, {
+      headers: {...memberHeaders, 'Idempotency-Key':randomUUID()}, data:{revision:saved.revision,preferences:changed}})
+    assert.equal(refused.status(), 403)
+    assert.deepEqual(await personal(), saved)
+    pass('the server lock refused a direct personal font write and preserved the saved revision and preferences')
+    await snapshot(await write(policy, initial, id), 1, policy)
+    assert.equal((await write(null, initial, id)).status(), 409)
+    assert.equal((await write(null, initial)).status(), 409)
+    await snapshot(await read(), 1, policy)
+    pass('a signed server policy reached the open workspace within five seconds, exact retries replayed and conflicting writes failed')
+
+    await snapshot(await write(null, current), 2, null)
+    await editor.getByText(/server administrator has locked the theme and font/).waitFor({state:'detached',timeout:5000})
+    assert.equal(await palette.isEnabled(), true)
+    assert.equal(await font.isEnabled(), true)
+    await selector.waitFor({timeout: 5000})
+    assert.deepEqual(await (await effective()).json(), before)
+    pass('clearing the server lock restored the prior effective policy and palette control')
+  } else if (phase === 'replaced') {
+    // A replacement without an install receipt can serve until its first
+    // disablement. The controller then misses cleanup and activation stalls.
+    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const status = async () => {
+      const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
+        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+      const code = response.status()
+      await response.dispose()
+      return code
+    }
+    assert.equal(await status(), 200)
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation', {name: 'Workspace'})
+    const organizations = nav.getByRole('combobox', {name: 'Organization'})
+    if (await organizations.count()) await organizations.selectOption(organization)
+    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+    await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+    await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+    await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+    assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
+    await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+    const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+    await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+    await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+    await dialog.waitFor({state: 'hidden'})
+    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0)
+    const deadline = Date.now() + 180000
+    while (await status() !== 200) {
+      assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+      await tab.waitForTimeout(1000)
+    }
+    pass('the administrator disabled and re-enabled the installer replacement for ' + name)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {
@@ -1656,8 +1836,25 @@ try {
         'Content-Type': 'application/octet-stream'}})
     assert.ok(stored.ok(), `chunk upload: ${stored.status()} ${await stored.text()}`)
     const file = await api('POST', 'org.fuzzypeanut.files', `/upload/complete?id=${upload.id}`, undefined, [200, 201])
-    await writeFile('/state/seed.json', JSON.stringify({name, contact: contact.id, folder: folder.id, file: file.id, digest}), {mode: 0o600})
-    pass('created a synthetic contact, a Files folder and a 64 KiB file in object storage')
+    const calendar = randomUUID()
+    await api('POST', 'org.fuzzypeanut.calendar', '/calendars', {id: calendar, name, color: '#23716c'},
+      [200, 201], {'Idempotency-Key': calendar})
+    const office = {}
+    for (const [, plugin] of officeLibraries) {
+      const {reference} = await api('POST', plugin, '/resources', {title: name}, [200, 201])
+      assert.ok(reference.id)
+      office[plugin] = reference.id
+    }
+    // A member's template exercises Mail storage without contacting an external mail server.
+    // Keep any existing templates, including those created before an interrupted upgrade.
+    const mail = 'org.fuzzypeanut.mail'
+    const {revision, value} = await api('GET', mail, '/preferences')
+    const template = {id: randomUUID(), name, subject: name, html: '<p>' + name + '</p>'}
+    await api('PUT', mail, '/preferences', {...value, templates: [...value.templates, template]},
+      [200], {'If-Match': '"' + revision + '"'})
+    await writeFile('/state/seed.json', JSON.stringify({format: 2, name, contact: contact.id, folder: folder.id,
+      file: file.id, digest, calendar, office, template}), {mode: 0o600})
+    pass('created synthetic records in all seven applications, including a 64 KiB file in object storage')
   } else if (phase === 'verify') {
     const seed = JSON.parse(await readFile('/state/seed.json', 'utf8'))
     const contact = await api('GET', 'org.fuzzypeanut.contacts', `/contacts?id=${seed.contact}`)
@@ -1667,6 +1864,19 @@ try {
     const chunk = await api('GET', 'org.fuzzypeanut.files', `/content/chunk?id=${seed.file}&seq=0`)
     assert.equal(createHash('sha256').update(Buffer.from(chunk.data, 'base64')).digest('hex'), seed.digest)
     pass('the seeded contact, Files folder and file content (SHA-256 verified) are intact')
+    // upgrade.sh also verifies records written by the previous revision's browser.
+    if (Object.hasOwn(seed, 'format')) {
+      assert.equal(seed.format, 2)
+      const calendars = await api('GET', 'org.fuzzypeanut.calendar', '/calendars')
+      assert.equal(calendars.find(item => item.id === seed.calendar)?.name, seed.name)
+      for (const [name, plugin, path, query] of officeLibraries) {
+        const {items} = await api('GET', plugin, path + '?' + new URLSearchParams({[query]: seed.name}))
+        assert.equal(items.find(item => item.id === seed.office[plugin])?.title, seed.name, name + ' retained title')
+      }
+      const {value} = await api('GET', 'org.fuzzypeanut.mail', '/preferences')
+      assert.deepEqual(value.templates.find(item => item.id === seed.template.id), seed.template)
+      pass('the same calendar, document, workbook, presentation and personal Mail template are intact')
+    }
   } else if (!fresh) {
     throw new Error('Unknown phase ' + phase)
   }

@@ -249,7 +249,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert catalog("stage", package, blobs, "amd64")["candidate"] == candidate
 
         # Every variant is signed and refers to the same verified OCI bytes.
-        for index, (language, sdk_range, expected) in enumerate((
+        for case, (language, sdk_range, expected) in enumerate((
             ("typescript", "=0.1.1", None),
             ("typescript", ">=0.1.0 <=0.1.1", None),
             ("typescript", ">0.1.1 <0.2.0", "SDK_INCOMPATIBLE"),
@@ -260,7 +260,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ("python", "=0.0.9", "SDK_INCOMPATIBLE"),
         )):
             variant = copy.deepcopy(manifest)
-            variant["version"] = f"12.0.{index}"
+            variant["version"] = f"12.0.{case}"
             variant["sdks"][language] = sdk_range
             del variant["integrity"]["signature"]
             payload = json.dumps(variant, separators=(",", ":"), sort_keys=True).encode("ascii")
@@ -557,6 +557,19 @@ with tempfile.TemporaryDirectory() as tmp:
             path = folder / f"{name}.json"
             path.write_text(json.dumps(package))
             return catalog("stage", path, blobs, "amd64")["candidate"]
+
+        # A signed upgrade makes an ungranted permission mandatory. The existing
+        # approval and the live provider must survive a refused preflight.
+        expanded = copy.deepcopy(manifest)
+        expanded["version"] = "13.0.0"
+        expanded["permissions"]["requests"][-1]["optional"] = False
+        expanded_digest = signed_candidate("expanded-access", expanded)
+        preflight = ("check-replacement", "org-cap", manifest["id"], expanded_digest, "amd64")
+        catalog(*preflight, 1, error="STALE_GENERATION")
+        catalog(*preflight, 2, error="GRANT_REQUIRED")
+        assert catalog("generation", "org-cap")["generation"] == 2
+        assert catalog("inspect-intent", "org-cap", "cap")["bindings"][capability]["candidate"] == candidate
+        print("PASS a signed replacement requesting a new mandatory grant is refused before withdrawal")
 
         optional_consumer = copy.deepcopy(consumer)
         optional_consumer["version"] = "1.0.1"

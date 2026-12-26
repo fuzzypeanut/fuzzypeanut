@@ -1,6 +1,8 @@
 # PRD — Reproducible installation of the complete native suite
 
-Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm, AMD64 and ARM64, through the local source of PRD 0031. Remaining: I-4's verification of published packages, which [PRD 0040](0040-official-container-distribution.md) delivers (R-8, A-8), and hosted evidence for interrupted fresh installs on Helm (acceptance 3 and 5).
+Status **In implementation.** `suite.sh` installs and operates the complete suite on Compose and Helm through the local source of PRD 0031. I-4 still requires verification of published packages under [PRD 0040](0040-official-container-distribution.md) (R-8, A-8).
+
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Run complete installation, upgrade, recovery and removal on both Compose and Helm on Linux AMD64. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
 ## Problem
 
@@ -9,6 +11,8 @@ Today, installing the seven first-party applications means bootstrapping the dev
 ## Goal
 
 One documented, reproducible command installs the complete default product on a supported machine. The product consists of the platform, Contacts, Calendar, Mail, Documents, Spreadsheets, Presentations and Files. The command finishes at administrator enrollment in the browser. This is the first concrete slice of [ADR 014](../../docs/install-experience-adr.md): a single execution path that later sits behind the website blueprint and the CLI.
+
+The default suite is a curated selection of independently released plugins, not bundled application source. Apply [PRD 0052](0052-component-repositories.md): install extracted applications through the same signed source, admission, dependency resolution, provisioning and activation path as other plugins. For controlled pre-beta development, use pinned, locally signed standalone artifacts without requiring or falling back to internal application copies. Official publication and verification requirements below remain unchanged.
 
 ## Requirements
 
@@ -65,9 +69,9 @@ The Compose preview also commits image overrides and the verified plan to a loca
 | I-7 | Stage markers under `FP_HOME/state`; per-fence admission; rerun leaves a finished installation unchanged | `qualify.sh` rerun check, and `interrupt_install`: SIGKILL while each stage is observed in progress (PostgreSQL start, database provisioning and migration, object storage and platform start, package staging, activation), then a resumed install that passes every check ([#45](https://github.com/fuzzypeanut/fuzzypeanut/pull/45); AMD64 [job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507259925/job/149016338564), ARM64 [job](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507259925/job/149016339123)). |
 | I-8 | Per-service credentials, fenced workloads, approved egress only, loopback by default, 0700/0600 private files, no telemetry | Code review; `qualify.sh` permission checks |
 | I-9 | start, stop, status, health, update with automatic rollback, backup, restore, remove, reissue-certificates | `qualify.sh`: stop/start, Docker daemon restart, backup, delete, restore, all with seeded data verified; `upgrade` job: update, interrupted update and rollback ([#46](https://github.com/fuzzypeanut/fuzzypeanut/pull/46)) |
-| I-10 | `FP_TARGET=helm` installs the same suite through the same local source on Restricted K3s (PRD 0031 increment 7, PR #88) | `installer.yml` `helm` (AMD64 and ARM64): install, enrollment, all seven applications in Chromium, interrupted update, update and rollback, backup, removal and restore |
+| I-10 | `FP_TARGET=helm` installs the same suite through the same local source on Restricted K3s (PRD 0031 increment 7, PR #88) | `installer.yml` `helm` (AMD64 and ARM64) covers interrupted install and resume, enrollment, all seven applications in Chromium, interrupted update, update and rollback, backup, removal and restore |
 
-Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met on Compose for AMD64 and ARM64: the installation resumes after interruption at each major stage, and a rerun on a finished installation changes nothing. The complete-suite installer starts no RabbitMQ, so there is no RabbitMQ stage to interrupt. Acceptance 4 is met on Compose for AMD64 and ARM64: stop, start, update with automatic rollback on failure, recovery from an interrupted update, and manual rollback ([#46](https://github.com/fuzzypeanut/fuzzypeanut/pull/46)). Acceptance 5 is met for Compose. On Restricted K3s the `helm` job covers steps 1, 2 and 4 and an interrupted update; interruption at each install stage is not yet run there.
+Acceptance 1, 2 and 6 are met for Compose on Linux AMD64 and ARM64. Acceptance 3 is met on Compose for AMD64 and ARM64: the installation resumes after interruption at each major stage, and a rerun on a finished installation changes nothing. The complete-suite installer starts no RabbitMQ, so there is no RabbitMQ stage to interrupt. Acceptance 4 is met on Compose for AMD64 and ARM64: stop, start, update with automatic rollback on failure, recovery from an interrupted update, and manual rollback ([#46](https://github.com/fuzzypeanut/fuzzypeanut/pull/46)). Acceptance 5 is met for Compose. The Restricted K3s jobs on [AMD64](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/51548425273/job/159327275001) and [ARM64](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/51548425273/job/159327274962) also cover steps 1–5. Each resumed all five interrupted installation stages, reused the submitted Spreadsheets request and recovered an interrupted update.
 
 ## Customer-zero inputs
 

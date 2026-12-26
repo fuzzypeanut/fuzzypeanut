@@ -40,6 +40,40 @@ fn order<'a>(graph: &Graph<'a>) -> Result<Vec<&'a str>, &'static str> {
     Ok(result)
 }
 
+/// Retire required consumers before their providers. Only follow inbound required
+/// edges from a changed package. Unrelated installations stay under their own owners.
+pub fn retirement_order<'a>(manifests: impl IntoIterator<Item = &'a Value>, changes: &[&str]) -> Result<Vec<&'a str>, &'static str> {
+    let mut consumers = Graph::new();
+    let manifests: Vec<_> = manifests.into_iter().collect();
+    for manifest in &manifests {
+        let id = manifest["id"].as_str().ok_or("INVALID_MANIFEST")?;
+        if consumers.insert(id, BTreeSet::new()).is_some() {
+            return Err("DUPLICATE_ID");
+        }
+    }
+    for manifest in manifests {
+        let id = manifest["id"].as_str().ok_or("INVALID_MANIFEST")?;
+        for dependency in items(&manifest["dependencies"]) {
+            if dependency["optional"].as_bool().ok_or("INVALID_MANIFEST")? { continue; }
+            let provider = dependency["id"].as_str().ok_or("INVALID_MANIFEST")?;
+            if let Some(users) = consumers.get_mut(provider) { users.insert(id); }
+        }
+    }
+    let mut affected = Graph::new();
+    let mut pending = Vec::new();
+    for &change in changes {
+        let (&id, _) = consumers.get_key_value(change).ok_or("OPERATION_UNKNOWN")?;
+        pending.push(id);
+    }
+    while let Some(id) = pending.pop() {
+        if let Some(users) = consumers.remove(id) {
+            pending.extend(users.iter().copied());
+            affected.insert(id, users);
+        }
+    }
+    order(&affected)
+}
+
 pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
     let mut packages = BTreeMap::new();
     for manifest in manifests {
@@ -84,11 +118,27 @@ pub fn resolve(manifests: &[Value]) -> Result<Resolution<'_>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{resolve, retirement_order};
     use serde_json::{Value, json};
 
     fn package(id: &str, version: &str, dependencies: Value) -> Value {
         json!({"id":id,"version":version,"dependencies":dependencies})
+    }
+
+    #[test]
+    fn retirement_is_transitive_and_excludes_optional_and_unrelated_users() {
+        let app = |id, provider, optional| package(id, "1.0.0", json!([{"id":provider,"range":"*","optional":optional}]));
+        let graph = [
+            package("storage", "1.0.0", json!([])), app("editor", "storage", false),
+            app("preview", "editor", false), app("viewer", "storage", false),
+            app("optional", "editor", true), app("unrelated", "other", false),
+        ];
+        assert_eq!(retirement_order(&graph, &["editor", "storage"]).unwrap(),
+            ["preview", "editor", "viewer", "storage"]);
+        assert_eq!(retirement_order(&graph, &["editor"]).unwrap(), ["preview", "editor"]);
+        assert_eq!(retirement_order(&graph, &["missing"]), Err("OPERATION_UNKNOWN"));
+        let cycle = [app("left", "right", false), app("right", "left", false)];
+        assert_eq!(retirement_order(&cycle, &["left"]), Err("DEPENDENCY_CYCLE"));
     }
 
     /// Calendar requires Contacts (owner decision 2026-12-12): installing it without Contacts is refused, and with
