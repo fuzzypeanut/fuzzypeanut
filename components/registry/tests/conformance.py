@@ -558,6 +558,19 @@ with tempfile.TemporaryDirectory() as tmp:
             path.write_text(json.dumps(package))
             return catalog("stage", path, blobs, "amd64")["candidate"]
 
+        # A signed upgrade makes an ungranted permission mandatory. The existing
+        # approval and the live provider must survive a refused preflight.
+        expanded = copy.deepcopy(manifest)
+        expanded["version"] = "13.0.0"
+        expanded["permissions"]["requests"][-1]["optional"] = False
+        expanded_digest = signed_candidate("expanded-access", expanded)
+        preflight = ("check-replacement", "org-cap", manifest["id"], expanded_digest, "amd64")
+        catalog(*preflight, 1, error="STALE_GENERATION")
+        catalog(*preflight, 2, error="GRANT_REQUIRED")
+        assert catalog("generation", "org-cap")["generation"] == 2
+        assert catalog("inspect-intent", "org-cap", "cap")["bindings"][capability]["candidate"] == candidate
+        print("PASS a signed replacement requesting a new mandatory grant is refused before withdrawal")
+
         optional_consumer = copy.deepcopy(consumer)
         optional_consumer["version"] = "1.0.1"
         optional_consumer["capabilities"]["consumed"][0]["optional"] = True

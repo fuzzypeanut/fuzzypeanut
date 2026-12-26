@@ -309,7 +309,6 @@ operator_file() {
     return "$status"
 }
 controller() { ns exec deploy/controller -- /usr/local/bin/fp-deployment-controller "$@"; }
-activator() { ns exec deploy/activator -- /usr/local/bin/fp-deployment-controller "$@"; }
 
 # Runs SCRIPT ARGS... in a Pod as the PostgreSQL administrator. The Service's endpoints follow PostgreSQL's readiness
 # with a short delay, so the Pod first waits until it answers.
@@ -484,6 +483,20 @@ prepare_image() {
         [[ -f "$entry" ]] || return 0
         reference=$(jq -er --arg arch "$(architecture)" '.version.images[0] | "\(.repository)@\(.platforms[$arch])"' "$entry")
     fi
+    # An unchanged signed package can predate this platform build. Load its original
+    # local image when available. The digest comparison below still decides whether
+    # it can be named for the requested workload.
+    if [[ -f "$entry" ]]; then
+        local signed_image signed_tag
+        signed_image=$(jq -r --arg arch "$(architecture)" --arg ref "$reference" '
+            .version.images[0] | select((.repository + "@" + .platforms[$arch]) == $ref) |
+            .repository + "@" + .index.digest' "$entry")
+        if [[ -n "$signed_image" ]]; then
+            signed_tag=$(docker image inspect "$signed_image" --format '{{range .RepoTags}}{{println .}}{{end}}' 2>/dev/null |
+                awk -F: -v name="fuzzypeanut-$app" '$1 == name && NF == 2 {print $2; exit}') || signed_tag=
+            if [[ -n "$signed_tag" ]]; then tag=$signed_tag; fi
+        fi
+    fi
     built="docker.io/library/fuzzypeanut-$app:$tag"
     target=$(node_ctr images ls "name==$built" | awk 'NR == 2 {print $3}')
     if [[ -z "$target" ]]; then
@@ -541,11 +554,6 @@ restore_cluster() {
          labels: {"fuzzypeanut.io/enrolled-by": "controller", "fuzzypeanut.io/installation": $owner}}}]}' \
         "$1/generated-secrets.json" |
         kubectl apply --server-side --force-conflicts --field-manager fuzzypeanut-installer -f - >/dev/null
-}
-workload_logs() {
-    kubectl -n "$workloads" get pods,services,endpoints,networkpolicies -o wide >&2 || true
-    kubectl -n "$workloads" logs "deployment/$1" --tail 30 >&2 || true
-    ns logs deployment/activator --tail 30 >&2 || true
 }
 workload_ready() {
     local deployment=deployment/$1

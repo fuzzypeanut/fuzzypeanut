@@ -1,6 +1,7 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
 // Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
+//   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
 //   settings  fresh-install server appearance through the administrative and workspace origins
@@ -1748,6 +1749,39 @@ try {
     await selector.waitFor({timeout: 5000})
     assert.deepEqual(await (await effective()).json(), before)
     pass('clearing the server lock restored the prior effective policy and palette control')
+  } else if (phase === 'replaced') {
+    // A replacement without an install receipt can serve until its first
+    // disablement. The controller then misses cleanup and activation stalls.
+    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const status = async () => {
+      const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
+        {headers: {Origin: origin, 'X-FP-Organization': organization}})
+      const code = response.status()
+      await response.dispose()
+      return code
+    }
+    assert.equal(await status(), 200)
+    await tab.goto(admin)
+    const nav = tab.getByRole('navigation', {name: 'Workspace'})
+    const organizations = nav.getByRole('combobox', {name: 'Organization'})
+    if (await organizations.count()) await organizations.selectOption(organization)
+    await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+    await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+    await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+    await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+    assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
+    await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+    const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+    await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+    await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+    await dialog.waitFor({state: 'hidden'})
+    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0)
+    const deadline = Date.now() + 180000
+    while (await status() !== 200) {
+      assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+      await tab.waitForTimeout(1000)
+    }
+    pass('the administrator disabled and re-enabled the installer replacement for ' + name)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {
