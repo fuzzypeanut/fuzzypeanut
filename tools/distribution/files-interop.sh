@@ -63,9 +63,10 @@ teardown() {
 }
 if [[ "${1:-}" == down ]]; then teardown; exit 0; fi
 source tools/installer/components.sh
-unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES
+unset FP_COMPONENT_DIR_MAIL FP_COMPONENT_DIR_FILES FP_COMPONENT_DIR_FP_AUTH
+export XDG_CACHE_HOME="$state/cache"
 declare -A plugin_root
-for app in mail files; do
+for app in fp-auth mail files; do
     plugin_root[$app]=$(component_source "$app")
 done
 here=${plugin_root[mail]}/tests/signed
@@ -74,7 +75,8 @@ if [[ "${FP_MX_QUAL_KEEP:-0}" != 1 ]]; then trap teardown EXIT; else echo "State
 mkdir -p "$evidence"
 
 step "Build platform and application images ($FP_QUAL_TAG)"
-for component in identity fp-auth authorization audit gateway deployment-controller; do
+build "fp-mx-qual-fp-auth:$FP_QUAL_TAG" "${plugin_root[fp-auth]}/Dockerfile" "${plugin_root[fp-auth]}"
+for component in identity authorization audit gateway deployment-controller; do
     build "fp-mx-qual-$component:$FP_QUAL_TAG" "components/$component/Dockerfile" "components/$component"
 done
 build "fp-mx-qual-registry:$FP_QUAL_TAG" components/registry/Dockerfile .
