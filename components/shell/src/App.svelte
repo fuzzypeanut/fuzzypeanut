@@ -14,7 +14,7 @@
   }
   import { mount as mountComponent, onMount, unmount as unmountComponent, untrack } from 'svelte'
   import ContextualActions from './ContextualActions.svelte'
-  import {actionsFor, prepareDispatch, type ActionCatalog} from './contextual-actions'
+  import {actionsFor, prepareDispatch, providersFor, type ActionCatalog} from './contextual-actions'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
@@ -35,6 +35,7 @@
   import Sources from './Sources.svelte'
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
+  import PersonalApplication from './PersonalApplication.svelte'
   import Enrollment from './Enrollment.svelte'
   import FederatedInvitation from './FederatedInvitation.svelte'
   import RecoveryCodes from './RecoveryCodes.svelte'
@@ -559,6 +560,28 @@
     const action = chosen?.plugin === plugin && chosen.organization === org
       ? Object.freeze({handler: chosen.handler, values: chosen.values}) : undefined
     const menus = new Set<() => void>()
+    const currentMount = () => !controller.signal.aborted && moduleId === plugin &&
+      moduleDigest === digest && organization === org && session?.actorId === actor &&
+      destination?.path === location && view === 'workspace'
+    function subscribeProviders(point: string, listener: (providers: readonly string[]) => void) {
+      if (controller.signal.aborted || typeof point !== 'string' || typeof listener !== 'function') return () => {}
+      let previous: readonly string[] | undefined
+      const update = (current: ActionCatalog) => {
+        if (!currentMount()) return
+        const ids = providersFor(current, plugin!, point)
+        if (previous?.length === ids.length && previous.every((id, index) => id === ids[index])) return
+        previous = ids
+        try { listener(ids) } catch { /* one host cannot break refresh for the other observers */ }
+      }
+      const remove = () => {
+        actionMenus.delete(update)
+        menus.delete(remove)
+      }
+      actionMenus.add(update)
+      menus.add(remove)
+      untrack(() => update(actionCatalog))
+      return remove
+    }
     function mountActions(element: HTMLElement, options: {point: string; values: () => Readonly<Record<string, string>>}) {
       const point = typeof options?.point === 'string' ? options.point : ''
       const supply = options?.values
@@ -620,9 +643,7 @@
             let previous: string | undefined
             const receive: BindingListener = bindings => {
               const value = JSON.stringify(bindings)
-              if (value === previous || controller.signal.aborted || moduleId !== plugin ||
-                  moduleDigest !== digest || organization !== org || session?.actorId !== actor ||
-                  destination?.path !== location || view !== 'workspace') return
+              if (value === previous || !currentMount()) return
               previous = value
               try { listener(bindings) } catch { /* one module observer cannot break the Shell */ }
             }
@@ -640,7 +661,7 @@
             navigate({organization: org, plugin: plugin!, path})
             return true
           },
-          actions: Object.freeze({mount: mountActions}),
+          actions: Object.freeze({mount: mountActions, subscribeProviders}),
           ...(action ? {action} : {}),
           organization: org, signal: controller.signal, user: Object.freeze({actorId: actor!}),
           request: <T,>(path: string, options: RequestInit = {}) => {
@@ -974,6 +995,19 @@
             {core.navigation.title}
           </label>
           {@render densitySelector()}
+        </section>
+      {/if}
+      {#if !methods?.administration && organization && catalogOrganization === organization && catalog.some(app=>app.hasSettings)}
+        <section class="fp-panel" aria-label="Application settings">
+          <h2>Application settings</h2>
+          <p>Administrators with diagnostic access can view effective settings. Private settings show only whether a value is set.</p>
+          <div class="fp-actions">
+            {#each catalog.filter(app=>app.hasSettings) as application (application.pluginId)}
+              {#key JSON.stringify([session.actorId,organization,application.entryDigest])}
+                <PersonalApplication {organization} {application} />
+              {/key}
+            {/each}
+          </div>
         </section>
       {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
