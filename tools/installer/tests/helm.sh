@@ -25,7 +25,7 @@ browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # suite.sh forward follows the Services' current Pods only from when it starts, so restart it after Pods change.
 forwarder=
@@ -331,8 +331,13 @@ old=$(git rev-parse --short=12 HEAD)
 git worktree add --detach "$work/newer" HEAD >/dev/null
 sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
     "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
+# Bump the provider alone. The updater must retain and restore its unchanged required consumer too.
+manifest="$work/newer/compat/suite.json"
+jq '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) |=
+    (split(".") | .[-1] |= (tonumber + 1 | tostring) | join("."))' "$manifest" >"$work/suite.json"
+cp "$work/suite.json" "$manifest"
 git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
-    commit -q -am 'Qualification: a chart change'
+    commit -q -sam 'Qualification of a chart change and Contacts replacement with Calendar installed'
 new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
 marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
 [[ -z "$(marker)" ]]
@@ -340,16 +345,15 @@ marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.
 setsid bash "$work/newer/$suite" update >"$work/interrupted.out" 2>&1 &
 updater=$!
 for _ in $(seq 1 3600); do
-    [[ "$(cat "$FP_HOME/tag")" == "$new" ]] && break
+    grep -q 'Retired the affected applications and retained their data' "$work/interrupted.out" && break
     kill -0 "$updater" 2>/dev/null || { cat "$work/interrupted.out"; echo 'The update ended before it could be interrupted.' >&2; exit 1; }
     sleep 1
 done
-[[ "$(cat "$FP_HOME/tag")" == "$new" ]]
-sleep 5
+grep -q 'Retired the affected applications and retained their data' "$work/interrupted.out"
 kill -KILL -- "-$updater"
 wait "$updater" 2>/dev/null || true
 [[ -f "$FP_HOME/update-in-progress" ]]
-pass "killed update $old -> $new after the platform was migrated, while it was starting"
+pass "killed update $old -> $new after Calendar and Contacts were retired"
 if bash "$work/newer/$suite" update >"$work/recovery.out" 2>&1; then cat "$work/recovery.out"; exit 1; fi
 cat "$work/recovery.out" | tee -a "$results"
 [[ $(cat "$FP_HOME/tag") == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
@@ -361,6 +365,10 @@ browser verify
 foreign_intact
 pass 'the next update rolled the interrupted update back to the earlier revision and its chart, with the account and data'
 
+bash "$suite" status >/dev/null
+mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
+[[ -n "$mail_fence" ]]
+calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
 started=$(date +%s)
 bash "$work/newer/$suite" update | tee "$work/update.out"
 measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
@@ -369,6 +377,13 @@ forward
 bash "$work/newer/$suite" health
 browser signin
 browser apps
+bash "$work/newer/$suite" status >/dev/null
+[[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
+[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
+grep -q '^    contacts -> ' "$work/update.out"
+grep -q '^    calendar -> ' "$work/update.out"
+[[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]
+browser replaced calendar
 browser verify
 pass "update to $new applied its chart and kept the account and data, and every application opens"
 started=$(date +%s)

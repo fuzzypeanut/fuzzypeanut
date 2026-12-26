@@ -363,6 +363,7 @@ export interface InstallReview {
   publisher?: string | null
   description?: string | null
   permissions: {id: string; optional: boolean; description?: string | null}[]
+  providers?: shell.ChangeAvailablePluginsResponse['providers']
   frontend: boolean
   routes: {routeId: string; action: string}[]
   services: {id: string; audit: boolean; database: boolean}[]
