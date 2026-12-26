@@ -628,6 +628,8 @@
         },
         "type": { "enum": ["boolean", "number", "text", "choice", "list"] },
         "rule": { "enum": ["override", "merge", "limit"] },
+        "referenceType": { "$ref": "#/$defs/id" },
+        "perResource": { "$ref": "#/$defs/id" },
         "private": { "type": "boolean" },
         "choices": {
           "type": "array",
@@ -637,6 +639,19 @@
         }
       },
       "allOf": [
+        {
+          "if": { "required": ["referenceType"] },
+          "then": { "properties": { "type": { "enum": ["text", "list"] }, "levels": { "const": ["personal"] } } }
+        },
+        {
+          "if": { "required": ["perResource"] },
+          "then": {
+            "properties": {
+              "levels": { "contains": { "const": "personal" } },
+              "rule": { "const": "limit" }
+            }
+          }
+        },
         {
           "if": { "properties": { "levels": { "minItems": 2 } } },
           "then": { "required": ["rule"] },

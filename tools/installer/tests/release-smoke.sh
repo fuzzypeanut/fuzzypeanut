@@ -179,6 +179,24 @@ while read -r app pinned; do
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
 [[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
 
+# A tag can move between verification and Compose startup. Check both the requested
+# reference and the actual image of each service, including both sign-in endpoints.
+check_compose_images() {
+    [[ "$target" == compose ]] || return 0
+    local service reference digest id expected
+    expected=$(jq -er '.services | .fetcher = .registry | del(.postgres) | to_entries[] | "\(.key) \(.value.image)"' \
+        "$FP_HOME/verified-plan/compose-images.json")
+    while read -r service reference; do
+        digest=${reference#*@}
+        id=$(docker ps -q --filter "label=com.docker.compose.project=${FP_PROJECT:-fuzzypeanut}" \
+            --filter "label=com.docker.compose.service=$service")
+        [[ -n "$id" && "$(docker inspect "$id" --format '{{.Config.Image}} {{.Image}}')" == \
+            "fuzzypeanut-${reference#ghcr.io/fuzzypeanut/} $digest" ]] ||
+            { echo "$service does not run its verified image $reference" >&2; exit 1; }
+    done <<<"$expected"
+}
+check_compose_images
+
 # Every container of the running Pods in NAMESPACE (optionally only those matching SELECTOR) as {image, id}: its Pod
 # spec image and the image ID the node reports for it.
 containers() {
@@ -197,19 +215,24 @@ runs_exactly() {
         [[ "$(node_target "$reference")" == "${reference#*@}" ]] || { echo "the node does not hold $reference" >&2; return 1; }
     done
 }
-if [[ "$target" == helm ]]; then
+check_helm_images() {
+    [[ "$target" == helm ]] || return 0
     # A-32: the platform runs exactly what suite.json pins (the Gateway is part of the Shell image), the applications
     # what the verified index names for this architecture, and the kubelet pulled nothing.
     runs_exactly "$(containers fuzzypeanut-system 'app.kubernetes.io/part-of=fuzzypeanut,app.kubernetes.io/name!=operator')" \
         "$(jq -c '[.images | (."identity", ."fp-auth", ."authorization", ."audit", ."registry", ."shell",
             ."deployment-controller", ."postgres", ."object-storage")]' "$plan")"
     runs_exactly "$(containers fp-workloads)" \
-        "$(jq -c --arg arch "$arch" '[.plugins[].versions[].images[] | "\(.repository)@\(.platforms[$arch])"]' "$FP_HOME/release/index.json")"
+        "$(jq -c --arg arch "$arch" '[.plugins[].versions[] | select(.revoked | not) |
+            .images[] | "\(.repository)@\(.platforms[$arch])"]' "$FP_HOME/runtime/sources/official/index.json")"
     [[ $(kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o name | wc -l) == 7 ]]
     for namespace in fuzzypeanut-system fp-workloads; do
         [[ $(kubectl get namespace "$namespace" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}') == restricted ]]
     done
     no_kubelet_pulls
+}
+check_helm_images
+if [[ "$target" == helm ]]; then
     pass "A-33: the node image seeded under $seeded with other content was replaced by the verified image"
     pass "A-32: every fuzzypeanut-system container runs a suite.json reference under its digest and every pinned reference runs, the seven workloads run their index's $arch digests, both namespaces enforce Restricted, and the kubelet pulled nothing"
 fi
@@ -228,12 +251,19 @@ pass "A-8 / A-27$(on_helm ' / A-11 / A-32') ($target): the seven applications of
 offline
 since=$(date +%s)
 bash "$suite" stop
+if [[ "$target" == helm ]]; then
+    controller_image=$(jq -er '.images["deployment-controller"]' "$plan")
+    $FP_CTR -n k8s.io images rm "$controller_image" >/dev/null
+    [[ -z $(node_target "$controller_image") ]]
+fi
 bash "$suite" start
 healthy
+check_helm_images
 browser apps
 bash "$suite" backup "$work/backup"
 bash "$suite" restore "$work/backup" --replace-data
 healthy
+check_compose_images
 browser signin
 browser apps
 no_pulls "$since"
@@ -266,9 +296,8 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             [[ "$(docker image inspect "fuzzypeanut-$name:$1" --format '{{.Id}}')" == "$digest" ]] ||
                 { echo "fuzzypeanut-$name:$1 is not the release's image $digest" >&2; exit 1; }
         done
-        # Every running platform container runs VERSION's image.
-        images=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Image}}' | grep '^fuzzypeanut-' | sort -u)
-        [[ -n "$images" && -z "$(grep -v ":$1\$" <<<"$images" || true)" ]] || { printf 'running: %s\n' $images >&2; exit 1; }
+        check_compose_images
+        check_helm_images
         while read -r app pinned; do
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
@@ -298,30 +327,33 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     later_url=${FP_TEST_UPDATE}update/
     later=$(curl -fsS "${later_url}suite.json" | jq -er .version)
     later_installer=$(dirname "$installer")/$later
-fi
-# On Helm, updating a release installation is not available yet (PRD 0040 increment 7, Limits): it is refused and
-# changes nothing.
-if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == helm ]]; then
-    before=$(snapshot)
-    status=0
-    FP_RELEASE_URL=$later_url bash "$suite" update >"$work/update-helm.log" 2>&1 || status=$?
-    cat "$work/update-helm.log"
-    [[ $status != 0 ]] && grep -q 'Updating a release installation on Kubernetes is not available yet' "$work/update-helm.log" &&
-        grep -q 'Nothing was changed' "$work/update-helm.log" || { echo 'the update on Helm was not refused' >&2; exit 1; }
-    [[ "$(snapshot)" == "$before" && ! -e "$later_installer" && ! -e "$FP_HOME/update-in-progress" ]] ||
-        { echo 'the refused update on Helm changed the installation' >&2; exit 1; }
-    pass "(helm): update of the release installation to $later was refused as not yet available on Kubernetes and changed nothing"
-fi
-if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
+    cp "$FP_HOME/runtime/sources/official/index.json" "$work/index-before.json"
     jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json" >"$work/versions-before"
     browser seed
     update_refused "${FP_TEST_UPDATE}update-tampered/" 'suite.json from .* is not a release signed' "$suite"
     update_refused "${FP_TEST_UPDATE}update-other-installer/" 'suite.json from .* names another installer' "$suite"
     [[ ! -e "$later_installer" ]] || { echo 'a refused update unpacked an installer' >&2; exit 1; }
+    # A backup's release tag can still exist while pointing at the wrong image.
+    # Refuse before teardown, including when the correct digest is also cached.
+    before=$(snapshot)
+    docker image tag "fuzzypeanut-fp-auth:$version" "fuzzypeanut-fp-auth:restore-check"
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$version"
+    status=0
+    bash "$suite" restore "$work/backup" --replace-data >"$work/refused-restore.log" 2>&1 || status=$?
+    docker image tag "fuzzypeanut-fp-auth:restore-check" "fuzzypeanut-fp-auth:$version"
+    docker image rm "fuzzypeanut-fp-auth:restore-check" >/dev/null
+    [[ $status != 0 && "$(snapshot)" == "$before" ]] &&
+        grep -q 'verified image of fuzzypeanut-fp-auth' "$work/refused-restore.log" ||
+        { cat "$work/refused-restore.log" >&2; exit 1; }
+    pass "Restore refused a reassigned provider tag before changing the installation"
     runs_release "$version"
     pass "A-52 ($target): update refused a tampered suite.json of $later and one naming another installer, unpacking nothing and changing nothing"
 
     started=$(date +%s)
+    # This dry-run update reuses the image digests. The old tag keeps the correct
+    # digest available even when the next tag happens to point at a different image.
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$later"
+    docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-registry:$later"
     FP_RELEASE_URL=$later_url bash "$suite" update 2>&1 | tee "$work/update.out"
     grep -q "Verified the installer of $later; continuing the update with it" "$work/update.out"
     grep -q "Updated to $later" "$work/update.out"
@@ -329,6 +361,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
     [[ "sha256:$(sha256sum "$later_installer/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" == \
         "$(curl -fsS "${later_url}suite.json" | jq -r '.installer["fuzzypeanut-installer.tar.gz"]')" ]]
     runs_release "$later"
+    cmp "$FP_HOME/runtime/sources/official/index.json" "$FP_HOME/release/index.json"
     # Every application was replaced by the later release's version, with its data.
     while read -r app pinned; do
         [[ "$pinned" != "$(grep "^$app " "$work/versions-before" | cut -d' ' -f2)" ]] || { echo "$app was not updated" >&2; exit 1; }
@@ -361,6 +394,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" && "$target" == compose ]]; then
     no_pulls "$since"
     online
     runs_release "$version"
+    cmp "$FP_HOME/runtime/sources/official/index.json" "$work/index-before.json"
     [[ "$(cat "$(dirname "$installer")/$version/tools/installer/RELEASE")" == "$version" ]]
     trusts_keys_of "$installer"
     suite=$(dirname "$installer")/$version/tools/installer/suite.sh

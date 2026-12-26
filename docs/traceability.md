@@ -44,6 +44,21 @@ ADR 009 owns provider portability, default self-contained deployment and explici
 
 ADR 011 acceptance criteria 1–24 are mapped in the [AI PRD sequence](../prds/Todo/0060-ai-roadmap.md). PRD 0001 owns architecture and structural checks only. 0002–0005 prepare identity/policy, provider admission, SDK/UI contribution and absent-capability conformance respectively. AI-01 onward owns runtime inference, privacy, model policy, accounting and provider conformance. Product release still requires applicable end-to-end evidence.
 
+## Application and provider repositories
+
+[PRD 0052](../prds/Todo/0052-component-repositories.md) tracks extraction and qualification. Each repository owns its implementation, releases and application-specific requirements. The platform owns shared contracts and the [suite pins](../compat/suite.json).
+
+| Responsibility | Repository |
+| --- | --- |
+| Mail delivery, access and hosting | [Mail](https://github.com/fuzzypeanut/mail) |
+| Storage, sharing and retention | [Files](https://github.com/fuzzypeanut/files) |
+| Address books and contacts | [Contacts](https://github.com/fuzzypeanut/contacts) |
+| Calendars and scheduling | [Calendar](https://github.com/fuzzypeanut/calendar) |
+| Document editing | [Documents](https://github.com/fuzzypeanut/documents) |
+| Workbook editing | [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) |
+| Slide editing | [Presentations](https://github.com/fuzzypeanut/presentations) |
+| Native credentials | [fp-auth](https://github.com/fuzzypeanut/fp-auth) |
+
 ## Charter and architecture amendments
 
 | Owner directive | Source and measurable evidence |

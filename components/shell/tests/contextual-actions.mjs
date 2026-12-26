@@ -1,7 +1,7 @@
 // Shell unit tests for contextual actions (PRD 0042 CA-5, CA-8): node --test, no browser.
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {actionsFor, prepareDispatch} from '../src/contextual-actions.ts'
+import {actionsFor, prepareDispatch, providersFor} from '../src/contextual-actions.ts'
 
 const point = 'org.fuzzypeanut.contacts.contact-actions'
 const host = 'org.fuzzypeanut.contacts'
@@ -19,6 +19,16 @@ const catalog = {
     displayName: {maxLength: 200}}}},
 }
 const contact = {id: '6f1c2b9e-0c55-4e0e-9a5e-2f0b8d6c4a11', email: 'ada@example.test', displayName: 'Ada Lovelace'}
+
+test('provider snapshots include each authorized contributor once and only for the host and point', () => {
+  const repeated = {...catalog, actions: [...catalog.actions, action('org.fuzzypeanut.mail', 'reply', 500)]}
+  const ids = providersFor(repeated, host, point)
+  assert.deepEqual(ids, ['org.fuzzypeanut.files', 'org.fuzzypeanut.calendar', 'org.fuzzypeanut.mail'])
+  assert.ok(Object.isFrozen(ids))
+  assert.deepEqual(providersFor(catalog, 'org.fuzzypeanut.calendar', point), [])
+  assert.deepEqual(providersFor({...catalog, points: {}}, host, point), [])
+  assert.deepEqual(providersFor({...catalog, actions: []}, host, point), [])
+})
 
 test('a host sees only its own point, ordered by order and then by ID, and never its own contributions', () => {
   assert.deepEqual(actionsFor(catalog, host, point).map(item => item.id),

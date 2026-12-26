@@ -80,7 +80,11 @@ def renew(path, days):
                 "-CAserial", work / "serial", "-days", days, "-extfile", work / "ext", "-out", work / "crt")
         replace(path, (work / "crt").read_bytes())
     bundle = path.parent / "client.pem"
-    alongside = {root / "ca" / "app-client": root / "app" / "client.pem", root / "activator": root / "activator" / "client.pem"}
+    alongside = {
+        root / "ca" / "app-client": root / "app" / "client.pem",
+        root / "ca" / "admin-client": root / "admin" / "settings-client.pem",
+        root / "activator": root / "activator" / "client.pem",
+    }
     target = alongside.get(path.parent, bundle if bundle.exists() else None)
     if target is not None and target.exists():
         replace(target, path.read_bytes() + (path.parent / "tls.key").read_bytes())

@@ -43,10 +43,12 @@ bash tools/installer/suite.sh install
 
 ## 1. Qualified environments
 
+[The pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246) limits new builds and qualification to Linux AMD64. Earlier ARM64 measurements describe earlier runs. Wait for native qualification to resume after stable 1.0 before deploying a new release on ARM64.
+
 | Environment | Status |
 | --- | --- |
-| Linux AMD64 and ARM64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted Ubuntu runners for both architectures |
-| K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64 and ARM64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
+| Linux AMD64, Docker Engine with the containerd image store, Compose and buildx | Complete-suite install, enrollment, all seven applications, restart, Docker daemon restart, backup, removal and restore are qualified on every change by the `Complete-suite installer` workflow on clean GitHub-hosted AMD64 Ubuntu runners |
+| K3s with Restricted Pod Security and Helm, single node | The same complete-suite qualification with `FP_TARGET=helm`, on AMD64, by the same workflow's `helm` job ([section 14](#14-kubernetes-and-helm)) |
 | macOS, Windows, Docker Desktop, rootless Docker, Podman | Not tested |
 | Public exposure, public DNS, real certificates | Not supported in this preview |
 
@@ -93,7 +95,7 @@ The rest of the installation is the same as from source, below. Run later comman
 openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.sig -in install.sh
 ```
 
-**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (default both), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that. To update an air-gapped installation, make a mirror of the newer release with that release's installer (`bash install.sh mirror DIRECTORY` on a connected host), then run `FP_MIRROR=DIRECTORY suite.sh update` with the installed one.
+**Mirrors and air-gapped hosts.** `suite.sh mirror DIRECTORY [amd64|arm64 ...]` copies the installer's own release into a directory: the source tree unchanged, `install.sh`, the bundle and their signatures, and every image blob of the chosen architectures (by default all platforms in the signed suite), the installer's helper image included. Carry the directory to a host with no network, verify `install.sh` as above, and run `FP_MIRROR=DIRECTORY bash DIRECTORY/install.sh`. It verifies everything against the same keys and contacts nothing else. An HTTPS copy of the directory works the same way with `FP_MIRROR=https://host/path/`. A mirror is usable while its source index is valid, 30 days after the release signed it; make a new one after that. To update an air-gapped installation, make a mirror of the newer release with that release's installer (`bash install.sh mirror DIRECTORY` on a connected host), then run `FP_MIRROR=DIRECTORY suite.sh update` with the installed one.
 
 | Variable | Meaning |
 | --- | --- |
@@ -108,7 +110,7 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. `update` of a release installation is not available on Kubernetes yet ([PRD 0040](prds/Todo/0040-official-container-distribution.md) increment 7): the installer refuses it and changes nothing.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
 
@@ -413,7 +415,7 @@ The installation is bound to the cluster it was installed on. `install` records 
 
 Everything the installation creates carries the label `fuzzypeanut.io/installation` with its identifier: the release's kept volume claims and the `fp-workloads` namespace, the installer's Secrets, egress policies and operator Pods, and the controller's workloads, Services and policies. `update`, `restore`, `rollback` and `remove` delete only objects with this label, and only after confirming that the `fuzzypeanut` release belongs to this installation. `remove --delete-data` deletes a namespace only if this installation created it and nothing else is left in it, and the admission policy only if this installation created it and no connected-workload namespace remains. It reports any namespace it kept. A namespace that already existed is used but never labelled or deleted.
 
-`rollback` restores the backup with the earlier revision's own `suite.sh`, `kubernetes.sh` and chart, checked out temporarily from Git, so the release is recreated from the definitions it was backed up with.
+For a source checkout, `rollback` temporarily checks out the earlier revision's installer and chart from Git. For a release installation it uses the earlier installer kept in `FP_HOME/installers` and the verified plan and application index in the backup.
 
 `mail-servers` works on Helm too. A Kubernetes egress policy admits address blocks, not host names, so on Helm each server in the file also names its `network`. The command records the approved networks in `FP_HOME/state`, and the chart's `fp-egress-profile-mail-destinations` policy then lets Mail reach each server's IMAP and SMTP ports on its network, and nothing else. Every later `install`, `update` and `restore` keeps the policy; a `rollback` to a revision from before Helm supported `mail-servers` drops it. Mail still connects only to the host names in the file, so the names must resolve to addresses in those networks from inside the cluster. Public mail hosts (`FP_MAIL_PUBLIC_HOSTS=1`) work as on Compose.
 
