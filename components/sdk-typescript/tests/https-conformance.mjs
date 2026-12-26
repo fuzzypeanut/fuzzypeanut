@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {checkAuthorization} from '../dist/authorization.js'
+import {checkAuthorization, checkDiagnosisGroupAccess, checkSettingsPermission} from '../dist/authorization.js'
 import {ApiError, request} from '../dist/index.js'
 
 const fixture = JSON.parse(readFileSync('/work/contracts/shell/sdk-fixtures.json'))
@@ -29,6 +29,15 @@ const workload = proof => async (path, options) => {
   if (!result.ok) throw new ApiError(result.status,body.code,body.requestId)
   return body
 }
+const settings = {check: fixture.request, permission: 'server'}
+assert.equal((await checkSettingsPermission(workload('fixture-proof'), settings)).decision, 'deny')
+await assert.rejects(checkSettingsPermission(workload('fixture-proof'), {...settings, permission: 'organization'}), TypeError)
+const diagnosis = {...settings, permission: 'diagnose', memberId: 'ad15e5ce-660e-46d2-904b-2cc520acbde3'}
+assert.equal((await checkSettingsPermission(workload('fixture-proof'), diagnosis)).decision, 'allow')
+const groupGrant = {check: diagnosis.check, memberId: diagnosis.memberId, groupIds: ['family', 'guests']}
+const access = await checkDiagnosisGroupAccess(workload('fixture-proof'), groupGrant)
+assert.deepEqual([access.decision, access.policyRevision], ['allow', 8])
+console.log('PASS TypeScript settings permissions, diagnostic target and invalid revision')
 const decision = await checkAuthorization(workload('fixture-proof'), fixture.request)
 assert.equal(decision.decision, 'allow')
 assert.equal(decision.policyRevision, 7)

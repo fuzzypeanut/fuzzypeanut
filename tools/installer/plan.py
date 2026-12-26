@@ -77,7 +77,13 @@ def resolve(manifest, architecture):
               "Invalid installer digest")
     check(type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1, "Unsupported suite manifest schema")
     check(VERSION.fullmatch(manifest["version"]), "Invalid suite version")
-    keys(manifest["platforms"], "amd64 arm64")
+    # #246 permits only signed pre-1.0 development releases to omit ARM64.
+    platforms = manifest["platforms"]
+    if (manifest.get("channel") == "development" and re.fullmatch(r"0\.[0-9]+\.[0-9]+-dev\.[0-9]+", manifest["version"])
+            and isinstance(platforms, dict) and platforms.keys() == {"amd64"}):
+        check(architecture == "amd64", "This development release supports only Linux AMD64")
+    else:
+        keys(platforms, "amd64 arm64")
     for name, platform in manifest["platforms"].items():
         keys(platform, "images packages")
         keys(platform["images"], " ".join(CORE | DEPENDENCIES.keys() | INFRASTRUCTURE))

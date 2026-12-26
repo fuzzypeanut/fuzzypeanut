@@ -2,8 +2,9 @@
 # The caller supplies work, suite, FP_HOME and pass(), and on Compose
 # service_container() and database_work().
 interrupted=$work/interrupted.out
-interruptions=(postgres databases storage staging activation)
+interruptions=(postgres databases keys storage staging activation)
 declare -A interruption=([postgres]='PostgreSQL start' [databases]='database provisioning and migration'
+    [keys]='Registry key admission'
     [storage]='object storage and platform start' [staging]='publishing to the local source (Documents)'
     [activation]='installation from the local source (Spreadsheets)')
 logged() { grep -qF "$1" "$interrupted"; }
@@ -21,6 +22,7 @@ stage_started() {
     case $1 in
       postgres) logged 'Starting PostgreSQL' && [[ -n $(service_container postgres -a) ]] ;;
       databases) logged 'Creating databases and running migrations' && database_work ;;
+      keys) logged 'Gateway keys admitted to the Registry' ;;
       storage) logged 'Starting the platform' && [[ -n $(service_container storage) ]] ;;
       staging) [[ -e $FP_HOME/state/published/contacts ]] && compgen -G "$FP_HOME/runtime/sources/.incoming-*" >/dev/null ;;
       activation) [[ -e $FP_HOME/state/request/spreadsheets ]] ;;
@@ -30,6 +32,7 @@ stage_finished() {
     case $1 in
       postgres) logged 'Creating databases and running migrations' ;;
       databases) [[ -e $FP_HOME/state/databases ]] ;;
+      keys) [[ -e $FP_HOME/state/registry-keys ]] ;;
       storage) logged 'Publishing the seven applications to the local source' ;;
       staging) [[ -e $FP_HOME/state/published/documents ]] ;;
       activation) [[ -e $FP_HOME/state/active/spreadsheets ]] ;;

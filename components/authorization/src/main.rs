@@ -2,6 +2,7 @@ mod appearance;
 mod admin;
 mod group_membership;
 mod policy;
+mod settings;
 mod sharing;
 mod trust;
 mod workload_keys;
@@ -19,7 +20,7 @@ use chrono::Utc;
 use policy::{Check, Policy, Scope};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::{PgConnectOptions, PgPoolOptions, PgSslMode}, types::Json as DbJson};
-use std::{env, fs, io::Read, net::SocketAddr, path::Path, str::FromStr, sync::Arc, time::Duration};
+use std::{env, fs, io::{Read, Write}, net::SocketAddr, path::Path, str::FromStr, sync::Arc, time::Duration};
 use trust::Trust;
 use uuid::Uuid;
 
@@ -28,6 +29,8 @@ struct App {
     trust: Trust,
     ceiling: Scope,
     settings_admin_organization: Option<String>,
+    settings_gateway_issuer: Option<String>,
+    delegation_issuer: Option<String>,
     group_check_policy: Option<std::path::PathBuf>,
     capacity: tokio::sync::Semaphore,
     sharing_broker: Option<sharing::Broker>,
@@ -96,17 +99,25 @@ async fn organizations(State(app): State<Arc<App>>, headers: HeaderMap) -> Respo
     let Ok(actor) = Uuid::parse_str(&claims.sub) else {
         return failure(StatusCode::UNAUTHORIZED, "AUTHENTICATION_REQUIRED");
     };
-    let result = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT organization_id,display_name FROM organization_policy WHERE snapshot->'members' ? $1
+    // The settings layout depends on the installation, even for administrators who
+    // belong to just one organization. Read both facts in the same snapshot.
+    let result = sqlx::query_as::<_, (String, Option<String>, bool)>(
+        "SELECT organization_id,display_name,EXISTS (SELECT FROM organization_policy OFFSET 1)
+           FROM organization_policy WHERE snapshot->'members' ? $1
            AND NOT pg_is_in_recovery() ORDER BY organization_id LIMIT 101")
         .bind(actor.to_string()).fetch_all(&app.db).await;
     match result {
-        Ok(organizations) if organizations.len() <= 100 && claims.exp > Utc::now().timestamp() =>
-            response(StatusCode::OK, json!({
-                "organizations":organizations.iter().map(|(id,_)| id).collect::<Vec<_>>(),
-                "organizationLabels":organizations.iter().filter_map(|(id,label)| label.as_ref().map(|label|(id,label)))
+        Ok(organizations) if organizations.len() <= 100 && claims.exp > Utc::now().timestamp() => {
+            let mut result = json!({
+                "organizations":organizations.iter().map(|(id,_,_)| id).collect::<Vec<_>>(),
+                "organizationLabels":organizations.iter().filter_map(|(id,label,_)| label.as_ref().map(|label|(id,label)))
                     .collect::<std::collections::BTreeMap<_,_>>()
-            })),
+            });
+            if let Some((_,_,multiple)) = organizations.first() {
+                result["multipleOrganizations"] = json!(multiple);
+            }
+            response(StatusCode::OK, result)
+        },
         _ => unavailable(),
     }
 }
@@ -118,7 +129,16 @@ async fn ready(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str, display_name: Option<&str>) -> Result<()> {
+async fn install(db: &PgPool, args: &[&str]) -> Result<()> {
+    let (preview, args) = match args {
+        ["--preview", rest @ ..] => (true, rest),
+        args => (false, args),
+    };
+    let (actor, org, expected, path, display_name) = match args {
+        [actor, org, expected, path] => (*actor, *org, *expected, *path, None),
+        [actor, org, expected, path, name] => (*actor, *org, *expected, *path, Some(*name)),
+        _ => bail!("usage: install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]"),
+    };
     ensure!(identifier(actor) && policy::bounded(org, 128), "invalid operator or organization");
     // The same rule as an administrator's profile change.
     ensure!(display_name.is_none_or(|name| policy::bounded(name, 120) && name.trim() == name), "invalid display name");
@@ -128,12 +148,29 @@ async fn install(db: &PgPool, actor: &str, org: &str, expected: &str, path: &str
     let policy: Policy = serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("invalid policy format"))?;
     ensure!(policy.valid(org), "invalid organization policy");
     let expected: i64 = expected.parse()?;
+    ensure!(!preview || expected == 0, "preview requires a new organization");
     let mut tx = db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(org).execute(&mut *tx).await?;
     let current: Option<i64> = sqlx::query_scalar("SELECT revision FROM organization_policy WHERE organization_id=$1 FOR UPDATE")
         .bind(org).fetch_optional(&mut *tx).await?;
     ensure!(current.unwrap_or(0) == expected, "policy revision conflict");
+    if current.is_none() {
+        // Keep the reported defaults current through creation. Never copy them into the new policy.
+        let (revision, appearance) = sqlx::query_as::<_, (i64, Option<Value>)>(
+            "SELECT revision,appearance FROM server_appearance WHERE singleton FOR SHARE")
+            .fetch_one(&mut *tx).await?;
+        ensure!(appearance.as_ref().is_none_or(|v| admin::valid_appearance(v) && !v["branding"].is_null()),
+            "invalid server appearance");
+        writeln!(std::io::stdout().lock(), "{}", json!({
+            "inheritedServerSettings":{"appearance":appearance}, "serverAppearanceRevision":revision
+        }))?;
+    }
+    if preview {
+        ensure!(current.is_none(), "preview requires a new organization");
+        tx.rollback().await?;
+        return Ok(());
+    }
     let revision = expected + 1;
     sqlx::query("INSERT INTO organization_policy (organization_id,revision,snapshot) VALUES ($1,$2,$3)
         ON CONFLICT (organization_id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot")
@@ -164,13 +201,19 @@ async fn main() -> Result<()> {
         ["migrate"] => sqlx::migrate!().run(&db).await?,
         ["workload-key", action, actor, issuer, key] =>
             trust::manage(&db, action, actor, issuer, Path::new(key)).await?,
-        ["install-policy", actor, org, expected, path] => install(&db, actor, org, expected, path, None).await?,
-        ["install-policy", actor, org, expected, path, name] => install(&db, actor, org, expected, path, Some(name)).await?,
+        ["install-policy", args @ ..] => install(&db, args).await?,
         [] | ["serve"] => {
             let trust_file = env::var("FP_WORKLOAD_TRUST_FILE").context("FP_WORKLOAD_TRUST_FILE required")?;
             let trust = Trust::load(Path::new(&trust_file))?;
             let ceiling: Scope = serde_json::from_slice(&fs::read(env::var("FP_INSTALLATION_CEILING_FILE")?)?)?;
             ensure!(ceiling.valid_ceiling(), "invalid installation policy");
+            let delegation_issuer = env::var("FP_DELEGATION_ISSUER").ok();
+            ensure!(delegation_issuer.as_deref().is_none_or(|id| identifier(id) && !trust::workload_issuer(id)),
+                "invalid Identity delegation issuer");
+            let settings_gateway_issuer = env::var("FP_SETTINGS_GATEWAY_ISSUER").ok();
+            ensure!(settings_gateway_issuer.as_deref().is_none_or(|id| identifier(id)
+                && !trust::workload_issuer(id) && Some(id) != delegation_issuer.as_deref()),
+                "invalid settings Gateway issuer");
             let settings_admin_organization = env::var("FP_SETTINGS_ADMIN_ORGANIZATION").ok();
             ensure!(settings_admin_organization.as_deref().is_none_or(identifier), "invalid settings organization");
             let tls = RustlsConfig::from_pem_file("/run/fp/tls.crt", "/run/fp/tls.key").await?;
@@ -178,6 +221,8 @@ async fn main() -> Result<()> {
                 .route("/health/live", get(|| async { response(StatusCode::OK, json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
                 .route("/api/v1/authorization/check", post(check))
+                .route("/api/v1/authorization/settings/check", post(settings::check))
+                .route("/api/v1/authorization/settings/diagnosis/group-access", post(settings::group_access))
                 .route("/api/v1/authorization/sharing-directory", post(sharing::discover))
                 .route("/api/v1/authorization/group-membership/check", post(group_membership::check))
                 .route("/internal/v1/authorization/groups", get(admin::groups).post(admin::create).put(admin::set_membership).delete(admin::remove))
@@ -185,6 +230,8 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/application-access", get(admin::application_access).put(admin::change_access))
                 .route("/internal/v1/authorization/application-actions", get(admin::application_actions).put(admin::admit_actions))
                 .route("/internal/v1/authorization/appearance", get(appearance::current))
+                .route("/internal/v1/authorization/server-sign-in-access", post(admin::server_sign_in_access)
+                    .layer(axum::extract::DefaultBodyLimit::max(24*1024)))
                 .route("/internal/v1/authorization/server-appearance", get(admin::server_appearance).put(admin::set_server_appearance))
                 .route("/internal/v1/authorization/organization-appearance", get(admin::appearance).put(admin::set_appearance))
                 .route("/internal/v1/authorization/organization-profile", get(admin::profile).put(admin::set_profile))
@@ -194,11 +241,11 @@ async fn main() -> Result<()> {
                 .route("/internal/v1/authorization/organizations", get(organizations))
                 .route("/internal/v1/workload-keys", post(workload_keys::change))
                 .layer(DefaultBodyLimit::max(8192))
-                .with_state(Arc::new(App { db, trust, ceiling, settings_admin_organization, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
+                .with_state(Arc::new(App { db, trust, ceiling, delegation_issuer, settings_admin_organization, settings_gateway_issuer, group_check_policy: env::var_os("FP_GROUP_CHECK_POLICY_FILE").map(Into::into), capacity: tokio::sync::Semaphore::new(64), sharing_broker: sharing::Broker::configured()? }));
             let addr: SocketAddr = env::var("FP_AUTHORIZATION_LISTEN").unwrap_or_else(|_| "0.0.0.0:8443".into()).parse()?;
             axum_server::bind_rustls(addr, tls).serve(app.into_make_service()).await?;
         }
-        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
+        _ => bail!("usage: fp-authorization [serve|migrate|workload-key ADMIT_OR_WITHDRAW ACTOR ISSUER PUBLIC_KEY|install-policy [--preview] ACTOR ORG EXPECTED_REVISION FILE [DISPLAY_NAME]]"),
     }
     Ok(())
 }

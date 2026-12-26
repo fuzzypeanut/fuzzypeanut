@@ -148,7 +148,7 @@ class WireContract(unittest.TestCase):
             recipient_discovery.Recipient.from_wire({"kind": "robot", "id": "x", "displayName": "X"})
         self.assertEqual(office_resources.OfficeFormatsResponse.from_wire({"import": [], "export": []}).to_wire(),
                          {"import": [], "export": []})
-        self.assertEqual(authorization.OPERATIONS, ("checkCurrentGroupMembership", "checkAuthorization"))
+        self.assertEqual(authorization.OPERATIONS, ("checkCurrentGroupMembership", "checkSettingsPermission", "checkDiagnosisGroupAccess", "checkAuthorization"))
         self.assertEqual(len(office_resources.OPERATIONS), 11)
 
 

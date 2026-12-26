@@ -2,6 +2,8 @@
 
 Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
+**[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
+
 ## Decision
 
 The owner directed on 2026-12-10 that each first-party application and the native credential provider move out of this repository into a repository of its own, built from the plugin template. In scope:
@@ -9,7 +11,7 @@ The owner directed on 2026-12-10 that each first-party application and the nativ
 - **Applications:** Mail, Calendar, Contacts, Documents, Files, Spreadsheets and Presentations. On 2026-12-10 the owner confirmed that Contacts moves (formerly D-1) and that Files moves too.
 - **Provider:** the native credential provider `fp-auth` ("auth").
 
-This replaces the single-repository layout described in [docs/developer-guide.md](../../docs/developer-guide.md) ("one monorepo of independently built components") for these components. The core platform stays here: Identity, Authorization, Audit, Registry, Gateway and Shell, the deployment controller, the SDKs, the design system, and deployment and installer tooling.
+The [repository map](../../docs/traceability.md#application-and-provider-repositories) identifies the application and credential provider owners. Identity, Authorization, Audit, Registry, Gateway, Shell, the deployment controller, SDKs, design system and installer tooling stay in the platform.
 
 On 2026-12-10 the owner also directed that installing a plugin must not need a shell command, and that fuzzypeanut.org will publish what can be installed. Moved applications are therefore installed like any other plugin, through [PRD 0031](../Done/0031-installation-from-sources.md), not through an application-specific path in `suite.sh`.
 
@@ -43,7 +45,7 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | R-4 | **Independent CI on free hosted runners.** Each repository builds and tests itself on both architectures and qualifies the component against a released platform (Registry admission, controller reconcile, browser smoke test) without checking out this repository's source. The protections are the same as here: DCO sign-off, public-history checks, protected `main`, required checks and no bypass. |
 | R-5 | **Independent signed releases.** Each repository publishes signed, digest-pinned releases (package, images, SBOM, license notices) under the release trust and gates of [official container distribution](0040-official-container-distribution.md). Version numbers stay independent; today's release map in `suite.sh` becomes a pinned list of component releases. Release key custody, `-dev.N` versioning and GHCR publication follow PRD 0040 D-A and D-B (2026-12-12). |
 | R-6 | **Installer and suite qualification consume releases through sources.** Each moved application is published in the official source index ([PRD 0031](../Done/0031-installation-from-sources.md) S-1). `tools/installer/suite.sh` (Compose and `FP_TARGET=helm`) installs it from there through PRD 0031's fetch, provisioning and activation path, instead of building `components/*` source. When the installation selects fp_auth ([PRD 0041](../Done/0041-external-identity-provider.md)), `fp-auth` is needed before any administrator exists, so the installer installs it from its verified signed release during bootstrap. The complete-suite workflows (clean install, interruption, upgrade, small host, Helm) keep passing. A pinned suite manifest records the exact set qualified together. A contributor path still builds a local checkout of any component for development. The installer pulls finished releases by digest under PRD 0040 D-C (2026-12-12). |
-| R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Superseded per-app worktree guidance ([native-application-worktrees.md](../../docs/native-application-worktrees.md)) is retired. |
+| R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Retire the old per-application platform worktrees in favor of [task branches in the owning repository](../../docs/developer-guide.md#git-worktree-development). |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
 ### Remaining consumers before removal
@@ -247,15 +249,9 @@ Under the owner decisions of 2026-12-17 (D-2 one template with a provider option
 - These are the first ARM64 runs of the Calendar service and browser suites; this repository runs them on AMD64 only, and the browser target not in CI at all.
 - The weekly latest-platform run starts once calendar#1 is merged.
 
-**Interim, until releases exist.**
-- The fp-auth and Files limits apply. Authorization, Audit, the deployment fixtures, the design system and the Contacts contract come from the platform source at the pinned commit. No release workflow exists yet (R-5). Nothing is pushed to any registry (D-3).
-- Registry admission of the required Contacts dependency, and the signed suites `tests/signed-browser.mjs` and `tests/mail-signed.mjs` (real Contacts and Mail, PRD 0042 contextual actions), run only from `components/calendar` here.
-- The standalone Calendar repository is authoritative; the internal copy is frozen pending removal under R-7.
+**Calendar R-7 candidate, 2026-12-23.** Calendar changes land only in [fuzzypeanut/calendar](https://github.com/fuzzypeanut/calendar). The dev.18 suite pin advances to `7929ccf` for the standalone Contacts lookup contract. This change leaves the dev.18 application source and manifest template unchanged from the previous suite pin. All 65 files from the removed directory have standalone counterparts, including the signed browser suites. All twelve migration files and the public contracts have identical Git blob IDs.
 
-**Remaining.**
-- R-5: Calendar signed releases, after the PRD 0040 owner setup.
-- R-6: Calendar in the official source index, and `suite.sh` installing it from there, with Contacts.
-- R-7: remove `components/calendar` and its `frontend` and `service` qualification jobs once R-6 passes.
+The platform runs frontend and service qualification against the standalone pin. Require complete-suite Compose and Helm, retained-data upgrades and both architectures before accepting removal. Official publication and installation from the official index remain open.
 
 ### 2026-12-18: Mail repository (step 4)
 
