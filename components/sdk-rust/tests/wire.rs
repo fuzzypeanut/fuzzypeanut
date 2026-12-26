@@ -33,6 +33,23 @@ fn canonical_api_paths() {
 }
 
 #[test]
+fn capability_availability_decisions() {
+    use fuzzypeanut_sdk::{CapabilityAvailability, CapabilityStatus, capability_availability};
+
+    for case in fixture()["availabilityCases"].as_array().unwrap() {
+        let mut reports = vec![CapabilityStatus {
+            capability: "other".into(), availability: CapabilityAvailability::Unavailable,
+        }];
+        for report in case["reports"].as_array().unwrap() {
+            reports.push(CapabilityStatus {
+                capability: "search".into(), availability: serde_json::from_value(report.clone()).unwrap(),
+            });
+        }
+        assert_eq!(serde_json::to_value(capability_availability("search", &reports)).unwrap(), case["expected"]);
+    }
+}
+
+#[test]
 fn optional_capability_decisions() {
     use fuzzypeanut_sdk::{CapabilityStatus, allows_optional_contribution};
 

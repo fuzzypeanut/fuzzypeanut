@@ -22,3 +22,15 @@ Reactive contribution withdrawal and shared capability status passed. Broader na
 | --- | --- | --- |
 | Provider limitations | Each eligible release carries the signed provider declaration with its own offered version, including scope, unsupported features and migration contracts. A non-provider has an empty list. | Registry source installation fixture compares admitted packages with signed source reviews |
 | Administration and replacement | Install, upgrade, rollback and re-enable dialogs use the same provider review as the Available page. Review does not select a provider or change any approval. | Shared Shell component, generated SDK, browser fixture |
+
+### SDK capability availability
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Provider-independent capability status | Report the exact platform status for a capability. Missing and contradictory decisions yield no usable status regardless of order. Only available enables optional contributions. | Rust, Python and TypeScript wire tests read shared vectors for all five statuses, repeated decisions, missing decisions and conflicting decisions. |
+
+### Replacement evidence
+
+The [provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) document package validation, activation and conformance. The PostgreSQL catalog fixture changes the signed release and OCI workload under a single provider namespace. Approval alone leaves discovery empty. After a simulated activation, the new candidate appears with the original consumer candidate and activation request. Withdrawal removes the binding. An incompatible successor stays unavailable. The SDK job passed the shared availability cases and Chromium confirmed matching signed provider reviews before and after admission.
+
+This fixture exercises Registry decisions. Separate provider implementations still need behavioral qualification and live cutover evidence. The manifest currently requires capability IDs to belong to the package namespace. Allowing unrelated packages to claim an existing capability needs a trusted binding policy. Native configuration, testing, audit and stateful migration approval remain open. AI interaction remains gated by AI-08.

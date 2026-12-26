@@ -122,12 +122,15 @@ def api_error(status: int, raw: bytes, mutation: bool) -> ApiError:
     return ApiError(status, code, request_id)
 
 
+def capability_availability(name: str, effective: Sequence[CapabilityStatus]) -> CapabilityAvailability | None:
+    """Return the agreed current status, or None for missing or conflicting reports."""
+    reports = {status.availability for status in effective if status.capability == name}
+    return reports.pop() if len(reports) == 1 else None
+
+
 def allows_optional_contribution(
     required: Sequence[str], effective: Sequence[CapabilityStatus]
 ) -> bool:
     """Require a current available decision for each optional capability."""
-    available = {status.capability for status in effective
-                 if status.availability == CapabilityAvailability.AVAILABLE}
-    blocked = {status.capability for status in effective
-               if status.availability != CapabilityAvailability.AVAILABLE}
-    return all(capability in available and capability not in blocked for capability in required)
+    return all(capability_availability(name, effective) == CapabilityAvailability.AVAILABLE
+               for name in required)

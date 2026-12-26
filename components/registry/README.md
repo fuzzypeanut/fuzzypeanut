@@ -8,7 +8,7 @@ The initial Rust implementation provides an offline manifest and dependency vali
 - `verify-signature MANIFEST TRUST_STORE` verifies canonical detached Ed25519 and prints the SHA-256 candidate identity. The operator trust store maps key IDs to publisher, namespace, status and raw base64url public key. Mount it from an independently controlled source.
 
 
-- `verify-package MANIFEST TRUST_STORE BLOBS ARCH` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory.
+- `verify-package MANIFEST TRUST_STORE BLOBS ARCH [--require-settings]` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory. Use `--require-settings` to reject a missing settings declaration during adoption checks. An explicit empty list is valid.
 
 The commands operate on caller-supplied local files and do not change a catalog. Publisher trust lifecycle, OCI repository and deployment policy approval, organization approval, capability-provider bindings and live registry state are separate activation checks under [PRD 0003](../../prds/Done/0003-registry-routing-lifecycle.md).
 

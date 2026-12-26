@@ -33,6 +33,15 @@ test('rejects path escapes and preserves typed API errors', async () => {
     error.requestId === 'request-1')
 })
 
+test('capability availability matches the shared contract', async () => {
+  const {capabilityAvailability} = await import('../dist/index.js')
+  for (const {reports,expected} of fixture.availabilityCases) {
+    const effective = reports.map(availability => ({capability: 'search', availability}))
+    effective.push({capability: 'other', availability: 'unavailable'})
+    assert.equal(capabilityAvailability('search', effective), expected ?? undefined)
+  }
+})
+
 test('optional capability decisions match the shared contract', async () => {
   const {allowsOptionalContribution} = await import('../dist/index.js')
   for (const {required,effective,allowed} of fixture.optionalCapabilityCases) {

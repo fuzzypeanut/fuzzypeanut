@@ -44,6 +44,14 @@ class WireContract(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 client.request(path)
 
+    def test_capability_availability(self):
+        from fuzzypeanut_sdk import capability_availability
+        for case in FIXTURE["availabilityCases"]:
+            reports = [CapabilityStatus("other", CapabilityAvailability.UNAVAILABLE)]
+            reports.extend(CapabilityStatus("search", CapabilityAvailability(value)) for value in case["reports"])
+            with self.subTest(case=case):
+                self.assertEqual(capability_availability("search", reports), case["expected"])
+
     def test_optional_capability_decisions(self):
         for case in FIXTURE["optionalCapabilityCases"]:
             statuses = [CapabilityStatus(item["capability"], CapabilityAvailability(item["availability"]))

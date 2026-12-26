@@ -203,12 +203,16 @@ export async function exportAudit(organization: string, filter: AuditFilter = {}
   return {blob: await response.blob(), nextSequence}
 }
 
+/** Missing or conflicting reports cannot establish effective availability. */
+export function capabilityAvailability(name: string, effective: readonly CapabilityStatus[]) {
+  const reports = effective.filter(item => item.capability === name)
+  const first = reports[0]?.availability
+  return reports.every(item => item.availability === first) ? first : undefined
+}
+
 /** Apply effective availability supplied by the platform authority to optional contributions. */
 export function allowsOptionalContribution(required: readonly string[], effective: readonly CapabilityStatus[]) {
-  return required.every(name => {
-    const reports = effective.filter(item => item.capability === name)
-    return reports.length > 0 && reports.every(item => item.availability === 'available')
-  })
+  return required.every(name => capabilityAvailability(name, effective) === 'available')
 }
 
 export interface OrganizationMembers {removableMembers: string[]; revision: number}

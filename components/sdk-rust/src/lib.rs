@@ -185,10 +185,14 @@ impl Client {
     }
 }
 
+/// Return a unique effective status, or None for missing or conflicting reports.
+pub fn capability_availability(name: &str, effective: &[CapabilityStatus]) -> Option<CapabilityAvailability> {
+    let mut matching = effective.iter().filter(|item| item.capability == name);
+    let first = matching.next()?.availability;
+    matching.all(|item| item.availability == first).then_some(first)
+}
+
 /// Optional contributions require a current available decision for each capability.
 pub fn allows_optional_contribution(required: &[&str], effective: &[CapabilityStatus]) -> bool {
-    required.iter().all(|name| {
-        let mut matching = effective.iter().filter(|item| item.capability == *name).peekable();
-        matching.peek().is_some() && matching.all(|item| item.availability == CapabilityAvailability::Available)
-    })
+    required.iter().all(|name| capability_availability(name, effective) == Some(CapabilityAvailability::Available))
 }

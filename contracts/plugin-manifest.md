@@ -59,3 +59,22 @@ Use `boolean`, `number`, `text`, `choice` or `list`. A choice must enumerate dis
 Use `referenceType` on a personal `text` or `list` setting for one opaque application record ID or an ordered list of IDs. The application keeps the records and provides its own editor. Use `perResource` for a personal value attached to each resource, such as a collection. A multi-level setting with `perResource` uses numeric `limit` so the same higher-level bounds constrain each personal choice. Both fields name types under the plugin's own namespace. They do not register a public capability or grant access to any record. See [personal resource values](settings/README.md#personal-resource-values).
 
 Mark private settings with `"private": true`. The diagnostic service must withhold private values. Values, secrets, destinations and permissions do not belong in these declarations. A declaration grants no access and does not publish a route. Existing application configuration v1 remains available during migration. The [synthetic fixture](fixtures/settings-declarations.json) exercises all value types.
+
+## Provider author checks
+
+Start with the [Calendar declaration](fixtures/provider-declaration.json). Its digest is a placeholder. Supply a digest of the configuration schema bytes in your release. Use your package namespace for the declaration and the advertised capability. Link the declaration to an actual service and include its permissions in the package requests. Advertise only the scopes, targets and features that you test.
+
+1. Run Registry `validate-local MANIFEST` on the complete package manifest. Check the offered capability version against the declaration range. Inspect the requested grants, limitations and migration requirements in the source and admitted release dialogs.
+2. Sign the complete release using your approved publisher workflow. Run `verify-package MANIFEST TRUST_STORE BLOBS ARCH` on the immutable staged bundle for each supported architecture. See the [Registry commands](../components/registry/README.md).
+3. In an isolated organization, verify required operations, unsupported features, tenancy, permission withdrawal, timeout and retry behavior, recovery and configuration validation. For a stateful provider, verify export, import and reconciliation while preserving canonical IDs. Record evidence for the [capability owner](../docs/infrastructure-providers.md) before requesting approval.
+4. Verify that revoking the old approval withdraws the binding. Stage, approve and activate a compatible replacement and check that the consumer candidate and activation are unchanged. An incompatible replacement must leave the optional feature unavailable. No automatic fallback is implied.
+
+For the platform reference test, build the Registry image with `components/registry/Dockerfile` from the repository root. Provide a wheel directory matching `components/identity/tests/requirements.lock` and the local test image tag.
+
+```sh
+FP_TEST_CATALOG_ONLY=1 FP_TEST_REGISTRY_IMAGE="$image" FP_TEST_WHEELS="$wheels" \
+  bash components/gateway/tests/run-tls.sh
+bash tools/distribution/qualify-ci.sh sdk
+```
+
+The catalog test uses PostgreSQL, signed packages and fixture activations. It exercises replacement within one package namespace. Live service behavior and state transfer require provider-specific tests. Consumers use `capabilityAvailability` (TypeScript) or `capability_availability` (Python and Rust) with the current platform decisions. Missing or contradictory reports yield no decision. Enable optional contributions only for `available`. Recheck authorization for each operation.

@@ -611,6 +611,37 @@ with tempfile.TemporaryDirectory() as tmp:
         assert discovered()["bindings"] == []
         with connect(url) as db:
             db.execute("DELETE FROM registry_active WHERE organization=%s AND plugin=%s", (org,manifest["id"]))
+        # A compatible signed implementation can replace the old one only after
+        # approval and activation. The optional consumer stays at the same fence.
+        compatible = copy.deepcopy(manifest)
+        compatible["version"] = "1.7.1"
+        compatible["category"] = "infrastructure-provider"
+        del compatible["registrations"]["navigation"]
+        declaration = json.loads((FIXTURES / "provider-declaration.json").read_text())
+        compatible["providerDeclarations"] = [declaration]
+        bind(compatible)
+        new_image = stage_json({"mediaType": oci_type, "schemaVersion": 2, "config": config,
+                                "layers": [stage(b"replacement provider layer")]})
+        new_index = stage_json({"mediaType": "application/vnd.oci.image.index.v1+json", "schemaVersion": 2,
+                                "manifests": [{"mediaType": oci_type, **new_image,
+                                               "platform": {"os": "linux", "architecture": "amd64"}}]})
+        for service in compatible["services"]:
+            service["image"]["digest"] = new_index["digest"]
+        compatible_digest = signed_candidate("compatible-provider", compatible)
+        assert discovered()["bindings"] == []
+        revision, _ = prepare_optional("compatible-provider", compatible, compatible_digest, revision)
+        assert discovered()["bindings"] == []
+        fixture_activate("compatible-provider", compatible, compatible_digest)
+        switched = discovered()["bindings"]
+        assert len(switched) == 1 and switched[0]["candidate"] == compatible_digest
+        assert switched[0]["consumerCandidate"] == optional_digest
+        replacement = catalog("inspect-intent", org, "compatible-provider")
+        assert replacement["workloads"]["api"].endswith("@" + new_image["digest"])
+        revision = catalog("revoke-approval", org, compatible["id"], revision)["generation"]
+        assert discovered()["bindings"] == []
+        with connect(url) as db:
+            db.execute("DELETE FROM registry_active WHERE organization=%s AND plugin=%s", (org,compatible["id"]))
+        print("PASS compatible signed provider release changes binding only after approval and activation without rebuilding consumer")
         changed = copy.deepcopy(manifest)
         changed["version"] = "2.0.0"
         changed["capabilities"]["provided"][0]["version"] = "99.0.0"

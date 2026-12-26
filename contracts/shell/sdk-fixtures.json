@@ -71,6 +71,18 @@
     "/api/v1/sta tus",
     "/api/v1/..\\status"
   ],
+  "availabilityCases": [
+    {"reports": [], "expected": null},
+    {"reports": ["available"], "expected": "available"},
+    {"reports": ["unavailable"], "expected": "unavailable"},
+    {"reports": ["unauthorized"], "expected": "unauthorized"},
+    {"reports": ["unsupported"], "expected": "unsupported"},
+    {"reports": ["degraded"], "expected": "degraded"},
+    {"reports": ["available", "available"], "expected": "available"},
+    {"reports": ["available", "unauthorized"], "expected": null},
+    {"reports": ["unauthorized", "available"], "expected": null},
+    {"reports": ["degraded", "unsupported"], "expected": null}
+  ],
   "optionalCapabilityCases": [
     {
       "required": [
