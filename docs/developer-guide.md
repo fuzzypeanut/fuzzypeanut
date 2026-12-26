@@ -11,7 +11,7 @@ This repository owns the platform. Use the [application and provider repositorie
 | `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| `components/contacts-starter`, `calendar`, `mail`, `documents`, `spreadsheets`, `presentations`, `files` | Native applications. Each has its own backend, migrations, frontend module, OpenAPI contract, packaging and tests. |
+| [Contacts](https://github.com/fuzzypeanut/contacts), [Calendar](https://github.com/fuzzypeanut/calendar), `components/mail`, `components/documents`, `components/spreadsheets`, `components/presentations`, `components/files` | The platform uses standalone Contacts and Calendar revisions pinned in `compat/suite.json`. PRD 0052 R-7 tracks removal of the other transitional copies. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -46,7 +46,7 @@ Further reading: [architecture](architecture.md), [contracts](contracts.md), [se
 | Registry–controller handoff | [contracts/registry](../contracts/registry) |
 | Plugin configuration | [contracts/plugin-configuration/v1.openapi.yaml](../contracts/plugin-configuration/v1.openapi.yaml) |
 | Application APIs | `components/<app>/<app>.openapi.json` (or `.yaml` for Calendar) |
-| Contact suggestions capability | [components/contacts-starter/contact-suggestions.openapi.json](../components/contacts-starter/contact-suggestions.openapi.json) |
+| Contact suggestions capability | [fuzzypeanut/contacts contact-suggestions.openapi.json](https://github.com/fuzzypeanut/contacts/blob/623fd85f299ea53f02c4a1cb58037d40d98e9181/contact-suggestions.openapi.json) |
 | Mail scheduling delivery capability | [components/mail/mail-scheduling.openapi.json](../components/mail/mail-scheduling.openapi.json) |
 
 A consumer keeps a byte-identical copy of the capability contract inside its own component, and its tests check that the copy matches. Capability identifiers are application-specific (`<plugin id>.<capability>`): the Registry binds exactly one provider per identifier.
@@ -99,8 +99,8 @@ bash components/files/tests/run.sh
 Other entry points include:
 
 - `components/mail/tests/run.sh`
-- `components/contacts-starter/tests/run.sh`
-- `components/calendar/tests/run-service.sh`
+- `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
+- `bash tools/distribution/qualify-ci.sh service calendar`
 - `components/documents/tests/run-backend.sh`
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`

@@ -21,6 +21,7 @@ from psycopg import connect
 from module_fixture import encoded
 
 PLUGIN = "org.example.notes"
+PROVIDER = "org.example.search"
 SOURCE = "household"
 KEY_ID = "org.example.notes-release"
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
@@ -68,6 +69,12 @@ class Package:
                 for item in value:
                     bind(item)
         bind(manifest)
+        if plugin == PROVIDER:
+            declaration = json.loads(Path("/contracts/fixtures/provider-declaration.json").read_text()
+                                     .replace("org.fuzzypeanut.calendar", plugin))
+            schema = self.put(canonical({"type": "object", "additionalProperties": False}))
+            declaration["configurationSchema"]["digest"] = schema["digest"]
+            manifest.update(name="Search", category="infrastructure-provider", providerDeclarations=[declaration])
         del manifest["integrity"]["signature"]
         manifest["integrity"]["signature"] = encoded(key.sign(canonical(manifest)))
         self.manifest = manifest
@@ -102,6 +109,7 @@ def prepare(folder, admin, registry_url, sources_root):
     first, second = Package("1.0.0", publisher), Package("1.1.0", publisher)
     # Signed by a key nobody trusts: its review is refused.
     forged = Package("1.0.0", Ed25519PrivateKey.generate(), plugin="org.example.forged")
+    provider = Package("1.0.0", publisher, plugin=PROVIDER)
     directory = sources_root / SOURCE
 
     def write(packages, serial, revoked=()):
@@ -118,18 +126,19 @@ def prepare(folder, admin, registry_url, sources_root):
                             "expiresAt": "2099-01-01T00:00:00Z"},
                  "signingKey": {"keyId": "household-index", "publicKey": "A" * 43}, "hosts": [],
                  "plugins": [{"id": plugin, "publisher": "org.example",
-                              "name": "Notes" if plugin == PLUGIN else "Forged notes", "versions": versions}
+                              "name": {PLUGIN: "Notes", PROVIDER: "Search"}.get(plugin, "Forged notes"),
+                              "versions": versions}
                              for plugin, versions in sorted(plugins.items())], "integrity": {}}
         (folder / "unsigned-index.json").write_text(json.dumps(index))
         signed = subprocess.run(["/app/fp-registry", "sign-index", str(folder / "unsigned-index.json"),
                                  str(folder / "index.pem")], capture_output=True, check=True).stdout
         (directory / "index.json").write_bytes(signed.strip())
 
-    write([first, forged], 1)
+    write([first, provider, forged], 1)
     admin("registry", "third", "catalog", "source", "add", SOURCE, f"file://{directory}/", fingerprint)
 
     def publish_second():
-        write([first, second, forged], 2, revoked={"1.0.0"})
+        write([first, second, provider, forged], 2, revoked={"1.0.0"})
         # Harness marker: move the hourly refresh limit back instead of waiting an hour.
         with connect(registry_url) as db:
             db.execute("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")

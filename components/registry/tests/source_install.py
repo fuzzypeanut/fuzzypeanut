@@ -51,10 +51,15 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=()):
+def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False):
     def mutate(manifest):
         manifest["integrity"]["keyId"] = KEY_ID
         manifest["dependencies"] = list(dependencies)
+        if provider:
+            declaration = json.loads((s.FIXTURES / "provider-declaration.json").read_text()
+                                     .replace("org.fuzzypeanut.calendar", plugin))
+            declaration["configurationSchema"]["digest"] = manifest["frontend"]["assets"][0]["digest"]
+            manifest.update(category="infrastructure-provider", providerDeclarations=[declaration])
         for service in manifest["services"]:
             service["storage"]["database"] = database
             if not database:
@@ -244,7 +249,7 @@ generation, trust = sql("SELECT generation,trust FROM registry_authority")[0]
 s.catalog("trust", generation, WORK / "trust.json")
 
 notes = package("org.example.notes", "1.0.0")
-heavy = package("org.example.ledger", "1.0.0", database=True, secrets=["api-token"])
+heavy = package("org.example.ledger", "1.0.0", database=True, secrets=["api-token"], provider=True)
 forged = package("org.example.forged", "1.0.0", key=Ed25519PrivateKey.generate())
 withdrawn = package("org.example.withdrawn", "1.0.0")
 write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.withdrawn", "1.0.0")})
@@ -299,6 +304,7 @@ try:
     assert summary["manifestDigest"] == notes.entry["manifest"]["digest"] and summary["frontend"] is True
     assert summary["permissions"] == [{"id": "org.example.notes.read", "optional": False,
                                        "description": "Read calendars"}], summary["permissions"]
+    assert summary["providers"] == []
     assert summary["provisioning"] == {"required": False, "available": True}
     assert summary["routes"] and summary["egress"] == [] and summary["secrets"] == []
     assert sorted(path.name for path in s.STORE.iterdir()) == files, "review stages nothing"
@@ -324,6 +330,9 @@ try:
     assert call(confirm("upgrade", notes, summary)) == (409, {"code": "OPERATION_CONFLICT"})
     status, ledger = review(heavy)
     assert status == 200 and ledger["provisioning"] == {"required": True, "available": True}, ledger
+    declaration, = heavy.manifest["providerDeclarations"]
+    assert ledger["providers"] == [dict(declaration, version="1.0.0")], ledger
+    print("PASS provider review matches the signed limitations, configuration and migration declaration")
     assert call(confirm("install", heavy, ledger)) == (409, {"code": "INPUT_REQUIRED"}), "every reference names a source"
     assert call(confirm("install", heavy, ledger, secrets={"api-token": "administrator"})) == \
         (409, {"code": "INPUT_REQUIRED"}), "an administrator secret arrives sealed"
