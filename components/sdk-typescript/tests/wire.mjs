@@ -196,10 +196,33 @@ test('signed application declarations are fetched for one plugin in the selected
   } finally { globalThis.fetch = previous }
 })
 
+test('managed application settings use only the administrative path and the selected organization', async () => {
+  const {shell} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const calls = []
+  const params = {level:'organization',organization:'org-work',plugin:'org.example.notes'}
+  const body = {revision:0,requestId:'0d2712d5-2ade-4d97-ad81-b01e892e810a',values:{'org.example.notes.flag':false}}
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.headers.get('X-FP-Organization'), params.organization)
+    assert.equal(options.cache, 'no-store')
+    calls.push([path, options.method, options.body && JSON.parse(options.body)])
+    return Response.json({})
+  }
+  try {
+    await shell.listManagedApplications(params)
+    await shell.readManagedSettings(params)
+    await shell.writeManagedSettings({...params,body})
+    const base = '/api/v1/admin/application-settings/organization'
+    assert.deepEqual(calls,[[base,'GET',undefined],[base+'/'+params.plugin,'GET',undefined],[base+'/'+params.plugin,'PUT',body]])
+    await assert.rejects(shell.writeManagedSettings({...params,plugin:'../other',body}),TypeError)
+    await assert.rejects(shell.readManagedSettings({...params,level:'..'}),TypeError)
+  } finally { globalThis.fetch = previous }
+})
+
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 82,
+    shell: 85,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2

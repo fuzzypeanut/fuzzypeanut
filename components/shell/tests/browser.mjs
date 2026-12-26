@@ -1556,6 +1556,49 @@ try {
   } else if (process.env.FP_TEST_SERVER_SETTINGS === '1') {
     const path = '/api/v1/admin/server-appearance'
     const headers = {Origin:origin, 'X-FP-Organization':'org-household'}
+    const appSettings = origin + '/api/v1/admin/application-settings/'
+    const appId = 'org.fuzzypeanut.calendar'
+    const digest = appId + '.digest'
+    const server = appSettings + 'server/' + appId
+    const local = appSettings + 'organization/' + appId
+    const managed = async (url, status = 200, extra = {}) => {
+      const result = await context.request.get(url,{headers:{...headers,...extra}})
+      assert.equal(result.status(), status, url)
+      if (status === 200) {
+        assert.equal(result.headers()['cache-control'],'no-store')
+        return result.json()
+      }
+    }
+    const change = {requestId:randomUUID(),revision:0,values:{[digest]:{value:true,locked:false}}}
+    const update = (data,extra = {}) => context.request.put(local,{headers:{...headers,...extra},data})
+    assert.deepEqual((await managed(appSettings+'server')).applications,[{id:appId,label:'Calendar'}])
+    const empty = await managed(server)
+    assert.deepEqual(empty.settings.map(s=>s.id),[digest])
+    assert.deepEqual(empty.snapshot,{revision:0,values:{}})
+    await managed(server+'?organization=org-work',400)
+    await managed(appSettings+'personal/'+appId,400)
+    await managed(server,403,{Origin:'https://applications.invalid'})
+    assert.equal((await context.request.get(origin+'/api/v1/plugins/'+appId+'/settings/server',{headers})).status(),404)
+    assert.equal((await update(change,{Origin:'https://applications.invalid'})).status(),403)
+    for (const invalid of [{actor:credentials.actor},{organization:'org-work'},
+      {values:{[appId+'.note']:'not managed'}},{values:{[digest]:false}}]) {
+      assert.equal((await update({...change,...invalid})).status(),400)
+    }
+    // A faulty workload must not send details of unrelated tenants to this origin.
+    for (const revision of [98,99]) {
+      const invalid = await update({...change,revision,requestId:randomUUID()})
+      assert.equal(invalid.status(),503)
+      assert.doesNotMatch(await invalid.text(),/foreign-organization/)
+    }
+    const saved = await update(change,{'Idempotency-Key':randomUUID()})
+    assert.equal(saved.status(),200)
+    assert.deepEqual((await saved.json()).snapshot,{revision:1,values:change.values})
+    assert.deepEqual((await managed(local)).snapshot.values,change.values)
+    assert.deepEqual(await managed(server),empty)
+    const conflict = await update({...change,requestId:randomUUID()})
+    assert.equal(conflict.status(),409)
+    assert.deepEqual(await conflict.json(),{code:'STALE_REVISION'})
+    console.log('PASS scoped settings use the signed application and exact level, without exposing application routes')
     const get = async () => {
       const response = await context.request.get(origin + path, {headers})
       assert.equal(response.status(), 200)
@@ -1751,6 +1794,17 @@ try {
     await controls.click()
     await custom.waitFor()
     assert.equal(await font.count(),0,'switching modes does not create a new override')
+    await managed(local,403,{'X-FP-Organization':'org-work'})
+    await writeFile('/fixture-ready/revoke-managed-settings','')
+    for (let i=0;i<50;i++) {
+      if ((await context.request.get(local,{headers})).status()===403) break
+      await page.waitForTimeout(100)
+    }
+    await managed(local,403)
+    assert.deepEqual((await managed(appSettings+'organization')).applications,[])
+    assert.equal((await update(change)).status(),403)
+    assert.deepEqual(await managed(server),empty)
+    console.log('PASS withdrawing only the organization grant hides the application and denies reads, writes and retries')
     await profile.close()
     console.log('PASS workspace theme controls share the validated JSON draft, apply a font and return to inheritance')
 
@@ -2130,6 +2184,10 @@ try {
   await organization.selectOption('org-household')
   await writeFile('/fixture-ready/enable','1')
   if (process.env.FP_TEST_PLUGIN_CONFIGURATION === '1') {
+    const management = origin + '/api/v1/admin/application-settings/server'
+    for (const path of [management,management + '/org.fuzzypeanut.calendar']) {
+      assert.equal((await context.request.get(path,{headers:{'X-FP-Organization':'org-household'}})).status(),404)
+    }
     const configure = page.getByRole('button',{name:'Configure Calendar',exact:true})
     await configure.click()
     const dialog = page.getByRole('dialog',{name:'Configure Calendar'})

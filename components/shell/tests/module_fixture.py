@@ -149,6 +149,15 @@ export async function mount(container, context) {
     configuration_schema = {"type":"object","additionalProperties":False,"required":["limit","credential"],
                             "properties":{"limit":{"title":"Event limit","type":"integer","minimum":1,"maximum":50},
                                           "credential":{"title":"Calendar credential","type":"string","x-secret-reference":True}}}
+    test_managed = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
+    if test_managed:
+        manifest["settings"] = [
+            {"id":plugin+".digest", "title":"Email digest", "description":"Send a daily digest.",
+             "type":"boolean", "rule":"override", "levels":["server","organization","personal"]},
+            {"id":plugin+".note", "title":"Note", "description":"Personal note.",
+             "type":"text", "levels":["personal"], "private":True}]
+        manifest["registrations"]["routes"][0]["methods"].append("PUT")
+        managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
     personal_path = f"/api/v1/plugins/{plugin}/summary/settings"
     if test_configuration:
         # More than 16 KiB. The ordinary catalog must never carry these payloads.
@@ -274,7 +283,11 @@ export async function mount(container, context) {
                     claims = json.loads(urlsafe_b64decode(payload+"==="))
                     assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
                     assert claims["organization_id"] == org and claims["resource_owner"] == plugin
-                    if personal:
+                    if test_managed:
+                        assert claims["action"] == plugin + ".read" and claims["resource_id"] == "calendar"
+                        assert claims["delegated_by"] == "fixture-shell-session"
+                        assert not any(name in self.headers for name in ("Origin","X-FP-Organization","If-Match","Idempotency-Key"))
+                    elif personal:
                         assert claims["action"] == plugin+".read" and claims["resource_id"] == "calendar"
                     else:
                         assert claims["action"] == configuration_permission and claims["resource_id"] == "settings"
@@ -291,6 +304,31 @@ export async function mount(container, context) {
                 self.send_header("Content-Length",str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def managed_settings(self):
+                if not self.settings_actor():
+                    return
+                level = self.path.removeprefix(configuration_path + "/")
+                current = managed[level]
+                if self.command == "PUT":
+                    data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    if data["revision"] == 98:
+                        self.settings_response(200,{"revision":1,"values":{plugin+".note":"foreign-organization"}})
+                        return
+                    if data["revision"] == 99:
+                        self.settings_response(409,{"code":"LIMIT_CONFIRMATION_REQUIRED",
+                                                    "confirmation":"opaque","organizations":["foreign-organization"]})
+                        return
+                    if current["revision"] != data["revision"]:
+                        self.settings_response(409, {"code":"STALE_REVISION"})
+                        return
+                    current["revision"] += 1
+                    for key, value in data["values"].items():
+                        if value is None:
+                            current["values"].pop(key,None)
+                        else:
+                            current["values"][key] = value
+                self.settings_response(200,current)
 
             def personal_settings(self):
                 # Synthetic settings v1 application. No platform preference storage participates.
@@ -340,6 +378,8 @@ export async function mount(container, context) {
                 self.settings_response(200,dict(revision=revision,values=values))
 
             def do_PUT(self):
+                if test_managed:
+                    return self.managed_settings()
                 if test_configuration and self.path == personal_path+"/personal":
                     return self.personal_settings()
                 if not test_configuration or self.path != configuration_path:
@@ -374,6 +414,8 @@ export async function mount(container, context) {
                 self.settings_response(status,payload)
 
             def do_GET(self):
+                if test_managed and self.path.startswith(configuration_path + "/"):
+                    return self.managed_settings()
                 if test_configuration and self.path in (personal_path+"/personal",personal_path+"/effective"):
                     return self.personal_settings()
                 if test_configuration and self.path == configuration_path:
