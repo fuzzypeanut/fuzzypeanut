@@ -39,6 +39,7 @@ jobs:
           bash tools/installer/tests/webdav-sync.sh --check-obscure
           bash tools/installer/test-settings-policy.sh
           bash tools/installer/tests/packager-inputs.sh
+          bash tools/installer/tests/reconcile-retry.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
@@ -102,8 +103,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -187,8 +186,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -263,8 +260,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -314,8 +309,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -397,8 +390,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -469,8 +460,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then

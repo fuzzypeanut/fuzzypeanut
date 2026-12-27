@@ -190,7 +190,7 @@ stage() {
         # The artifact receipt binds the suite build. The OCI labels bind each component's own source.
         repository=https://github.com/fuzzypeanut/fuzzypeanut
         source_revision=$revision
-        if [[ "$name" == fp-auth ]] || component_pin "$name" commit >/dev/null; then
+        if [[ "$name" == fp-auth || " ${apps[*]} " == *" $name "* ]]; then
             repository=$(component_pin "$name" repository) || fail "Missing repository for $name"
             source_revision=$(component_pin "$name" commit) || fail "Missing revision for $name"
         fi

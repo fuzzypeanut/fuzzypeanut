@@ -62,7 +62,7 @@ These are planning baselines. Each milestone must be refined into independently 
 
 ## Conventions
 
-- **Where PRDs live** (since 2026-12-22). A PRD for an application that has its own repository lives there: [Mail](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/prds/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/prds/README.md) and [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/prds/README.md). PRDs for the platform, for several applications, and for Documents, Spreadsheets and Presentations stay here; the Office PRDs move when those applications do ([0052](Todo/0052-component-repositories.md)).
+- **Where PRDs live** (since 2026-12-22). A PRD for an application that has its own repository lives there: [Mail](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/prds/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/prds/README.md) and [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/prds/README.md). [Documents](https://github.com/fuzzypeanut/documents/tree/main/prds), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/tree/main/prds) and [Presentations](https://github.com/fuzzypeanut/presentations/tree/main/prds) hold theirs since 2026-12-27 ([0052](Todo/0052-component-repositories.md)). PRDs for the platform and for several applications stay here.
 - This index covers every repository. Numbers are shared, and the next free one is taken here.
 - `Todo/` holds open PRDs and `Done/` holds closed ones. PRDs keep their numbers. The [execution order](#execution-order) below decides what comes next, not the number.
 - **Definition of done** (owner, 2026-12-13): a PRD moves to `Done/` once its implementation is complete and its CI verification passes. Production release gates belong to [0061](Todo/0061-foundation-release-qualification.md). Manual owner gates are on the [owner checklist](../docs/owner-checklist.md) and do not keep a PRD open.
@@ -75,11 +75,11 @@ This list decides the order of work. Numbers don't: they are identifiers, and st
 
 ### A. Already started
 
-Prioritize 0052 extraction and deletion of internal copies. Official publication under 0040 remains a gate for public-release portions of 0051 and 0052, not for pre-beta standalone artifact qualification and source cleanup. Independent work in section B may proceed in its owning repositories.
+All three wait for official publication under 0040, which needs the owner. Independent work in section B may proceed in its owning repositories.
 
 1. [0040](Todo/0040-official-container-distribution.md) Official container distribution. Real publication waits for the [owner actions](Todo/0040-official-container-distribution.md#owner-actions-manual).
 2. [0051](Todo/0051-installation-complete-suite.md) Complete-suite installation. Closes once 0040 publishes the packages it verifies.
-3. [0052](Todo/0052-component-repositories.md) Component repositories. Qualify standalone signed artifact installation (R-6), remove internal copies (R-7) per component; complete official signed releases (R-5) and official source installation when publication is authorized.
+3. [0052](Todo/0052-component-repositories.md) Component repositories. Closes with official signed releases (R-5) and installation from the official source (R-6), once 0040 publishes.
 
 ### B. Next, in this order
 
@@ -92,11 +92,11 @@ Prioritize 0052 extraction and deletion of internal copies. Official publication
 | 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | Nothing. The data-ownership answer is provisional |
 | 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
-All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. Former internal copies are frozen pending 0052 R-7. Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
+All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
 ### C. Waiting for the owner to lift a feature freeze
 
-[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
 
 ### D. Release qualification
 

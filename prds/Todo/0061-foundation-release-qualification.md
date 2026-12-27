@@ -32,20 +32,26 @@ Every binary release is blocked until each published artifact carries its own no
 
 Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
+### Who clears what remains
+
+- **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
+- **Blocked by the pre-1.0 pause:** every ARM64 gate.
+- **Engineering, still open:** the recovery and revocation measurements with several replicas, sustained Office collaboration, shared-calendar CalDAV writes on signed Compose and K3s, the OIDC browser cases and seven-application replacement parity on Restricted K3s, VersityGW and Presentations advisories. None has been run for this entry.
+
 ## Gates moved here from closed PRDs (2026-12-13)
 
 These were left open when their PRDs moved to Done. Each is a release gate, not implementation of the original PRD.
 
 | From | Gate |
 | --- | --- |
-| [0005](../Done/0005-conformance-plugin.md), [0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall: the Registry keeps a Kubernetes uninstall pending when the organization's earlier execution has a Compose cleanup observation; fix or document before release. |
+| [0005](../Done/0005-conformance-plugin.md), [0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall is documented with its remedy ([Registry](../../components/registry/README.md#uninstall-after-moving-between-compose-and-kubernetes)); no open work. |
 | [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | A recovery-specific multi-replica measurement (AR-4). The chart and Compose run one replica of each platform service, so AC-7 relies on PRD 0002's evidence. |
 | [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
 | [0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) Files | ARM64 measurements, VersityGW licensing, security and operational qualification. |
-| [0014-3](../Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](../../components/documents/LICENSING.md)). |
-| [0015-3](../Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |
-| [0016](../Done/0016-presentations-native.md#outstanding-qualification) Presentations | Dependency advisories, public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |
+| [0014-3](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/LICENSING.md)). |
+| [0015-3](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |
+| [0016](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-presentations-native.md#outstanding-qualification) Presentations | Dependency advisories, public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |
 | [0019](../Done/0019-oidc-profile-and-binding-administration.md) OIDC administration | ARM64 and Restricted K3s browser runs of the profile and migration cases. `shell-browser` is AMD64 only and the installer configures no OIDC adapter. |
 | [0020](../Done/0020-public-styling.md) public styling | Restricted K3s seven-application replacement parity, broader accessibility and performance. |
-| [0031](../Done/0031-installation-from-sources.md) installation from sources | A live run of the `fp-generated-*` Secret deletion on the Kubernetes drop path (I7-15). It needs a qualification that drives a purge with the data owner's signed receipt. |
+| [0031](../Done/0031-installation-from-sources.md) installation from sources | The live `fp-generated-*` Secret deletion (I7-15) runs on Restricted K3s in the `provisioning` job: the controller's own watcher deletes it and keeps an operator's Secret of that name. The Registry rows in that test are fixtures; the data owner's signed purge receipt is checked in the `sources` job. No open work. |
 

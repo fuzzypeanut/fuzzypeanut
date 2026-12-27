@@ -60,6 +60,26 @@ reported cleanup. Repeating the same request after interruption returns
 the recorded result. A conflicting request or reapproval while cleanup
 is pending is rejected. The operation retains service-owned data and
 records no authorization to purge it.
+
+#### Uninstall after moving between Compose and Kubernetes
+
+Every execution fence of the plugin needs a cleanup report from the uninstall
+target. A fence that only ever ran on the other adapter has none, so the
+uninstall stays `cleanupPending`. This is deliberate. A controller may have
+created a workload before it could report it, and only a check on that adapter
+proves that none is left. Run the check once for each such fence with the
+controller of the uninstall target, then repeat the uninstall request:
+
+```sh
+fp-deployment-controller reconcile-connected kubernetes ORG REQUEST FENCE
+```
+
+The Registry denies the withdrawn fence, so the controller starts nothing. It
+removes what it finds under that fence and reports the cleanup. The command
+exits with `HANDOFF_DENIED`, which is expected here. Use `compose` for the
+opposite direction. A supported installation uses one adapter for its life, so
+only an operator who moved an organization by hand meets this case.
+
 ### Native disablement
 
 Admit a dedicated administrative Gateway key with `catalog controller-key admit-admin ISSUER ORG KEY_ID PUBLIC_PEM`. Configure it as `registryCatalogKey` on the administrative Gateway. Authorization must grant `platform.plugins.disable` on the organization resource. The native workflow and `catalog revoke-approval` use the same generation-locked Registry transition. The native path additionally verifies its Registry key and records an actor-attributed idempotency receipt. Disablement withdraws approval and publication and leaves the separate data owner responsible for retention.
