@@ -98,6 +98,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -132,8 +134,7 @@ jobs:
           # PRD 0041: the OIDC adapter image the FP_IDENTITY=oidc jobs install.
           FP_IDENTITY=oidc bash tools/installer/suite.sh build-images
           echo "MEASURE suite images built in $(( $(date +%s) - started )) s"
-      # PRD 0052 R-6: Contacts, Files, Mail and Calendar are built from their own repositories at the commits the
-      # pinned suite manifest names, not from components/.
+      # PRD 0052 R-6 checks the provenance of all seven applications and the native provider.
       - name: Check the moved applications were built from their pinned commits
         run: |
           set -o pipefail
@@ -146,7 +147,7 @@ jobs:
                 { echo "fuzzypeanut-$app:$tag was built from '$built', not $repository $commit" >&2; exit 1; }
               echo "PINNED fuzzypeanut-$app:$tag was built from $repository at $commit"
             done
-          [[ $(jq '.components | length' compat/suite.json) == 5 ]]
+          [[ $(jq '.components | length' compat/suite.json) == 8 ]]
       - name: Save the images and record the digests signing will use
         run: |
           set -o pipefail
@@ -181,6 +182,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -255,6 +258,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -304,6 +309,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -385,6 +392,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -455,6 +464,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Exclude transitional plugin copies from installer qualification
+        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then

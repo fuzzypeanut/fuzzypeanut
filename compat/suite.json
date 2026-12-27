@@ -30,6 +30,24 @@
       "repository": "https://github.com/fuzzypeanut/calendar",
       "version": "1.0.0-dev.22",
       "commit": "186f5598bdca72aa3fb762f0085e52c509a4b66d"
+    },
+    {
+      "id": "org.fuzzypeanut.documents",
+      "repository": "https://github.com/fuzzypeanut/documents",
+      "version": "1.0.0-dev.21",
+      "commit": "7f1e93a008dc6b0d7dc821bd64d8dd5ada78e870"
+    },
+    {
+      "id": "org.fuzzypeanut.spreadsheets",
+      "repository": "https://github.com/fuzzypeanut/spreadsheets",
+      "version": "1.0.0-dev.17",
+      "commit": "48a6e50ecb30833c2e9a5d42daf416cf49a49c5e"
+    },
+    {
+      "id": "org.fuzzypeanut.presentations",
+      "repository": "https://github.com/fuzzypeanut/presentations",
+      "version": "1.0.0-dev.14",
+      "commit": "655b81065d82dcc86530357ab367530d1868a055"
     }
   ]
 }

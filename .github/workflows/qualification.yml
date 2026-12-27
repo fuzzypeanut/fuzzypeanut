@@ -33,14 +33,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      # Cache dependency downloads, not the compiled distribution.
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: ${{ runner.temp }}/fp-npm
-          key: npm-${{ matrix.app }}-${{ hashFiles('compat/suite.json', format('components/{0}/package-lock.json', matrix.app)) }}
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
+        run: |
+          if [[ -d "components/$COMPONENT" ]]; then
+            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
+          fi
+          bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
     runs-on: ubuntu-24.04
     # Mail runs the full replica and recovery suite. Match its standalone compatibility budget.
@@ -56,7 +55,11 @@ jobs:
           persist-credentials: false
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
+        run: |
+          if [[ -d "components/$COMPONENT" ]]; then
+            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
+          fi
+          bash tools/distribution/qualify-ci.sh service "$COMPONENT"
   platform-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
