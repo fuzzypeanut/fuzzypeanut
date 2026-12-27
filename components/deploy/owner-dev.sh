@@ -106,8 +106,8 @@ build_image() {
     rm -f "$copy"
     return "$status"
 }
-# Identity's, fp_auth's and the Registry's Audit writer keys; an installation bootstrapped before they existed gains
-# them here.
+# Identity's, fp_auth's and the Registry's Audit writer keys, and the app Gateway's reader key. An installation
+# bootstrapped before they existed gains them here.
 # Audit accepts a writer only for a key admitted in its database as well as listed in its trust; admission is idempotent.
 audit_writers() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
@@ -117,6 +117,12 @@ audit_writers() {
     for key in owner-identity owner-auth owner-registry-audit; do
         operator audit audit workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub" >/dev/null
     done
+    # The app Gateway reads a member's own Settings access (PRD 0066 S-9). Admit it once: Audit refuses a withdrawn
+    # key, so a repeated attempt would stop every later start.
+    if [[ ! -f "$FP_SECRETS_DIR/audit-settings-history" ]]; then
+        operator audit audit workload-key admit owner-bootstrap owner-app /bootstrap/owner-app.pub >/dev/null
+        touch "$FP_SECRETS_DIR/audit-settings-history"
+    fi
 }
 # Both authentication endpoints share this exact provider revision. Keep
 # development overrides and the contributor cache out of credential handling.
@@ -222,6 +228,7 @@ case "${1:-}" in
         operator authorization authorization workload-key admit owner-bootstrap "$key" "/bootstrap/$key.pub"
     done
     operator audit audit workload-key admit owner-bootstrap owner-admin /bootstrap/owner-admin.pub
+    audit_writers
     operator identity identity operator owner-bootstrap add-provider fp_auth urn:fp:auth:local fp.local.provider
     operator identity identity operator owner-bootstrap enable-provider fp_auth
     actor=$(operator identity identity operator owner-bootstrap create-user 'Development owner')
