@@ -35,11 +35,7 @@ jobs:
           persist-credentials: false
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: |
-          if [[ -d "components/$COMPONENT" ]]; then
-            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
-          fi
-          bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
+        run: bash tools/distribution/qualify-ci.sh frontend "$COMPONENT"
   service:
     runs-on: ubuntu-24.04
     # Mail runs the full replica and recovery suite. Match its standalone compatibility budget.
@@ -55,11 +51,7 @@ jobs:
           persist-credentials: false
       - env:
           COMPONENT: ${{ matrix.app }}
-        run: |
-          if [[ -d "components/$COMPONENT" ]]; then
-            mv "components/$COMPONENT" "$RUNNER_TEMP/frozen-$COMPONENT"
-          fi
-          bash tools/distribution/qualify-ci.sh service "$COMPONENT"
+        run: bash tools/distribution/qualify-ci.sh service "$COMPONENT"
   platform-auth:
     runs-on: ubuntu-24.04
     timeout-minutes: 40

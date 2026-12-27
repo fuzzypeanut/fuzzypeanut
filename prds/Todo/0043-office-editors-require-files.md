@@ -1,6 +1,6 @@
 # PRD 0043 — Office editors require Files
 
-Status: **Not started.** This PRD gathers the identical amendments that were added on 2026-12-13 to the [Documents](../Done/0014-documents-native.md#amendment-2026-12-13-documents-requires-files), [Spreadsheets](../Done/0015-spreadsheets-native.md#amendment-2026-12-13-spreadsheets-requires-files) and [Presentations](../Done/0016-presentations-native.md#amendment-2026-12-13-presentations-requires-files) PRDs. It closes divergence D-3 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md#2-divergences-verified).
+Status: **Not started.** This PRD gathers the identical amendments that were added on 2026-12-13 to the [Documents](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0014-documents-native.md#amendment-2026-12-13-documents-requires-files), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0015-spreadsheets-native.md#amendment-2026-12-13-spreadsheets-requires-files) and [Presentations](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-presentations-native.md#amendment-2026-12-13-presentations-requires-files) PRDs. It closes divergence D-3 of the [architecture gap analysis](../../docs/architecture-gap-analysis.md#2-divergences-verified).
 
 ## Decision
 
