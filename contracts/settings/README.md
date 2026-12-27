@@ -59,7 +59,7 @@ on read. These helpers perform no storage, authorization or token issuance.
 | PRD criterion | Acceptance | Verification |
 | --- | --- | --- |
 | S-12, S-15 | New inverted or out-of-range writes return `LIMIT_CONFLICT` and the inherited range. Equal endpoints and clearing succeed. | Shared conflict vectors and non-finite number tests in each SDK |
-| S-15 | Identify affected organizations on either bound without exposing values. Preserve stored limits on relaxation and removal. | Shared impact and combining vectors. Service confirmation and notices remain open. |
+| S-15 | Identify affected organizations on either bound without exposing values. Preserve stored limits on relaxation and removal. | Shared impact and combining vectors. The signed browser fixture covers the confirmation and the notice. |
 
 ## Combining rules coverage
 
@@ -67,10 +67,9 @@ on read. These helpers perform no storage, authorization or token issuance.
 | --- | --- | --- |
 | S-12 | All three SDKs export pure merge/override/limit helpers | Existing SDK wire test suites run the same `combining-v1.json` fixtures |
 | S-15 | Order-independent evaluation of stored named levels, including conflicting opposite bounds, relaxation/removal, zero and invalid local ranges | Shared vectors, all three SDKs |
-| S-7/S-8 | Source metadata for effective value/list entries/bounds | Shared vectors; UI, access and redaction remain pending |
-| S-1–S-11, S-13–S-15 remaining | Signed declaration, settings API, permission and storage enforcement, UI, diagnostics/audit, service-side conflict enforcement, confirmation and timing, plugin-template example | Subsequent PRs; not implemented by this increment |
+| S-7/S-8 | Source metadata for effective value/list entries/bounds | Shared vectors |
 
-Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. Do not mark PRD 0066 Done until every criterion and the dependent application declarations have been verified.
+Verification: use the existing containerized `bash tools/distribution/qualify-ci.sh sdk` job. [PRD 0066](../../prds/Todo/0066-settings-levels.md#progress-by-requirement) tracks the other criteria.
 
 ## Discovering settings
 
@@ -85,7 +84,8 @@ operation, and a missing declaration does not disable configuration v1.
 On the administrative origin, `GET /api/v1/admin/application-settings/{level}`
 lists applications with a signed declaration at `server` or `organization` and
 the corresponding grants. It reads no setting values. Append `/{plugin}` to
-read a single stored snapshot or PUT a settings v1 patch. Both return the
+read a single stored snapshot or PUT a settings v1 patch. An application can put
+reading and changing its settings on routes with different permissions. Both return the
 level's declarations and `snapshot`. Supply `X-FP-Organization` even for the
 server level. Writes require the same origin. The Gateway derives the path
 and workload from the active candidate and checks the read permission, write
@@ -326,8 +326,7 @@ organization. Omission indicates an unavailable count. The Gateway rejects that
 field in server responses and write receipts. The Shell refreshes the count
 after saving and explains that disabling sharing preserves existing shares.
 
-The platform changes depend on the managed editor in PR #233. Contacts supplies
-the optional projection separately under PRD 0069. A server administrator can
+Contacts supplies the optional projection separately under PRD 0069. A server administrator can
 see it through the selected organization's settings with the organization grant.
 
 Local AMD64 checks passed for 45 Gateway tests, SDK qualification, 32 Shell

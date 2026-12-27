@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implementation in progress; proposed 2026-12-22 from the owner's direction of the same day.** Items marked *proposed* need the owner's confirmation.
+Status: **Platform part implemented; application adoption and S-2 are open (2026-12-27).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
 
 ## Decision
 
@@ -89,7 +89,7 @@ The value is days. The member chose 45, and "none" means that no limit is set.
 | Reverse order: the server's maximum of 7 is already set | at most 7 | at least 30 refused, `LIMIT_CONFLICT` | 7 or less | 7 |
 | Opposite bounds: the server sets a minimum of 60 over an organization maximum of 30, and confirms | at least 60 | at most 30 (stored) | 60 to 60 | 60 |
 
-The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. Enforcement in a transaction, authorized confirmation, notices and application-specific deletion safeguards remain open.
+The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. The administrative Gateway and the Shell carry the refusals, the confirmation and the notice. Each application enforces its limits in its own transaction and adds its own deletion safeguards.
 
 ## Core settings
 
@@ -103,7 +103,7 @@ The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercis
 
 The server level of theme and sign-in policy is new. It starts unset, so an upgrade changes nothing. Existing appearance and sign-in values, routes and permissions keep working. They gain declarations and appear on the shared pages.
 
-[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. [Gateway](../../components/gateway/README.md) exposes administrative reads and writes for the server theme. Shell administration, source display and the remaining core settings are open.
+[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. [Gateway](../../components/gateway/README.md) exposes administrative reads and writes for the server theme. The Shell's Server settings, Organization settings and Personal settings pages edit the core settings and show the level each value comes from. Their declarations are in [core-appearance-v1.json](../../contracts/settings/core-appearance-v1.json).
 
 ## Not settings
 
@@ -119,9 +119,31 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) | Working hours |
 | Documents, Spreadsheets and Presentations | [0071](0071-office-settings-levels.md) | Default page size |
 
+## Progress by requirement
+
+"Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell. "Applications" are PRDs 0067 to 0071.
+
+| ID | Platform | Open |
+| --- | --- | --- |
+| S-1 | Schema, conformance fixtures and Registry tests | Applications declare their settings |
+| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default, once every first-party application has a declaration |
+| S-3 | Contract, fixtures and generated SDK types | Applications run the fixtures. Removal of application configuration v1 follows S-2 |
+| S-4 | Core settings are stored and enforced in Authorization and Identity | Applications |
+| S-5 | Three separate grants, checked by Authorization and by the Gateway on every request | Applications check them in the service too |
+| S-6 | Server, Organization and Personal settings pages on both origins | An application's own screen shows the same values |
+| S-7 | Sources, locks and limits in the editors | None |
+| S-8 | Diagnosis route and view. The Gateway refuses a private value from an application | Applications answer the diagnosis route |
+| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*) | An application with its own personal settings screen states there that administrators can view it |
+| S-10 | Core settings and the open personal editor within 5 seconds | Applications, including background work |
+| S-11 | Gateway and Authorization scoping | Applications, one account in two organizations |
+| S-12 | Rust, TypeScript and Python SDKs and shared vectors. Rust template | Python and TypeScript templates await merge |
+| S-13 | One organization, then two, with the inherited values listed first | None |
+| S-14 | Inherited values without other organizations, including the raw response | Applications supply the inherited values |
+| S-15 | Shared vectors, both refusals, the confirmation and the notice | Applications apply them in their transaction |
+
 ## Implementation increments
 
-- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. CI qualification, signed declaration, service-side write validation, permissions, storage, audit, Shell and application adoption remain distinct acceptance gates; this PRD stays in `Todo/`.
+- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. Application adoption and S-2 are separate acceptance gates; this PRD stays in `Todo/` until they are met.
 
 - S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
 

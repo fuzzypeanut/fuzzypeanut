@@ -1728,6 +1728,29 @@ try {
     assert.equal(conflict.status(),409)
     assert.deepEqual(await conflict.json(),{code:'STALE_REVISION'})
     console.log('PASS scoped settings use the signed application and exact level, without exposing application routes')
+    // The application splits reading and changing its settings. Either grant
+    // alone is not enough for a write, which also returns the whole level.
+    const grant = async (marker, method, status) => {
+      await writeFile('/fixture-ready/'+marker,'')
+      for (let i=0;i<50;i++) {
+        const result = method === 'PUT' ? await update(change) : await context.request.get(local,{headers})
+        if (result.status() === status) return result
+        await page.waitForTimeout(100)
+      }
+      assert.fail('The settings route grant did not change')
+    }
+    const writeRefused = await grant('revoke-managed-write','PUT',403)
+    assert.deepEqual(await writeRefused.json(),{code:'OPERATION_DENIED'})
+    assert.deepEqual((await managed(local)).snapshot,receipt.snapshot)
+    assert.deepEqual((await grant('restore-managed-write','PUT',200).then(r=>r.json())).snapshot,receipt.snapshot)
+    await grant('revoke-managed-read','GET',403)
+    const readRefused = await update(change)
+    assert.equal(readRefused.status(),403)
+    assert.deepEqual(await readRefused.json(),{code:'OPERATION_DENIED'})
+    assert.deepEqual((await managed(appSettings+'organization')).applications,[])
+    await grant('restore-managed-read','GET',200)
+    assert.deepEqual((await managed(local)).snapshot,receipt.snapshot)
+    console.log('PASS a managed write needs the separate read and write route permissions, including an exact retry')
     const get = async () => {
       const response = await context.request.get(origin + path, {headers})
       assert.equal(response.status(), 200)

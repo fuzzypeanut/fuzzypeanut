@@ -298,7 +298,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     if test_server_settings or test_provider_policy:
         actions.append(manage_server)
     if test_server_settings:
-        actions.extend([manage_organization, diagnose])
+        actions.extend([manage_organization, diagnose, "org.fuzzypeanut.calendar.write"])
     if test_profile or test_server_settings:
         actions.append(manage_profile)
     if test_members:
@@ -319,6 +319,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         scopes = [permission]
         organization_only = []
         if organization == "org-household":
+            if test_server_settings:
+                scopes.append("org.fuzzypeanut.calendar.write")
+                entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.write",
+                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
+                                "id":"settings-write","capabilityVersion":"1.0.0"}})
             if test_configuration:
                 scopes.append("org.fuzzypeanut.calendar.configure")
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.configure",
@@ -724,8 +729,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                         scopes.append("audit:diagnosis")
                     audit_trust.write_text(json.dumps(trust))
                     (state / (command+"-done")).touch()
+            restorable = ("restore-managed-server", "restore-managed-read", "restore-managed-write")
             for marker, action in (("revoke-diagnose",diagnose), ("revoke-managed-settings",manage_organization),
-                                   ("revoke-managed-server",manage_server), ("restore-managed-server",None)):
+                                   ("revoke-managed-server",manage_server), ("restore-managed-server",None),
+                                   ("revoke-managed-read",permission), ("restore-managed-read",None),
+                                   ("revoke-managed-write","org.fuzzypeanut.calendar.write"), ("restore-managed-write",None)):
                 trigger = state / marker
                 if not trigger.exists():
                     continue
@@ -736,10 +744,10 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                         "SELECT revision,snapshot FROM organization_policy WHERE organization_id='org-household'"
                     ).fetchone()
                 if action is None:
-                    current["entitlements"].append(server_grant)
+                    current["entitlements"].append(withdrawn_grant)
                 else:
-                    if action == manage_server:
-                        server_grant, = (e for e in current["entitlements"] if e["action"] == action)
+                    if ("restore" + marker.removeprefix("revoke")) in restorable:
+                        withdrawn_grant, = (e for e in current["entitlements"] if e["action"] == action)
                     current["entitlements"] = [e for e in current["entitlements"] if e["action"] != action]
                 policy.write_text(json.dumps(current))
                 admin("authorization","second","install-policy","fixture","org-household",str(revision),str(policy))

@@ -68,6 +68,25 @@ impl Scope {
         if settings.is_empty() { return Err(DENIED); }
         Ok(Target { access, binding, settings })
     }
+
+    // An application can serve its settings below a later sibling route. Use the
+    // first one this administrator may read, as the list does. A failed check
+    // stops the search instead of moving to another route.
+    async fn open(&self, plugin: &str) -> Result<(CandidateRoute, Target, String)> {
+        for route in self.routes().await?.into_iter().filter(|r| r.plugin_id == plugin) {
+            let checked = async {
+                let target = self.target(&route, Method::GET).await?;
+                let proof = target.permission(self).await?;
+                Ok((target, proof))
+            }.await;
+            match checked {
+                Ok((target, proof)) => return Ok((route, target, proof)),
+                Err(DENIED) => {}
+                Err(status) => return Err(status),
+            }
+        }
+        Err(DENIED)
+    }
 }
 
 struct Target {
@@ -112,15 +131,18 @@ async fn available(scope: Scope, plugin: Option<&str>) -> Result<Response> {
     let routes = scope.routes().await?.into_iter().filter(|r| plugin.is_none_or(|id| id == r.plugin_id));
     let checks = futures_util::stream::iter(routes).map(|route| {
         let scope = &scope;
+        // One budget covers every check on a route, as in the workspace catalog.
         async move {
-            let target = scope.target(&route, Method::GET).await?;
-            target.permission(scope).await?;
-            Ok::<_,StatusCode>((route.plugin_id, route.label))
+            timeout(CHECK_TIMEOUT, async {
+                let target = scope.target(&route, Method::GET).await?;
+                target.permission(scope).await?;
+                Ok::<_,StatusCode>((route.plugin_id, route.label))
+            }).await.map_err(|_| UNAVAILABLE)?
         }
     });
     let mut applications = std::collections::BTreeMap::new();
     let mut unavailable = false;
-    for result in checks.buffered(4).collect::<Vec<_>>().await {
+    for result in checks.buffered(8).collect::<Vec<_>>().await {
         match result {
             Ok((plugin, label)) => { applications.entry(plugin).or_insert(label); }
             Err(DENIED) => {}
@@ -416,10 +438,7 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
     let scope = Scope::diagnosis(app, &member, &request)?;
     if request.uri().query().is_some() { return Err(INVALID); }
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
-    let routes = scope.routes().await?;
-    let route = routes.iter().find(|r| r.plugin_id == plugin).ok_or(DENIED)?;
-    let target = scope.target(route, Method::GET).await?;
-    let proof = target.permission(&scope).await?;
+    let (_, target, proof) = scope.open(&plugin).await?;
     let (workload, _) = target.access.peer(&target.binding)?;
     let peer = &workload.peer;
     let upstream = peer.client.get(peer.url(&target.access.path, None)).bearer_auth(proof);
@@ -472,13 +491,10 @@ async fn manage_request(app: Arc<App>, level: String, plugin: String, request: R
             .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
         Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| INVALID)?)
     } else { None };
-    let routes = scope.routes().await?;
-    let route = routes.iter().find(|r| r.plugin_id == plugin).ok_or(DENIED)?;
     // Both operations return a full snapshot. A write needs the separate
     // read route permission too, even when the plugin splits GET and PUT.
-    let read = scope.target(route, Method::GET).await?;
-    let read_proof = read.permission(&scope).await?;
-    let change = if write { Some(scope.target(route, Method::PUT).await?) } else { None };
+    let (route, read, read_proof) = scope.open(&plugin).await?;
+    let change = if write { Some(scope.target(&route, Method::PUT).await?) } else { None };
     let (target, proof) = match &change {
         Some(target) => (target, target.permission(&scope).await?),
         None => (&read, read_proof),

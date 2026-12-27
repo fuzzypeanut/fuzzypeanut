@@ -168,7 +168,11 @@ export async function mount(container, context) {
              "levels":["organization"], "type":"list", "referenceType":plugin+".collection", "editor":"application", "private":True},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
              "type":"text", "levels":["personal"], "private":True}]
-        manifest["registrations"]["routes"][0]["methods"].append("PUT")
+        # Reading and changing settings are separate permissions on separate routes.
+        manifest["registrations"]["routes"].append({**manifest["registrations"]["routes"][0], "id":"settings-write",
+            "prefix":configuration_path, "methods":["PUT"], "permission":plugin+".write"})
+        manifest["permissions"]["definitions"].append({"id":plugin+".write","description":"Change calendar settings"})
+        manifest["permissions"]["requests"].append({"id":plugin+".write","optional":False})
         managed = {level:{"revision":0,"values":{}} for level in ("server","organization")}
         managed_replies = {}
         expired_reviews = set()
@@ -233,6 +237,8 @@ export async function mount(container, context) {
         description.write_text(json.dumps(package))
         approval = folder / f"{plugin_id}-approval.json"
         grants = [permission]
+        if test_managed and plugin_id == plugin:
+            grants.append(plugin + ".write")
         if test_configuration and plugin_id == plugin:
             grants.append(configuration_permission)
         approval.write_text(json.dumps({"grants":grants,"frontend":frontend}))
@@ -300,7 +306,8 @@ export async function mount(container, context) {
                     assert claims["iss"] == "fixture-delegate" and claims["aud"] == "fp.authorization"
                     assert claims["organization_id"] == org and claims["resource_owner"] == plugin
                     if test_managed:
-                        assert claims["action"] == plugin + ".read" and claims["resource_id"] == "calendar"
+                        assert (claims["action"],claims["resource_id"]) == ((plugin+".write","settings-write")
+                            if self.command == "PUT" else (plugin+".read","calendar"))
                         assert claims["delegated_by"] == "fixture-shell-session"
                         assert not any(name in self.headers for name in ("Origin","X-FP-Organization","If-Match","Idempotency-Key"))
                     elif personal:
