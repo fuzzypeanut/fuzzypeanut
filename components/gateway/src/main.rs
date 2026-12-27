@@ -21,10 +21,10 @@ use std::{
     env, fs, io,
     net::{SocketAddr, ToSocketAddrs},
     process::ExitCode,
-    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc}, time::{Instant, timeout, timeout_at}};
+use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch}, time::{Instant, timeout, timeout_at}};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, StatusCode>;
@@ -537,8 +537,32 @@ impl Access {
     }
 }
 
+/// What an open transfer still depends on. Both kinds are checked again every CHECK_INTERVAL until it ends.
+enum Authority {
+    Session(Access),
+    /// A connected device's credential and the route it was admitted to.
+    Device(carddav::Admission),
+    #[cfg(test)]
+    Fixture(Arc<std::sync::atomic::AtomicBool>),
+}
+
+impl Authority {
+    async fn check(&self, binding: &Value) -> Result<(String, Instant)> {
+        match self {
+            Self::Session(access) => access.check(binding).await,
+            Self::Device(admission) => admission.check(binding).await,
+            #[cfg(test)]
+            Self::Fixture(valid) => if valid.load(std::sync::atomic::Ordering::Acquire) {
+                Ok((String::new(), Instant::now() + CHECK_INTERVAL))
+            } else {
+                Err(DENIED)
+            },
+        }
+    }
+}
+
 struct Transfer {
-    access: Access,
+    authority: Authority,
     binding: Value,
     upstream: reqwest::Response,
     check_at: Instant,
@@ -546,12 +570,24 @@ struct Transfer {
     _slot: OwnedSemaphorePermit,
 }
 
+/// How long an authorized client may leave one chunk waiting before its transfer, and the slot it holds, end.
+const IDLE_LIMIT: Duration = Duration::from_secs(30);
+
+/// Until when a transfer's authority was last confirmed. `None`: it ended.
+type Confirmed = watch::Sender<Option<Instant>>;
+
 impl Transfer {
-    async fn chunk(&mut self) -> Result<Option<Bytes>> {
+    async fn renew(&mut self, confirmed: &Confirmed) -> Result<()> {
+        let (_, next) = self.authority.check(&self.binding).await?;
+        self.check_at = next.max(Instant::now() + Duration::from_millis(50));
+        confirmed.send_replace(Some(self.check_at));
+        Ok(())
+    }
+
+    async fn chunk(&mut self, confirmed: &Confirmed) -> Result<Option<Bytes>> {
         loop {
             if Instant::now() >= self.check_at {
-                let (_, next) = self.access.check(&self.binding).await?;
-                self.check_at = next.max(Instant::now() + Duration::from_millis(50));
+                self.renew(confirmed).await?;
             }
             if !self.buffered.is_empty() {
                 let max = self.buffered.len().min(16 * 1024);
@@ -565,44 +601,67 @@ impl Transfer {
             }
         }
     }
+
+    /// Wait for the client while the authority is still checked. A slow client is not a withdrawn one.
+    async fn wait<T>(&mut self, confirmed: &Confirmed, client: impl Future<Output = T>) -> Result<T> {
+        let idle = Instant::now() + IDLE_LIMIT;
+        tokio::pin!(client);
+        loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(self.check_at) => self.renew(confirmed).await?,
+                done = &mut client => return Ok(done),
+                _ = tokio::time::sleep_until(idle) => return Err(StatusCode::REQUEST_TIMEOUT),
+            }
+        }
+    }
+
+    /// Every chunk to the client, then the authority's checks until the client has taken the last one.
+    /// Closes the body cleanly, by dropping SENDER, only once the provider's reply is complete.
+    async fn run(&mut self, sender: &mut Option<mpsc::Sender<Bytes>>, confirmed: &Confirmed) -> Result<()> {
+        while let Some(client) = sender.as_ref() {
+            let chunk = tokio::select! {
+                biased;
+                _ = client.closed() => return Ok(()),
+                chunk = self.chunk(confirmed) => chunk?,
+            };
+            let Some(bytes) = chunk else { break };
+            match self.wait(confirmed, client.reserve()).await? {
+                Ok(permit) => permit.send(bytes),
+                Err(_) => return Ok(()),
+            }
+        }
+        *sender = None;
+        self.wait(confirmed, confirmed.closed()).await
+    }
 }
 
 fn stream_body(mut transfer: Transfer) -> Body {
     let (sender, receiver) = mpsc::channel(1);
-    let revoked = Arc::new(AtomicBool::new(false));
-    let worker_revoked = revoked.clone();
+    let (confirmed, authority) = watch::channel(Some(transfer.check_at));
     tokio::spawn(async move {
+        // On an error the upstream is dropped even when the client has stopped polling the body.
+        // The end is marked before the body closes, so the client never takes a refused transfer for a complete one.
+        let mut sender = Some(sender);
+        if transfer.run(&mut sender, &confirmed).await.is_err() {
+            confirmed.send_replace(None);
+        }
+    });
+    Body::from_stream(stream::unfold(Some((receiver, authority)), |state| async move {
+        let (mut receiver, mut authority) = state?;
+        let chunk = receiver.recv().await;
         loop {
-            let chunk = tokio::select! {
-                biased;
-                _ = sender.closed() => return,
-                chunk = transfer.chunk() => chunk,
-            };
-            match chunk {
-                Ok(Some(bytes)) => {
-                    let deadline = transfer.check_at;
-                    match timeout_at(deadline, sender.send((bytes, deadline))).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(_)) => return,
-                        Err(_) => break,
-                    }
+            let until = *authority.borrow_and_update();
+            match until {
+                None => break,
+                Some(until) if chunk.is_none() || Instant::now() < until => {
+                    return chunk.map(|bytes| (Ok(bytes), Some((receiver, authority))));
                 }
-                Ok(None) => return,
-                Err(_) => break,
+                // The chunk is ready but its check is due: hold it until the authority is confirmed again.
+                Some(_) => if authority.changed().await.is_err() { break },
             }
         }
-        // Drop the upstream even when the client has stopped polling the body.
-        worker_revoked.store(true, Ordering::Release);
-    });
-    Body::from_stream(stream::unfold(Some((receiver, revoked)), |state| async move {
-        let (mut receiver, revoked) = state?;
-        let chunk = receiver.recv().await;
-        if revoked.load(Ordering::Acquire)
-            || chunk.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline)
-        {
-            return Some((Err(io::Error::other("gateway authorization ended")), None));
-        }
-        chunk.map(|(bytes, _)| (Ok(bytes), Some((receiver, revoked))))
+        Some((Err(io::Error::other("gateway authorization ended")), None))
     }))
 }
 
@@ -716,7 +775,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
             response = response.header(name, value);
         }
     }
-    let body = stream_body(Transfer { access, binding, upstream,
+    let body = stream_body(Transfer { authority: Authority::Session(access), binding, upstream,
         check_at, buffered: Bytes::new(), _slot: slot });
     response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
@@ -909,5 +968,50 @@ mod dynamic_tests {
         }
         // The valid shape gets as far as loading the transport files, which do not exist here.
         assert!(dynamic.peer("fp.workload.x", &valid).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const SIZE: usize = 200 * 1024;
+
+    fn transfer(valid: &Arc<AtomicBool>, slots: &Arc<Semaphore>) -> axum::body::BodyDataStream {
+        let upstream = reqwest::Response::from(axum::http::Response::new(vec![7_u8; SIZE]));
+        stream_body(Transfer { authority: Authority::Fixture(valid.clone()), binding: Value::Null, upstream,
+            check_at: Instant::now() + CHECK_INTERVAL, buffered: Bytes::new(),
+            _slot: slots.clone().try_acquire_owned().unwrap() }).into_data_stream()
+    }
+
+    #[tokio::test]
+    async fn a_client_slower_than_the_check_interval_gets_the_whole_body() {
+        let (valid, slots) = (Arc::new(AtomicBool::new(true)), Arc::new(Semaphore::new(1)));
+        let mut body = transfer(&valid, &slots);
+        let mut received = 0;
+        while let Some(chunk) = body.next().await {
+            received += chunk.unwrap().len();
+            // Two pauses, each across a due check: with chunks waiting, and with only the last one left.
+            if received == 32 * 1024 || received == SIZE - 8 * 1024 { tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await; }
+        }
+        assert_eq!(received, SIZE);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_transfer_ends_with_an_error_and_frees_its_slot_while_the_client_is_stalled() {
+        let (valid, slots) = (Arc::new(AtomicBool::new(true)), Arc::new(Semaphore::new(1)));
+        let mut body = transfer(&valid, &slots);
+        assert!(body.next().await.unwrap().is_ok());
+        valid.store(false, Ordering::Release);
+        assert_eq!(slots.available_permits(), 0);
+        tokio::time::sleep(CHECK_INTERVAL * 3 / 2).await;
+        assert_eq!(slots.available_permits(), 1);
+        // The chunk that was waiting is not delivered, and the end is an error rather than a complete body.
+        assert!(body.next().await.unwrap().is_err());
+        assert!(body.next().await.is_none());
     }
 }
