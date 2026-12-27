@@ -55,6 +55,7 @@
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
+  import {importApplication} from './application-module'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
   type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
@@ -633,7 +634,7 @@
     async function loadModule() {
       try {
         loaded.set(plugin!, digest!)
-        const module = await import(/* @vite-ignore */ uri) as ApplicationModule
+        const module = await importApplication(uri, controller.signal) as ApplicationModule
         if (controller.signal.aborted) return
         if (typeof module.mount !== 'function') throw new TypeError('Missing mount export')
         const handle = await module.mount(host, {

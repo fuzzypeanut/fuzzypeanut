@@ -14,6 +14,7 @@
 components/shell/tests
 # npm test runs these in the web build stage.
 !components/shell/tests/personal-setting.mjs
+!components/shell/tests/application-module.mjs
 !components/shell/tests/catalog-refresh.mjs
 !components/shell/tests/contextual-actions.mjs
 !components/shell/tests/workspace-route.mjs
