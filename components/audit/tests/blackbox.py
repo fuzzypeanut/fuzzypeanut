@@ -99,7 +99,7 @@ def main():
         pub = folder / "fixture.pem"
         pub.write_bytes(key.public_key().public_bytes(
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-        conf.write_text(json.dumps({"fixture":{"public_key_file":str(pub),"scopes":["audit:read","audit:write"]}}))
+        conf.write_text(json.dumps({"fixture":{"public_key_file":str(pub),"scopes":["audit:read","audit:write","audit:diagnosis","audit:own-diagnoses"]}}))
         env = dict(os.environ, FP_DATABASE_URL_FILE=str(url), FP_WORKLOAD_TRUST_FILE=str(conf))
         url.write_text(migrator)
         for _ in range(2):
@@ -158,6 +158,35 @@ def main():
                 raise AssertionError("untrusted audit certificate accepted")
             assert http(tls, RECORDS)[0] == 401
             event = make_event(org)
+            # Diagnosis writers cannot post generic events or arbitrary payloads. The
+            # self projection only accepts the member and organization in its proof.
+            history = "/internal/v1/audit/settings-diagnoses"
+            actor, member, disclosure = str(uuid4()), str(uuid4()), str(uuid4())
+            app = "org.example.notes"
+            proof = make_token(key, {"scope":"audit:diagnosis","organization_id":"org-history",
+                "sub":actor,"target":member,"application_id":app,"jti":disclosure})
+            mine = make_token(key, {"scope":"audit:own-diagnoses","organization_id":"org-history","sub":member})
+            assert http(tls, history, mine, {})[0] == 401
+            assert http(tls, RECORDS, proof, event)[0] == 401
+            assert http(tls, history, proof)[0] == 401
+            assert http(tls, RECORDS+"?organizationId=org-history", mine)[0] == 401
+            assert http(tls, history, proof, {}) == (200, {"id":disclosure})
+            assert http(tls, history, proof, {}) == (200, {"id":disclosure})
+            assert http(tls, history+"?target="+actor, mine)[0] == 400
+            code, result = http(tls, history, mine)
+            assert code == 200 and result["before"] is None
+            row, = result["items"]
+            assert row == {"actorId":actor,"applicationId":app,"occurredAt":row["occurredAt"]}
+            for tenant, account in (("org-history",actor),("other",member)):
+                token = make_token(key, {"scope":"audit:own-diagnoses","organization_id":tenant,"sub":account})
+                assert http(tls, history, token) == (200, {"items":[],"before":None})
+            reader = make_token(key, {"scope":"audit:read","organization_id":"org-history"})
+            record, = http(tls, RECORDS+"?organizationId=org-history", reader)[1]["items"]
+            assert record == {**row,"id":disclosure,"requestId":disclosure,"target":member,"outcome":"success",
+                              "organizationId":"org-history","action":"settings.diagnosis"}, record
+            assert write({**event,"action":"settings.diagnosis"})[0] == 400
+            assert write({**event,"applicationId":app})[0] == 400
+            print("PASS one durable settings disclosure, replay, reserved event shape and isolated member history")
             assert write(event, aud="other")[0] == 401
             assert write(event, exp=1)[0] == 401
             assert write(event, scope="audit:write admin")[0] == 401
