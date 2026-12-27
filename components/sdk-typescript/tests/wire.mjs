@@ -231,7 +231,7 @@ test('signed application declarations are fetched for one plugin in the selected
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 82,
+    shell: 84,
     appearance: 9,
     pluginSettings: 8,
     pluginConfigurationContract: 2
