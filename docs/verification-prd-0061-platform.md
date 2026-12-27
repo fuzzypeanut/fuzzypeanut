@@ -1,0 +1,57 @@
+# Verification: platform gates of PRD 0061
+
+Local AMD64 runs on 2026-12-27 on disposable K3s nodes in Docker, with both namespaces under Restricted Pod Security. They cover the multi-replica and replacement gates of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md). The OIDC browser cases are in [verification-prd-0019](verification-prd-0019.md#restricted-k3s-browser-runs-2026-12-27) and VersityGW is in its [review](licenses/versitygw.md). ARM64 was not run.
+
+## Recovery and revocation with three replicas
+
+`tools/installer/tests/replicas.sh` installs the suite, runs three replicas each of Identity, Authorization, Audit, Registry, both fp_auth instances and both Gateways, and asks every replica at its own Pod address. Times start at the authority's own journal entry. The limit is five seconds ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)). Values are the slowest replica's last accepted answer.
+
+| Withdrawal | Checked on every replica | Slowest |
+|---|---|---|
+| Policy denies one member Contacts | Gateway route; Authorization with fresh proofs | 30 ms |
+| Administrator disables Contacts | Gateway route | 41 ms |
+| `recover-administrator` (PRD 0006 AR-4) | Sessions at both Gateways, Contacts route, WebDAV credential, new delegations | 60 ms |
+| | Last delegated proof issued before it | 3.6 s (proofs live four seconds) |
+| | Open WebDAV upload; nothing of it was stored | 1.0 s |
+| | Open WebDAV download | 4.2 s |
+
+The download time includes data that was already in socket buffers, which the test read at about 1.6 MB/s, so it is an upper bound. No replica accepted anything again after its first refusal, and access that was not withdrawn kept working.
+
+Then one replica of each service was killed in turn under continuous reads and writes, and after that PostgreSQL:
+
+- Of about 3,550 reads during the eight replica losses, one failed.
+- After the loss of PostgreSQL the last failed read was 24.9 s later.
+- No failure was reported as a denial. All 705 acknowledged writes exist exactly once.
+
+Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 84 of PostgreSQL's 100 connections under this load, so more replicas need a higher `max_connections` first. PostgreSQL itself had one instance.
+
+### Defects found and fixed
+
+1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions, and the transfer keeps its concurrency slot.
+2. **A slow client lost its download.** When a check became due while a chunk waited for the client, the Gateway ended the transfer as if access had been withdrawn. This also affected browser downloads. It now repeats the check and continues, and ends a transfer whose client takes nothing for 30 seconds.
+
+Both have regression tests in `components/gateway/src/main.rs` (37 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
+
+## Replacement of all seven applications
+
+`tools/installer/tests/replacement.sh` installed `751f7107d0fb`, seeded records in all seven applications, and updated to a target based on `finish/0052-app-pins` (`d6eac72fe06c`, pull request #256). That branch changes Files, Documents, Spreadsheets and Presentations. A disposable commit on top raised the versions of Contacts, Calendar and Mail and carried the new VersityGW pin.
+
+| Check | Result |
+|---|---|
+| All seven run another signed version and package in new Pods | Passed; four also run another server image, the three version bumps do not |
+| Records of all seven, including file content by SHA-256 | Intact after the update, after re-enablement and after rollback |
+| Every application opens; server appearance still governs the Shells | Passed |
+| Administrator disables and re-enables each replacement | Passed for all seven |
+| Rollback restores the seven earlier releases | Passed |
+| Duration | Update 855 s, rollback 210 s |
+
+This script is not in CI: until the 0052 stack merges, `compat/suite.json` on this branch does not version all seven applications. The theme check covers the Shell and its policy, not a pixel comparison of each application.
+
+## Commands
+
+```
+FP_HOME=DIR FP_TEST_BROWSER_IMAGE=IMAGE FP_TEST_WHEELS=DIR bash tools/installer/tests/replicas.sh
+FP_HOME=DIR FP_TEST_BROWSER_IMAGE=IMAGE FP_TEST_TARGET=CHECKOUT bash tools/installer/tests/replacement.sh
+```
+
+The replica run used the images of `751f7107d0fb` with the Gateway and Shell rebuilt from the fix. After it, the probe's read pause was shortened from 10 to 4 ms; the `helm-replicas` job in `installer.yml` runs the final version. Output: [replicas](evidence/prd-0061-platform/replicas.txt), [replacement](evidence/prd-0061-platform/replacement.txt), releases [before](evidence/prd-0061-platform/releases-before.txt) and [after](evidence/prd-0061-platform/releases-after.txt).

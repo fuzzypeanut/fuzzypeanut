@@ -27,7 +27,7 @@ The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations k
 
 | Obligation | Remaining evidence |
 |---|---|
-| Dependency vulnerability advisories | Complete review of the pinned dependency graph using an approved advisory process. External metadata submission remains subject to approval. |
+| Dependency vulnerability advisories | Reviewed on 2026-12-27 for `1.0.0-dev.14` (`655b810`) with Trivy, which matches a downloaded database locally: no npm finding. One Rust finding, CVE-2023-49092 in `rsa` 0.9.10, is only in `Cargo.lock`: `cargo tree --locked -i rsa --target all --all-features` shows that no build includes it. Repeat for each release. External metadata submission remains subject to approval. |
 | PowerPoint and Impress fidelity | Qualify imported and exported files with the actual products across the documented subsets. |
 | Public redistribution | Verify the adopted source license and shipped binary, dependency and font notices before public distribution. |
 | Cross-window presenter synchronization | Exercise authenticated presenter and audience windows, reconnect and session expiry through the native Shell. |
