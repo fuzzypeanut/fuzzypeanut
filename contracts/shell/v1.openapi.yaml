@@ -2390,6 +2390,40 @@ paths:
         '409': {description: 'Group has members or permission rules, or the request conflicts with current state'}
         '428': {description: Revision precondition required}
         '503': {description: Authoritative operation unavailable}
+  /api/v1/account/settings-access:
+    get:
+      operationId: readSettingsAccess
+      description: Retained settings diagnoses of the current member in the selected organization, newest first.
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: before, in: query, schema: {type: integer, minimum: 1, maximum: 9007199254740991}}
+      responses:
+        '200':
+          description: A null cursor means no older entries remain.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, before]
+                properties:
+                  before: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [actorId, applicationId, occurredAt]
+                      properties:
+                        actorId: {type: string, format: uuid}
+                        applicationId: {type: string, maxLength: 128}
+                        occurredAt: {type: string, format: date-time}
+        '400': {description: Invalid cursor or unexpected parameters}
+        '401': {description: Sign in required}
+        '403': {description: No active membership}
+        '503': {description: History unavailable}
   /api/v1/admin/audit/access:
     get:
       operationId: inspectAuditAccess
@@ -2469,6 +2503,55 @@ paths:
         '403': {description: Access denied or foreign origin}
         '404': {description: Unavailable on this origin}
         '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
+  /api/v1/admin/application-diagnosis/{member}:
+    get:
+      operationId: listDiagnosticApplications
+      description: List applications for a read-only diagnosis. Check the selected member's organization and the administrator's current route and diagnosis permissions without reading values.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: plugin, description: Limit the permission check to this application ID, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: Authorized applications and whether the list is incomplete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
+        '400': {description: Invalid organization, member or filter}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable}
+  /api/v1/admin/application-diagnosis/{member}/{plugin}:
+    get:
+      operationId: readApplicationDiagnosis
+      description: Read effective settings of a member in this organization. The administrative Gateway checks the signed declarations and returns only a set or unset marker for a private setting.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: plugin, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Signed declarations and effective settings with sources
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [settings, diagnosis]
+                properties:
+                  settings:
+                    type: array
+                    minItems: 1
+                    items: {$ref: '#/components/schemas/SettingDeclaration'}
+                  diagnosis: {$ref: '../settings/v1.openapi.json#/components/schemas/Diagnosis'}
+        '400': {description: Invalid organization or member}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable or invalid diagnostic response}
   /api/v1/admin/application-settings/{level}:
     get:
       operationId: listManagedApplications
@@ -2482,21 +2565,7 @@ paths:
           description: Authorized applications and whether the list is incomplete
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [applications, unavailable]
-                properties:
-                  unavailable: {type: boolean}
-                  applications:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required: [id, label]
-                      properties:
-                        id: {type: string}
-                        label: {type: string}
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
         '400': {description: Invalid organization or level}
         '401': {description: Sign-in required}
         '403': {description: Access denied}
@@ -2509,7 +2578,7 @@ paths:
       - {in: path, name: plugin, required: true, schema: {type: string}}
     get:
       operationId: readManagedSettings
-      description: Read only the selected management level, subject to the exact application route and the independent settings permission.
+      description: Read the selected level with its route and settings permission. Organization reads can include the server layers that apply to that organization.
       security: [{platformSession: []}]
       responses:
         '200':
@@ -2748,6 +2817,21 @@ components:
       properties:
         path: {type: string}
         digest: {type: string}
+    SettingsApplications:
+      type: object
+      additionalProperties: false
+      required: [applications, unavailable]
+      properties:
+        unavailable: {type: boolean}
+        applications:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label]
+            properties:
+              id: {type: string}
+              label: {type: string}
     ManagedSettings:
       type: object
       additionalProperties: false
@@ -2758,6 +2842,18 @@ components:
           minItems: 1
           items: {$ref: '#/components/schemas/SettingDeclaration'}
         snapshot: {$ref: '../settings/v1.openapi.json#/components/schemas/Snapshot'}
+        workspaceOrigin:
+          type: string
+          format: uri
+          description: The configured workspace HTTPS origin when organization settings require the application's own editor.
+        existingSharedBooks:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Books shared across the selected organization. Only on organization reads of Contacts sharing policy.
+        inherited:
+          $ref: '../settings/v1.openapi.json#/components/schemas/ManagedValues'
+          description: Only on organization reads when the application returns inherited server values.
     SettingDeclaration:
       type: object
       description: Public setting declaration from the signed plugin manifest
@@ -2778,6 +2874,8 @@ components:
         private: {type: boolean}
         referenceType: {type: string}
         perResource: {type: string}
+        readOnly: {type: boolean}
+        editor: {type: string, const: application}
         choices:
           type: array
           minItems: 1
@@ -2807,4 +2905,5 @@ components:
         outcome: {type: string, enum: [success, denied, failure]}
         target: {type: string}
         occurredAt: {type: string, format: date-time}
+        applicationId: {type: string, description: Signed application ID for a settings disclosure}
         requestId: {type: string}

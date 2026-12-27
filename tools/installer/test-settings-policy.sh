@@ -31,6 +31,27 @@ print("PASS", os.environ["FP_TARGET"], "initial settings grants")
 
 # Restore the previous shape and verify both upgrade paths without a live credential.
 files = [Path("/owner",role,"gateway.json") for role in ("app","admin")]
+audit = Path("/owner/audit/trust.json")
+current = json.loads(audit.read_text())
+assert current["owner-app"]["scopes"] == ["audit:own-diagnoses"]
+assert set(current["owner-admin"]["scopes"]) == {"audit:read","audit:diagnosis","audit:own-diagnoses"}
+prior = json.loads(files[0].read_text())
+expected = prior.pop("audit")
+assert expected["key"] == prior["sessionKey"]
+files[0].write_text(json.dumps(prior))
+del current["owner-app"]
+current["owner-admin"]["scopes"] = ["audit:read"]
+audit.write_text(json.dumps(current))
+subprocess.run(["python","/configure.py","audit-writers"],check=True)
+assert json.loads(files[0].read_text())["audit"] == expected
+current = json.loads(audit.read_text())
+assert current["owner-app"]["scopes"] == ["audit:own-diagnoses"]
+assert set(current["owner-admin"]["scopes"]) == {"audit:read","audit:diagnosis","audit:own-diagnoses"}
+current["owner-admin"]["scopes"].remove("audit:diagnosis")
+audit.write_text(json.dumps(current))
+subprocess.run(["python","/configure.py","audit-writers"],check=True)
+assert "audit:diagnosis" not in json.loads(audit.read_text())["owner-admin"]["scopes"]
+print("PASS",os.environ["FP_TARGET"],"diagnosis trust upgrade preserves scoped and withdrawn authority")
 trust = Path("/owner/identity/trust.json")
 server = "identity:administer-server-provider-policy"
 save = {f:json.loads(f.read_text()) for f in [*files,trust]}

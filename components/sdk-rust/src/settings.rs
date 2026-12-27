@@ -205,3 +205,22 @@ pub fn affected_organizations<'a>(
     }
     Ok(affected)
 }
+
+/// Check the declared scope and locks of a validated override proposal. None clears.
+pub fn can_write_override(
+    declared: &[Level],
+    layers: &Layers<OverrideLayer>,
+    target: Level,
+    proposal: Option<&OverrideLayer>,
+) -> bool {
+    let mut levels = layers.ordered().into_iter().filter(|(level, _)| declared.contains(level));
+    while let Some((level, stored)) = levels.next() {
+        if level == target {
+            return !proposal.is_some_and(|value| value.locked) || levels.next().is_some();
+        }
+        if stored.is_some_and(|value| value.locked) {
+            return false;
+        }
+    }
+    false
+}

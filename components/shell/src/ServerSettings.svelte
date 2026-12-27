@@ -1,12 +1,13 @@
 <script lang="ts">
   import ThemeFields from './ThemeFields.svelte'
   import {appearance, ApiError} from '../../sdk-typescript/src/index'
+  import InheritancePreview from './InheritancePreview.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
   import {defaultTheme, parseTheme, type Theme} from '../../design-system/src/theme'
 
-  let {organization, single}: {organization: string; single: boolean} = $props()
+  let {organization, single, signIn}: {organization: string; single: boolean; signIn: boolean} = $props()
   let current = $state<appearance.ServerAppearance | null>(null)
   let draft = $state<Theme>(structuredClone(defaultTheme))
   let allowOverrides = $state(true)
@@ -87,6 +88,7 @@
 <PageHeader title="Server settings" description={single
   ? 'New workspaces inherit the server defaults. You can set separate choices for this workspace below.'
   : 'These settings apply to everyone on this server.'} />
+{#if current}<InheritancePreview {organization} {signIn} />{/if}
 <section class="fp-panel" aria-label="Core settings">
   <h2>Theme and font</h2>
   {#if error}<Status kind="error">{error}</Status>{/if}
