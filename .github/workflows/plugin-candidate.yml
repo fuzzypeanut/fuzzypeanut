@@ -17,7 +17,7 @@ permissions:
 
 env:
   # This tooling pin is independent of the plugin's own SDK and design-system compatibility pin.
-  TOOLS_COMMIT: ee7ead27d1c42d0141202af377e93126d8a8c72f
+  TOOLS_COMMIT: 830d6e3ec2611ccad7b8822752ea6683835a631c
 
 jobs:
   native:
