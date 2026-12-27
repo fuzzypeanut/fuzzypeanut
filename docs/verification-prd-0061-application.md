@@ -73,11 +73,22 @@ What the runs show:
 
 Earlier runs failed and led to the fixes below. After those fixes, each target passed on its first run.
 
-**A later Compose run failed.** It used the editor branches after their review fixes and a merge of main (Documents
-`ac71208`, Spreadsheets `de1d096`, Presentations `41a962e`), while other work took the host to a load of 53. Pages reloaded 112
-times. 119 unsaved edits continued from the draft and two did not: one Presentations edit typed 61 ms before the reload,
-and one Spreadsheets edit typed while the page was already being replaced. One edit was interrupted while being typed.
-Everything else passed, and a restored Presentations draft took back no other member's edit. The rerun needs a quiet host.
+### Lost edits after the first passes
+
+Four later Compose runs failed. The cause of each edit that the gate reported as lost or missing:
+
+| Run | Edit | Cause |
+| --- | --- | --- |
+| Host load 53, 112 page reloads | Spreadsheets, one edit | Harness error. It was typed in the new page, 6.8 s after the reload, and the editor was still saving it. |
+| Same run | Presentations, one edit typed 61 ms before the reload | **Not explained with certainty.** It was never saved, and the draft offered afterwards lacked it. It came half a second after the member had continued from a draft, so the first defect below explains it, and so does the moment between an edit and its draft. That run did not record which. |
+| Host load 31 | Spreadsheets, eight edits of one member | Harness error, inferred. The page was replaced while the member typed the next counter. The editor puts the text of an open cell in the draft, and the harness took a half-typed counter for the absence of all earlier edits. That run did not record the draft; a later one shows such half-typed text in a draft. |
+| Same installation, second run | Presentations, one edit | Defect, reproduced. After "Restore local draft" the editor ignored every edit until another member's change arrived. |
+| With all fixes below, repeated on one installation, 43 page reloads | Documents, three edits of one member | Harness error. A click that waited during the reload typed the next edit in the new page before the member had seen the draft. The next edit was saved, and the harness then took the three before it for saved too. No stored revision ever had them. Their draft was written after the last one and never deleted. |
+
+In the last three of these runs no edit that the server had acknowledged was missing. The first did not record that. The harness now records when the server acknowledged each edit, the save status, every
+draft write and what each offered draft held, and fails if an acknowledged edit is missing.
+
+RESULTS
 
 ## Defects found and fixed
 
@@ -87,6 +98,10 @@ Everything else passed, and a restored Presentations draft took back no other me
 | PostgreSQL planned the Registry's serving views again for each use, 30 to 70 ms of planning for 1 to 2 ms of work. With one CPU, Shell refreshes missed their 1.8 s limit and pages reloaded, 33 to 44 times per application in 90 seconds. | Generic plans, four Registry connections, a narrower route lookup, two CPUs |
 | One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
 | Presentations offered to restore a draft that lacked another member's saved change, which took that change back (found in review). | Such a draft can only be downloaded |
+| Presentations ignored edits after "Restore local draft" until another member's change arrived. They were not shown, saved or put in the draft. | The restored copy can be edited at once |
+| A failed draft write was dropped, only the newest draft was offered, and Presentations deleted the draft when access ended (found in review). | The write is repeated, older drafts follow, and the draft stays |
+| Spreadsheets kept no drafts after edit access was withdrawn and returned. | Drafts continue |
+| The Shell reloaded the page without waiting for the draft of the last edit. | It waits for the editor to close, up to one second |
 | Local drafts never worked: nothing provisions `draftKey`. | Each editor's migration creates a key in its own database |
 | An editor opened during an outage stayed empty. | It keeps loading until the service is back |
 | Presentations and Spreadsheets refused or lost concurrent changes to different objects. In Presentations a late update could stop all further saves. | Merging and catch-up in the editors |
@@ -100,8 +115,11 @@ Everything else passed, and a restored Presentations draft took back no other me
 
 ## Remaining limits
 
-- An edit made in the last moments before a page reload can be lost, because the encrypted draft is written just after the
-  edit. The gate fails when this happens.
+- The encrypted draft is written just after each edit, usually within a few milliseconds and at most WINDOW ms in these runs. A
+  crash of the browser in that time loses the edit. The Shell waits for the write before it reloads a page. Browser
+  encryption is asynchronous, so a synchronous write would need an unencrypted draft.
+- An edit made before the editor has ever obtained its draft key has no draft. The editor looks for a draft for up to 120
+  seconds while the service is away, and the gate waits 125 seconds for the offer.
 - The Registry now holds up to four PostgreSQL connections for each replica instead of two. With three replicas that is up
   to six more. The [platform gates](https://github.com/fuzzypeanut/fuzzypeanut/pull/262) measured 84 of 100 in use, so more replicas need a higher limit.
 - PostgreSQL may use two CPUs on Compose. On a one-CPU host the installer sets `FP_POSTGRES_CPUS=1`; set it yourself when you

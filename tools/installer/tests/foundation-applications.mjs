@@ -318,9 +318,10 @@ const created = async (api, plugin, title) => (await api('POST', plugin, '/resou
 
 // Each adapter prepares one shared file, edits it as member INDEX with edit number K (from 1), and reads in a page the
 // newest edit number of every editor. `editors` of the six members edit; the others only watch. `draft` takes the local
-// recovery draft that the application offers after a page reload, and `holds` tells whether content has an edit.
-// `sent` lists the edit numbers of member INDEX in the body of a write, and `kept` tells whether a draft has an edit or,
-// where edits replace each other, a newer one.
+// recovery draft that the application offers after a page reload. `edit` calls INTACT before the first key: it throws when
+// the page was replaced while a click waited, so nothing is typed in a new page before the member has seen the draft.
+// `sent` lists the edit numbers of member INDEX in the body of a write, and `kept` tells whether a draft or the stored
+// content has an edit or, where edits replace each other, a newer one.
 // The editors look for a draft for up to 120 s while the service is away.
 const draftSearch = 125_000
 const adapters = {
@@ -346,13 +347,14 @@ const adapters = {
       await page.locator('.fp-documents-host .fp-editor').first().waitFor({timeout: 60000})
       await page.locator('.fp-loading').waitFor({state: 'hidden', timeout: 60000})
     },
-    async edit(page, index, k) {
+    async edit(page, index, k, intact) {
       // The offer of a draft can come late, when the member has already continued. Its Cancel keeps the draft.
       const late = page.getByRole('dialog').filter({hasText: 'Recover unsent edits?'})
       if (await late.isVisible()) await late.getByRole('button', {name: 'Cancel', exact: true}).click()
       // By position: an edit at the start of a paragraph divides its section name.
       const paragraph = page.locator('.fp-documents-host .fp-editor p').nth(index * 80 + k % 80)
       await paragraph.click({position: {x: 18, y: 10}})
+      intact()
       await page.keyboard.press('End')
       // No hyphen: a line could end there, and a later edit at that line's end would divide the marker.
       const marker = `edit${index}x${k};`
@@ -381,7 +383,6 @@ const adapters = {
       }
     },
     content: async (api, id) => JSON.stringify((await api('GET', 'documents', '/documents?id=' + id)).content),
-    holds: (content, index, k) => content.includes(`edit${index}x${k};`),
     kept: (draft, index, k) => draft.includes(`edit${index}x${k};`),
     sent: (body, index) => [...body.matchAll(/edit(\d)x(\d+);/g)].filter(([, editor]) => Number(editor) === index).map(([, , k]) => Number(k)),
     // Every edit stays in the document, once.
@@ -420,8 +421,9 @@ const adapters = {
       await name.fill('A2:E2')
       await name.press('Enter')
     },
-    async edit(page, index, k) {
+    async edit(page, index, k, intact) {
       const grid = await page.getByTestId('grid-canvas').boundingBox()
+      intact()
       const enter = async (row, value) => {
         await page.mouse.click(grid.x + 46 + 100 * index + 50, grid.y + 24 + 21 * (row - 1) + 10)
         await page.keyboard.type(value)
@@ -454,10 +456,6 @@ const adapters = {
       return draft
     },
     content: async (api, id) => JSON.stringify((await api('GET', 'spreadsheets', '/workbooks?id=' + id)).content),
-    holds(content, index, k) {
-      const cell = (row, column) => JSON.parse(content).sheets[0].cells.find(([r, c]) => r === row && c === column)?.[2]
-      return cell(2 + k % 20, index)?.f === `J${k + 1}*${k}` && Math.floor((cell(1, index)?.v ?? -1) / 100 ** index) === k % 100
-    },
     // The next edit replaces the counter, so a draft with a newer counter and the formula of this edit has it too. So does
     // a draft with the next formula: it is typed after this counter. The next counter may then be there half typed, because
     // the application puts the text of an open cell in the draft when the page is replaced.
@@ -534,10 +532,11 @@ const adapters = {
       assert.ok(await page.getByTestId('slide-host').locator('.fp-text-content p[style]').first().evaluate(element => element.style.length),
         'the content security policy removes the formatting of slide text')
     },
-    async edit(page, index, k) {
+    async edit(page, index, k, intact) {
       const object = page.getByTestId('slide-host').locator(`[data-eid="object-${index}-0"]`).first()
       await object.dblclick()
       await page.locator('[contenteditable="true"]').first().waitFor()
+      intact()
       await page.keyboard.press('Control+A')
       await page.keyboard.insertText(`edit-${index}-${k};`)
       await page.keyboard.press('Escape')
@@ -571,7 +570,6 @@ const adapters = {
       return draft
     },
     content: async (api, id, index) => JSON.stringify(await api('GET', 'presentations', `/decks?id=${id}&part=slide:sustained-${index}`)),
-    holds: (content, index, k) => content.includes(`edit-${index}-${k};`),
     kept: (draft, index, k) => Number(new RegExp(`edit-${index}-(\\d+);`).exec(draft)?.[1] ?? 0) >= k,
     sent: (body, index) => [...body.matchAll(/edit-(\d)-(\d+);/g)].filter(([, editor]) => Number(editor) === index).map(([, , k]) => Number(k)),
     async stored(api, id, counts) {
@@ -697,8 +695,7 @@ async function sustain(name, adapter, seconds, restart) {
         const unsaved = async () => {
           const asked = Date.now()
           const content = await adapter.content(api, id, index)
-          const saved = mine.findLast(edit => adapter.holds(content, index, edit.k))?.k ?? 0
-          const rest = mine.filter(edit => edit.k > saved)
+          const rest = mine.filter(edit => !adapter.kept(content, index, edit.k))
           for (const {k} of rest) {
             const answer = acknowledged[`${index}-${k}`]
             if (answer?.clock < asked && !vanished.includes(`${index}-${k}`)) {
@@ -735,7 +732,7 @@ async function sustain(name, adapter, seconds, restart) {
           log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'the page was replaced while it was typed' : 'LOST'}; `
             + `entered ${replaced - edit.clock} ms before the page was replaced; ${acknowledged[`${index}-${edit.k}`] ? 'acknowledged' : 'never acknowledged'}; `
             + `save status around it: ${states.join(', ') || 'no change'}; searched ${Date.now() - search} ms for drafts: ${offers.join('; ') || 'no offer'}`)
-          await adapter.edit(page, index, edit.k)
+          await adapter.edit(page, index, edit.k, undisturbed)
           Object.assign(edit, {at: performance.now(), clock: Date.now(), kind: 'recovered', divided: false, origin, seen: {}})
         }
       } catch (error) {
@@ -778,8 +775,9 @@ async function sustain(name, adapter, seconds, restart) {
       const page = pages[index]
       const before = await shown(page)
       // The page was replaced since the member last looked: first the draft, then the next edit.
-      if (interrupted[index]) throw new Error('the page reloaded before the edit')
-      await adapter.edit(page, index, k)
+      const intact = () => { if (interrupted[index]) throw new Error('the page reloaded before the edit') }
+      intact()
+      await adapter.edit(page, index, k, intact)
       counts[index] = k
       const edit = {index, k, at: performance.now(), clock: Date.now(), kind, origin: before, seen: {}}
       // A reload in the middle of the keystrokes: the application never had the whole edit.
