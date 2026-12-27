@@ -43,3 +43,14 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 - A separate Registry source lifecycle run with ten mandatory consumers rejected an incompatible provider upgrade while retaining the live routes. Withdrawing the provider returned HTTP 404 on direct and indirect routes and HTTP 200 for the optional consumer. The five signed route lookups took 105.7–133.9 ms. Both uninstall interfaces blocked removal until the required consumers were uninstalled.
 - All 27 Shell tests and the production build passed. Svelte reported three warnings. Chromium through the Gateway showed three required editor fixtures in the Files disable dialog and excluded an optional fixture. Cancellation and disable replay passed. This targeted run used temporary signed fixtures and a prebuilt Registry with migration 0040 applied separately to the test database.
 - The deployed checks in `tools/distribution/files-interop.sh` and `tools/installer/tests/suite-browser.mjs` still need CI with the pinned workloads and both installer targets. Local fixtures do not establish end-to-end application compatibility.
+
+### Refreshed pins (2026-12-27, AMD64)
+
+`compat/suite.json` pins the `finish/0043-files-actions` commits of Files and the three editors, each based on its current main.
+
+- Files: the pinned compatibility service and browser suites and the license inventory passed, as did hosted CI on [files#25](https://github.com/fuzzypeanut/files/pull/25), including installation of the signed dry-run release.
+- Editors: the native module, signed manifest, unit test and runtime image builds passed for all three, and the Documents service suite passed.
+- `check-office-packages.sh` passed on the four signed manifests. `fp-registry resolve-dependencies` ordered Files before the editors and refused Documents alone with `DEPENDENCY_MISSING`.
+- The installer preflight checks, the Shell checks, tests and build, and the generated SDK check passed.
+
+Still open before this PRD closes: hosted installation, upgrade and interoperability runs of the complete suite at these pins (`installer.yml`, `release.yml` dry run and the `signed-compose` job).
