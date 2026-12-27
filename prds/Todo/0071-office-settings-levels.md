@@ -1,8 +1,8 @@
 # PRD 0071 — Documents, Spreadsheets and Presentations: settings levels
 
-Status: **Not started; proposed 2026-12-22.** Applies [PRD 0066](0066-settings-levels.md) to the three Office applications. Implementation lands in each standalone editor repository after extraction, never against an internal copy. The corresponding application requirements move with them when they get their own repositories ([0052](0052-component-repositories.md)). The Office feature freeze must be lifted, or this work exempted, before it starts.
+Status: **Done in the three editors; the suite does not pin those versions yet (2026-12-27).** The editors' records are [Documents](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md) and [Presentations](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md). This PRD closes when [compat/suite.json](../../compat/suite.json) pins them. Applies [PRD 0066](0066-settings-levels.md) to the three Office applications. Implementation lands in each standalone editor repository after extraction, never against an internal copy. The corresponding application requirements move with them when they get their own repositories ([0052](0052-component-repositories.md)).
 
-## Current state
+## State when proposed (2026-12-22)
 
 None of the three has server or organization settings or stores preferences on the server. Documents keeps its default page setup, editor preferences and library layout in the browser. Presentations keeps its editor preferences there, and Spreadsheets its theme. They are lost on another device, and an administrator can't set a standard.
 

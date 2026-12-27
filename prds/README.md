@@ -88,15 +88,14 @@ All three wait for official publication under 0040, which needs the owner. Indep
 | 1 | [0066](Todo/0066-settings-levels.md) Server, organization and personal settings | Nothing |
 | 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
 | 3 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
-| 4 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
-| 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
-| 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
+| 4 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
+| 5 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
-### C. Waiting for the owner to lift a feature freeze
+### C. Settings in the other applications
 
-[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels is in progress. [0071](Todo/0071-office-settings-levels.md) Office: settings levels is done in the three editors and closes when the suite pins those versions. 0066 can't refuse packages without a settings declaration until every first-party application has one and the suite pins those releases.
 
 ### D. Release qualification
 
@@ -153,8 +152,8 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 | 0011 | Done: 0011 (increment 1), 0044 (increment 2), 0045 (increment 3), 0046 (increment 4) |
 | 0012 | Done: 0012, 0012-2, 0012-3, 0012-4 |
 | 0013 | Done: 0013, 0013-2, 0013-3, 0047 (follow-ups), 0048 (increment 4) |
-| 0014 | Done: 0014, 0014-2, 0014-3, 0014-4. Todo: 0049 |
-| 0015 | Done: 0015, 0015-2, 0015-3. Todo: 0050 |
+| 0014 | Done: 0014, 0014-2, 0014-3, 0014-4, 0049 |
+| 0015 | Done: 0015, 0015-2, 0015-3, 0050 |
 | 0016 | Done: 0016, 0016-2, 0016-3, 0016-4 |
 | 0014 to 0016 "requires Files" amendments | 0043 |
 | 0022, 0023, 0024, 0025 | 0053, 0054, 0055, 0056 |
