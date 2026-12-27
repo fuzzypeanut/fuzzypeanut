@@ -7,44 +7,44 @@ PASS 3 replicas of identity authorization audit registry fp-auth admin-auth app 
 PASS signed in to the workspace Shell with password and a fresh authenticator code
 MEASURE PostgreSQL connections with 3 replicas of each service, idle: 59 of 100
 MEASURE policy withdrawal of Contacts from one member
-MEASURE Authorization 1: last delegated proof issued: last accepted -6 ms, first refused 18 ms after the withdrawal (446 requests, 0 unanswered after it)
-MEASURE Authorization 2: last delegated proof issued: last accepted -3 ms, first refused 21 ms after the withdrawal (429 requests, 0 unanswered after it)
-MEASURE Authorization 3: last delegated proof issued: last accepted -6 ms, first refused 18 ms after the withdrawal (425 requests, 0 unanswered after it)
-MEASURE app Gateway 1: Contacts through the Gateway: last accepted 30 ms, first refused 56 ms after the withdrawal (479 requests, 0 unanswered after it)
-MEASURE app Gateway 2: Contacts through the Gateway: last accepted 9 ms, first refused 34 ms after the withdrawal (482 requests, 0 unanswered after it)
-MEASURE app Gateway 3: Contacts through the Gateway: last accepted 8 ms, first refused 35 ms after the withdrawal (486 requests, 0 unanswered after it)
+MEASURE Authorization 1: last delegated proof issued: last accepted -31 ms, first refused 28 ms after the withdrawal (359 requests, 0 unanswered after it)
+MEASURE Authorization 2: last delegated proof issued: last accepted -37 ms, first refused 29 ms after the withdrawal (348 requests, 0 unanswered after it)
+MEASURE Authorization 3: last delegated proof issued: last accepted -32 ms, first refused 43 ms after the withdrawal (351 requests, 0 unanswered after it)
+MEASURE app Gateway 1: Contacts through the Gateway: last accepted -210 ms, first refused 156 ms after the withdrawal (218 requests, 0 unanswered after it)
+MEASURE app Gateway 2: Contacts through the Gateway: last accepted -284 ms, first refused 45 ms after the withdrawal (231 requests, 0 unanswered after it)
+MEASURE app Gateway 3: Contacts through the Gateway: last accepted -233 ms, first refused 30 ms after the withdrawal (219 requests, 0 unanswered after it)
 PASS every replica denied the withdrawn permission within five seconds of its commit and kept serving everything else
 PASS the administrator disabled and re-enabled the installer replacement for Contacts
 MEASURE plugin disablement of Contacts
-MEASURE app Gateway 1: Contacts through the Gateway: last accepted 25 ms, first refused 51 ms after the withdrawal (289 requests, 0 unanswered after it)
-MEASURE app Gateway 2: Contacts through the Gateway: last accepted -96 ms, first refused 10 ms after the withdrawal (291 requests, 0 unanswered after it)
-MEASURE app Gateway 3: Contacts through the Gateway: last accepted 41 ms, first refused 66 ms after the withdrawal (289 requests, 0 unanswered after it)
+MEASURE app Gateway 1: Contacts through the Gateway: last accepted 20 ms, first refused 131 ms after the withdrawal (133 requests, 0 unanswered after it)
+MEASURE app Gateway 2: Contacts through the Gateway: last accepted -276 ms, first refused 135 ms after the withdrawal (134 requests, 0 unanswered after it)
+MEASURE app Gateway 3: Contacts through the Gateway: last accepted -12 ms, first refused 46 ms after the withdrawal (129 requests, 0 unanswered after it)
 PASS every Gateway replica stopped serving the disabled plugin within five seconds of its commit and kept serving everything else
 MEASURE operator recovery of the administrator account
-MEASURE Authorization 1: last delegated proof issued: last accepted 3603 ms, first refused 3626 ms after the withdrawal (577 requests, 0 unanswered after it)
-MEASURE Authorization 2: last delegated proof issued: last accepted 3569 ms, first refused 3634 ms after the withdrawal (593 requests, 0 unanswered after it)
-MEASURE Authorization 3: last delegated proof issued: last accepted 3609 ms, first refused 3633 ms after the withdrawal (607 requests, 0 unanswered after it)
-MEASURE Identity 1: new delegation for the session: last accepted -17 ms, first refused 9 ms after the withdrawal (596 requests, 0 unanswered after it)
-MEASURE Identity 2: new delegation for the session: last accepted 2 ms, first refused 67 ms after the withdrawal (585 requests, 0 unanswered after it)
-MEASURE Identity 3: new delegation for the session: last accepted -30 ms, first refused 37 ms after the withdrawal (573 requests, 0 unanswered after it)
-MEASURE admin Gateway 1: browser session: last accepted -9 ms, first refused 18 ms after the withdrawal (952 requests, 0 unanswered after it)
-MEASURE admin Gateway 2: browser session: last accepted 4 ms, first refused 30 ms after the withdrawal (950 requests, 0 unanswered after it)
-MEASURE admin Gateway 3: browser session: last accepted -8 ms, first refused 18 ms after the withdrawal (949 requests, 0 unanswered after it)
-MEASURE app Gateway 1: Contacts through the Gateway: last accepted -4 ms, first refused 25 ms after the withdrawal (702 requests, 0 unanswered after it)
-MEASURE app Gateway 1: WebDAV device credential: last accepted -35 ms, first refused 13 ms after the withdrawal (728 requests, 0 unanswered after it)
-MEASURE app Gateway 1: browser session: last accepted 4 ms, first refused 30 ms after the withdrawal (945 requests, 0 unanswered after it)
-MEASURE app Gateway 1: open WebDAV download: last accepted 4139 ms, first refused 4149 ms after the withdrawal (1086 requests, 0 unanswered after it)
-MEASURE app Gateway 1: open WebDAV upload: last accepted 956 ms, first refused 1006 ms after the withdrawal (160 requests, 0 unanswered after it)
-MEASURE app Gateway 2: Contacts through the Gateway: last accepted -4 ms, first refused 25 ms after the withdrawal (694 requests, 0 unanswered after it)
-MEASURE app Gateway 2: WebDAV device credential: last accepted 60 ms, first refused 85 ms after the withdrawal (724 requests, 0 unanswered after it)
-MEASURE app Gateway 2: browser session: last accepted 5 ms, first refused 29 ms after the withdrawal (950 requests, 0 unanswered after it)
-MEASURE app Gateway 2: open WebDAV download: last accepted 2843 ms, first refused 2854 ms after the withdrawal (934 requests, 0 unanswered after it)
-MEASURE app Gateway 2: open WebDAV upload: last accepted 956 ms, first refused 1006 ms after the withdrawal (160 requests, 0 unanswered after it)
-MEASURE app Gateway 3: Contacts through the Gateway: last accepted -4 ms, first refused 25 ms after the withdrawal (697 requests, 0 unanswered after it)
-MEASURE app Gateway 3: WebDAV device credential: last accepted 58 ms, first refused 82 ms after the withdrawal (724 requests, 0 unanswered after it)
-MEASURE app Gateway 3: browser session: last accepted -9 ms, first refused 16 ms after the withdrawal (948 requests, 0 unanswered after it)
-MEASURE app Gateway 3: open WebDAV download: last accepted 4170 ms, first refused 4180 ms after the withdrawal (1093 requests, 0 unanswered after it)
-MEASURE app Gateway 3: open WebDAV upload: last accepted 957 ms, first refused 1007 ms after the withdrawal (160 requests, 0 unanswered after it)
+MEASURE Authorization 1: last delegated proof issued: last accepted 3344 ms, first refused 3446 ms after the withdrawal (514 requests, 0 unanswered after it)
+MEASURE Authorization 2: last delegated proof issued: last accepted 3336 ms, first refused 3454 ms after the withdrawal (502 requests, 0 unanswered after it)
+MEASURE Authorization 3: last delegated proof issued: last accepted 3401 ms, first refused 3440 ms after the withdrawal (508 requests, 0 unanswered after it)
+MEASURE Identity 1: new delegation for the session: last accepted -26 ms, first refused 85 ms after the withdrawal (395 requests, 0 unanswered after it)
+MEASURE Identity 2: new delegation for the session: last accepted -30 ms, first refused 50 ms after the withdrawal (397 requests, 0 unanswered after it)
+MEASURE Identity 3: new delegation for the session: last accepted -90 ms, first refused 60 ms after the withdrawal (391 requests, 0 unanswered after it)
+MEASURE admin Gateway 1: browser session: last accepted -10 ms, first refused 68 ms after the withdrawal (513 requests, 0 unanswered after it)
+MEASURE admin Gateway 2: browser session: last accepted -16 ms, first refused 52 ms after the withdrawal (516 requests, 0 unanswered after it)
+MEASURE admin Gateway 3: browser session: last accepted -19 ms, first refused 38 ms after the withdrawal (504 requests, 0 unanswered after it)
+MEASURE app Gateway 1: Contacts through the Gateway: last accepted -221 ms, first refused 228 ms after the withdrawal (265 requests, 0 unanswered after it)
+MEASURE app Gateway 1: WebDAV device credential: last accepted 115 ms, first refused 211 ms after the withdrawal (295 requests, 0 unanswered after it)
+MEASURE app Gateway 1: browser session: last accepted -25 ms, first refused 51 ms after the withdrawal (461 requests, 0 unanswered after it)
+MEASURE app Gateway 1: open WebDAV download: last accepted 2652 ms, first refused 2656 ms after the withdrawal (2766 requests, 0 unanswered after it)
+MEASURE app Gateway 1: open WebDAV upload: last accepted 671 ms, first refused 721 ms after the withdrawal (283 requests, 0 unanswered after it)
+MEASURE app Gateway 2: Contacts through the Gateway: last accepted -198 ms, first refused 133 ms after the withdrawal (278 requests, 0 unanswered after it)
+MEASURE app Gateway 2: WebDAV device credential: last accepted 143 ms, first refused 230 ms after the withdrawal (317 requests, 0 unanswered after it)
+MEASURE app Gateway 2: browser session: last accepted -15 ms, first refused 36 ms after the withdrawal (468 requests, 0 unanswered after it)
+MEASURE app Gateway 2: open WebDAV download: last accepted 1358 ms, first refused 1362 ms after the withdrawal (2519 requests, 0 unanswered after it)
+MEASURE app Gateway 2: open WebDAV upload: last accepted 769 ms, first refused 820 ms after the withdrawal (285 requests, 0 unanswered after it)
+MEASURE app Gateway 3: Contacts through the Gateway: last accepted -307 ms, first refused 56 ms after the withdrawal (276 requests, 0 unanswered after it)
+MEASURE app Gateway 3: WebDAV device credential: last accepted -134 ms, first refused 39 ms after the withdrawal (291 requests, 0 unanswered after it)
+MEASURE app Gateway 3: browser session: last accepted -32 ms, first refused 37 ms after the withdrawal (464 requests, 0 unanswered after it)
+MEASURE app Gateway 3: open WebDAV download: last accepted 1269 ms, first refused 1273 ms after the withdrawal (2460 requests, 0 unanswered after it)
+MEASURE app Gateway 3: open WebDAV upload: last accepted 739 ms, first refused 789 ms after the withdrawal (284 requests, 0 unanswered after it)
 PASS every replica refused the recovered account's sessions, device credential, delegated proofs, open downloads and open uploads within five seconds of the commit, and none accepted them again
 PASS after recover-administrator the old sessions at both Shells, the old password and the old authenticator are refused
 PASS the administrator re-enrolled with the recovery invitation, a new password and a new authenticator
@@ -55,17 +55,17 @@ PASS the same calendar, document, workbook, presentation and personal Mail templ
 PASS the owner re-enrolled through the replicated services with the account and data intact
 PASS signed in to the workspace Shell with password and a fresh authenticator code
 PASS no part of an interrupted upload became a file
-MEASURE PostgreSQL connections under load: 84 of 100
-MEASURE loss of one identity replica: 1 of 393 reads failed, the last 2131 ms after it
-MEASURE loss of one authorization replica: 0 of 491 reads failed, the last 0 ms after it
-MEASURE loss of one audit replica: 0 of 507 reads failed, the last 0 ms after it
-MEASURE loss of one registry replica: 0 of 382 reads failed, the last 0 ms after it
-MEASURE loss of one fp-auth replica: 0 of 418 reads failed, the last 0 ms after it
-MEASURE loss of one admin-auth replica: 0 of 666 reads failed, the last 0 ms after it
-MEASURE loss of one app replica: 0 of 232 reads failed, the last 0 ms after it
-MEASURE loss of one admin replica: 0 of 457 reads failed, the last 0 ms after it
-MEASURE loss of PostgreSQL: 22 of 441 reads failed, the last 24941 ms after it
-MEASURE 705 acknowledged writes each exist exactly once, 4 of them after a retry with the same key
+MEASURE PostgreSQL connections under load: 87 of 100
+MEASURE loss of one identity replica: 2 of 326 reads failed, the last 2152 ms after it
+MEASURE loss of one authorization replica: 0 of 367 reads failed, the last 0 ms after it
+MEASURE loss of one audit replica: 0 of 327 reads failed, the last 0 ms after it
+MEASURE loss of one registry replica: 0 of 344 reads failed, the last 0 ms after it
+MEASURE loss of one fp-auth replica: 0 of 786 reads failed, the last 0 ms after it
+MEASURE loss of one admin-auth replica: 0 of 692 reads failed, the last 0 ms after it
+MEASURE loss of one app replica: 0 of 553 reads failed, the last 0 ms after it
+MEASURE loss of one admin replica: 0 of 560 reads failed, the last 0 ms after it
+MEASURE loss of PostgreSQL: 3 of 1026 reads failed, the last 1389 ms after it
+MEASURE 782 acknowledged writes each exist exactly once, 4 of them after a retry with the same key
 PASS the seeded contact, Files folder and file content (SHA-256 verified) are intact
 PASS the same calendar, document, workbook, presentation and personal Mail template are intact
 PASS clients kept or regained service after the loss of one replica of each service and of PostgreSQL; no failure was reported as a denial, and no acknowledged write was lost or repeated

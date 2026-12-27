@@ -8,31 +8,33 @@ Local AMD64 runs on 2026-12-27 on disposable K3s nodes in Docker, with both name
 
 | Withdrawal | Checked on every replica | Slowest |
 |---|---|---|
-| Policy denies one member Contacts | Gateway route; Authorization with fresh proofs | 30 ms |
-| Administrator disables Contacts | Gateway route | 41 ms |
-| `recover-administrator` (PRD 0006 AR-4) | Sessions at both Gateways, Contacts route, WebDAV credential, new delegations | 60 ms |
-| | Last delegated proof issued before it | 3.6 s (proofs live four seconds) |
-| | Open WebDAV upload; nothing of it was stored | 1.0 s |
-| | Open WebDAV download | 4.2 s |
+| Policy denies one member Contacts | Gateway route; Authorization with fresh proofs | none after it |
+| Administrator disables Contacts | Gateway route | 20 ms |
+| `recover-administrator` (PRD 0006 AR-4) | Sessions at both Gateways, Contacts route, WebDAV credential, new delegations | 143 ms |
+| | Last delegated proof issued before it | 3.4 s (proofs live four seconds) |
+| | Open WebDAV upload; nothing of it was stored | 0.8 s |
+| | Open WebDAV download | 2.7 s |
 
-The download time includes data that was already in socket buffers, which the test read at about 1.6 MB/s, so it is an upper bound. No replica accepted anything again after its first refusal, and access that was not withdrawn kept working.
+An earlier run, before the review changes, measured up to 4.2 s for the download, 1.0 s for the upload and 3.6 s for the proof. The download time includes data that was already in socket buffers, which the test read at about 1.6 MB/s, so it is an upper bound. No replica accepted anything again after its first refusal, and access that was not withdrawn kept working.
 
 Then one replica of each service was killed in turn under continuous reads and writes, and after that PostgreSQL:
 
-- Of about 3,550 reads during the eight replica losses, one failed.
-- After the loss of PostgreSQL the last failed read was 24.9 s later.
-- No failure was reported as a denial. All 705 acknowledged writes exist exactly once.
+- Of about 3,950 reads during the eight replica losses, two failed.
+- After the loss of PostgreSQL the last failed read was 1.4 s later. In the earlier run it was 24.9 s.
+- No failure was reported as a denial. All 782 acknowledged writes exist exactly once.
 
-Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 84 of PostgreSQL's 100 connections under this load, so more replicas need a higher `max_connections` first. PostgreSQL itself had one instance.
+Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 87 of PostgreSQL's 100 connections under this load, so more replicas need a higher `max_connections` first. PostgreSQL itself had one instance.
 
 ### Defects found and fixed
 
 1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions. Identity records the request as one use, and records a refusal that ends a transfer. Open WebDAV requests have their own 64 slots, at most 16 for each credential, so slow devices do not take the slots of the Shells. A check without an answer is repeated until 4.5 seconds after the last confirmed one.
 2. **A slow client lost its download.** When a check became due while a chunk waited for the client, the Gateway ended the transfer as if access had been withdrawn. This also affected browser downloads. It now repeats the check and continues, and ends a transfer whose client takes nothing for 30 seconds.
 
-3. **A re-enablement could be refused as stale.** The Registry read the organization's generation and its packages from two database snapshots. A disablement committed between them listed the disabled plugin with the earlier generation, and the Registry then refused the re-enablement the Shell offered. It now reads both from one snapshot. `components/registry/tests/source_install.py` holds the read open at that point: it returned generation 6 with the packages of generation 7 before the fix, and passes with it. The hosted `helm-replicas` job failed once at this step; its log does not show the refusal's code, so this defect is the likely cause, not a proven one.
+3. **A re-enablement could be refused as stale.** The Registry read the organization's generation and its packages from two database snapshots. A disablement committed between them listed the disabled plugin with the earlier generation, and the Registry then refused the re-enablement the Shell offered. It now reads both from one snapshot. `components/registry/tests/source_install.py` holds the read open at that point: it returned generation 6 with the packages of generation 7 before the fix, and passes with it. The hosted `helm-replicas` job failed at this step on `19dc886`; its log does not show the refusal's code, so this defect is the likely cause, not a proven one.
 
 The first two have regression tests in `components/gateway/src/main.rs` (43 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
+
+The hosted job failed a second time on `c450616`, in the test script and not the product: `head -1` closed the pipe of a `kubectl` command and the script stopped with exit 141 before the replica losses. It now asks for one name.
 
 ## Replacement of all seven applications
 
@@ -60,4 +62,4 @@ FP_HOME=DIR FP_TEST_BROWSER_IMAGE=IMAGE FP_TEST_WHEELS=DIR bash tools/installer/
 FP_HOME=DIR FP_TEST_BROWSER_IMAGE=IMAGE FP_TEST_TARGET=CHECKOUT bash tools/installer/tests/replacement.sh
 ```
 
-The replica run used the images of `751f7107d0fb` with the Gateway and Shell rebuilt from the fix. After it, the probe's read pause was shortened from 10 to 4 ms; the `helm-replicas` job in `installer.yml` runs the final version. Output: [replicas](evidence/prd-0061-platform/replicas.txt), [replacement](evidence/prd-0061-platform/replacement.txt), releases [before](evidence/prd-0061-platform/releases-before.txt) and [after](evidence/prd-0061-platform/releases-after.txt).
+The replica run and the browser runs that followed the review used images built from `071be4f4e013`. Output: [replicas](evidence/prd-0061-platform/replicas.txt), [replacement](evidence/prd-0061-platform/replacement.txt), releases [before](evidence/prd-0061-platform/releases-before.txt) and [after](evidence/prd-0061-platform/releases-after.txt).
