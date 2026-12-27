@@ -5,6 +5,7 @@ import json
 import re
 import sys
 import tarfile
+from pathlib import Path
 from urllib.parse import unquote
 
 NOTICES = "usr/share/licenses/fuzzypeanut/"
@@ -16,7 +17,18 @@ def components(purls):
     return {unquote(p) for p in purls if p.startswith(("pkg:cargo/", "pkg:npm/"))}
 
 
-def notice_bundles(layers):
+def check_report(prefix, config_digest):
+    report = json.loads(Path(f"{prefix}.vulnerabilities.json").read_bytes())
+    if report["Metadata"]["ImageID"] != config_digest:
+        raise ValueError("Candidate scan belongs to a different image")
+    if not any(row.get("Type") == "rustbinary" and row.get("Packages") for row in report["Results"]):
+        raise ValueError("Candidate scan lacks a Rust inventory")
+    if any(item["Severity"] in ("HIGH", "CRITICAL") for row in report["Results"]
+           for item in row.get("Vulnerabilities", [])):
+        raise ValueError("Candidate scan contains a blocking finding")
+
+
+def notice_bundles(layers, prefix=None):
     """Every file under the notice directory, by path, and the CycloneDX components they list."""
     files = {}
     for layer in layers:
@@ -28,6 +40,18 @@ def notice_bundles(layers):
     bundles = {name[len(NOTICES):].split("/")[0] for name in files}
     if not bundles:
         raise ValueError("Notice bundle missing")
+    if prefix is not None:
+        separate = {}
+        with tarfile.open(f"{prefix}.notices.tar", "r:") as archive:
+            for member in archive:
+                if member.isdir():
+                    continue
+                path = NOTICES + Path(prefix).name + "/" + member.name.removeprefix("./")
+                if not member.isfile() or path in separate:
+                    raise ValueError("Expected unique notice files")
+                separate[path] = archive.extractfile(member).read()
+        if files != separate:
+            raise ValueError("Notice archive differs from the candidate image")
     listed = set()
     for bundle in bundles:
         missing = [f for f in NOTICE_FILES if f"{NOTICES}{bundle}/{f}" not in files]
@@ -37,9 +61,10 @@ def notice_bundles(layers):
         listed |= components(c["purl"] for c in inventory["components"])
     return listed
 
-def describe(archive, architecture, revision=None):
+def describe(archive, architecture, revision=None, evidence_prefix=None):
     """The digest of ARCHIVE's linux/ARCHITECTURE image; with REVISION, its org.opencontainers.image.revision label
-    must name that commit (a moved application's pinned commit, PRD 0052 R-6)."""
+    must name that commit (a moved application's pinned commit, PRD 0052 R-6).
+    EVIDENCE_PREFIX additionally checks the standalone Rust plugin's report and notice sidecar."""
     with tarfile.open(archive, "r:") as store:
         def read(path):
             with store.extractfile(path) as stream:
@@ -60,7 +85,9 @@ def describe(archive, architecture, revision=None):
             descriptors = json.loads(blob(descriptors[0]))["manifests"]
         images = [d for d in descriptors if d.get("platform", {}).get("os") == "linux"
                   and d["platform"].get("architecture") == architecture]
-        image, = images
+        if len(images) != 1:
+            raise ValueError(f"Expected exactly one linux/{architecture} image")
+        image = images[0]
         manifest = json.loads(blob(image))
         config = json.loads(blob(manifest["config"]))
         if (config["os"], config["architecture"]) != ("linux", architecture):
@@ -68,7 +95,9 @@ def describe(archive, architecture, revision=None):
         labels = config.get("config", {}).get("Labels") or {}
         if revision is not None and labels.get("org.opencontainers.image.revision") != revision:
             raise ValueError(f"Image was not built from {revision}")
-        listed = notice_bundles(blob(layer) for layer in manifest["layers"])
+        if evidence_prefix is not None:
+            check_report(evidence_prefix, manifest["config"]["digest"])
+        listed = notice_bundles((blob(layer) for layer in manifest["layers"]), evidence_prefix)
         predicates, scanned = set(), set()
         for record in descriptors:
             tags = record.get("annotations", {})
