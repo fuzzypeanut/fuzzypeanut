@@ -12,9 +12,53 @@ ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifec
 - Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Implement shared prompt/stream/preview/confirmation and AI preferences only with AI-08 and verified APIs.
 - Preserve capability authorization, fail-closed contradictory status and ordinary application operation while providers are absent or unavailable.
 
-## Verification status
+## Requirement status
 
-Reactive contribution withdrawal and shared capability status passed. Broader native provider management and approved switch remain open. AI implementation retains its roadmap dependencies. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+| ID | Requirement | Status | Evidence |
+| --- | --- | --- | --- |
+| P-1 | Provider-independent SDK contracts and capability status | Done | `capabilityAvailability` and `capabilityPath` in all three SDKs with shared vectors (`sdk` job) |
+| P-2 | Configuration | Done for providers with a native settings route | The workspace lists the settings route of an infrastructure provider and the administrative page points to it |
+| P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies |
+| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced in the Registry database |
+| P-5 | Limitations | Done | Signed limits in the source review, the admitted release review and the provider page |
+| P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change |
+| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A stateful replacement is refused |
+| P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
+| P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
+| P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
+| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Open, blocked by AI-08** | [PRD 0060](0060-ai-roadmap.md) AI-08 does not exist. Nothing stands in for it |
+| P-12 | Capability authorization, fail-closed contradictory status, ordinary operation without a provider | Done | Two bound offers are refused as ambiguous. A stopped or withdrawn selected provider makes only the capability unavailable |
+
+This PRD stays in Todo for P-11 only.
+
+### Verification, 2026-12-27, AMD64
+
+| Command | Result |
+| --- | --- |
+| `cargo test` for Registry and Gateway in their pinned build images | 64 and 38 passed |
+| `qualify-ci.sh sdk` | Passed in all three SDKs, with contract validation |
+| `components/registry/tests/run-sources.sh` | Passed, including `provider_admin.py`: claims, test, revision, replay, stored data, scope, incompatible and required consumers, history and Audit |
+| `FP_TEST_CATALOG_ONLY=1 components/gateway/tests/run-tls.sh` | Passed |
+| `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed: test, switch, native settings route, stopped provider, reset, Audit and refusal without the permission |
+| `run-browser.sh` modes optional bindings, contextual actions, source trust, source install, plugin disablement and uninstall, server settings | Passed |
+| `tools/installer/test-settings-policy.sh` | Passed for Compose and Helm grants |
+
+The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
+
+### Provisional decisions
+
+Taken without an owner answer. Each is the restrictive choice.
+
+1. A package states `implements` in its signed declaration, and an administrator's selection makes it bind. A claim alone binds nothing. This resolves the trusted binding policy that the replacement evidence below called for.
+2. The selection is per organization. Installation-wide, namespace and integration selection are not offered.
+3. A selected provider that stops serving leaves the capability unavailable. There is no fallback.
+4. A provider that does not declare its migration type is treated as stateful and is refused.
+5. A connection test counts for one hour and only for the tested release. It proves reachability and identity, not behavior.
+6. While an approved plugin requires the capability, the provider cannot change. The operator disables that plugin first.
+7. Members need permission for the new provider's route. A selection grants no access.
+8. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
+
+[Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
 ## Admitted release review
 
@@ -33,7 +77,7 @@ Reactive contribution withdrawal and shared capability status passed. Broader na
 
 The [provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) document package validation, activation and conformance. The PostgreSQL catalog fixture changes the signed release and OCI workload under a single provider namespace. Approval alone leaves discovery empty. After a simulated activation, the new candidate appears with the original consumer candidate and activation request. Withdrawal removes the binding. An incompatible successor stays unavailable. The SDK job passed the shared availability cases and Chromium confirmed matching signed provider reviews before and after admission.
 
-This fixture exercises Registry decisions. Separate provider implementations still need behavioral qualification and live cutover evidence. The manifest currently requires capability IDs to belong to the package namespace. Allowing unrelated packages to claim an existing capability needs a trusted binding policy. Native configuration, testing, audit and stateful migration approval remain open. AI interaction remains gated by AI-08.
+This fixture exercises Registry decisions. Each real provider implementation still needs its own behavioral qualification. Replacement between packages follows the [requirement status](#requirement-status). Stateful migration tools belong to the capability that owns the data.
 
 ### Work with AI reservation
 

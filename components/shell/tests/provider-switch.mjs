@@ -80,7 +80,7 @@ try {
   await row('Fixture mirror').getByText('org.fuzzypeanut.mirror.recurrence').waitFor()
   await row('Fixture mirror').getByText('Not tested').waitFor()
   await section.getByRole('row').filter({hasText:consumer}).getByRole('cell', {name:'Available', exact:true}).waitFor()
-  const use = page.getByRole('button', {name:'Use Fixture mirror'})
+  const use = section.getByRole('button', {name:'Use Fixture mirror'})
   assert.equal(await use.isDisabled(), true)
   const listed = (await administer('GET')).body
   const candidate = listed.capabilities.find(item => item.capability === capability).providers
@@ -91,7 +91,7 @@ try {
   assert.equal((await administer('PUT', {...change, operation:'test', code:'WORKLOAD_UNAVAILABLE'}, listed.revision)).status, 400)
   console.log('PASS providers show their signed limits, and an untested provider cannot be selected in the Shell or at the API')
 
-  await page.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
+  await section.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
   await page.getByRole('status').filter({hasText:'The connection test of Fixture mirror passed.'}).waitFor()
   await use.focus()
   await page.keyboard.press('Enter')
@@ -121,7 +121,7 @@ try {
 
   // A failed provider stays selected and the capability is unavailable: nothing falls back.
   await harness('stop-mirror', 'mirror-stopped')
-  await page.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
+  await section.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
   await page.getByRole('status').filter({hasText:'The connection test of Fixture mirror failed.'}).waitFor()
   await row('Fixture mirror').getByText('It did not answer or could not prove its identity').waitFor()
   assert.equal((await call()).status(), 503)
