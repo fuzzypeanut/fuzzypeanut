@@ -1,11 +1,13 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
-  import {ApiError, OUTCOME_UNKNOWN, pluginSettings, shell, type ApplicationSummary} from '../../sdk-typescript/src/index'
+  import {ApiError, OUTCOME_UNKNOWN, settings, pluginSettings, shell, type ApplicationSummary} from '../../sdk-typescript/src/index'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import Status from '../../design-system/src/Status.svelte'
+  import SettingInput from './SettingInput.svelte'
+  import EffectiveSetting from './EffectiveSetting.svelte'
   import {workspaceAddress} from './workspace-route'
-  import {checkedEffective, editable, inputFor, levelName, personalValue, type Declaration} from './personal-setting'
+  import {checkedEffective, editable, inputFor, levelName, personalValue, type Declaration} from './setting-value'
 
   let {organization, application}: {organization:string; application:ApplicationSummary} = $props()
   let open = $state(false)
@@ -16,22 +18,23 @@
   let path = ''
   let fields = $state.raw<Declaration[]>([])
   let selected = $state('')
-  let snapshot = $state.raw<pluginSettings.Snapshot>()
+  let snapshot = $state.raw<pluginSettings.PersonalSnapshot>()
   let effective = $state.raw<pluginSettings.Effective>()
   let draft = $state('')
   let initial = ''
   let readOnly = $state(false)
   let stale = $state(false)
-  let pending = $state.raw<pluginSettings.Write>()
+  let pending = $state.raw<pluginSettings.PersonalWrite>()
   const field = $derived(fields.find(item=>item.id === selected))
   const current = $derived.by(()=>{
-    if (!field || !editable(field) || !effective) return null
+    if (!field || (!editable(field) && !field.readOnly) || !effective) return null
     try { return checkedEffective(field,effective.values[field.id]) }
     catch { return null }
   })
   const lock = $derived(current && 'locked' in current && current.locked ? current.source : null)
   const bounds = $derived(current && 'min' in current ? current : null)
-  const listHelp = $props.id()
+  const rangeHelp = $props.id()
+  const stored = $derived(snapshot?.values[selected])
   let lifetime: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -60,6 +63,14 @@
     } catch { error = 'Open the application to review this setting.' }
   }
 
+  async function readSettings(signal:AbortSignal) {
+    const [mine, applied] = await Promise.all([
+      pluginSettings.readPersonalSettings({organization,path},{signal}),
+      pluginSettings.readEffectiveSettings({organization,path},{signal})])
+    if (!Number.isSafeInteger(mine.revision) || mine.revision<0 || !mine.values || !applied.values) throw new Error()
+    return {mine,applied}
+  }
+
   // Keep policy changes visible while editing. Never copy effective or unrelated
   // values into a write. The application checks the current policy on every save.
   function watch(signal:AbortSignal) {
@@ -69,15 +80,24 @@
       if (!saving && !pending) {
         const observed = snapshot
         try {
-          const latest = await pluginSettings.readEffectiveSettings({organization,path},{signal})
+          // Always refresh locks. Read a fresh personal revision only for a clean form,
+          // and check again on completion in case the user started typing meanwhile.
+          const {mine,applied:latest} = readOnly || draft === initial ? await readSettings(signal) :
+            {mine:undefined, applied:await pluginSettings.readEffectiveSettings({organization,path},{signal})}
           if (signal.aborted || stale || saving || pending || snapshot !== observed) return
           const previous = lock
           const active = field && editable(field) ? field : null
           const resolved = active ? checkedEffective(active,latest.values[active.id]) : null
+          const refresh = mine && observed && (readOnly || draft === initial) && mine.revision !== observed.revision
+          if (refresh) {
+            if (mine.revision < observed.revision) throw new Error('Outdated personal settings')
+            snapshot = mine
+            notice = ''
+          }
           effective = latest
-          if (active && (previous !== lock || readOnly)) select(selected)
-          else if (active && observed && draft === initial) {
-            draft = initial = inputFor(active,observed.values[active.id],resolved)
+          if (active && (refresh || previous !== lock || readOnly)) select(selected)
+          else if (active && snapshot && draft === initial) {
+            draft = initial = inputFor(active,snapshot.values[active.id],resolved)
           }
         } catch {
           if (signal.aborted || stale || saving || pending || snapshot !== observed) return
@@ -87,7 +107,7 @@
         }
       }
       if (!signal.aborted) watch(signal)
-    },3000)
+    },2000)
   }
 
   async function load() {
@@ -109,12 +129,9 @@
         info.settings.some(item=>!item.id.startsWith(plugin+'.'))) throw new Error()
       path = info.path
       fields = info.settings.filter(f=>f.levels.includes('personal'))
-      if (!fields.some(editable)) { select(fields[0]?.id ?? ''); return }
-      const [mine, applied] = await Promise.all([
-        pluginSettings.readPersonalSettings({organization,path},{signal}),
-        pluginSettings.readEffectiveSettings({organization,path},{signal})])
+      if (!fields.some(item=>editable(item) || item.readOnly)) { select(fields[0]?.id ?? ''); return }
+      const {mine,applied} = await readSettings(signal)
       if (signal.aborted) return
-      if (!Number.isSafeInteger(mine.revision) || mine.revision<0 || !mine.values || !applied.values) throw new Error()
       snapshot = mine
       effective = applied
       select(fields.find(f=>f.id===selected)?.id ?? fields[0].id)
@@ -130,7 +147,7 @@
     notice = error = ''
     if (!pending) {
       try {
-        const value = clear ? null : personalValue(field,draft,current)
+        const value = personalValue(field,clear ? null : draft,current)
         pending = {revision:snapshot.revision,requestId:crypto.randomUUID(),values:{[field.id]:value}}
       } catch { error = 'Enter a valid value within the permitted range or list size.'; return }
     }
@@ -193,51 +210,25 @@
           </select>
         </label>
         <p>{field.description}</p>
-        {#if readOnly}
+        {#if field.readOnly}
+          {#if current && 'source' in current}
+            <p>Calculated for your account · {current.value}</p>
+          {:else}
+            <p>Current value unavailable.</p>
+          {/if}
+        {:else if readOnly}
           <p>Manage this setting in {application.label}.</p>
         {:else if effective}
-          {#if Array.isArray(current)}
-            {#each ['server','organization','personal'] as level}
-              {@const entries = current.filter(entry=>entry.source===level)}
-              {#if entries.length}
-                <details>
-                  <summary>{levelName[entries[0].source]} entries ({entries.length})</summary>
-                  <pre>{entries.map(entry=>entry.value).join('\n')}</pre>
-                </details>
-              {/if}
-            {/each}
-          {:else if current && 'source' in current}
-            <p>Current value from {levelName[current.source]} · {Array.isArray(current.value) ? current.value.join(', ') :
-              current.value === true ? 'On' : current.value === false ? 'Off' : current.value}</p>
-          {:else if bounds}
-            <p>Current value · {bounds.value}</p>
-            {#if bounds.minSource}<p>Minimum from {levelName[bounds.minSource]} · {bounds.min}</p>{/if}
-            {#if bounds.maxSource}<p>Maximum from {levelName[bounds.maxSource]} · {bounds.max}</p>{/if}
-          {/if}
+          <div id={rangeHelp}>
+            <EffectiveSetting item={current} />
+            {#if bounds && typeof stored === 'number' && Number.isFinite(stored) && settings.limitConflict(bounds,stored)}
+              <p>Your saved choice of {stored} is outside the current range. It will apply again if the range allows it.</p>
+            {/if}
+          </div>
           {#if lock}<Status>Locked by {levelName[lock]}. Your personal choice is preserved.</Status>{/if}
           {@const disabled = saving || !!pending || stale || !!lock}
           <form class="fp-form" onsubmit={event=>{event.preventDefault();void save()}}>
-            <label>{field.title}
-              {#if field.type === 'boolean'}
-                <select value={draft} {disabled} onchange={e=>draft=e.currentTarget.value} required>
-                  <option value="" disabled>Choose a value</option>
-                  <option value="true">On</option><option value="false">Off</option>
-                </select>
-              {:else if field.type === 'choice'}
-                <select value={draft} {disabled} onchange={e=>draft=e.currentTarget.value} required>
-                  <option value="" disabled>Choose a value</option>
-                  {#each field.choices ?? [] as choice}<option value={choice}>{choice}</option>{/each}
-                </select>
-              {:else if field.type === 'number'}
-                <input type="number" value={draft} min={bounds?.min ?? undefined} max={bounds?.max ?? undefined}
-                  step="any" {disabled} required oninput={e=>draft=e.currentTarget.value}>
-              {:else if field.type === 'list'}
-                <textarea rows="6" aria-describedby={listHelp} bind:value={draft} {disabled}></textarea>
-              {:else}
-                <textarea rows="2" bind:value={draft} {disabled}></textarea>
-              {/if}
-            </label>
-            {#if field.type === 'list'}<p id={listHelp}>One entry per line, up to 10,000 entries.</p>{/if}
+            <SettingInput {field} {disabled} {bounds} {rangeHelp} bind:draft />
             <div class="fp-actions">
               <Button primary type="submit" {disabled}>Save personal setting</Button>
               <Button disabled={disabled || !snapshot || !Object.hasOwn(snapshot.values,selected)} onclick={()=>save(true)}>
@@ -255,7 +246,3 @@
     {/if}
   {/if}
 </Dialog>
-
-<style>
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 12rem; overflow: auto; }
-</style>

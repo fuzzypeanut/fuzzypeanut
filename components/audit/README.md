@@ -40,3 +40,12 @@ Provision distinct credentials for checkpoint signing, expiration, manual purge 
 3. An independently held copy of the **latest applied** boundary and its public key are required after pruning. Run `verify-retained EVIDENCE PUBLIC_KEY` to verify every retained record from the signed boundary and confirm the retained checkpoint. Retain the authenticated latest head to detect tail truncation beyond the checkpoint. The signer can issue a fresh head with `sign-retained-checkpoint EVIDENCE PUBLIC_KEY PRIVATE_KEY`. Keep earlier evidence for historical review. Authorized deletion does not make removed payloads inspectable. A deduplication fingerprint and event identifier remain for safe append replay.
 
 The archive command is `archive ORG CHECKPOINT PUBLIC_KEY PREVIOUS OPERATION OUTPUT`. It uses the scoped archive operator and writes a separate private JSON Lines artifact through the signed checkpoint, starting after the supplied previous pruning boundary if present. Keep the corresponding signed checkpoint, previous boundary when applicable, and operation UUID with the archive. Retrying with the same UUID and path is safe when the bytes are identical. Archive and expiration are independent operations. Where policy allows permanent deletion, expiration requires the signed boundary but no archive.
+
+### Settings disclosures
+
+The [settings history contract](../../contracts/settings/README.md#settings-diagnosis-history-0066-s-9)
+uses a dedicated signed internal operation at `/internal/v1/audit/settings-diagnoses`.
+POST appends a `settings.diagnosis` event with `applicationId`, the administrator
+as actor and member as target. GET derives both member and organization from
+the verified proof. The optional `before` query pages backwards. Migration
+0007 indexes these retained records. Historical event encodings are unchanged.

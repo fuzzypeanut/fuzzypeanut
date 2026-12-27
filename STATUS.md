@@ -2,6 +2,10 @@
 
 PRD 0043 checks the standalone editor manifests and previews the three affected editors before disabling Files. [Integration evidence and remaining ownership decision](prds/Todo/0043-office-editors-require-files.md#local-integration-evidence)
 
+PRD 0066 S-9 [member access history](contracts/settings/README.md#settings-diagnosis-history-0066-s-9) passed local Audit, SDK, signed Chromium and Compose and Helm settings policy checks. It is a proposed owner decision pending confirmation before release.
+
+PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Standalone adoption, omission refusal and hosted qualification are still open.
+
 PRD 0051 verifies each signed release package candidate and platform image against the suite before provisioning. Files now precedes the three Office editors in both installer targets. [Local checks and release gates](prds/Todo/0051-installation-complete-suite.md#verified-package-selection-and-provider-order)
 
 PRD 0052 R-6 standalone source transfers retry twice with the same repository and commit. The offline Docker check `bash tools/installer/tests/component-fetch.sh` passed on AMD64 for recovery, cache reuse, persistent failure and a mismatched commit. Extraction and suite qualification remain open.

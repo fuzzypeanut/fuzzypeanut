@@ -178,6 +178,14 @@ class SettingsCombiningContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             settings.resolve_limit({"server": {"min": True}}, 0)
 
+    def test_override_writes(self):
+        from fuzzypeanut_sdk import settings
+        vectors = Path(__file__).resolve().parents[3] / "contracts/settings/override-writes-v1.json"
+        for case in json.loads(vectors.read_text()):
+            with self.subTest(case=case):
+                self.assertEqual(settings.can_write_override(case["declared"], case["levels"],
+                                                             case["target"], case["proposal"]), case["expected"])
+
     def test_limit_writes(self):
         from fuzzypeanut_sdk import settings
         vectors = json.loads(

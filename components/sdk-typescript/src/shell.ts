@@ -6,9 +6,20 @@ export type ProviderContract = {
   digest: string
 }
 
+export type SettingsApplications = {
+  unavailable: boolean
+  applications: {
+    id: string
+    label: string
+  }[]
+}
+
 export type ManagedSettings = {
   settings: SettingDeclaration[]
   snapshot: import('./plugin-settings.js').Snapshot
+  workspaceOrigin?: string
+  existingSharedBooks?: number
+  inherited?: import('./plugin-settings.js').ManagedValues
 }
 
 export type SettingDeclaration = {
@@ -21,6 +32,18 @@ export type SettingDeclaration = {
   private?: boolean
   referenceType?: string
   perResource?: string
+  readOnly?: boolean
+  editor?: 'application'
+  test?: {
+    title: string
+    description: string
+    inputs: {
+      id: string
+      title: string
+      maxLength: number
+      optional?: boolean
+    }[]
+  }
   choices?: string[]
 }
 
@@ -43,6 +66,7 @@ export type AuditRecord = {
   outcome: 'success' | 'denied' | 'failure'
   target: string
   occurredAt: string
+  applicationId?: string
   requestId: string
 }
 
@@ -1024,6 +1048,15 @@ export type RemoveAdministrativeGroupResponse = {
   groupId: string
 }
 
+export type ReadSettingsAccessResponse = {
+  before: number | null
+  items: {
+    actorId: string
+    applicationId: string
+    occurredAt: string
+  }[]
+}
+
 export type InspectAuditAccessResponse = {
   allowed: true
 }
@@ -1033,13 +1066,18 @@ export type ReadOrganizationAuditResponse = {
   nextSequence: number | null
 }
 
-export type ListManagedApplicationsResponse = {
-  unavailable: boolean
-  applications: {
-    id: string
-    label: string
-  }[]
+export type ListDiagnosticApplicationsResponse = SettingsApplications
+
+export type ReadApplicationDiagnosisResponse = {
+  settings: SettingDeclaration[]
+  diagnosis: import('./plugin-settings.js').Diagnosis
 }
+
+export type RunApplicationTestRequest = import('./plugin-settings.js').TestInput
+
+export type RunApplicationTestResponse = import('./plugin-settings.js').TestAnswer
+
+export type ListManagedApplicationsResponse = SettingsApplications
 
 export type ReadManagedSettingsResponse = ManagedSettings
 
@@ -1158,9 +1196,13 @@ export const OPERATIONS = [
   'createAdministrativeGroup',
   'setAdministrativeGroupMembership',
   'removeAdministrativeGroup',
+  'readSettingsAccess',
   'inspectAuditAccess',
   'readOrganizationAudit',
   'exportOrganizationAudit',
+  'listDiagnosticApplications',
+  'readApplicationDiagnosis',
+  'runApplicationTest',
   'listManagedApplications',
   'readManagedSettings',
   'writeManagedSettings',
@@ -1474,6 +1516,10 @@ export function removeAdministrativeGroup(params: {organization: string; ifMatch
   return operation<RemoveAdministrativeGroupResponse>('/api/v1/admin/groups', {method: 'DELETE', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
+export function readSettingsAccess(params: {organization: string; before?: number}, options: OperationOptions = {}): Promise<ReadSettingsAccessResponse> {
+  return operation<ReadSettingsAccessResponse>('/api/v1/account/settings-access' + queryString({before: integerParameter(params.before, 1, 9007199254740991)}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
 export function inspectAuditAccess(params: {organization: string}, options: OperationOptions = {}): Promise<InspectAuditAccessResponse> {
   return operation<InspectAuditAccessResponse>('/api/v1/admin/audit/access', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
 }
@@ -1485,6 +1531,18 @@ export function readOrganizationAudit(params: {organization: string; after?: num
 /** URL of GET /api/v1/admin/audit/export, which the browser loads itself. */
 export function exportOrganizationAuditUrl(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}): string {
   return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
+}
+
+export function listDiagnosticApplications(params: {member: string; organization: string; plugin?: string}, options: OperationOptions = {}): Promise<ListDiagnosticApplicationsResponse> {
+  return operation<ListDiagnosticApplicationsResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}` + queryString({plugin: params.plugin}), {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function readApplicationDiagnosis(params: {member: string; plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationDiagnosisResponse> {
+  return operation<ReadApplicationDiagnosisResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function runApplicationTest(params: {member: string; plugin: string; setting: string; organization: string; body: RunApplicationTestRequest}, options: OperationOptions = {}): Promise<RunApplicationTestResponse> {
+  return operation<RunApplicationTestResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}/${pathSegment(params.plugin)}/${pathSegment(params.setting)}`, {method: 'POST', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }
 
 export function listManagedApplications(params: {level: 'server' | 'organization'; organization: string}, options: OperationOptions = {}): Promise<ListManagedApplicationsResponse> {

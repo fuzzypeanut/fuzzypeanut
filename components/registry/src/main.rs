@@ -133,12 +133,18 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             println!("{}", signature::verify(manifest, trust)?);
             Ok(())
         }
-        ["verify-package", path, trust, blobs, target] => {
+        ["verify-package", path, trust, blobs, target, options @ ..]
+            if options.is_empty() || options == ["--require-settings"] => {
             let manifest = validate(&validator()?, path)?;
             let trust = read_json(trust).map_err(|_| "INVALID_TRUST_STORE")?;
             let digest = signature::verify(manifest.clone(), trust)?;
             version::check_sdks(&manifest)?;
             artifact::verify(&manifest, Path::new(blobs), target)?;
+            // S-2 adoption rehearsal only. Do not enable general refusal until
+            // every first-party release declares its settings.
+            if !options.is_empty() && manifest.get("settings").is_none() {
+                return Err("SETTINGS_DECLARATION_REQUIRED");
+            }
             println!("{digest}");
             Ok(())
         }
@@ -151,7 +157,7 @@ async fn run(args: &[String]) -> Result<(), &'static str> {
             }
             Ok(())
         }
-        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
+        _ => Err("USAGE: fp-registry serve-handoff | watch-fetches | catalog ... | validate-local MANIFEST | resolve-dependencies MANIFEST... | verify-signature MANIFEST TRUST_STORE | verify-package MANIFEST TRUST_STORE BLOBS ARCH [--require-settings] | version-matches RANGE VERSION | verify-index INDEX FINGERPRINT [--local] [--last-serial N] [--select PLUGIN VERSION] | sign-index INDEX KEY"),
     }
 }
 
@@ -215,6 +221,27 @@ mod settings_declaration_tests {
             (7, "perResource", json!("not a type")),
             (8, "levels", json!(["server", "organization"])),
             (8, "rule", json!("override")),
+            (9, "readOnly", json!(false)),
+            (9, "type", json!("text")),
+            (9, "levels", json!(["server"])),
+            (9, "perResource", json!("org.fuzzypeanut.calendar.collection")),
+            (9, "private", json!(true)),
+            (9, "value", json!(1)),
+            (10, "editor", json!("platform")),
+            (10, "levels", json!(["personal"])),
+            (10, "levels", json!(["server"])),
+            (10, "type", json!("list")),
+            (10, "private", json!(false)),
+            (10, "referenceType", json!("org.fuzzypeanut.calendar.item")),
+            (11, "perResource", json!("org.fuzzypeanut.calendar.item")),
+            (11, "type", json!("number")),
+            (11, "readOnly", json!(true)),
+            (2, "private", json!(true)),
+            (2, "test", json!({"title":"Check","description":"Check a date."})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[{"id":"Date","title":"Date","maxLength":10}]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[{"id":"date","title":"Date","maxLength":1001}]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","path":"/other","inputs":[{"id":"date","title":"Date","maxLength":10}]})),
         ] {
             let mut invalid = app.clone();
             invalid["settings"][index][key] = value;
@@ -225,6 +252,9 @@ mod settings_declaration_tests {
             foreign["settings"][7][key] = json!("org.fuzzypeanut.calendarx.other");
             assert_eq!(validate_manifest(&schema, foreign).err(), Some("NAMESPACE_VIOLATION"), "{key}");
         }
+        let mut repeated = app.clone();
+        repeated["settings"][2]["test"]["inputs"][1]["id"] = json!("date");
+        assert_eq!(validate_manifest(&schema, repeated).err(), Some("DUPLICATE_ID"));
         let mut duplicate = app.clone();
         duplicate["settings"][1]["id"] = settings[0]["id"].clone();
         assert_eq!(validate_manifest(&schema, duplicate).err(), Some("DUPLICATE_ID"));

@@ -27,6 +27,18 @@ export function readDestination(location: Pick<Location, 'pathname' | 'search'>)
   }
 }
 
+// The administration Shell can open the application on its separate origin.
+// Never forward an administrative path, query string or credential.
+export function workspaceLaunchUrl(origin:string|undefined, adminHost:string, organization:string, plugin:string): string|undefined {
+  if (!origin || !organizationId.test(organization) || !pluginId.test(plugin) ||
+    organization==='.' || organization==='..') return
+  try {
+    const workspace = new URL(origin)
+    if (workspace.protocol!=='https:' || workspace.origin!==origin || workspace.hostname===adminHost) return
+    return workspace.origin + workspaceAddress({organization,plugin,path:'/'})
+  } catch { return }
+}
+
 export function workspaceAddress(destination: WorkspaceDestination): string {
   return `/apps/${encodeURIComponent(destination.organization)}/${destination.plugin}` +
     (destination.path === '/' || destination.path.startsWith('/?') ? destination.path.slice(1) : destination.path)

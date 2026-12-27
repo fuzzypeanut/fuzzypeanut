@@ -173,6 +173,7 @@ case "${1:-}" in
         cd /tmp/w/components/sdk-typescript
         npm ci
         npm run build
+        ./node_modules/.bin/tsc --strict --noEmit --target ES2022 --module NodeNext tests/personal-settings.ts
         node --test tests/wire.mjs
         npm pack --pack-destination /packages
         for file in LICENSE NOTICE; do
@@ -235,6 +236,7 @@ case "${1:-}" in
     failed=()
     for modes in 'FP_TEST_APPEARANCE=1' \
         'FP_TEST_OPTIONAL_BINDINGS=1' \
+        'FP_TEST_PLUGIN_CONFIGURATION=1' \
         'FP_TEST_CONTEXTUAL_ACTIONS=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_GROUP_REMOVAL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_APPLICATION_ACCESS=1' \
