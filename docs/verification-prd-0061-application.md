@@ -1,0 +1,91 @@
+# PRD 0061 application gates
+
+Sustained Office collaboration and shared-calendar CalDAV writes, run on 2026-12-27 on local AMD64 with
+`tools/installer/tests/foundation-applications.sh`. Each target was a fresh seven-application signed installation:
+Compose, and a single-node K3s with Restricted admission.
+
+The images are the applications of the PRD 0052 pins (`finish/0052-app-pins`, #252 to #256): Calendar `186f559`, Contacts
+`b7e5032`, Files `bf5b64c` and Mail `96942a4`, plus three branches with the fixes below that are not merged or pinned yet:
+[Documents #9](https://github.com/fuzzypeanut/documents/pull/9),
+[Spreadsheets #10](https://github.com/fuzzypeanut/spreadsheets/pull/10) and
+[Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9). The platform is this branch on those pins.
+
+## Shared-calendar CalDAV writes
+
+Passed on both targets through the Gateway, with connected-device passwords of six members:
+
+- No grant, Availability, Limited and Full cannot create, update or delete, and the stored event is unchanged.
+- An Editor creates, updates and deletes. A write without `If-Match` gets 428 and a stale one 412.
+- An Editor cannot set visibility, invite attendees, or replace or delete events with attendees or private details.
+- In five races between the owner and an Editor with one ETag, exactly one write committed.
+- A Manager creates, updates and deletes.
+- A withdrawn grant, a device whose scope excludes the calendar, and a member removed from a granted group are refused on
+  the next write.
+- Platform Audit names the member who made each write.
+
+## Sustained Office collaboration
+
+**Load (provisional).** The PRDs give no figures. All three editors run at once, each with six signed-in members in
+separate browsers, for 300 seconds. Every editor makes one edit about every two seconds. Six members on one file is twice
+the earlier three-browser Documents measurement, and eighteen open editors is a busy small organization on one host. The
+files are a 480-paragraph document of about 1.1 MB, a 60,000-cell ledger with 24,000 formulas, and a deck of 100 slides
+with 600 objects. Spreadsheets has five editors and one viewer.
+
+**Disturbances.** Every editor loses the application's route once for 9.5 seconds and edits meanwhile. At half time all
+three application workloads restart together. Afterwards they are replaced again and every file is reopened.
+
+**Pass condition.** Every edit is in storage once and shown to every watching member. The edits made while disconnected
+arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
+key survives the restarts. PostgreSQL does not crash.
+
+**Result: passed on both targets.** No edit was lost, missing, repeated or undelivered.
+
+| Target, application | Edits | Edit to peer, connected: p50 / p95 / p99 | Around the restart: p50 / p95 / p99 | Return after a disconnection | Page reloads | Edits continued from the draft |
+| --- | --- | --- | --- | --- | --- | --- |
+| Compose, Documents | 857 | 1.0 / 2.4 / 3.6 s | 1.0 / 2.8 / 3.7 s | 6.3 to 6.8 s | 1 | 0 |
+| Compose, Spreadsheets | 692 | 2.8 / 7.8 / 11.3 s | 3.1 / 6.4 / 7.4 s | 8.3 to 24.1 s | 2 | 1 |
+| Compose, Presentations | 836 | 2.4 / 5.3 / 7.5 s | 2.4 / 6.0 / 7.5 s | 7.8 to 13.0 s | 5 | 4 |
+| K3s, Documents | 856 | 0.8 / 1.9 / 2.3 s | 1.1 / 1.7 / 1.8 s | 6.5 to 7.5 s | 1 | 0 |
+| K3s, Spreadsheets | 696 | 2.4 / 6.0 / 10.0 s | 2.6 / 6.7 / 7.1 s | 9.0 to 14.3 s | 4 | 2 |
+| K3s, Presentations | 848 | 1.9 / 3.5 / 4.5 s | 1.8 / 3.4 / 3.5 s | 9.0 to 10.5 s | 1 | 1 |
+
+"Return" is from the end of the disconnection until every watching member saw the edit made during it.
+
+| Resource | Compose | K3s |
+| --- | --- | --- |
+| PostgreSQL CPU, peak memory with cache | 478 s, 1,536 MiB | 465 s, 1,033 MiB |
+| Documents CPU, peak memory | 77 s, 26 MiB | 76 s, 27 MiB |
+| Spreadsheets CPU, peak memory | 108 s, 89 MiB | 115 s, 87 MiB |
+| Presentations CPU, peak memory | 17 s, 7 MiB | 15 s, 7 MiB |
+| Database growth: Documents, Spreadsheets, Presentations | 714, 25, 2 MB | 743, 29, 2 MB |
+| Highest host load (16 cores, shared) | 22 | 19 |
+
+Earlier runs failed and led to the fixes below. After those fixes, each target passed on its first run.
+
+## Defects found and fixed
+
+| Defect | Fix |
+| --- | --- |
+| The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts |
+| PostgreSQL planned the Registry's serving views again for each use, 30 to 70 ms of planning for 1 to 2 ms of work. With one CPU, Shell refreshes missed their 1.8 s limit and pages reloaded, 33 to 44 times per application in 90 seconds. | Generic plans, four Registry connections, a narrower route lookup, two CPUs |
+| One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
+| Local drafts never worked: nothing provisions `draftKey`. | Each editor's migration creates a key in its own database |
+| An editor opened during an outage stayed empty. | It keeps loading until the service is back |
+| Presentations and Spreadsheets refused or lost concurrent changes to different objects. In Presentations a late update could stop all further saves. | Merging and catch-up in the editors |
+| Documents showed "Offline" when both apply slots were taken. | The service waits up to two seconds for a slot |
+
+## Provisional decisions
+
+- The load above.
+- Draft keys are in the application's own database, readable only by its runtime role. A provisioned `draftKey` still takes
+  precedence.
+
+## Remaining limits
+
+- Every request consumes a one-time proof, which Identity commits to PostgreSQL. On the shared test host one disk flush
+  took four seconds, and all services waited for it. Pages then reload, and members continue from the draft. The commit
+  stays durable because it prevents replay. Production storage needs low flush latency.
+- Each refresh of an open Shell, every two seconds, costs about 100 Registry transactions. This limits how many members one
+  PostgreSQL serves.
+- Documents stores a full copy of the document for each accepted push. Combining revisions is a product decision.
+- The Presentations content security policy blocks embedded `data:` fonts.
