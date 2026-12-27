@@ -155,6 +155,14 @@ even after a later write. Refuse a different payload under the same ID.
 Check the revision and inherited limits in the same transaction as the
 update and replay record. A stale write changes nothing.
 
+For managed settings through the administrative Gateway, a failure after
+dispatch may follow a committed application write. The Gateway returns
+`OPERATION_OUTCOME_UNKNOWN` with the HTTP status, not a snapshot or an
+application error. Once authorized, retry the exact original request, including
+its `requestId`, revision, values and any confirmation. A new request ID is not
+a recovery attempt. Pre-dispatch errors carry `OPERATION_NOT_DISPATCHED` or
+`OPERATION_DENIED` instead; reads retain their existing status handling.
+
 For a conflicting higher-level change return LIMIT_CONFIRMATION_REQUIRED
 only to an administrator entitled to see the affected organizations. Bind
 the opaque confirmation to that actor, scope, proposed values, revisions and

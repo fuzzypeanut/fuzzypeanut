@@ -1,7 +1,7 @@
 //! Administrative access to the managed levels and read-only diagnosis of settings v1.
 //! This origin never proxies application paths, modules, cookies or headers.
 use super::*;
-use crate::{Access, canonical_path, identifier};
+use crate::{Access, ForwardFailure, canonical_path, identifier};
 use axum::{extract::Path, http::Method};
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -435,16 +435,39 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
 }
 
 pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Path<(String,String)>,
-    request: Request) -> Result<Response>
+    request: Request) -> Response
+{
+    let write = request.method() == Method::PUT;
+    managed_response(write, manage_request(app, level, plugin, request).await)
+}
+
+fn managed_response(write: bool, result: std::result::Result<Response, ForwardFailure>) -> Response {
+    match result {
+        Ok(response) => response,
+        // Preserve the ordinary read failures and the absence of this route on
+        // the workspace origin. A PUT elsewhere follows the proxy's mutation
+        // outcome contract without returning any upstream error or snapshot.
+        Err(failure) if !write || (!failure.dispatched && failure.status == StatusCode::NOT_FOUND) =>
+            failure.status.into_response(),
+        Err(failure) => {
+            let mut response = failure.response(true);
+            response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+            response
+        }
+    }
+}
+
+async fn manage_request(app: Arc<App>, level: String, plugin: String, request: Request)
+    -> std::result::Result<Response, ForwardFailure>
 {
     let scope = Scope::new(app, level, None, &request)?;
-    if !identifier(&plugin) { return Err(INVALID); }
+    if !identifier(&plugin) { return Err(INVALID.into()); }
     let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
     let write = request.method() == Method::PUT;
     let input = if write {
         if unique_header(request.headers(),"content-type")
             .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
-        { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE); }
+        { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE.into()); }
         let bytes = timeout(std::time::Duration::from_secs(30), to_bytes(request.into_body(), REQUEST_LIMIT))
             .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
         Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| INVALID)?)
@@ -467,7 +490,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
     let limit_change = input.as_ref().is_some_and(|body| includes_limit(body, &target.settings));
     let confirming = input.as_ref().is_some_and(|body| body.get("confirmation").is_some());
     if let Some(body) = input {
-        if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID); }
+        if !valid_document(&body, &target.settings, true, &scope.level) { return Err(INVALID.into()); }
         upstream = upstream.json(&body);
     } else if scope.level == "organization" {
         upstream = upstream.header("X-FP-Include-Inherited", "server");
@@ -475,31 +498,64 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Pa
             upstream = upstream.header("X-FP-Include-Shared-Books", "count");
         }
     }
-    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
+    // Once a request has been dispatched the application may have committed it
+    // even if the response is lost. Keep the transport status but never imply
+    // that a mutation was refused before dispatch.
+    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await
+        .map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))?;
     // Do not disclose a snapshot or conflict after a grant, session or candidate changed.
-    if let Some(target) = &change { target.permission(&scope).await?; }
-    read.permission(&scope).await?;
-    let (status, body) = result?;
+    if let Some(target) = &change {
+        target.permission(&scope).await.map_err(ForwardFailure::after_dispatch)?;
+    }
+    read.permission(&scope).await.map_err(ForwardFailure::after_dispatch)?;
+    let (status, body) = result.map_err(ForwardFailure::after_dispatch)?;
     match status {
         StatusCode::OK => {
-            let mut result = managed_reply(body, &read.settings, &scope.level, write)?;
+            let mut result = managed_reply(body, &read.settings, &scope.level, write)
+                .map_err(ForwardFailure::after_dispatch)?;
             // Only the deployment can name the other origin. Never take a
             // destination from the application's response or declaration.
             if scope.level == "organization" && read.settings.iter().any(|s| s["editor"] == "application") {
-                result["workspaceOrigin"] = json!(scope.app.application_origin.as_deref().ok_or(UNAVAILABLE)?);
+                result["workspaceOrigin"] = json!(scope.app.application_origin.as_deref()
+                    .ok_or(ForwardFailure::after_dispatch(UNAVAILABLE))?);
             }
             Ok(reply(status, result))
         },
         StatusCode::CONFLICT if write && valid_conflict(&body, &scope.level)
             && (confirming || body["code"] != "STALE_CONFIRMATION")
             && (limit_change || body.get("confirmation").is_none()) => Ok(reply(status, body)),
-        _ => Err(UNAVAILABLE),
+        _ => Err(ForwardFailure::after_dispatch(UNAVAILABLE)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn managed_write_failures_distinguish_dispatch_without_disclosing_values() {
+        for (status, dispatched, expected) in [
+            (UNAVAILABLE, false, "OPERATION_NOT_DISPATCHED"),
+            (DENIED, false, "OPERATION_DENIED"),
+            (INVALID, false, "OPERATION_NOT_DISPATCHED"),
+            (UNAVAILABLE, true, "OPERATION_OUTCOME_UNKNOWN"),
+            (DENIED, true, "OPERATION_OUTCOME_UNKNOWN"),
+            (INVALID, true, "OPERATION_OUTCOME_UNKNOWN"),
+        ] {
+            let failure = if dispatched { ForwardFailure::after_dispatch(status) } else { status.into() };
+            let response = managed_response(true, Err(failure));
+            assert_eq!(response.status(), status);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"code":expected}));
+        }
+        for (write, status, dispatched) in [(false, DENIED, true), (true, StatusCode::NOT_FOUND, false)] {
+            let failure = if dispatched { ForwardFailure::after_dispatch(status) } else { status.into() };
+            let response = managed_response(write, Err(failure));
+            assert_eq!(response.status(), status);
+            assert!(to_bytes(response.into_body(), 1024).await.unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn diagnosis_requires_one_marker_per_private_setting_and_no_untrusted_fields() {

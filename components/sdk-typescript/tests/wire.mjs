@@ -228,6 +228,31 @@ test('managed application settings use only the administrative path and the sele
   } finally { globalThis.fetch = previous }
 })
 
+test('managed settings mutations expose unknown outcomes without an automatic retry', async () => {
+  const {shell} = await import('../dist/index.js')
+  const previous = globalThis.fetch
+  const params = {level:'organization',organization:'org-work',plugin:'org.example.notes',
+    body:{revision:1,requestId:'0d2712d5-2ade-4d97-ad81-b01e892e810b',values:{'org.example.notes.flag':false}}}
+  const calls = []
+  try {
+    for (const [status, code] of [[503,'OPERATION_NOT_DISPATCHED'],[403,'OPERATION_DENIED'],
+      [503,'OPERATION_OUTCOME_UNKNOWN'],[403,'OPERATION_OUTCOME_UNKNOWN']]) {
+      globalThis.fetch = async (path, options) => {
+        calls.push(JSON.parse(options.body))
+        return Response.json({code},{status})
+      }
+      await assert.rejects(shell.writeManagedSettings(params), error =>
+        error instanceof ApiError && error.status === status && error.code === code)
+    }
+    globalThis.fetch = async (path, options) => {
+      calls.push(JSON.parse(options.body))
+      return Response.json({snapshot:{revision:2,values:params.body.values},settings:[]})
+    }
+    assert.equal((await shell.writeManagedSettings(params)).snapshot.revision,2)
+    assert.deepEqual(calls, Array(5).fill(params.body))
+  } finally { globalThis.fetch = previous }
+})
+
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
