@@ -12,7 +12,7 @@
   function applicationIcon(pluginId: string) {
     return Object.hasOwn(applicationIcons, pluginId) ? applicationIcons[pluginId as keyof typeof applicationIcons] : 'applications'
   }
-  import { mount as mountComponent, onMount, unmount as unmountComponent, untrack } from 'svelte'
+  import { mount as mountComponent, onMount, tick, unmount as unmountComponent, untrack } from 'svelte'
   import ContextualActions from './ContextualActions.svelte'
   import {actionsFor, prepareDispatch, providersFor, type ActionCatalog} from './contextual-actions'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
@@ -56,6 +56,7 @@
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {importApplication} from './application-module'
+  import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
   type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
@@ -358,6 +359,12 @@
     changeOrganization(next)
     closeMobileNavigation()
   }
+  // The teardown of applications that were open.
+  let closing: Promise<unknown> = Promise.resolve()
+  /** The caller has already withdrawn the application; its teardown may still store unsaved edits. */
+  function reloadPage() {
+    void reloadWhenClosed(tick().then(() => closing), () => window.location.reload())
+  }
   function changeOrganization(next: string) {
     if (next === organization) return
     organization = next
@@ -365,7 +372,7 @@
     auditCursor = 0
     auditFilter = {}
     try { sessionStorage.setItem('fp.organization', next) } catch { /* preference is optional */ }
-    if (loaded.size) window.location.reload()
+    if (loaded.size) reloadPage()
   }
   async function load(signal?: AbortSignal) {
     phase = 'loading'
@@ -493,7 +500,7 @@
       } else {
         catalog = []
         actionCatalog = noActions
-        if (refresh.status === 'reload') { window.location.reload(); return }
+        if (refresh.status === 'reload') { reloadPage(); return }
         if (refresh.failure instanceof ApiError && refresh.failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
@@ -690,7 +697,7 @@
     return () => {
       controller.abort()
       host.remove()
-      if (mounted) void Promise.resolve().then(() => mounted?.unmount()).catch(() => {})
+      if (mounted) closing = Promise.allSettled([closing, Promise.resolve().then(() => mounted?.unmount())])
     }
   })
 

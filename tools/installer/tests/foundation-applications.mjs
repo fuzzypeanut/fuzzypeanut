@@ -319,6 +319,10 @@ const created = async (api, plugin, title) => (await api('POST', plugin, '/resou
 // Each adapter prepares one shared file, edits it as member INDEX with edit number K (from 1), and reads in a page the
 // newest edit number of every editor. `editors` of the six members edit; the others only watch. `draft` takes the local
 // recovery draft that the application offers after a page reload, and `holds` tells whether content has an edit.
+// `sent` lists the edit numbers of member INDEX in the body of a write, and `kept` tells whether a draft has an edit or,
+// where edits replace each other, a newer one.
+// The editors look for a draft for up to 120 s while the service is away.
+const draftSearch = 125_000
 const adapters = {
   Documents: {
     plugin: 'documents', editors: 6,
@@ -375,6 +379,8 @@ const adapters = {
     },
     content: async (api, id) => JSON.stringify((await api('GET', 'documents', '/documents?id=' + id)).content),
     holds: (content, index, k) => content.includes(`edit${index}x${k};`),
+    kept: (draft, index, k) => draft.includes(`edit${index}x${k};`),
+    sent: (body, index) => [...body.matchAll(/edit(\d)x(\d+);/g)].filter(([, editor]) => Number(editor) === index).map(([, , k]) => Number(k)),
     // Every edit stays in the document, once.
     async stored(api, id, counts) {
       const text = JSON.stringify((await api('GET', 'documents', '/documents?id=' + id)).content)
@@ -448,6 +454,18 @@ const adapters = {
     holds(content, index, k) {
       const cell = (row, column) => JSON.parse(content).sheets[0].cells.find(([r, c]) => r === row && c === column)?.[2]
       return cell(2 + k % 20, index)?.f === `J${k + 1}*${k}` && Math.floor((cell(1, index)?.v ?? -1) / 100 ** index) === k % 100
+    },
+    // The next edit replaces the counter, so a draft with a newer counter and the formula of this edit has it too.
+    kept(draft, index, k) {
+      const cell = (row, column) => JSON.parse(draft).sheets[0].cells.find(([r, c]) => r === row && c === column)?.[2]
+      const counter = Math.floor((cell(1, index)?.v ?? NaN) / 100 ** index)
+      return cell(2 + k % 20, index)?.f === `J${k + 1}*${k}` && (counter - k % 100 + 100) % 100 < 50
+    },
+    // A write has only changed cells. The counter is typed last, so it completes its edit and the ones before.
+    sent(body, index) {
+      const written = [...body.matchAll(/"J\d+\*(\d+)"/g)].map(([, k]) => Number(k))
+      const newest = Math.max(...written.filter(k => new RegExp(`"v":${(k % 100) * 100 ** index}[,}]`).test(body)))
+      return written.filter(k => k <= newest)
     },
     async stored(api, id, counts) {
       const {content} = await api('GET', 'spreadsheets', '/workbooks?id=' + id)
@@ -524,7 +542,7 @@ const adapters = {
       return newest
     }),
     status: page => page.getByTestId('save-state').textContent({timeout: 1000}).catch(() => ''),
-    async draft(page, wait, undisturbed, api, id) {
+    async draft(page, wait, undisturbed, api, id, member) {
       const offer = page.getByRole('button', {name: 'Discard local draft', exact: true})
       if (!await appears(offer, wait, undisturbed)) return null
       // The draft can be restored while the server has no newer revision. Otherwise it can only be downloaded.
@@ -538,7 +556,7 @@ const adapters = {
         // Thrown again at the end of the run: restoring a draft must not undo what other members saved.
         if (after.some((k, index) => k < before[index])) this.reverted = `a restored draft took back saved edits: ${before} became ${after}`
         this.restored = (this.restored ?? 0) + 1
-        return null
+        return JSON.stringify(await api('GET', 'presentations', `/decks?id=${id}&part=slide:sustained-${member}`))
       }
       const draft = await downloaded(page, page.getByRole('button', {name: 'Download local draft', exact: true}))
       await offer.click()
@@ -546,6 +564,8 @@ const adapters = {
     },
     content: async (api, id, index) => JSON.stringify(await api('GET', 'presentations', `/decks?id=${id}&part=slide:sustained-${index}`)),
     holds: (content, index, k) => content.includes(`edit-${index}-${k};`),
+    kept: (draft, index, k) => Number(new RegExp(`edit-${index}-(\\d+);`).exec(draft)?.[1] ?? 0) >= k,
+    sent: (body, index) => [...body.matchAll(/edit-(\d)-(\d+);/g)].filter(([, editor]) => Number(editor) === index).map(([, , k]) => Number(k)),
     async stored(api, id, counts) {
       const missing = []
       for (const [index, count] of counts.entries()) {
@@ -568,6 +588,9 @@ async function sustain(name, adapter, seconds, restart) {
   const browser = await chromium.launch({args: ['--no-sandbox', '--disable-dev-shm-usage']})
   const events = []
   const log = text => { events.push(`${new Date().toISOString()} ${text}`) }
+  // The first successful write that carried each edit, and every change of each member's save status.
+  const acknowledged = {}
+  const saveStates = Array.from({length: 6}, () => [])
   try {
     const people = (await accounts()).slice(0, 6)
     const contexts = await Promise.all(people.map(person => newContext(browser, person)))
@@ -578,6 +601,12 @@ async function sustain(name, adapter, seconds, restart) {
       page.on('response', response => {
         if (response.status() >= 400 && response.url().includes('org.fuzzypeanut.' + adapter.plugin)) {
           log(`member ${index} HTTP ${response.status()} ${response.request().method()} ${new URL(response.url()).pathname.split('.').at(-1)}`)
+        } else if (response.status() < 300 && response.request().method() !== 'GET' && response.url().includes('/plugins/org.fuzzypeanut.' + adapter.plugin)) {
+          const written = adapter.sent(response.request().postData() ?? '', index)
+          if (written.length) void response.json().catch(() => ({})).then(({accepted, revision}) => {
+            if (accepted === false) return
+            for (const k of written) acknowledged[`${index}-${k}`] ??= {clock: Date.now(), revision}
+          })
         }
       })
     })
@@ -597,10 +626,11 @@ async function sustain(name, adapter, seconds, restart) {
     const edits = []
     // The Shell reloads the page when it cannot confirm the application within its time limit.
     const reloads = []
-    const reloadedAt = pages.map(() => 0)
     const interrupted = pages.map(() => false)
+    // At once when the new page replaces the old one: its `load` event can come seconds after the editor is usable.
     pages.forEach((page, index) => {
-      page.on('load', () => {
+      page.on('framenavigated', frame => {
+        if (frame !== page.mainFrame()) return
         reloads.push(index)
         interrupted[index] = true
         log(`member ${index} page reloaded`)
@@ -611,7 +641,10 @@ async function sustain(name, adapter, seconds, restart) {
     const recovered = []
     const lost = []
     const divided = []
-    const drafted = pages.map(() => 0)
+    // Acknowledged by the server, and gone at a reload. Nothing excuses this, not even a draft.
+    const vanished = []
+    const drafted = pages.map(() => new Set())
+    const shown = page => page.evaluate(() => performance.timeOrigin)
     const resume = async index => {
       if (!interrupted[index]) return
       interrupted[index] = false
@@ -629,29 +662,50 @@ async function sustain(name, adapter, seconds, restart) {
           }
         })()])
         if (index >= adapter.editors || !counts[index]) return
-        // The old page stays usable until the answer for the new one arrives.
-        reloadedAt[index] = await page.evaluate(() => Math.round(performance.timeOrigin + performance.getEntriesByType('navigation')[0].responseStart))
+        // The old page stays on screen until the answer for the new one arrives.
+        const [origin, replaced] = await page.evaluate(() => [performance.timeOrigin,
+          Math.round(performance.timeOrigin + performance.getEntriesByType('navigation')[0].responseStart)])
         // Only the newest edit of an editor stays in a slide; a document or ledger keeps earlier ones too.
         const mine = edits.filter(edit => edit.index === index).slice(name === 'Presentations' ? -1 : -10)
         const unsaved = async () => {
+          const asked = Date.now()
           const content = await adapter.content(api, id, index)
           const saved = mine.findLast(edit => adapter.holds(content, index, edit.k))?.k ?? 0
-          return mine.filter(edit => edit.k > saved)
+          const rest = mine.filter(edit => edit.k > saved)
+          for (const {k} of rest) {
+            const answer = acknowledged[`${index}-${k}`]
+            if (answer?.clock < asked && !vanished.includes(`${index}-${k}`)) {
+              vanished.push(`${index}-${k}`)
+              log(`member ${index} edit ${k} VANISHED: acknowledged at revision ${answer.revision}, not in the stored file`)
+            }
+          }
+          return rest
         }
-        // The offer can take a while if the service is still busy. Without an unsaved edit there may be none.
-        const draft = await adapter.draft(page, (await unsaved()).length ? 45000 : 2000, undisturbed, api, id)
-        // The draft is the whole file, so it has every edit up to the newest one in it. The member keeps it: another
-        // reload can come before they have entered everything again.
-        if (draft) drafted[index] = Math.max(drafted[index], mine.findLast(edit => adapter.holds(draft, index, edit.k))?.k ?? 0)
+        // The offer can take a while if the service is still busy. Without an unsaved edit there may be none. An older
+        // draft is offered after the newest one, so the member looks on until every edit is found or no offer is left.
+        const search = Date.now()
+        let previous
+        for (let wait = (await unsaved()).length ? draftSearch : 2000; ; wait = 2000) {
+          const draft = await adapter.draft(page, wait, undisturbed, api, id, index)
+          // The member keeps the draft: another reload can come before they have entered everything again.
+          if (draft) for (const edit of mine) if (adapter.kept(draft, index, edit.k)) drafted[index].add(edit.k)
+          if (!draft || draft === previous || (await unsaved()).every(edit => drafted[index].has(edit.k))) break
+          previous = draft
+        }
         const again = await unsaved()
         undisturbed()
         for (const edit of again) {
-          const kept = edit.k <= drafted[index]
+          // The member typed it in this page, which is still open and must save it by itself.
+          if (edit.origin === origin) { log(`member ${index} edit ${edit.k} was typed after the reload and is not saved yet`); continue }
+          const kept = drafted[index].has(edit.k)
           const list = kept ? recovered : edit.divided ? divided : lost
           if (!list.includes(`${index}-${edit.k}`)) list.push(`${index}-${edit.k}`)
-          log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'it came while typing' : `LOST, entered ${reloadedAt[index] - edit.clock} ms before the page was replaced`}`)
+          const states = saveStates[index].filter(([at]) => at > edit.clock - 1000 && at < replaced).map(([at, text]) => `${at - edit.clock} ms ${text}`)
+          log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'the page was replaced while it was typed' : 'LOST'}; `
+            + `entered ${replaced - edit.clock} ms before the page was replaced; ${acknowledged[`${index}-${edit.k}`] ? 'acknowledged' : 'never acknowledged'}; `
+            + `save status around it: ${states.join(', ') || 'no change'}; searched ${Date.now() - search} ms for drafts`)
           await adapter.edit(page, index, edit.k)
-          Object.assign(edit, {at: performance.now(), clock: Date.now(), kind: 'recovered', divided: false, seen: {}})
+          Object.assign(edit, {at: performance.now(), clock: Date.now(), kind: 'recovered', divided: false, origin, seen: {}})
         }
       } catch (error) {
         log(`member ${index} resume: ${error.message.split('\n')[0]}`)
@@ -678,6 +732,7 @@ async function sustain(name, adapter, seconds, restart) {
         }
         if (newest) seen[index] = newest
         const status = await adapter.status(page).catch(() => '')
+        if (status && status !== saveStates[index].at(-1)?.[1]) saveStates[index].push([Date.now(), status])
         if (/could\s?n.t|could not|offline|error|recovery|changed in/i.test(status ?? '')) trouble[status] = (trouble[status] ?? 0) + 1
         await sleep(150)
       }
@@ -690,13 +745,14 @@ async function sustain(name, adapter, seconds, restart) {
     const type = async (index, kind) => {
       const k = counts[index] + 1
       const page = pages[index]
-      const shown = () => page.evaluate(() => performance.timeOrigin)
-      const before = await shown()
+      const before = await shown(page)
+      // The page was replaced since the member last looked: first the draft, then the next edit.
+      if (interrupted[index]) throw new Error('the page reloaded before the edit')
       await adapter.edit(page, index, k)
       counts[index] = k
-      const edit = {index, k, at: performance.now(), clock: Date.now(), kind, seen: {}}
+      const edit = {index, k, at: performance.now(), clock: Date.now(), kind, origin: before, seen: {}}
       // A reload in the middle of the keystrokes: the application never had the whole edit.
-      edit.divided = await shown().then(after => after !== before, () => true)
+      edit.divided = await shown(page).then(after => after !== before, () => true)
       edits.push(edit)
       return edit
     }
@@ -756,14 +812,15 @@ async function sustain(name, adapter, seconds, restart) {
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
     const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
-      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, recovered: recovered.length, divided: divided.length, lost: lost.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
+      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, recovered: recovered.length, divided: divided.length, lost: lost.length, vanished: vanished.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
-    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, events,
+    await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, recovered, divided, lost, vanished, events, saveStates, acknowledged,
       edits: edits.map(({seen, ...edit}) => ({...edit, at: undefined, seen}))}, null, 1))
     for (const [index, page] of pages.entries()) if (index === 0 || undelivered.length) await page.screenshot({path: `/evidence/office-${name.toLowerCase()}-${index}.png`}).catch(() => {})
     const problems = [...missing.slice(0, 5).map(item => 'not stored: ' + item), ...undelivered.slice(0, 5).map(item => 'not shown: ' + item)]
     if (adapter.reverted) problems.push(adapter.reverted)
     if (lost.length) problems.push(`lost at a page reload: ${lost.join(', ')}`)
+    if (vanished.length) problems.push(`acknowledged by the server and gone at a page reload: ${vanished.join(', ')}`)
     if (repeated) problems.push(`${repeated} repeated edits`)
     if (recoveries.length !== adapter.editors) problems.push(`${adapter.editors - recoveries.length} disconnected edits needed more input or were lost`)
     if (problems.length) throw new Error(`${name}: ${problems.join('; ')}`)
