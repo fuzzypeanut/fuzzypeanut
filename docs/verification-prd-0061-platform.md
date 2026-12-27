@@ -34,7 +34,7 @@ Limits of this evidence: the chart still runs one replica of each service, and `
 
 The first two have regression tests in `components/gateway/src/main.rs` (43 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
 
-The hosted job failed a second time on `c450616`, in the test script and not the product: `head -1` closed the pipe of a `kubectl` command and the script stopped with exit 141 before the replica losses. It now asks for one name.
+The hosted job failed a second time on `c450616`, in the test script and not the product: `head -1` closed the pipe of a `kubectl` command and the script stopped with exit 141 before the replica losses. It now asks for one name. A third time, on `f4f0399`, every replica-loss measurement passed, but the last browser check used a `kubectl port-forward` that most likely ended with the stopped Gateway Pod. The script now opens it again first.
 
 ## Replacement of all seven applications
 

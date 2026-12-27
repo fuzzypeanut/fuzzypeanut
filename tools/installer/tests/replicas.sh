@@ -263,6 +263,8 @@ sleep 20
 observe_stop
 observe outages /state/load.json "${events[@]}" | tee -a "$results"
 observe verify /state/load.json | tee -a "$results"
+# kubectl port-forward stays with one Pod, which may have been the stopped one. forward waits until both Shells answer.
+forward
 browser verify
 pass 'clients kept or regained service after the loss of one replica of each service and of PostgreSQL; no failure was reported as a denial, and no acknowledged write was lost or repeated'
 echo "PASS multi-replica recovery and revocation on Restricted K3s, $replicas replicas" | tee -a "$results"
