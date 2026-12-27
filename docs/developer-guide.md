@@ -4,14 +4,14 @@ This guide is the starting point for working on FuzzyPeanut, or for building an 
 
 ## Repository organization
 
-This repository owns the platform. Use the [application and provider repositories](traceability.md#application-and-provider-repositories) for their source, migrations, packaging and tests. Any remaining application directories here are frozen during extraction. Components never import one another's internal code or query one another's databases.
+This repository owns the platform. Use the [application and provider repositories](traceability.md#application-and-provider-repositories) for their source, migrations, packaging and tests. Components never import one another's internal code or query one another's databases.
 
 | Path | Contents |
 | --- | --- |
 | `components/identity`, `components/authorization`, `components/audit` | Accounts and sessions, permissions and groups, append-only audit. [fp-auth](https://github.com/fuzzypeanut/fp-auth) owns native credentials. |
 | `components/gateway`, `components/shell` | Rust HTTPS Gateway plus the Svelte Application and Administrative Shells |
 | `components/registry`, `components/deployment-controller` | Signed package catalog, approvals, execution fencing; the controller that runs workloads on Compose or Kubernetes |
-| [Contacts](https://github.com/fuzzypeanut/contacts), [Calendar](https://github.com/fuzzypeanut/calendar), [Files](https://github.com/fuzzypeanut/files), [Mail](https://github.com/fuzzypeanut/mail), `components/documents`, `components/spreadsheets`, `components/presentations` | The platform uses standalone Contacts, Calendar, Files and Mail revisions pinned in `compat/suite.json`. PRD 0052 R-7 tracks removal of the other transitional copies. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests. |
+| [Standalone suite components](../compat/suite.json): [Contacts](https://github.com/fuzzypeanut/contacts), [Calendar](https://github.com/fuzzypeanut/calendar), [Files](https://github.com/fuzzypeanut/files), [Mail](https://github.com/fuzzypeanut/mail), [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets), [Presentations](https://github.com/fuzzypeanut/presentations) | `compat/suite.json` selects the application revisions the installer uses. Each application owns its backend, migrations, frontend module, public contracts, packaging and tests in its own repository. |
 | `components/design-system` | Shared Svelte components, tokens and workspace styles used by first-party apps |
 | `components/sdk-rust`, `sdk-python`, `sdk-typescript` | Public SDKs |
 | `components/deploy` | Compose files, Helm charts, the development deployment scripts and infrastructure tests |
@@ -99,7 +99,7 @@ Other entry points include:
 - [Mail service tests](https://github.com/fuzzypeanut/mail/blob/main/tests/run.sh)
 - `tests/run.sh` in [fuzzypeanut/contacts](https://github.com/fuzzypeanut/contacts)
 - `bash tools/distribution/qualify-ci.sh service calendar`
-- `components/documents/tests/run-backend.sh`
+- `bash tools/distribution/qualify-ci.sh service documents` invokes the tests from the selected Documents revision.
 - `components/gateway/tests/run-tls.sh`
 - `components/shell/tests/run-browser.sh`
 

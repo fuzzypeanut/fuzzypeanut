@@ -27,3 +27,61 @@ if ! grep -q 'failed to satisfy license requirements' <<<"$log" || ! grep -q 'GP
     exit 1
 fi
 echo 'seeded GPL-3.0-only crate: refused'
+
+# Every pinned repository must supply its own build and notice inputs.
+jq -er '.components[] | .image // (.id | ltrimstr("org.fuzzypeanut."))' compat/suite.json | sort >"$out/pins"
+awk '$2 == "@suite" && $3 == "Dockerfile" { print $1 }' tools/distribution/images.tsv | sort >"$out/contexts"
+diff -u "$out/pins" "$out/contexts"
+
+# A repository root with its own NOTICE and no platform tree.
+app="$out/example"
+mkdir "$app"
+cp LICENSE "$app/"
+if log=$(bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/incomplete" 2>&1); then
+    echo 'FAIL: a standalone project without its own NOTICE produced a notice bundle' >&2
+    exit 1
+fi
+grep -q 'NOTICE' <<<"$log"
+printf 'Standalone example\n' >"$app/NOTICE"
+bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/bundle"
+cmp "$app/LICENSE" "$out/bundle/LICENSE"
+cmp "$app/NOTICE" "$out/bundle/NOTICE"
+cp tools/distribution/tests/notice-policy/components/seeded/Cargo.toml "$app/"
+if log=$(bash tools/distribution/notices.sh --standalone "$app" example amd64 "$out/missing" 2>&1); then
+    echo 'FAIL: a standalone Rust project without its lockfile produced a notice bundle' >&2
+    exit 1
+fi
+grep -q 'Cargo.lock' <<<"$log"
+echo 'PASS standalone and core inventory, independent notices and required Rust lockfile'
+
+# The developer path reads the plugin's own commit and cannot silently omit its web inventory.
+builder=$PWD/tools/distribution/build-plugin.sh
+cp tools/distribution/tests/notice-policy/components/seeded/{Dockerfile,Cargo.lock} "$app/"
+cp "$app/Dockerfile" "$app/Web.Dockerfile"
+(
+    cd "$app"
+    git init -q
+    git add .
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -q -s -m 'Web plugin fixture'
+    # Neither an uncommitted config nor a missing config is part of the signed source.
+    printf 'export default {}\n' >vite.config.ts
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" 2>&1); then
+        echo 'FAIL: accepted a Web.Dockerfile without a notice configuration' >&2
+        exit 1
+    fi
+    grep -q 'Web.Dockerfile and its Vite' <<<"$log"
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" vite.config.ts 2>&1); then
+        echo 'FAIL: accepted an uncommitted Vite configuration' >&2
+        exit 1
+    fi
+    grep -q 'configuration in the committed tree' <<<"$log"
+    sed -i 's/^license = .*/license-file = "LICENSE"/' Cargo.toml
+    git add Cargo.toml vite.config.ts
+    git -c user.name=Fixture -c user.email=fixture@example.invalid commit --no-gpg-sign -q -s -m 'File license fixture'
+    if log=$(bash "$builder" example-org/example amd64 "$out/image" vite.config.ts 2>&1); then
+        echo 'FAIL: accepted an image without an SPDX label' >&2
+        exit 1
+    fi
+    grep -q 'needs an SPDX expression in package.license' <<<"$log"
+)
+echo 'PASS standalone image builds require the committed web notice inputs'

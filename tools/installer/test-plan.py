@@ -9,6 +9,11 @@ from plan import CORE, DEPENDENCIES, INFRASTRUCTURE, resolve
 
 
 class SuitePlan(unittest.TestCase):
+    def test_installer_follows_the_verified_plan(self):
+        assignments = [line for line in Path(__file__).with_name("suite.sh").read_text().splitlines()
+                       if line.startswith("apps=(")]
+        self.assertEqual(assignments, ["apps=(" + " ".join(DEPENDENCIES) + ")"])
+
     def setUp(self):
         digest = "sha256:" + "a" * 64
         refs = {name: f"ghcr.io/fuzzypeanut/{name}@{digest}" for name in CORE | DEPENDENCIES.keys()}
@@ -33,6 +38,17 @@ class SuitePlan(unittest.TestCase):
         order = [entry["application"] for entry in resolve(self.suite, "amd64")["activation"]]
         self.assertIn("contacts", DEPENDENCIES["calendar"])
         self.assertLess(order.index("contacts"), order.index("calendar"))
+
+    def test_files_precedes_each_office_editor(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(architecture=arch):
+                activation = resolve(self.suite, arch)["activation"]
+                order = [entry["application"] for entry in activation]
+                providers = {entry["application"]: entry["providers"] for entry in activation}
+                self.assertEqual(providers["files"], [])
+                for editor in ("documents", "spreadsheets", "presentations"):
+                    self.assertIn("files", providers[editor])
+                    self.assertLess(order.index("files"), order.index(editor))
 
     def test_published_release_fields(self):
         digest = "sha256:" + "b" * 64

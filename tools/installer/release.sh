@@ -269,6 +269,34 @@ manifest_references() {
         "$store/blobs/sha256/${1#sha256:}"
 }
 
+# A signed index can offer another build of the same version. The package
+# candidate is Registry's canonical digest, distinct from the raw JSON blob.
+release_check_package() {
+    local registry=$1 plan=$2 app=$3 selection=$4 arch=$5 version candidate image digest manifest actual
+    version=$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .version' "$plan") ||
+        fail "Refused: the signed plan lacks $app."
+    candidate=$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$plan")
+    image=$(jq -er --arg app "$app" '.images[$app]' "$plan")
+    digest=$(jq -er '.version.manifest.digest' <<<"$selection")
+    release_blob "$digest"
+    manifest=$store/blobs/sha256/${digest#sha256:}
+    [[ "$(sha256sum "$manifest" | cut -d' ' -f1)" == "${digest#sha256:}" ]] ||
+        fail "Refused: the cached manifest for $app differs from the signed source index."
+    actual=$(docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+        --user "$(id -u):$(id -g)" -v "$manifest:/manifest.json:ro" -v "$store/trust.json:/trust.json:ro" \
+        "$registry" verify-signature /manifest.json /trust.json) ||
+        fail "Refused: the Registry could not verify the published $app package."
+    [[ "$actual" == "$candidate" ]] || fail "Refused: the $app package candidate differs from suite.json."
+    jq -e --arg id "org.fuzzypeanut.$app" --arg version "$version" --arg image "$image" --arg arch "$arch" \
+        --slurpfile package "$manifest" '
+        .version.images as $images | $package[0] as $p |
+        $p.id == $id and $p.version == $version and ($p.services | length) == 1 and ($images | length) == 1 and
+        $p.services[0].image.repository == $images[0].repository and
+        $p.services[0].image.digest == $images[0].index.digest and
+        ($images[0].repository + "@" + $images[0].platforms[$arch]) == $image' <<<"$selection" >/dev/null ||
+        fail "Refused: the $app package metadata or $arch image differs from suite.json."
+}
+
 # Fetches, verifies and loads this installer's release; the applications' blobs stay in FP_HOME/release. The verified
 # plan is prepared in DIRECTORY/verified-plan (FP_HOME when installing; update prepares the new release's beside it).
 # This installer's bundle and suite.json are kept in FP_HOME/installers/VERSION, from which rollback restores it.
@@ -299,10 +327,19 @@ release_fetch() {
     # VERSION_REVOKED for a pinned version the publisher revoked.
     summary=$(verify_index) ||
         fail "Refused: the source index from $tree is not signed by the official index key, or has expired ($(cat "$store/index.refusal")). Nothing was installed."
-    while read -r plugin version; do
-        verify_index --select "org.fuzzypeanut.$plugin" "$version" >/dev/null ||
+    release_keys trust >"$store/trust.json" || fail 'Refused: invalid release publisher trust.'
+    local selection raw
+    local -a manifests=()
+    for plugin in "${apps[@]}"; do
+        version=$(jq -er --arg app "$plugin" '.activation[] | select(.application == $app) | .version' "$plan") ||
+            fail "Refused: the signed plan lacks $plugin."
+        selection=$(verify_index --select "org.fuzzypeanut.$plugin" "$version") ||
             fail "Refused: the source index does not offer $plugin $version, which suite.json pins ($(cat "$store/index.refusal")). Nothing was installed."
-    done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
+        release_check_package "fuzzypeanut-registry@${reference#*@}" "$plan" "$plugin" "$selection" "$arch"
+        raw=$(jq -er .version.manifest.digest <<<"$selection")
+        manifests+=("$store/blobs/sha256/${raw#sha256:}")
+    done
+    check_suite_dependencies "fuzzypeanut-registry@${reference#*@}" "${manifests[@]}"
     printf '    source index serial %s, verified\n' "$(jq -r .serial <<<"$summary")"
 
     say 'Loading the platform and infrastructure images by digest'
