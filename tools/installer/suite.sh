@@ -138,7 +138,7 @@ FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}
 FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 
 # Install order: capability providers before their consumers.
-apps=(contacts documents spreadsheets presentations files mail calendar)
+apps=(contacts files documents spreadsheets presentations mail calendar)
 # shellcheck source=tools/installer/components.sh
 source "$installer/components.sh"
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
@@ -607,6 +607,9 @@ publish() {
         fi
         publish_app "$app"
     done
+    local -a manifests=()
+    for app in "${apps[@]}"; do manifests+=("$FP_SECRETS_DIR/operator/$app-manifest.json"); done
+    check_suite_dependencies "fuzzypeanut-registry:$FP_SUITE_TAG" "${manifests[@]}"
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
     key=$(cat "$state/index-fingerprint")
     [[ -f "$state/source-index" ]] && read -r serial recorded signer <"$state/source-index"
@@ -745,6 +748,19 @@ source_applications() {
     directory
 }
 
+# Reconciles one installed workload. Right after a start the Registry can refuse a connection or answer 503 for a
+# moment; only that answer is tried again, so that start does not leave an application stopped.
+reconcile_connected() {
+    local request=$1 fence=$2 attempt answer
+    for attempt in 1 2 3 4 5; do
+        if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
+        [[ "$answer" == *HANDOFF_UNAVAILABLE* && $attempt != 5 ]] || break
+        sleep 3
+    done
+    printf '%s\n' "$answer" >&2
+    return 1
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -759,7 +775,7 @@ reconcile_applications() {
         { read -r fence; read -r _; read -r request; read -r _; read -r approved; } <"$state/workload-$app"
         seen[$request]=1
         prepare_image "$app" "$approved" "${1:-$FP_SUITE_TAG}"
-        if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+        if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $app $approved")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
@@ -767,7 +783,7 @@ reconcile_applications() {
     done
     while read -r request fence plugin; do
         [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
-        if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null; then
+        if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
