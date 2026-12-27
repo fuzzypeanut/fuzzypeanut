@@ -600,9 +600,6 @@ async function sustain(name, adapter, seconds, restart) {
     const reloadedAt = pages.map(() => 0)
     const interrupted = pages.map(() => false)
     pages.forEach((page, index) => {
-      page.on('request', request => {
-        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) reloadedAt[index] = Date.now()
-      })
       page.on('load', () => {
         reloads.push(index)
         interrupted[index] = true
@@ -632,6 +629,8 @@ async function sustain(name, adapter, seconds, restart) {
           }
         })()])
         if (index >= adapter.editors || !counts[index]) return
+        // The old page stays usable until the answer for the new one arrives.
+        reloadedAt[index] = await page.evaluate(() => Math.round(performance.timeOrigin + performance.getEntriesByType('navigation')[0].responseStart))
         // Only the newest edit of an editor stays in a slide; a document or ledger keeps earlier ones too.
         const mine = edits.filter(edit => edit.index === index).slice(name === 'Presentations' ? -1 : -10)
         const unsaved = async () => {
@@ -650,7 +649,7 @@ async function sustain(name, adapter, seconds, restart) {
           const kept = edit.k <= drafted[index]
           const list = kept ? recovered : edit.divided ? divided : lost
           if (!list.includes(`${index}-${edit.k}`)) list.push(`${index}-${edit.k}`)
-          log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'it came while typing' : `LOST, entered ${reloadedAt[index] - edit.clock} ms before the reload`}`)
+          log(`member ${index} edit ${edit.k} was not saved at the reload: ${kept ? 'in the local draft' : edit.divided ? 'it came while typing' : `LOST, entered ${reloadedAt[index] - edit.clock} ms before the page was replaced`}`)
           await adapter.edit(page, index, edit.k)
           Object.assign(edit, {at: performance.now(), clock: Date.now(), kind: 'recovered', divided: false, seen: {}})
         }

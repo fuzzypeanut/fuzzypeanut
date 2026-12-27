@@ -73,6 +73,12 @@ What the runs show:
 
 Earlier runs failed and led to the fixes below. After those fixes, each target passed on its first run.
 
+**A later Compose run failed.** It used the editor branches after their review fixes and a merge of main (Documents
+`ac71208`, Spreadsheets `de1d096`, Presentations `41a962e`), while other work took the host to a load of 53. Pages reloaded 112
+times. 119 unsaved edits continued from the draft and two did not: one Presentations edit typed 61 ms before the reload,
+and one Spreadsheets edit typed while the page was already being replaced. One edit was interrupted while being typed.
+Everything else passed, and a restored Presentations draft took back no other member's edit. The rerun needs a quiet host.
+
 ## Defects found and fixed
 
 | Defect | Fix |
@@ -94,6 +100,8 @@ Earlier runs failed and led to the fixes below. After those fixes, each target p
 
 ## Remaining limits
 
+- An edit made in the last moments before a page reload can be lost, because the encrypted draft is written just after the
+  edit. The gate fails when this happens.
 - The Registry now holds up to four PostgreSQL connections for each replica instead of two. With three replicas that is up
   to six more. The [platform gates](https://github.com/fuzzypeanut/fuzzypeanut/pull/262) measured 84 of 100 in use, so more replicas need a higher limit.
 - PostgreSQL may use two CPUs on Compose. On a one-CPU host the installer sets `FP_POSTGRES_CPUS=1`; set it yourself when you
