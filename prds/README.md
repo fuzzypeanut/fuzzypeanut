@@ -62,7 +62,7 @@ These are planning baselines. Each milestone must be refined into independently 
 
 ## Conventions
 
-- **Where PRDs live** (since 2026-12-22). A PRD for an application that has its own repository lives there: [Mail](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/prds/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/prds/README.md) and [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/prds/README.md). PRDs for the platform, for several applications, and for Documents, Spreadsheets and Presentations stay here; the Office PRDs move when those applications do ([0052](Todo/0052-component-repositories.md)).
+- **Where PRDs live** (since 2026-12-22). A PRD for an application that has its own repository lives there: [Mail](https://github.com/fuzzypeanut/mail/blob/main/prds/README.md), [Files](https://github.com/fuzzypeanut/files/blob/main/prds/README.md), [Contacts](https://github.com/fuzzypeanut/contacts/blob/main/prds/README.md) and [Calendar](https://github.com/fuzzypeanut/calendar/blob/main/prds/README.md). [Documents](https://github.com/fuzzypeanut/documents/tree/main/prds), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets/tree/main/prds) and [Presentations](https://github.com/fuzzypeanut/presentations/tree/main/prds) hold theirs since 2026-12-27 ([0052](Todo/0052-component-repositories.md)). PRDs for the platform and for several applications stay here.
 - This index covers every repository. Numbers are shared, and the next free one is taken here.
 - `Todo/` holds open PRDs and `Done/` holds closed ones. PRDs keep their numbers. The [execution order](#execution-order) below decides what comes next, not the number.
 - **Definition of done** (owner, 2026-12-13): a PRD moves to `Done/` once its implementation is complete and its CI verification passes. Production release gates belong to [0061](Todo/0061-foundation-release-qualification.md). Manual owner gates are on the [owner checklist](../docs/owner-checklist.md) and do not keep a PRD open.
@@ -96,7 +96,7 @@ All extracted application changes and application-specific regression tests land
 
 ### C. Waiting for the owner to lift a feature freeze
 
-[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
+[0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) Contacts: settings levels and [0071](Todo/0071-office-settings-levels.md) Office: settings levels (both also need 0066), [0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md) Documents Office fidelity and [0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md) Spreadsheets Office fidelity. The settings PRDs come first, because 0066 can't refuse packages without a settings declaration until every first-party application has one.
 
 ### D. Release qualification
 

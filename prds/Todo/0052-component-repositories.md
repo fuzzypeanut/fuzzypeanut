@@ -27,7 +27,7 @@ The components are already independent at runtime: separate builds, data, migrat
 
 - Application Dockerfiles build from the repository root.
 - Their Rust crates take path dependencies on `components/sdk-rust` (and `sdk-rust/office-provider` for the three office applications).
-- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../../tools/installer/web.Dockerfile)).
+- Their frontends copy `components/design-system/src` at build time ([original web.Dockerfile](https://github.com/fuzzypeanut/fuzzypeanut/blob/f66e04b9e221d668262a9145a49ba1249e3d9f59/tools/installer/web.Dockerfile)).
 
 A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
 
@@ -337,4 +337,12 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 release and offline paths | `build-image.sh`, `build-frontend.sh`, `release.sh`, `images.tsv` | `release.yml` dry run and `release-install` (Compose, K3s, mirror) |
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
-**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The pins move only in a pull request whose complete-suite workflows pass.
+
+### 2026-12-27: Office repositories (step 5) and removal of the last copies (R-3, R-7)
+
+The [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) and [Presentations](https://github.com/fuzzypeanut/presentations) repositories start with the public histories of their component directories at platform `8c82ea4`. Each initial tree matched its source Git tree and had one public snapshot root. The initial splits contained 14, 8 and 8 commits. Their pull requests #1 to #3 are merged.
+
+`compat/suite.json` pins all seven applications and `fp-auth`. `components/documents`, `components/spreadsheets`, `components/presentations`, the installer's `web.Dockerfile` and the interim step that hid the copies from CI are removed. Application PRDs 0014 to 0016, 0049 and 0050 moved to their owning repositories. PRDs [0043](0043-office-editors-require-files.md) and 0071 cover several repositories and stay here.
+
+No application or provider source remains under `components/`. Official publication (R-2, R-5), the official source index and `fp-auth` from its signed release (R-6) still wait for PRD 0040.

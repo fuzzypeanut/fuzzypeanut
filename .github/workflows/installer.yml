@@ -98,8 +98,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -182,8 +180,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           # The installer signs locally built images by digest, which requires the containerd image store.
@@ -258,8 +254,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -309,8 +303,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -392,8 +384,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
@@ -464,8 +454,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exclude transitional plugin copies from installer qualification
-        run: bash tools/distribution/platform-only.sh
       - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
         run: |
           if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
