@@ -1767,6 +1767,13 @@ try {
       return code
     }
     assert.equal(await status(), 200)
+    // The Shell shows one message for every refusal; keep the answers themselves for a failure.
+    const refusals = []
+    tab.on('response', async response => {
+      if (response.status() < 400 || !response.url().includes('/api/v1/admin/plugins')) return
+      refusals.push(`${response.request().method()} ${new URL(response.url()).pathname} ${response.status()} `
+        + await response.text().catch(() => ''))
+    })
     await tab.goto(admin)
     const nav = tab.getByRole('navigation', {name: 'Workspace'})
     const organizations = nav.getByRole('combobox', {name: 'Organization'})
@@ -1781,7 +1788,8 @@ try {
     await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
     await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
     await dialog.waitFor({state: 'hidden'})
-    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0)
+    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0,
+      `${name} was not re-enabled: ${refusals.join('; ')}`)
     const deadline = Date.now() + 180000
     while (await status() !== 200) {
       assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
