@@ -138,7 +138,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 
 1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope comes before 0054, which uses it.
 2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
-3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration and [0056](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0056-calendar-provider-migration.md) Calendar migration. Both migrations reuse 0054.
+3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses 0054.
 4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 
 ## Renumbering (2026-12-13)
