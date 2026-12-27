@@ -138,6 +138,14 @@ def main():
         [["replace", "/settings/11/levels", ["server"]]],
         [["add", "/settings/11/perResource", "org.fuzzypeanut.calendar.item"]],
         [["remove", "/settings/11/referenceType"]],
+        [["add", "/settings/2/private", True]],
+        [["remove", "/settings/2/test/inputs"]],
+        [["replace", "/settings/2/test/inputs", []]],
+        [["replace", "/settings/2/test/title", " "]],
+        [["add", "/settings/2/test/path", "/other"]],
+        [["replace", "/settings/2/test/inputs/0/id", "Date"]],
+        [["replace", "/settings/2/test/inputs/0/maxLength", 1001]],
+        [["replace", "/settings/2/test/inputs/1/optional", "yes"]],
         [["replace", "/settings", None]],
     ]
     for patch in invalid_settings:

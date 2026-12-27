@@ -223,6 +223,10 @@ test('managed application settings use only the administrative path and the sele
     await shell.readApplicationDiagnosis({...params,member})
     assert.deepEqual(calls.slice(3),[[diagnostic,'GET',undefined],
       [diagnostic+'?plugin='+params.plugin,'GET',undefined],[diagnostic+'/'+params.plugin,'GET',undefined]])
+    const check = {inputs:{sender:'a@example.test'}}
+    await shell.runApplicationTest({...params,member,setting:params.plugin+'.blocked',body:check})
+    assert.deepEqual(calls.at(-1),[diagnostic+'/'+params.plugin+'/'+params.plugin+'.blocked','POST',check])
+    await assert.rejects(shell.runApplicationTest({...params,member,setting:'../other',body:check}),TypeError)
     await assert.rejects(shell.readApplicationDiagnosis({...params,member:'../other'}),TypeError)
     await assert.rejects(shell.readApplicationDiagnosis({...params,member,plugin:'../other'}),TypeError)
   } finally { globalThis.fetch = previous }
@@ -256,9 +260,9 @@ test('managed settings mutations expose unknown outcomes without an automatic re
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 88,
+    shell: 89,
     appearance: 9,
-    pluginSettings: 8,
+    pluginSettings: 9,
     pluginConfigurationContract: 2
   }
   for (const [name, count] of Object.entries(counts)) {
@@ -299,7 +303,10 @@ test('settings v1 uses the discovered path and the active organization for every
     assert.deepEqual(seen.splice(0),[[path+'/organization','GET',null]])
     await pluginSettings.readEffectiveSettings(params)
     await pluginSettings.readDiagnosisSettings({...params,member})
-    assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null]])
+    const check = {inputs:{topic:'work'}}
+    await pluginSettings.runDiagnosticTest({...params,member,setting:'org.example.notes.topic',body:check})
+    assert.deepEqual(seen,[[path+'/effective','GET',null],[path+'/diagnosis/'+member,'GET',null],
+      [path+'/diagnosis/'+member+'/test/org.example.notes.topic','POST',check]])
     for (const invalid of [path+'?actor=other',path+'/',path+'/../settings','/api/v1/admin/settings',
       '/api/v1/plugins/org.example.notes/export','//other.invalid/settings']) {
       assert.throws(()=>pluginSettings.writePersonalSettings({...params,path:invalid,body}),TypeError)

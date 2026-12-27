@@ -62,4 +62,6 @@ For private organization records managed in the application, declare [`editor: "
 
 For a computed number such as storage used by a member, declare `"readOnly": true` with `type: "number"` and `levels: ["personal"]`. The declaration carries no value. See [read-only values](settings/README.md#read-only-values).
 
+Add a `test` to a setting that is not private to let an administrator check it for one member. It has a title, a description and 1 to 8 text `inputs` with unique IDs. See [diagnostic tests](settings/README.md#diagnostic-tests).
+
 Mark private settings with `"private": true`. The diagnostic service must withhold private values. Values, secrets, destinations and permissions do not belong in these declarations. A declaration grants no access and does not publish a route. Existing application configuration v1 remains available during migration. The [synthetic fixture](fixtures/settings-declarations.json) exercises all value types.

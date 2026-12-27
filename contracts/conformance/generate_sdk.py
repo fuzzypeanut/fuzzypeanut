@@ -27,11 +27,11 @@ CONTRACTS = {
                          "base": "servers", "operations": 11},
     "recipient_discovery": {"spec": "contracts/recipient-discovery/v1.openapi.json", "sdks": ("rs", "py"),
                             "base": "absolute", "operations": 0},
-    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 88},
+    "shell": {"spec": "contracts/shell/v1.openapi.yaml", "sdks": ("ts",), "base": "absolute", "operations": 89},
     "appearance": {"spec": "contracts/shell/appearance-v1.openapi.yaml", "sdks": ("ts",), "base": "absolute",
                    "operations": 9},
     "plugin_settings": {"spec": "contracts/settings/v1.openapi.json", "sdks": ("ts",),
-                        "base": "settings", "operations": 8},
+                        "base": "settings", "operations": 9},
     "plugin_configuration": {"spec": "contracts/plugin-configuration/v1.openapi.yaml", "sdks": ("ts",),
                              "base": "replace", "operations": 2},
 }

@@ -6,10 +6,11 @@ def check_settings(api, vectors):
     paths = api["paths"]
     assert api["security"] == [{"workloadDelegation": []}]
     assert set(paths) == {"/settings/" + name for name in
-                          ("server", "organization", "personal", "effective", "diagnosis/{member}")}
+                          ("server", "organization", "personal", "effective", "diagnosis/{member}",
+                           "diagnosis/{member}/test/{setting}")}
     for path, operations in paths.items():
         writable = path.endswith(("/server", "/organization", "/personal"))
-        assert set(operations) == ({"get", "put"} if writable else {"get"})
+        assert set(operations) == ({"get", "put"} if writable else {"post"} if "/test/" in path else {"get"})
         for operation in operations.values():
             assert "security" not in operation
             assert "403" in operation["responses"]
@@ -133,6 +134,20 @@ def check_settings(api, vectors):
         assert not schemas["Diagnosis"].is_valid({"values": {setting: {**marker, **records}}})
         for key in ("value", "source", "entries", "count", "byResource"):
             assert not schemas["Diagnosis"].is_valid({"values": {setting: dict(marker, **{key: "hidden"})}})
+    schemas["TestInput"].validate({"inputs": {"sender": "a@example.test", "sender-name": "A"}})
+    for invalid in ({}, {"inputs": {}}, {"inputs": {"sender": ""}}, {"inputs": {"sender": 1}}, {"inputs": {"Sender": "a"}},
+                    {"inputs": {"sender": "a" * 1001}}, {"inputs": {"sender": "a"}, "member": "other"}):
+        assert not schemas["TestInput"].is_valid(invalid)
+    detail = {"text": "example.test", "source": "personal", "since": "2026-12-24T10:00:00Z"}
+    for details in ([], [{"text": "Rules were not checked."}], [detail] * 100):
+        schemas["TestAnswer"].validate({"result": "Blocked by Personal settings.", "details": details})
+    for invalid in ({"result": "", "details": []}, {"result": "Blocked."}, {"result": "Blocked.", "details": [detail] * 101},
+                    {"result": "Blocked.", "details": [{**detail, "source": "other"}]},
+                    {"result": "Blocked.", "details": [{**detail, "since": "yesterday"}]},
+                    {"result": "Blocked.", "details": [{**detail, "message": "hidden"}]},
+                    {"result": "Blocked.", "details": [], "subject": "hidden"}):
+        assert not schemas["TestAnswer"].is_valid(invalid)
+    print("PASS a diagnostic test takes named text inputs and returns a bounded plain-text answer")
     schemas["Conflict"].validate({"code": "LIMIT_CONFLICT", "min": None, "max": 7})
     schemas["Conflict"].validate({"code": "LIMIT_CONFIRMATION_REQUIRED", "confirmation": "test",
                                   "organizations": ["first"]})

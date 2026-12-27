@@ -157,7 +157,9 @@ export async function mount(container, context) {
             {"id":plugin+".days", "title":"History days", "description":"Days of event history.",
              "type":"number", "rule":"limit", "levels":["server","organization","personal"], "perResource":plugin+".collection"},
             {"id":plugin+".tags", "title":"Hidden tags", "description":"Hide events with these tags.",
-             "type":"list", "rule":"merge", "levels":["server","organization","personal"]},
+             "type":"list", "rule":"merge", "levels":["server","organization","personal"],
+             "test":{"title":"Check an event", "description":"See whether a tag hides an event from this member.", "inputs":[
+                 {"id":"tag","title":"Event tag","maxLength":40}, {"id":"note","title":"Event note","maxLength":40,"optional":True}]}},
             {"id":plugin+".used", "title":"Storage used in bytes", "description":"Bytes in use by this member.",
              "type":"number", "levels":["personal"], "readOnly":True},
             {"id":plugin+".weekends", "title":"Show weekends", "description":"Show weekends in the calendar.",
@@ -168,6 +170,7 @@ export async function mount(container, context) {
              "levels":["organization"], "type":"list", "referenceType":plugin+".collection", "editor":"application", "private":True},
             {"id":plugin+".note", "title":"Note", "description":"Personal note.",
              "type":"text", "levels":["personal"], "private":True}]
+        manifest["registrations"]["routes"][0]["methods"].append("POST")
         # Reading and changing settings are separate permissions on separate routes.
         manifest["registrations"]["routes"].append({**manifest["registrations"]["routes"][0], "id":"settings-write",
             "prefix":configuration_path, "methods":["PUT"], "permission":plugin+".write"})
@@ -333,6 +336,21 @@ export async function mount(container, context) {
                 if not actor:
                     return
                 level = self.path.removeprefix(configuration_path + "/")
+                if self.command == "POST":
+                    # The declared test of the hidden tags for one member.
+                    _, target, kind, setting = level.split("/")
+                    assert (kind, setting) == ("test", plugin+".tags") and str(UUID(target)) != actor
+                    data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    assert set(data) == {"inputs"} and set(data["inputs"]) <= {"tag","note"}
+                    tag = data["inputs"]["tag"]
+                    if tag == "malformed":
+                        return self.settings_response(400,{"message":"hidden-body"})
+                    if tag == "unsafe":
+                        return self.settings_response(200,{"result":"Hidden.","details":[],"subject":"hidden-body"})
+                    hidden = tag == "team"
+                    return self.settings_response(200,{
+                        "result":"Hidden by Organization settings." if hidden else "Not hidden.",
+                        "details":[{"text":"team","source":"organization","since":"2026-12-24T10:00:00Z"}] if hidden else []})
                 if level.startswith("diagnosis/"):
                     assert self.command == "GET" and not self.headers.get("X-FP-Include-Inherited")
                     target = str(UUID(level.split("/")[1]))
@@ -557,6 +575,8 @@ export async function mount(container, context) {
                 self.wfile.write(body)
 
             def do_POST(self):
+                if test_managed and self.path.startswith(configuration_path + "/diagnosis/"):
+                    return self.managed_settings()
                 assert self.path == "/.well-known/fp/readiness"
                 challenge = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["challenge"]
                 now = int(time.time())

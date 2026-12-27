@@ -51,7 +51,7 @@ Example: an organization requires at least 30 days of trash retention, then the 
 An organization administrator, for members of that organization, or a server administrator, for any member, can answer "why isn't this working for Olivia?" without asking Olivia to search her settings:
 
 - Choose a member and an application, and see each effective setting, its value and the level it comes from.
-- Applications can add a test. Mail's takes a sender address and answers, for example, "Blocked by Olivia's personal settings".
+- Applications can add a test. Mail's takes a sender address and answers, for example, "Blocked by Olivia's personal settings". *Provisional (2026-12-27):* the setting's signed declaration names the [test](../../contracts/settings/README.md#diagnostic-tests) and its text inputs, and the Shell shows the form and a plain-text answer.
 - The view is read-only. Administrators can't change another member's personal settings.
 - Personal settings that are written content or secrets, such as email signatures, templates and credentials, are not shown. The declaration marks them `private`, and the view shows only that they are set.
 - *Proposed:* every view is audited, and the member can see who looked, when, and at which application. Personal settings pages state that administrators can view them.
@@ -132,7 +132,7 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | S-5 | Three separate grants, checked by Authorization and by the Gateway on every request | Applications check them in the service too |
 | S-6 | Server, Organization and Personal settings pages on both origins | An application's own screen shows the same values |
 | S-7 | Sources, locks and limits in the editors | None |
-| S-8 | Diagnosis route and view. The Gateway refuses a private value from an application | Applications answer the diagnosis route |
+| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application | Applications answer the diagnosis route and declare their tests |
 | S-9 | Audit receipt before disclosure, and the member's own history (*proposed*) | An application with its own personal settings screen states there that administrators can view it |
 | S-10 | Core settings and the open personal editor within 5 seconds | Applications, including background work |
 | S-11 | Gateway and Authorization scoping | Applications, one account in two organizations |

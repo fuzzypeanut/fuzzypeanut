@@ -236,6 +236,12 @@ mod settings_declaration_tests {
             (11, "perResource", json!("org.fuzzypeanut.calendar.item")),
             (11, "type", json!("number")),
             (11, "readOnly", json!(true)),
+            (2, "private", json!(true)),
+            (2, "test", json!({"title":"Check","description":"Check a date."})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[{"id":"Date","title":"Date","maxLength":10}]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","inputs":[{"id":"date","title":"Date","maxLength":1001}]})),
+            (2, "test", json!({"title":"Check","description":"Check a date.","path":"/other","inputs":[{"id":"date","title":"Date","maxLength":10}]})),
         ] {
             let mut invalid = app.clone();
             invalid["settings"][index][key] = value;
@@ -246,6 +252,9 @@ mod settings_declaration_tests {
             foreign["settings"][7][key] = json!("org.fuzzypeanut.calendarx.other");
             assert_eq!(validate_manifest(&schema, foreign).err(), Some("NAMESPACE_VIOLATION"), "{key}");
         }
+        let mut repeated = app.clone();
+        repeated["settings"][2]["test"]["inputs"][1]["id"] = json!("date");
+        assert_eq!(validate_manifest(&schema, repeated).err(), Some("DUPLICATE_ID"));
         let mut duplicate = app.clone();
         duplicate["settings"][1]["id"] = settings[0]["id"].clone();
         assert_eq!(validate_manifest(&schema, duplicate).err(), Some("DUPLICATE_ID"));

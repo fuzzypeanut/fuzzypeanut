@@ -21,12 +21,12 @@ impl Scope {
         let host = request.uri().authority().map(|a| a.as_str()).or_else(|| unique_header(headers, "host"));
         if host.and_then(|h| crate::origin_url(&format!("https://{h}")).ok())
             .is_none_or(|url| url.origin().ascii_serialization() != app.public_origin)
-            || (request.method() == Method::PUT || headers.contains_key(header::ORIGIN))
+            || (request.method() != Method::GET || headers.contains_key(header::ORIGIN))
                 && unique_header(headers, "origin") != Some(app.public_origin.as_str())
         { return Err(DENIED); }
         let allowed = match (&*level,member) {
             ("server" | "organization", None) => matches!(*request.method(), Method::GET | Method::PUT),
-            ("diagnose", Some(_)) => request.method() == Method::GET,
+            ("diagnose", Some(_)) => matches!(*request.method(), Method::GET | Method::POST),
             _ => false,
         };
         if !allowed
@@ -53,6 +53,10 @@ impl Scope {
             Some(id) => format!("{}/settings/diagnosis/{id}", route.path),
             None => format!("{}/settings/{}", route.path, self.level),
         };
+        self.target_at(route, method, path).await
+    }
+
+    async fn target_at(&self, route: &CandidateRoute, method: Method, path: String) -> Result<Target> {
         if !canonical_path(&path) { return Err(DENIED); }
         let access = Access { app: self.app.clone(), org: self.organization.clone(),
             handle: self.handle.clone(), method, path };
@@ -371,6 +375,8 @@ async fn exchange(request: reqwest::RequestBuilder) -> Result<(StatusCode, Value
     Ok((status, serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?))
 }
 
+// Eight inputs of 1,000 characters, escaped.
+const TEST_LIMIT: usize = 64 * 1024;
 const HISTORY: &str = "/internal/v1/audit/settings-diagnoses";
 
 async fn current_actor(app:&App, handle:&str, org:&str) -> Result<Uuid> {
@@ -451,6 +457,77 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
     timeout(CHECK_TIMEOUT,record_access(&scope,&plugin)).await.map_err(|_| UNAVAILABLE)??;
     target.permission(&scope).await?;
     Ok(reply(StatusCode::OK, json!({"settings":target.settings, "diagnosis":values})))
+}
+
+// The signed declaration names every input. Send no other key, and no empty value.
+fn test_inputs(test: &Value, body: &Value) -> bool {
+    let (Some(map), Some(inputs), Some(fields)) = (body.as_object(), body["inputs"].as_object(),
+        test["inputs"].as_array()) else { return false };
+    map.len() == 1 && !inputs.is_empty()
+        && inputs.iter().all(|(id, value)| fields.iter().any(|field| field["id"] == id.as_str()
+            && value.as_str().is_some_and(|s| !s.trim().is_empty() && !s.chars().any(char::is_control)
+                && s.chars().count() as u64 <= field["maxLength"].as_u64().unwrap_or(0))))
+        && fields.iter().all(|field| field["optional"] == true
+            || field["id"].as_str().is_some_and(|id| inputs.contains_key(id)))
+}
+
+fn utc_instant(value: &str) -> bool {
+    let Some(value) = value.strip_suffix('Z').filter(|s| s.is_ascii()) else { return false };
+    let (base, fraction) = value.split_once('.').unwrap_or((value, "0"));
+    base.len() == 19 && base.bytes().zip(*b"0000-00-00T00:00:00").all(|(byte, shape)|
+        if shape == b'0' { byte.is_ascii_digit() } else { byte == shape })
+        && (1..=9).contains(&fraction.len()) && fraction.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+// Plain text in a fixed shape. Anything else, such as a message or a record,
+// refuses the whole answer.
+fn test_answer(field: &Value, body: &Value) -> bool {
+    let text = |value: &Value, limit: usize| value.as_str().is_some_and(|s| !s.trim().is_empty()
+        && s.chars().count() <= limit && !s.chars().any(char::is_control));
+    body.as_object().is_some_and(|map| map.len() == 2) && text(&body["result"], 500)
+        && body["details"].as_array().is_some_and(|details| details.len() <= 100
+            && details.iter().all(|detail| text(&detail["text"], 1000) && detail.as_object().is_some_and(|map|
+                map.iter().all(|(key, value)| match key.as_str() {
+                    "text" => true,
+                    "source" => field["levels"].as_array().is_some_and(|levels| levels.contains(value)),
+                    "since" => value.as_str().is_some_and(utc_instant),
+                    _ => false,
+                }))))
+}
+
+// An application's own read-only check for one member (0066, administrator
+// diagnosis). It needs everything a diagnosis needs, including the receipt.
+pub(crate) async fn test(State(app): State<Arc<App>>, Path((member, plugin, setting)): Path<(String,String,String)>,
+    request: Request) -> Result<Response>
+{
+    let scope = Scope::diagnosis(app, &member, &request)?;
+    if request.uri().query().is_some() || !identifier(&plugin) || !identifier(&setting) { return Err(INVALID); }
+    if unique_header(request.headers(), "content-type")
+        .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
+    { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE); }
+    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let bytes = timeout(std::time::Duration::from_secs(10), to_bytes(request.into_body(), TEST_LIMIT))
+        .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+    let (route, read, _) = scope.open(&plugin).await?;
+    let field = read.settings.iter().find(|s| s["id"] == setting.as_str()
+        && s["test"].is_object() && s["private"] != true).ok_or(DENIED)?;
+    if !test_inputs(&field["test"], &input) { return Err(INVALID); }
+    let path = format!("{}/test/{setting}", read.access.path);
+    let target = scope.target_at(&route, Method::POST, path).await?;
+    let proof = target.permission(&scope).await?;
+    let (workload, _) = target.access.peer(&target.binding)?;
+    let peer = &workload.peer;
+    let upstream = peer.client.post(peer.url(&target.access.path, None)).bearer_auth(proof).json(&input);
+    let result = timeout(CHECK_TIMEOUT, exchange(upstream)).await.map_err(|_| UNAVAILABLE)?;
+    read.permission(&scope).await?;
+    target.permission(&scope).await?;
+    let (StatusCode::OK, answer) = result? else { return Err(UNAVAILABLE) };
+    if !test_answer(field, &answer) { return Err(UNAVAILABLE); }
+    timeout(CHECK_TIMEOUT, record_access(&scope, &plugin)).await.map_err(|_| UNAVAILABLE)??;
+    read.permission(&scope).await?;
+    target.permission(&scope).await?;
+    Ok(reply(StatusCode::OK, answer))
 }
 
 pub(crate) async fn manage(State(app): State<Arc<App>>, Path((level,plugin)): Path<(String,String)>,
@@ -717,6 +794,37 @@ mod tests {
             json!({"a.limit":{"max":7,"organizations":["another"]}}), json!({"a.tags":[],"revision":1})
         ] {
             assert_eq!(managed_reply(read(invalid),&fields,"organization",false),Err(UNAVAILABLE));
+        }
+    }
+
+    #[test]
+    fn a_diagnostic_test_takes_declared_inputs_and_returns_only_bounded_text() {
+        let field = json!({"id":"a.blocked","levels":["server","personal"],"type":"list","rule":"merge",
+            "test":{"title":"Check","description":"Check a sender.","inputs":[
+                {"id":"sender","title":"Sender","maxLength":5},{"id":"name","title":"Name","maxLength":4,"optional":true}]}});
+        let accepts = |inputs: Value| test_inputs(&field["test"], &json!({"inputs":inputs}));
+        assert!(accepts(json!({"sender":"a@b.c"})) && accepts(json!({"sender":"äöüßé","name":"Al"})));
+        for bad in [json!({}),json!({"name":"Al"}),json!({"sender":""}),json!({"sender":" "}),json!({"sender":"a@b.cd"}),
+            json!({"sender":1}),json!({"sender":"a\nb"}),json!({"sender":"a","other":"b"}),json!(["a"]),json!(null)] {
+            assert!(!accepts(bad.clone()), "{bad}");
+        }
+        assert!(!test_inputs(&field["test"], &json!({"inputs":{"sender":"a"},"member":"other"})));
+        let detail = json!({"text":"example.test","source":"personal","since":"2026-12-24T10:00:00.123Z"});
+        let answer = |details: Value| json!({"result":"Blocked by Personal settings.","details":details});
+        for details in [json!([]),json!([{"text":"Rules were not checked."}]),json!([detail]),Value::Array(vec![detail.clone();100])] {
+            assert!(test_answer(&field, &answer(details)));
+        }
+        assert!(!test_answer(&field, &answer(Value::Array(vec![detail.clone();101]))));
+        for (key, bad) in [("text",json!("")),("text",json!("a\nb")),("text",json!("a".repeat(1001))),("text",json!(null)),
+            ("source",json!("organization")),("source",json!(null)),("since",json!("yesterday")),
+            ("since",json!("2026-12-24T10:00:00+01:00")),("since",json!("2026-12-24T10:00:00.Z")),("subject",json!("hidden"))] {
+            let mut invalid = detail.clone();
+            invalid[key] = bad;
+            assert!(!test_answer(&field, &answer(json!([invalid]))), "{key}");
+        }
+        for bad in [json!({"result":"Blocked."}),json!({"result":" ","details":[]}),json!({"result":"a".repeat(501),"details":[]}),
+            json!({"result":"Blocked.","details":[],"message":"hidden"}),json!({"result":"Blocked.","details":{}}),json!([])] {
+            assert!(!test_answer(&field, &bad), "{bad}");
         }
     }
 

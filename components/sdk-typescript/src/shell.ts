@@ -34,6 +34,16 @@ export type SettingDeclaration = {
   perResource?: string
   readOnly?: boolean
   editor?: 'application'
+  test?: {
+    title: string
+    description: string
+    inputs: {
+      id: string
+      title: string
+      maxLength: number
+      optional?: boolean
+    }[]
+  }
   choices?: string[]
 }
 
@@ -1062,6 +1072,10 @@ export type ReadApplicationDiagnosisResponse = {
   diagnosis: import('./plugin-settings.js').Diagnosis
 }
 
+export type RunApplicationTestRequest = import('./plugin-settings.js').TestInput
+
+export type RunApplicationTestResponse = import('./plugin-settings.js').TestAnswer
+
 export type ListManagedApplicationsResponse = SettingsApplications
 
 export type ReadManagedSettingsResponse = ManagedSettings
@@ -1187,6 +1201,7 @@ export const OPERATIONS = [
   'exportOrganizationAudit',
   'listDiagnosticApplications',
   'readApplicationDiagnosis',
+  'runApplicationTest',
   'listManagedApplications',
   'readManagedSettings',
   'writeManagedSettings',
@@ -1523,6 +1538,10 @@ export function listDiagnosticApplications(params: {member: string; organization
 
 export function readApplicationDiagnosis(params: {member: string; plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationDiagnosisResponse> {
   return operation<ReadApplicationDiagnosisResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function runApplicationTest(params: {member: string; plugin: string; setting: string; organization: string; body: RunApplicationTestRequest}, options: OperationOptions = {}): Promise<RunApplicationTestResponse> {
+  return operation<RunApplicationTestResponse>(`/api/v1/admin/application-diagnosis/${pathSegment(params.member)}/${pathSegment(params.plugin)}/${pathSegment(params.setting)}`, {method: 'POST', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }
 
 export function listManagedApplications(params: {level: 'server' | 'organization'; organization: string}, options: OperationOptions = {}): Promise<ListManagedApplicationsResponse> {
