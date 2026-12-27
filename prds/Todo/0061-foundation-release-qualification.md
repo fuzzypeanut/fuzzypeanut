@@ -37,7 +37,7 @@ Automated browser accessibility checks, live AMD64 Compose and Restricted K3s sl
 - **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
-- **Engineering, still open:** the recovery and revocation measurements with several replicas, sustained Office collaboration, shared-calendar CalDAV writes on signed Compose and K3s, the OIDC browser cases and seven-application replacement parity on Restricted K3s, VersityGW and Presentations advisories. None has been run for this entry.
+- **Engineering, still open:** sustained Office collaboration, and shared-calendar CalDAV writes on signed Compose and K3s.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 

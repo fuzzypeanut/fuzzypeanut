@@ -23,6 +23,19 @@ Stored data was checked on one POSIX volume on 2026-12-27. Version 1.12.0 comple
 | CVE-2026-97044, 97048, 97049, 97050, 97053 | The gateway binary: Go 1.27.4 and `golang.org/x/net` 0.63.0 | Go 1.27.5, `x/net` 0.64.0 |
 | CVE-2026-124747 | Alpine's busybox, in the FTP resume of `wget` | busybox 1.38.0-r12 |
 
+How they apply to the suite, from the 1.12.0 source and our configuration:
+
+| Advisory | Effect | Does our use reach it? |
+|---|---|---|
+| CVE-2026-97048 | Memory use from crafted `Content-Type` or `Content-Disposition` headers | Possibly: the server parses these headers on form uploads. Only a caller on the storage network, which is Files, can send one. |
+| CVE-2026-97050 | CPU or memory use from crafted JSON | Possibly: the server parses JSON policies. Same limit on who can send one. |
+| CVE-2026-97049 | Memory use in Go's multipart form reader | Unlikely: the server has its own multipart reader. |
+| CVE-2026-97044 | CPU use from a long international host name | No known path: it concerns names the program connects to, and the suite gives it none. |
+| CVE-2026-97053 | An HTTPS proxy can read later requests | No: the suite configures no proxy. |
+| CVE-2026-124747 | Code execution through `wget` from an FTP server | No: nothing in the container runs `wget`. |
+
+So two of the six could matter, and their effect would be a storage outage, not disclosure or code execution. The storage container is limited to 256 MiB on Compose.
+
 The suite's configuration limits them: only approved Files workloads reach the storage service, it runs as user 999 with no capabilities and a read-only root, and nothing in it calls `wget`. `govulncheck` finds call paths from the program to six Go advisories, mostly in its administration and separate IAM commands, which the suite does not run. This is a reason to judge the risk, not proof that they cannot be reached.
 
 **Licence.** VersityGW itself is Apache-2.0. Its Alpine base image also carries nine packages under GPL-2.0 (among them busybox, apk-tools and musl-utils), which the [policy](README.md) does not allow without an approved exception. A release mirror redistributes them.

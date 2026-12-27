@@ -27,12 +27,12 @@ Limits of this evidence: the chart still runs one replica of each service, and `
 
 ### Defects found and fixed
 
-1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions, and the transfer keeps its concurrency slot.
+1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions. Identity records the request as one use, and records a refusal that ends a transfer. Open WebDAV requests have their own 64 slots, at most 16 for each credential, so slow devices do not take the slots of the Shells. A check without an answer is repeated until 4.5 seconds after the last confirmed one.
 2. **A slow client lost its download.** When a check became due while a chunk waited for the client, the Gateway ended the transfer as if access had been withdrawn. This also affected browser downloads. It now repeats the check and continues, and ends a transfer whose client takes nothing for 30 seconds.
 
 3. **A re-enablement could be refused as stale.** The Registry read the organization's generation and its packages from two database snapshots. A disablement committed between them listed the disabled plugin with the earlier generation, and the Registry then refused the re-enablement the Shell offered. It now reads both from one snapshot. `components/registry/tests/source_install.py` holds the read open at that point: it returned generation 6 with the packages of generation 7 before the fix, and passes with it. The hosted `helm-replicas` job failed once at this step; its log does not show the refusal's code, so this defect is the likely cause, not a proven one.
 
-The first two have regression tests in `components/gateway/src/main.rs` (37 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
+The first two have regression tests in `components/gateway/src/main.rs` (43 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
 
 ## Replacement of all seven applications
 
