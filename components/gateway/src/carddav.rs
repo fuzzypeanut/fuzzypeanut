@@ -272,10 +272,10 @@ pub(crate) struct Admission {
 
 impl Admission {
     /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
-    pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Instant)> {
+    pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
         let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
-        Ok((proof, started + CHECK_INTERVAL))
+        Ok((proof, Confirmation::new(started)))
     }
 
     async fn authorize(&self, binding: &Value) -> Result<String> {
@@ -315,6 +315,8 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     access.check_delegation(&binding, &proof).await?;
     let (workload, _) = access.peer(&binding)?;
     let namespace = provider.dav();
+    // From here on Identity records only a refusal, not another use of the credential.
+    command["recheck"] = json!(true);
     Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command }, binding }))
 }
 
@@ -375,10 +377,13 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
         // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
-        // either body is open the device's authority is checked again every interval, and its slot stays taken.
-        let mut check_at = Instant::now() + CHECK_INTERVAL;
+        // either body is open the device's authority is checked again every interval. An admitted request leaves the
+        // shared slot for one of the streams, whose number is limited for each device.
+        let mut confirmed = Confirmation::new(Instant::now());
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+        let slots = app.streams.open(id)?;
+        drop(permit);
         let mut outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         if parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING) {
             outbound = outbound.body(reqwest::Body::wrap_stream(body.into_data_stream()));
@@ -388,16 +393,15 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let upstream = loop {
             tokio::select! {
                 biased;
-                _ = tokio::time::sleep_until(check_at) => {
-                    let (_, next) = admission.check(&binding).await?;
-                    check_at = next.max(Instant::now() + Duration::from_millis(50));
+                _ = tokio::time::sleep_until(confirmed.due) => {
+                    confirmed = recheck(confirmed, || admission.check(&binding)).await?;
                 }
                 result = &mut in_flight => break result.map_err(|_| UNAVAILABLE)?,
             }
         };
         let response = reply(&upstream, dav)?;
-        return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, check_at,
-            buffered: Bytes::new(), _slot: permit })).map_err(|_| UNAVAILABLE);
+        return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
+            buffered: Bytes::new(), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
     timeout(CHECK_TIMEOUT,async {
         let Some(Admitted { proof, workload, namespace, .. }) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };

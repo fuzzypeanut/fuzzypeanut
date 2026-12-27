@@ -21,7 +21,7 @@ use std::{
     env, fs, io,
     net::{SocketAddr, ToSocketAddrs},
     process::ExitCode,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch}, time::{Instant, timeout, timeout_at}};
@@ -34,6 +34,8 @@ const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long after its last confirmation an unanswered check is repeated. A withdrawal must end a transfer in five seconds.
+const CONFIRMATION_LIMIT: Duration = Duration::from_millis(4500);
 const REQUEST_LIMIT: usize = 4 * 1024 * 1024;
 const PROOF_REPLY_LIMIT: usize = 16 * 1024;
 
@@ -276,6 +278,7 @@ struct App {
     workloads: BTreeMap<String, Arc<Workload>>,
     dynamic: Option<DynamicWorkloads>,
     slots: Arc<Semaphore>,
+    streams: Streams,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
     /// Configured OIDC adapters by provider ID, each with its approved authorization origin.
@@ -387,7 +390,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, slots: Arc::new(Semaphore::new(64)) })
+            workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new() })
     }
 }
 
@@ -534,10 +537,66 @@ impl Access {
         Ok(())
     }
 
-    async fn check(&self, binding: &Value) -> Result<(String, Instant)> {
+    async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         let started = Instant::now();
         let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
-        Ok((proof, started + CHECK_INTERVAL))
+        Ok((proof, Confirmation::new(started)))
+    }
+}
+
+/// When the last successful check began, and when the next one is due.
+#[derive(Clone, Copy)]
+struct Confirmation {
+    since: Instant,
+    due: Instant,
+}
+
+impl Confirmation {
+    fn new(since: Instant) -> Self {
+        // A check slower than the interval still leaves a moment to move data before the next one.
+        Self { since, due: (since + CHECK_INTERVAL).max(Instant::now() + Duration::from_millis(50)) }
+    }
+}
+
+/// Check again. A refusal ends at once; a check without an answer is repeated until CONFIRMATION_LIMIT.
+async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confirmation, check: impl Fn() -> F) -> Result<Confirmation> {
+    let limit = last.since + CONFIRMATION_LIMIT;
+    loop {
+        match timeout_at(limit, check()).await.map_err(|_| UNAVAILABLE)? {
+            Ok((_, next)) => return Ok(next),
+            Err(UNAVAILABLE) if Instant::now() < limit => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(refused) => return Err(refused),
+        }
+    }
+}
+
+/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free, and
+/// one device cannot take them all.
+struct Streams {
+    all: Arc<Semaphore>,
+    devices: Mutex<BTreeMap<Uuid, Weak<Semaphore>>>,
+}
+
+const STREAMS: usize = 64;
+const DEVICE_STREAMS: usize = 16;
+
+impl Streams {
+    fn new() -> Self {
+        Self { all: Arc::new(Semaphore::new(STREAMS)), devices: Mutex::new(BTreeMap::new()) }
+    }
+
+    fn open(&self, device: Uuid) -> Result<Vec<OwnedSemaphorePermit>> {
+        let own = {
+            let mut devices = self.devices.lock().map_err(|_| UNAVAILABLE)?;
+            devices.retain(|_, slots| slots.strong_count() > 0);
+            devices.get(&device).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let slots = Arc::new(Semaphore::new(DEVICE_STREAMS));
+                devices.insert(device, Arc::downgrade(&slots));
+                slots
+            })
+        };
+        let own = own.try_acquire_owned().map_err(|_| UNAVAILABLE)?;
+        Ok(vec![own, self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?])
     }
 }
 
@@ -551,13 +610,13 @@ enum Authority {
 }
 
 impl Authority {
-    async fn check(&self, binding: &Value) -> Result<(String, Instant)> {
+    async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
         match self {
             Self::Session(access) => access.check(binding).await,
             Self::Device(admission) => admission.check(binding).await,
             #[cfg(test)]
             Self::Fixture(valid) => if valid.load(std::sync::atomic::Ordering::Acquire) {
-                Ok((String::new(), Instant::now() + CHECK_INTERVAL))
+                Ok((String::new(), Confirmation::new(Instant::now())))
             } else {
                 Err(DENIED)
             },
@@ -569,9 +628,9 @@ struct Transfer {
     authority: Authority,
     binding: Value,
     upstream: reqwest::Response,
-    check_at: Instant,
+    confirmed: Confirmation,
     buffered: Bytes,
-    _slot: OwnedSemaphorePermit,
+    _slots: Vec<OwnedSemaphorePermit>,
 }
 
 /// How long an authorized client may leave one chunk waiting before its transfer, and the slot it holds, end.
@@ -582,22 +641,21 @@ type Confirmed = watch::Sender<Option<Instant>>;
 
 impl Transfer {
     async fn renew(&mut self, confirmed: &Confirmed) -> Result<()> {
-        let (_, next) = self.authority.check(&self.binding).await?;
-        self.check_at = next.max(Instant::now() + Duration::from_millis(50));
-        confirmed.send_replace(Some(self.check_at));
+        self.confirmed = recheck(self.confirmed, || self.authority.check(&self.binding)).await?;
+        confirmed.send_replace(Some(self.confirmed.due));
         Ok(())
     }
 
     async fn chunk(&mut self, confirmed: &Confirmed) -> Result<Option<Bytes>> {
         loop {
-            if Instant::now() >= self.check_at {
+            if Instant::now() >= self.confirmed.due {
                 self.renew(confirmed).await?;
             }
             if !self.buffered.is_empty() {
                 let max = self.buffered.len().min(16 * 1024);
                 return Ok(Some(self.buffered.split_to(max)));
             }
-            match timeout_at(self.check_at, self.upstream.chunk()).await {
+            match timeout_at(self.confirmed.due, self.upstream.chunk()).await {
                 Ok(Ok(Some(chunk))) => self.buffered = chunk,
                 Ok(Ok(None)) => return Ok(None),
                 Ok(Err(_)) => return Err(UNAVAILABLE),
@@ -613,7 +671,7 @@ impl Transfer {
         loop {
             tokio::select! {
                 biased;
-                _ = tokio::time::sleep_until(self.check_at) => self.renew(confirmed).await?,
+                _ = tokio::time::sleep_until(self.confirmed.due) => self.renew(confirmed).await?,
                 done = &mut client => return Ok(done),
                 _ = tokio::time::sleep_until(idle) => return Err(StatusCode::REQUEST_TIMEOUT),
             }
@@ -642,7 +700,7 @@ impl Transfer {
 
 fn stream_body(mut transfer: Transfer) -> Body {
     let (sender, receiver) = mpsc::channel(1);
-    let (confirmed, authority) = watch::channel(Some(transfer.check_at));
+    let (confirmed, authority) = watch::channel(Some(transfer.confirmed.due));
     tokio::spawn(async move {
         // On an error the upstream is dropped even when the client has stopped polling the body.
         // The end is marked before the body closes, so the client never takes a refused transfer for a complete one.
@@ -741,7 +799,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
         .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    let (proof, deadline) = access.check(&binding).await?;
+    let (proof, mut confirmed) = access.check(&binding).await?;
     let (workload, _) = access.peer(&binding)?;
     let peer = &workload.peer;
     let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))
@@ -755,13 +813,11 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let mut in_flight = Box::pin(upstream.send());
-    let mut check_at = deadline;
     let upstream = loop {
         tokio::select! {
             biased;
-            _ = tokio::time::sleep_until(check_at) => {
-                let (_, next) = access.check(&binding).await.map_err(ForwardFailure::after_dispatch)?;
-                check_at = next.max(Instant::now() + Duration::from_millis(50));
+            _ = tokio::time::sleep_until(confirmed.due) => {
+                confirmed = recheck(confirmed, || access.check(&binding)).await.map_err(ForwardFailure::after_dispatch)?;
             }
             result = &mut in_flight => break result.map_err(|_| ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY))?,
         }
@@ -769,7 +825,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     if upstream.status().is_redirection() && upstream.status() != StatusCode::NOT_MODIFIED {
         return Err(ForwardFailure::after_dispatch(StatusCode::BAD_GATEWAY));
     }
-    let (_, check_at) = access.check(&binding).await.map_err(ForwardFailure::after_dispatch)?;
+    let (_, confirmed) = access.check(&binding).await.map_err(ForwardFailure::after_dispatch)?;
     let mut response = Response::builder().status(upstream.status())
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
@@ -780,7 +836,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let body = stream_body(Transfer { authority: Authority::Session(access), binding, upstream,
-        check_at, buffered: Bytes::new(), _slot: slot });
+        confirmed, buffered: Bytes::new(), _slots: vec![slot] });
     response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
 
@@ -989,8 +1045,8 @@ mod tests {
     fn transfer(valid: &Arc<AtomicBool>, slots: &Arc<Semaphore>) -> axum::body::BodyDataStream {
         let upstream = reqwest::Response::from(axum::http::Response::new(vec![7_u8; SIZE]));
         stream_body(Transfer { authority: Authority::Fixture(valid.clone()), binding: Value::Null, upstream,
-            check_at: Instant::now() + CHECK_INTERVAL, buffered: Bytes::new(),
-            _slot: slots.clone().try_acquire_owned().unwrap() }).into_data_stream()
+            confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(),
+            _slots: vec![slots.clone().try_acquire_owned().unwrap()] }).into_data_stream()
     }
 
     #[tokio::test]
@@ -1020,5 +1076,42 @@ mod tests {
         // The chunk that was waiting is not delivered, and the end is an error rather than a complete body.
         assert!(body.next().await.unwrap().is_err());
         assert!(body.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_check_is_repeated_until_the_limit_and_a_refusal_is_not() {
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        let start = Instant::now();
+        let last = Confirmation::new(start);
+        let answer = |reply: fn(Instant) -> Result<()>| {
+            attempts.fetch_add(1, Ordering::Relaxed);
+            async move { reply(start).map(|()| (String::new(), Confirmation::new(Instant::now()))) }
+        };
+        assert_eq!(recheck(last, || answer(|_| Err(DENIED))).await.err(), Some(DENIED));
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        // Unavailable for longer than one check may take, then answered.
+        let recovered = |start: Instant| if start.elapsed() < CHECK_TIMEOUT + CHECK_INTERVAL { Err(UNAVAILABLE) } else { Ok(()) };
+        assert!(recheck(last, || answer(recovered)).await.unwrap().since > last.since);
+        assert_eq!(recheck(last, || answer(|_| Err(UNAVAILABLE))).await.err(), Some(UNAVAILABLE));
+        assert!((CONFIRMATION_LIMIT..Duration::from_secs(5)).contains(&start.elapsed()));
+        // A check that never answers ends there too.
+        let last = Confirmation::new(Instant::now() - (CONFIRMATION_LIMIT - Duration::from_millis(100)));
+        assert_eq!(recheck(last, std::future::pending).await.err(), Some(UNAVAILABLE));
+    }
+
+    #[test]
+    fn one_device_cannot_take_every_stream() {
+        let (streams, slow, other) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
+        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow).unwrap()).collect();
+        assert_eq!(streams.open(slow).err(), Some(UNAVAILABLE));
+        assert!(streams.open(other).is_ok());
+        held.pop();
+        held.push(streams.open(slow).unwrap());
+        // All devices together stay within the total, and what they release is available again.
+        while let Ok(slots) = streams.open(Uuid::new_v4()) { held.push(slots); }
+        assert_eq!(held.len(), STREAMS);
+        held.clear();
+        assert_eq!(streams.all.available_permits(), STREAMS);
+        assert!(streams.open(slow).is_ok());
     }
 }
