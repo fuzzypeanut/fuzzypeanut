@@ -65,6 +65,47 @@ const apps = [
   ['Files', 'org.fuzzypeanut.files', '/recent'],
 ]
 
+// The Administrative Shell shows one message for every refused release change. This records what the change was based on
+// and how the Registry answered, so that a failure names the refusal code and the plugin's state. Generations, plugin IDs,
+// states and codes only.
+function watchReleaseChanges(page, plugin) {
+  const start = Date.now()
+  const events = []
+  const pending = new Set()
+  const about = list => ({generation: list.generation, listed: !!list.packages?.some(item => item.pluginId === plugin),
+    releases: list.installations?.filter(item => item.pluginId === plugin).map(item => [item.operation, item.state])})
+  const read = async (response, at) => {
+    const request = response.request()
+    const path = new URL(response.url()).pathname
+    const operation = path === '/api/v1/admin/plugins' && request.method() === 'PUT' ? 'disable'
+      : path.match(/^\/api\/v1\/admin\/plugins\/(install|upgrade|rollback|enable)$/)?.[1]
+    if (!operation) return
+    const event = {fromMs: Math.round(request.timing().startTime) - start, toMs: at, method: request.method(), operation,
+      status: response.status()}
+    if (event.method === 'PUT') event.sentGeneration = await request.headerValue('if-match')
+    const body = await response.json().catch(() => ({}))
+    if (body.code) event.code = body.code
+    if (event.method === 'GET' && response.ok()) Object.assign(event, about(body))
+    events.push(event)
+  }
+  page.on('response', response => {
+    const task = read(response, Date.now() - start).catch(() => {}).finally(() => pending.delete(task))
+    pending.add(task)
+  })
+  return async () => {
+    await Promise.race([Promise.all(pending), new Promise(resolve => setTimeout(resolve, 5000))])
+    const get = async path => {
+      const response = await page.request.get(admin + '/api/v1/admin/plugins' + path,
+        {headers: {'X-FP-Organization': organization}, timeout: 10000})
+      return response.ok() ? response.json() : {status: response.status()}
+    }
+    const now = await Promise.all([get('/enable'), get('')]).then(([enable, catalog]) => enable.status || catalog.status
+      ? {status: [enable.status ?? 200, catalog.status ?? 200]}
+      : {...about(enable), approved: catalog.plugins.some(item => item.pluginId === plugin)}, () => 'unavailable')
+    return JSON.stringify({plugin, now, events: events.sort((a, b) => a.toMs - b.toMs).slice(-24)})
+  }
+}
+
 // Open an application in the workspace Shell and return the first response its page receives that `accepts` (a
 // plugin API response through the Gateway). Any other outcome fails within 60 s with the page's API responses, failed
 // requests and console. The browser runs off the host network (browser.sh), so a workload's link appearing on the
@@ -1284,6 +1325,7 @@ try {
         // CA-2 and issue #115: Calendar, then Mail, is re-enabled in Manage plugins while the contact stays open. Each
         // action comes back to the open tab with no reload. The caller times it against the Registry activation and
         // checks that the Contacts workload stayed as it was.
+        const releaseChanges = new Map([calendar, mail].map(plugin => [plugin, watchReleaseChanges(shell, plugin)]))
         await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
         const appeared = {}
         const reenable = async (name, plugin, label, remaining) => {
@@ -1294,8 +1336,8 @@ try {
           await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
           await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
           await dialog.waitFor({state: 'hidden'})
-          assert.equal(await shell.getByText('The release change was rejected. Review the available packages.').count(), 0,
-            `the Registry rejected re-enabling ${name}`)
+          if (await shell.getByText('The release change was rejected. Review the available packages.').count())
+            assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChanges.get(plugin)()}`)
           // Any reload of the Contacts tab fails the phase.
           const shown = item(tab, label).waitFor({state: 'attached', timeout: 600000}).then(() => 'shown')
           const reloaded = tab.waitForEvent('load', {timeout: 600000}).then(() => 'reloaded', () => new Promise(() => {}))
@@ -1798,6 +1840,7 @@ try {
       return code
     }
     assert.equal(await status(), 200)
+    const releaseChange = watchReleaseChanges(tab, plugin)
     await tab.goto(admin)
     const nav = tab.getByRole('navigation', {name: 'Workspace'})
     const organizations = nav.getByRole('combobox', {name: 'Organization'})
@@ -1812,7 +1855,8 @@ try {
     await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
     await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
     await dialog.waitFor({state: 'hidden'})
-    assert.equal(await tab.getByText('The release change was rejected. Review the available packages.').count(), 0)
+    if (await tab.getByText('The release change was rejected. Review the available packages.').count())
+      assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
     const deadline = Date.now() + 180000
     while (await status() !== 200) {
       assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
