@@ -410,6 +410,10 @@ start_platform() {
         done
         mark audit-writers-registry
     fi
+    if ! done_stage audit-settings-history; then
+        operator audit audit workload-key admit installer owner-app /bootstrap/owner-app.pub >/dev/null
+        mark audit-settings-history
+    fi
     if ! done_stage authorization-controller; then
         operator authorization authorization workload-key admit installer owner-controller /bootstrap/owner-controller.pub >/dev/null
         mark authorization-controller

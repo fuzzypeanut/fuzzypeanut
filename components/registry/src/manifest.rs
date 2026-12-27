@@ -83,6 +83,7 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
     }
     // Settings can refer to private application records without publishing a resource capability.
     for setting in items(&value["settings"]) {
+        unique(&setting["test"]["inputs"], "id")?;
         for field in ["perResource", "referenceType"] {
             if setting.get(field).is_some() && !text(setting, field).starts_with(&owned) {
                 return Err("NAMESPACE_VIOLATION");

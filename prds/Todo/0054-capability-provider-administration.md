@@ -35,9 +35,9 @@ This PRD stays in Todo for P-11 only.
 
 | Command | Result |
 | --- | --- |
-| `cargo test` for Registry and Gateway in their pinned build images | 64 and 38 passed |
+| `cargo test` for Registry and Gateway in their pinned build images | 65 and 51 passed, with the PRD 0066 settings stack merged |
 | `qualify-ci.sh sdk` | Passed in all three SDKs, with contract validation |
-| `components/registry/tests/run-sources.sh` | Passed, including `provider_admin.py`: claims, test, revision, replay, stored data, scope, incompatible and required consumers, history and Audit |
+| `components/registry/tests/run-sources.sh` | Passed, including `provider_admin.py`: claims, test, revision, replay, stored data, scope, incompatible and required consumers, refused resets, history and Audit |
 | `FP_TEST_CATALOG_ONLY=1 components/gateway/tests/run-tls.sh` | Passed |
 | `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed: test, switch, native settings route, stopped provider, reset, Audit and refusal without the permission |
 | `run-browser.sh` modes optional bindings, contextual actions, source trust, source install, plugin disablement and uninstall, server settings | Passed |

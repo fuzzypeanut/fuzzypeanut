@@ -224,3 +224,19 @@ fn settings_write_vectors() {
         assert_eq!(settings::limit_conflict(&inherited, Some(&proposal)), Err(LimitError::NonFinite));
     }
 }
+
+#[test]
+fn settings_override_writes() {
+    use fuzzypeanut_sdk::settings::{self, Level, OverrideLayer};
+    let vectors: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../contracts/settings/override-writes-v1.json"
+    )).unwrap();
+    for case in vectors {
+        let declared: Vec<Level> = serde_json::from_value(case["declared"].clone()).unwrap();
+        let layers = serde_json::from_value(case["levels"].clone()).unwrap();
+        let target = serde_json::from_value(case["target"].clone()).unwrap();
+        let proposal: Option<OverrideLayer> = serde_json::from_value(case["proposal"].clone()).unwrap();
+        assert_eq!(settings::can_write_override(&declared, &layers, target, proposal.as_ref()),
+                   case["expected"].as_bool().unwrap(), "{case}");
+    }
+}

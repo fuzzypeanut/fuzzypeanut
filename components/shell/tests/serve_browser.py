@@ -259,6 +259,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     manage_members = "platform.groups.members.manage"
     test_server_settings = os.environ.get("FP_TEST_SERVER_SETTINGS") == "1"
     manage_server = "platform.settings.server.manage"
+    manage_organization = "platform.settings.organization.manage"
+    diagnose = "platform.settings.diagnose"
     test_profile = os.environ.get("FP_TEST_ORGANIZATION_PROFILE") == "1"
     manage_profile = "platform.organizations.profile.manage"
     test_members = os.environ.get("FP_TEST_ORGANIZATION_MEMBERS") == "1"
@@ -302,6 +304,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.extend([manage_providers, *(f"{owner}.{action}" for owner, action, _ in provider_routes)])
     if test_server_settings or test_provider_policy:
         actions.append(manage_server)
+    if test_server_settings:
+        actions.extend([manage_organization, diagnose, "org.fuzzypeanut.calendar.write"])
     if test_profile or test_server_settings:
         actions.append(manage_profile)
     if test_members:
@@ -322,6 +326,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         scopes = [permission]
         organization_only = []
         if organization == "org-household":
+            if test_server_settings:
+                scopes.append("org.fuzzypeanut.calendar.write")
+                entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.write",
+                    "resource":{"organizationId":organization,"owner":"org.fuzzypeanut.calendar","type":"platform.route",
+                                "id":"settings-write","capabilityVersion":"1.0.0"}})
             if test_configuration:
                 scopes.append("org.fuzzypeanut.calendar.configure")
                 entitlements.append({"actorId":actor,"effect":"allow","action":"org.fuzzypeanut.calendar.configure",
@@ -429,10 +438,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         # The provider fixture grants both organizations the same action. Only the
         # designated administration organization may exercise it on the server.
         if (test_provider_policy and eligible) or (test_server_settings and organization == "org-household"):
-            scopes.append(manage_server)
-            entitlements.append({"actorId":actor,"effect":"allow","action":manage_server,
-                "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
-                            "id":organization,"capabilityVersion":"1.0.0"}})
+            for action in ([manage_server, manage_organization, diagnose] if test_server_settings and organization == "org-household" else [manage_server]):
+                scopes.append(action)
+                entitlements.append({"actorId":actor,"effect":"allow","action":action,
+                    "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
+                                "id":organization,"capabilityVersion":"1.0.0"}})
         if (test_profile or test_server_settings) and organization == "org-household":
             scopes.append(manage_profile)
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_profile,
@@ -463,6 +473,8 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for server in servers:
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
+    if test_server_settings:
+        enable()
     if test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
@@ -498,7 +510,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     writer_file.write_bytes(writer.public_key().public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
     audit_trust = folder/"audit-trust.json"
     audit_trust.write_text(json.dumps({"fixture-shell-session":{
-        "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read"]},
+        "keys":{"default":str(folder/"shell.pub")},"scopes":["audit:read","audit:diagnosis","audit:own-diagnoses"]},
         "fixture-audit-writer":{"public_key_file":str(writer_file),"scopes":["audit:write"]},
         "fixture-registry-audit":{"keys":{"default":str(folder/"registry-audit.pub")},"scopes":["audit:write"]}}))
     admin("audit","second","migrate")
@@ -754,6 +766,41 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     for _ in range(600):
         assert gateway.poll() is None
         if test_server_settings:
+            for command in ("pause-diagnosis-recording", "restore-diagnosis-recording"):
+                if (state / command).exists():
+                    (state / command).unlink()
+                    trust = json.loads(audit_trust.read_text())
+                    scopes = trust["fixture-shell-session"]["scopes"]
+                    if command.startswith("pause"):
+                        scopes.remove("audit:diagnosis")
+                    else:
+                        scopes.append("audit:diagnosis")
+                    audit_trust.write_text(json.dumps(trust))
+                    (state / (command+"-done")).touch()
+            restorable = ("restore-managed-server", "restore-managed-read", "restore-managed-write")
+            for marker, action in (("revoke-diagnose",diagnose), ("revoke-managed-settings",manage_organization),
+                                   ("revoke-managed-server",manage_server), ("restore-managed-server",None),
+                                   ("revoke-managed-read",permission), ("restore-managed-read",None),
+                                   ("revoke-managed-write","org.fuzzypeanut.calendar.write"), ("restore-managed-write",None)):
+                trigger = state / marker
+                if not trigger.exists():
+                    continue
+                trigger.unlink()
+                from psycopg import connect
+                with connect(Path(database("authorization","second","migration")).read_text()) as db:
+                    revision, current = db.execute(
+                        "SELECT revision,snapshot FROM organization_policy WHERE organization_id='org-household'"
+                    ).fetchone()
+                if action is None:
+                    current["entitlements"].append(withdrawn_grant)
+                else:
+                    if ("restore" + marker.removeprefix("revoke")) in restorable:
+                        withdrawn_grant, = (e for e in current["entitlements"] if e["action"] == action)
+                    current["entitlements"] = [e for e in current["entitlements"] if e["action"] != action]
+                policy.write_text(json.dumps(current))
+                admin("authorization","second","install-policy","fixture","org-household",str(revision),str(policy))
+                if action == diagnose:
+                    (state/"diagnose-revoked").touch()
             for tenant in ("org-unrelated", "org-work"):
                 trigger = state / ("create-" + tenant)
                 if trigger.exists():

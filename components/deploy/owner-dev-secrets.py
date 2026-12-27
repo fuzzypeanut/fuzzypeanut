@@ -251,7 +251,8 @@ trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-a
     "owner-controller":["identity:workload-admission"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
-trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
+trust("audit",{"owner-admin":["audit:read","audit:diagnosis","audit:own-diagnoses"],
+               "owner-app":["audit:own-diagnoses"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
                "owner-registry-audit":["audit:write"],"owner-controller":["audit:workload-admission"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
@@ -277,7 +278,7 @@ for role, port in ports.items():
     key=signer(f"owner-{role}")
     config={"publicOrigin":f"https://{hosts[role]}:{port}","identity":peer("identity"),
             "registry":peer("registry"),"authorization":peer("authorization"),
-            "registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
+            "audit":{**peer("audit"),"key":key},"registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
             "sessionRevocationKey":key,"workloads":{}}
     if oidc:
         # The Shell's own adapter instance; the browser leaves for the issuer's origin to sign in.
@@ -289,7 +290,7 @@ for role, port in ports.items():
         config["localProviderId"] = local_provider_id
     if role=="admin":
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
-            audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
+            accountAdministrationKey=signer("owner-accounts"),
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
             registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose",
             controllerInputKey=input_key_public(root))
