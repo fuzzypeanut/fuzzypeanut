@@ -6,6 +6,24 @@ export type ProviderContract = {
   digest: string
 }
 
+export type ManagedSettings = {
+  settings: SettingDeclaration[]
+  snapshot: import('./plugin-settings.js').Snapshot
+}
+
+export type SettingDeclaration = {
+  id: string
+  title: string
+  description: string
+  levels: ('server' | 'organization' | 'personal')[]
+  type: 'boolean' | 'number' | 'text' | 'choice' | 'list'
+  rule?: 'override' | 'merge' | 'limit'
+  private?: boolean
+  referenceType?: string
+  perResource?: string
+  choices?: string[]
+}
+
 export type OrganizationProfile = {
   displayName: string | null
   revision: number
@@ -1014,20 +1032,23 @@ export type ReadOrganizationAuditResponse = {
   nextSequence: number | null
 }
 
+export type ListManagedApplicationsResponse = {
+  unavailable: boolean
+  applications: {
+    id: string
+    label: string
+  }[]
+}
+
+export type ReadManagedSettingsResponse = ManagedSettings
+
+export type WriteManagedSettingsRequest = import('./plugin-settings.js').Write
+
+export type WriteManagedSettingsResponse = ManagedSettings
+
 export type ReadApplicationSettingsResponse = {
   path: string
-  settings: ({
-    id: string
-    title: string
-    description: string
-    levels: ('server' | 'organization' | 'personal')[]
-    type: 'boolean' | 'number' | 'text' | 'choice' | 'list'
-    rule?: 'override' | 'merge' | 'limit'
-    private?: boolean
-    referenceType?: string
-    perResource?: string
-    choices?: string[]
-  })[]
+  settings: SettingDeclaration[]
 }
 
 export type ListApplicationsResponse = {
@@ -1139,6 +1160,9 @@ export const OPERATIONS = [
   'inspectAuditAccess',
   'readOrganizationAudit',
   'exportOrganizationAudit',
+  'listManagedApplications',
+  'readManagedSettings',
+  'writeManagedSettings',
   'readApplicationSettings',
   'listApplications',
   'getApprovedModule',
@@ -1460,6 +1484,18 @@ export function readOrganizationAudit(params: {organization: string; after?: num
 /** URL of GET /api/v1/admin/audit/export, which the browser loads itself. */
 export function exportOrganizationAuditUrl(params: {organization: string; after?: number; actorId?: string; action?: string; since?: string; until?: string}): string {
   return '/api/v1/admin/audit/export' + queryString({after: integerParameter(params.after, 0, 9007199254740991), actorId: params.actorId, action: params.action, since: params.since, until: params.until})
+}
+
+export function listManagedApplications(params: {level: 'server' | 'organization'; organization: string}, options: OperationOptions = {}): Promise<ListManagedApplicationsResponse> {
+  return operation<ListManagedApplicationsResponse>(`/api/v1/admin/application-settings/${pathSegment(params.level)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function readManagedSettings(params: {level: 'server' | 'organization'; plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadManagedSettingsResponse> {
+  return operation<ReadManagedSettingsResponse>(`/api/v1/admin/application-settings/${pathSegment(params.level)}/${pathSegment(params.plugin)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function writeManagedSettings(params: {level: 'server' | 'organization'; plugin: string; organization: string; body: WriteManagedSettingsRequest}, options: OperationOptions = {}): Promise<WriteManagedSettingsResponse> {
+  return operation<WriteManagedSettingsResponse>(`/api/v1/admin/application-settings/${pathSegment(params.level)}/${pathSegment(params.plugin)}`, {method: 'PUT', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }
 
 export function readApplicationSettings(params: {plugin: string; organization: string}, options: OperationOptions = {}): Promise<ReadApplicationSettingsResponse> {

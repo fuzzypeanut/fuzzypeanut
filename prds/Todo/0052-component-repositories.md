@@ -1,6 +1,6 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **R-1, R-3, R-7 and R-8 implemented; R-4 is proven on AMD64 for Files, Contacts, Calendar and Mail, and [open for the Office applications and `fp-auth`](#r-4-by-repository-amd64); R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
+Status: **R-1, R-3, R-7 and R-8 implemented; R-4 is [proven on AMD64 for the seven applications and open for `fp-auth`](#r-4-by-repository-amd64); R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
 **[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
@@ -359,9 +359,11 @@ What each repository's own CI proves against its pinned platform. ARM64 waits fo
 | --- | --- | --- | --- | --- |
 | Files, Contacts, Calendar | Yes | Yes, in the `install` job | Yes, in the `install` job | Yes: the installed module mounts in the Shell |
 | Mail | Yes | Yes, in the `install` job (merge queue and `main`) | Yes, same job | Yes: the installed module mounts in the Shell |
-| Documents, Spreadsheets, Presentations | Yes | **Open.** The `candidate` check in [documents#7](https://github.com/fuzzypeanut/documents/pull/7), [spreadsheets#6](https://github.com/fuzzypeanut/spreadsheets/pull/6) and [presentations#6](https://github.com/fuzzypeanut/presentations/pull/6) verifies a test-signed package with the Registry's verifier. It does not admit it to a running Registry | **Open** | **Open.** Chromium suites cover the standalone editor only, not the module in the Shell |
+| Documents, Spreadsheets, Presentations | Yes | Yes, in the `candidate / install` job ([documents#8](https://github.com/fuzzypeanut/documents/pull/8), [spreadsheets#11](https://github.com/fuzzypeanut/spreadsheets/pull/11), [presentations#10](https://github.com/fuzzypeanut/presentations/pull/10)) | Yes, same job | Yes: the installed module mounts in the Shell |
 | `fp-auth` | Yes, with conformance against the platform's Identity | Not run. The installer starts this provider as part of the platform; it is not installed from the Registry | Not run | Not run |
 
 The `install` job installs the platform with its own installer, adds the repository's test-signed release as a source, and installs it in the Administrative Shell. The platform's Registry admits it and its controller activates it. The job then checks the application through the Gateway and in Chromium. It passed on `main` for Files `bf5b64c`, Contacts `29eb1e7`, Calendar `a6c913a` and Mail `c1550b9`.
 
-This repository's installer and qualification workflows install the pinned Office applications and `fp-auth` and sign in through Chromium. That covers the combination, not R-4, which asks each repository to prove it.
+The three Office repositories share one such job, in `plugin-candidate.yml` and `tools/distribution/install-plugin.sh`. It passed in the pull requests above; it reaches their `main` when those merge.
+
+This repository's installer and qualification workflows install the pinned applications and `fp-auth` and sign in through Chromium. That covers the combination, not R-4, which asks each repository to prove it.
