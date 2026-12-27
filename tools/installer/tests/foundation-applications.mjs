@@ -459,7 +459,8 @@ const adapters = {
           if (cells.get(`${2 + k % 20}:${index}`)?.f !== `J${k + 1}*${k}`) missing.push(`formula ${k} of editor ${index}`)
         }
       })
-      return {missing, repeated: 0, bytes: JSON.stringify(content).length}
+      // Each edit overwrites cells, so a repeated edit leaves no trace. Only the newest 19 formulas still exist.
+      return {missing, repeated: null, bytes: JSON.stringify(content).length}
     },
   },
   Presentations: {
@@ -523,13 +524,20 @@ const adapters = {
       return newest
     }),
     status: page => page.getByTestId('save-state').textContent({timeout: 1000}).catch(() => ''),
-    async draft(page, wait, undisturbed) {
+    async draft(page, wait, undisturbed, api, id) {
       const offer = page.getByRole('button', {name: 'Discard local draft', exact: true})
       if (!await appears(offer, wait, undisturbed)) return null
       // The draft can be restored while the server has no newer revision. Otherwise it can only be downloaded.
+      const newest = () => Promise.all(Array.from({length: 6}, async (_, index) =>
+        Number(/edit-\d-(\d+);/.exec(await this.content(api, id, index))?.[1])))
+      const before = await newest()
       const restored = await page.getByRole('button', {name: 'Restore local draft', exact: true}).click({timeout: 500}).then(() => true, () => false)
       if (restored) {
         await page.getByTestId('save-state').getByText('Saved', {exact: true}).waitFor()
+        const after = await newest()
+        // Thrown again at the end of the run: restoring a draft must not undo what other members saved.
+        if (after.some((k, index) => k < before[index])) this.reverted = `a restored draft took back saved edits: ${before} became ${after}`
+        this.restored = (this.restored ?? 0) + 1
         return null
       }
       const draft = await downloaded(page, page.getByRole('button', {name: 'Download local draft', exact: true}))
@@ -544,7 +552,8 @@ const adapters = {
         const slide = JSON.stringify(await api('GET', 'presentations', `/decks?id=${id}&part=slide:sustained-${index}`))
         if (!slide.includes(`edit-${index}-${count};`)) missing.push(`edit ${count} of editor ${index}: ${slide.match(/edit-\d-\d+;/)?.[0]}`)
       }
-      return {missing, repeated: 0, bytes: 0}
+      // Each edit replaces the text, so only the newest one still exists and a repeated one leaves no trace.
+      return {missing, repeated: null, bytes: 0}
     },
   },
 }
@@ -631,7 +640,7 @@ async function sustain(name, adapter, seconds, restart) {
           return mine.filter(edit => edit.k > saved)
         }
         // The offer can take a while if the service is still busy. Without an unsaved edit there may be none.
-        const draft = await adapter.draft(page, (await unsaved()).length ? 45000 : 2000, undisturbed)
+        const draft = await adapter.draft(page, (await unsaved()).length ? 45000 : 2000, undisturbed, api, id)
         // The draft is the whole file, so it has every edit up to the newest one in it. The member keeps it: another
         // reload can come before they have entered everything again.
         if (draft) drafted[index] = Math.max(drafted[index], mine.findLast(edit => adapter.holds(draft, index, edit.k))?.k ?? 0)
@@ -748,12 +757,13 @@ async function sustain(name, adapter, seconds, restart) {
     const heap = await (await contexts[0].newCDPSession(pages[0])).send('Runtime.getHeapUsage')
     const result = {duration, members: 6, editors: adapter.editors, edits: edits.length, contentBytes: bytes, openMs,
       steadyMs: summary(times.steady), restartMs: summary(times.restart), awayMs: summary(times.away), recoveriesMs: recoveries.sort((a, b) => a - b), settledMs,
-      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, recovered: recovered.length, divided: divided.length, lost: lost.length, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
+      undelivered: undelivered.length, missing: missing.length, repeated, reloads: reloads.length, recovered: recovered.length, divided: divided.length, lost: lost.length, restored: adapter.restored, heapMiB: Math.round(heap.usedSize / 1048576), trouble, statuses}
     measure(`${name} ${JSON.stringify(result)}`)
     await writeFile(`/evidence/office-${name.toLowerCase()}.json`, JSON.stringify({result, undelivered, missing, events,
       edits: edits.map(({seen, ...edit}) => ({...edit, at: undefined, seen}))}, null, 1))
     for (const [index, page] of pages.entries()) if (index === 0 || undelivered.length) await page.screenshot({path: `/evidence/office-${name.toLowerCase()}-${index}.png`}).catch(() => {})
     const problems = [...missing.slice(0, 5).map(item => 'not stored: ' + item), ...undelivered.slice(0, 5).map(item => 'not shown: ' + item)]
+    if (adapter.reverted) problems.push(adapter.reverted)
     if (lost.length) problems.push(`lost at a page reload: ${lost.join(', ')}`)
     if (repeated) problems.push(`${repeated} repeated edits`)
     if (recoveries.length !== adapter.editors) problems.push(`${adapter.editors - recoveries.length} disconnected edits needed more input or were lost`)
@@ -797,7 +807,7 @@ async function reopen() {
       const {key} = await caller(context)('GET', adapters[name].plugin, adapters[name].draftKey(id))
       assert.ok(key === draftKey, `${name}: the draft protection key changed, so local drafts became unreadable`)
       const {missing, repeated} = await adapters[name].stored(caller(context), id, counts)
-      assert.deepEqual([missing, repeated], [[], 0], name)
+      assert.deepEqual([missing, repeated ?? 0], [[], 0], name)
       const page = await context.newPage()
       await page.goto(adapters[name].url(id))
       await adapters[name].ready(page, name === 'Spreadsheets' ? 5 : 0)

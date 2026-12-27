@@ -19,7 +19,8 @@ services:
     # not a reservation; the 4 GiB small-host qualification caps the whole installation.
     mem_limit: 1536m
     # Every Shell confirms its applications each two seconds. With one CPU, 18 active members exhausted it.
-    cpus: 2
+    # Docker refuses a limit above the host's CPUs; suite.sh sets 1 on a one-CPU host.
+    cpus: ${FP_POSTGRES_CPUS:-2}
     command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
     environment:
       POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"

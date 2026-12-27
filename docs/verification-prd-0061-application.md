@@ -4,11 +4,12 @@ Sustained Office collaboration and shared-calendar CalDAV writes, run on 2026-12
 `tools/installer/tests/foundation-applications.sh`. Each target was a fresh seven-application signed installation:
 Compose, and a single-node K3s with Restricted admission.
 
-The images are the applications of the PRD 0052 pins (`finish/0052-app-pins`, #252 to #256): Calendar `186f559`, Contacts
-`b7e5032`, Files `bf5b64c` and Mail `96942a4`, plus three branches with the fixes below that are not merged or pinned yet:
-[Documents #9](https://github.com/fuzzypeanut/documents/pull/9),
-[Spreadsheets #10](https://github.com/fuzzypeanut/spreadsheets/pull/10) and
-[Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9). The platform is this branch on those pins.
+The images are the applications pinned in `compat/suite.json` (Calendar `186f559`, Contacts `b7e5032`, Files `bf5b64c`,
+Mail `96942a4`), except the three editors, which have the fixes below and are not pinned yet:
+[Documents #9](https://github.com/fuzzypeanut/documents/pull/9) at `fd1da74`,
+[Spreadsheets #10](https://github.com/fuzzypeanut/spreadsheets/pull/10) at `315e1d8` and
+[Presentations #9](https://github.com/fuzzypeanut/presentations/pull/9) at `d5c2561`. Changes merged into those branches
+later, such as personal settings (PRD 0071), were not part of the runs.
 
 ## Shared-calendar CalDAV writes
 
@@ -34,11 +35,21 @@ with 600 objects. Spreadsheets has five editors and one viewer.
 **Disturbances.** Every editor loses the application's route once for 9.5 seconds and edits meanwhile. At half time all
 three application workloads restart together. Afterwards they are replaced again and every file is reopened.
 
-**Pass condition.** Every edit is in storage once and shown to every watching member. The edits made while disconnected
+**Pass condition.** The final content is in storage and every edit reaches every watching member. The edits made while disconnected
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets.** No edit was lost, missing, repeated or undelivered.
+**Result: passed on both targets with these unmerged editor commits.** The gate stays open until it passes again with the
+merged and pinned editors, because Presentations changed after the runs.
+
+What the runs show:
+
+- Every watching member saw each edit or a newer one by the same editor.
+- Documents keeps every edit, so storage was checked for all of them, once each.
+- Edits in Spreadsheets and Presentations overwrite earlier ones. There storage was checked for the counter and the newest
+  19 formulas of each editor, and for the newest text of each editor. A repeated edit would leave no trace.
+- A page reload interrupted no edit while it was being typed. The harness counts such edits separately and enters them again.
+- Restored Presentations drafts were not checked against other members' edits. The harness now does so.
 
 | Target, application | Edits | Edit to peer, connected: p50 / p95 / p99 | Around the restart: p50 / p95 / p99 | Return after a disconnection | Page reloads | Edits continued from the draft |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -69,6 +80,7 @@ Earlier runs failed and led to the fixes below. After those fixes, each target p
 | The kernel killed PostgreSQL at its 768 MiB limit (512 MiB in the `fuzzypeanut` chart). All services were away until it recovered. The load needs about 860 MiB. | 1.5 GiB on Compose and in both charts |
 | PostgreSQL planned the Registry's serving views again for each use, 30 to 70 ms of planning for 1 to 2 ms of work. With one CPU, Shell refreshes missed their 1.8 s limit and pages reloaded, 33 to 44 times per application in 90 seconds. | Generic plans, four Registry connections, a narrower route lookup, two CPUs |
 | One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
+| Presentations offered to restore a draft that lacked another member's saved change, which took that change back (found in review). | Such a draft can only be downloaded |
 | Local drafts never worked: nothing provisions `draftKey`. | Each editor's migration creates a key in its own database |
 | An editor opened during an outage stayed empty. | It keeps loading until the service is back |
 | Presentations and Spreadsheets refused or lost concurrent changes to different objects. In Presentations a late update could stop all further saves. | Merging and catch-up in the editors |
@@ -82,6 +94,10 @@ Earlier runs failed and led to the fixes below. After those fixes, each target p
 
 ## Remaining limits
 
+- The Registry now holds up to four PostgreSQL connections for each replica instead of two. With three replicas that is up
+  to six more. The [platform gates](https://github.com/fuzzypeanut/fuzzypeanut/pull/262) measured 84 of 100 in use, so more replicas need a higher limit.
+- PostgreSQL may use two CPUs on Compose. On a one-CPU host the installer sets `FP_POSTGRES_CPUS=1`; set it yourself when you
+  use `components/deploy/compose.yaml` directly. One CPU did not carry this load.
 - Every request consumes a one-time proof, which Identity commits to PostgreSQL. On the shared test host one disk flush
   took four seconds, and all services waited for it. Pages then reload, and members continue from the draft. The commit
   stays durable because it prevents replay. Production storage needs low flush latency.

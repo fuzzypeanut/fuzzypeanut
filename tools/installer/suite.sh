@@ -166,6 +166,8 @@ dc() (
         release_compose_images <"$home/verified-plan/plan.json" >"$images" || fail 'Cannot resolve the verified Compose images.'
         pinned=(-f "$images")
     fi
+    # Docker refuses a CPU limit above the host's CPUs.
+    if [[ -z "${FP_POSTGRES_CPUS:-}" && "$(docker info --format '{{.NCPU}}')" == 1 ]]; then export FP_POSTGRES_CPUS=1; fi
     docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
         -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
         ${auth_overlay:+-f "$auth_overlay"} \

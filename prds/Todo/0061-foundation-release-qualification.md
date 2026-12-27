@@ -37,7 +37,7 @@ Automated browser accessibility checks, live AMD64 Compose and Restricted K3s sl
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
 - **Engineering, still open:** the recovery and revocation measurements with several replicas, the OIDC browser cases and seven-application replacement parity on Restricted K3s, VersityGW and Presentations advisories. None has been run for this entry.
-- **Application gates run on 2026-12-27 (AMD64):** sustained collaboration in Documents, Spreadsheets and Presentations, and shared-calendar CalDAV writes, on signed Compose and Restricted K3s ([record](../../docs/verification-prd-0061-application.md)). The load is provisional. They close these gates of 0012-4, 0014-3, 0015-3 and 0016 below once the three application fixes they ran with are merged and pinned.
+- **Application gates:** shared-calendar CalDAV writes passed on signed Compose and Restricted K3s on 2026-12-27 (AMD64), which closes that gate of 0012-4 below. Sustained collaboration in Documents, Spreadsheets and Presentations passed there with unmerged editor fixes and a provisional load ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 
