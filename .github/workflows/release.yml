@@ -315,6 +315,17 @@ jobs:
             "$fixtures/release/suite.json" >"$fixtures/other-installer/suite.json"
           bash tools/distribution/sign-suite-candidate.sh "$fixtures/other-installer/suite.json" \
             "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/other-installer/suite.sig"
+          # Both suites are genuinely signed and keep the offered version. Only
+          # the signed candidate or platform image differs from the signed index.
+          for variant in other-package other-image; do
+            cp -r "$fixtures/release" "$fixtures/$variant"
+            jq --arg variant "$variant" --arg zero "sha256:$(printf '%064d' 0)" '
+              .platforms[] |= (if $variant == "other-package" then .packages.contacts.digest = $zero
+                else .images.contacts = ("ghcr.io/fuzzypeanut/contacts@" + $zero) end)' \
+              "$fixtures/release/suite.json" >"$fixtures/$variant/suite.json"
+            bash tools/distribution/sign-suite-candidate.sh "$fixtures/$variant/suite.json" \
+              "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/$variant/suite.sig"
+          done
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$FP_RELEASE_KEYS:/keys" "$PYTHON_IMAGE" sh -ec '
             umask 077; mkdir -p /keys/other; openssl genpkey -algorithm ED25519 -out /keys/other/index.key'
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$fixtures:/www" "$PYTHON_IMAGE" \

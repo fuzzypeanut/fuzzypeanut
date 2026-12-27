@@ -138,7 +138,7 @@ FP_CONNECTED_ID=$(docker network inspect "${project}_connected" --format '{{.Id}
 FP_POSTGRES_ID=$(docker network inspect "${project}_postgres" --format '{{.Id}}' 2>/dev/null || printf '%064d' 0)
 
 # Install order: capability providers before their consumers.
-apps=(contacts documents spreadsheets presentations files mail calendar)
+apps=(contacts files documents spreadsheets presentations mail calendar)
 # shellcheck source=tools/installer/components.sh
 source "$installer/components.sh"
 # The sign-in services (PRD 0041): fp_auth's two instances, one per Shell origin, or the OIDC adapter's, which replace
@@ -607,6 +607,9 @@ publish() {
         fi
         publish_app "$app"
     done
+    local -a manifests=()
+    for app in "${apps[@]}"; do manifests+=("$FP_SECRETS_DIR/operator/$app-manifest.json"); done
+    check_suite_dependencies "fuzzypeanut-registry:$FP_SUITE_TAG" "${manifests[@]}"
     digest=$(cat "$FP_SECRETS_DIR"/operator/source-entries/*.json | sha256sum | cut -c1-64)
     key=$(cat "$state/index-fingerprint")
     [[ -f "$state/source-index" ]] && read -r serial recorded signer <"$state/source-index"
