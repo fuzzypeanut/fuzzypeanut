@@ -75,11 +75,11 @@ This list decides the order of work. Numbers don't: they are identifiers, and st
 
 ### A. Already started
 
-Prioritize 0052 extraction and deletion of internal copies. Official publication under 0040 remains a gate for public-release portions of 0051 and 0052, not for pre-beta standalone artifact qualification and source cleanup. Independent work in section B may proceed in its owning repositories.
+All three wait for official publication under 0040, which needs the owner. Independent work in section B may proceed in its owning repositories.
 
 1. [0040](Todo/0040-official-container-distribution.md) Official container distribution. Real publication waits for the [owner actions](Todo/0040-official-container-distribution.md#owner-actions-manual).
 2. [0051](Todo/0051-installation-complete-suite.md) Complete-suite installation. Closes once 0040 publishes the packages it verifies.
-3. [0052](Todo/0052-component-repositories.md) Component repositories. Qualify standalone signed artifact installation (R-6), remove internal copies (R-7) per component; complete official signed releases (R-5) and official source installation when publication is authorized.
+3. [0052](Todo/0052-component-repositories.md) Component repositories. Closes with official signed releases (R-5) and installation from the official source (R-6), once 0040 publishes.
 
 ### B. Next, in this order
 
@@ -92,7 +92,7 @@ Prioritize 0052 extraction and deletion of internal copies. Official publication
 | 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
 | 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
-All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. Former internal copies are frozen pending 0052 R-7. Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
+All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
 ### C. Waiting for the owner to lift a feature freeze
 

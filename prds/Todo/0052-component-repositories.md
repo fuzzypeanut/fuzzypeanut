@@ -1,6 +1,6 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
+Status: **R-1, R-3, R-4 (AMD64), R-7 and R-8 implemented; R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
 **[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
@@ -48,15 +48,19 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Retire the old per-application platform worktrees in favor of [task branches in the owning repository](../../docs/developer-guide.md#git-worktree-development). |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
-### Remaining consumers before removal
+### Former consumers of the removed directories
 
-For each component, satisfy R-7 before deleting its directory. Check these consumers against the exact standalone revision and retain the test evidence.
+All eight directories are gone. These consumers now use the standalone revisions in `compat/suite.json`:
 
-- Qualify verified bootstrap with the pinned standalone native provider. Exercise the external OIDC selection independently.
-- Verify the standalone Mail pin, signed migration target and retained-data upgrade for 0063–0065.
-- Repoint `.github/workflows/qualification.yml` and `tools/distribution/qualify-ci.sh` to standalone artifacts and owning tests. Verify that the build contexts in `tools/distribution/images.tsv` and package mounts in `tools/installer/publish.py` resolve without the internal tree.
-- Replace `components/deploy/owner-dev-*` source consumers and the signed Mail `files-interop.sh` fixture with standalone inputs. Exercise Mail with Files and the Office providers.
-- Preserve `components/contacts-starter/tests/scaffold.sh` in the Contacts repository and run its isolated backend and frontend builds there.
+| Consumer | Now |
+| --- | --- |
+| Native provider bootstrap and external OIDC | The installer builds `fp-auth` from its pin. The `oidc` and `helm-oidc` jobs install without the provider image. |
+| `qualification.yml`, `qualify-ci.sh`, `images.tsv`, `publish.py` | Each builds, tests or packages the pinned checkout. An application without a pin fails; nothing falls back to `components/`. |
+| `files-interop.sh` | Mail, Files, the three Office providers and `fp-auth` come from their pins. |
+| `components/deploy/owner-dev-*` | Built from the pins (`component_source`). The Contacts, Files and Mail scripts stay for now, see below. |
+| Contacts `scaffold.sh` | Replaced in the Contacts repository by its isolated image builds. |
+
+**Provisional, for the owner:** R-7 also asks to remove the per-application owner-dev scripts. They are kept because `owner-dev.sh` needs them to start and stop an existing persistent development installation. Remove them when no such installation is needed any more; `suite.sh` covers new ones.
 
 ## Non-goals
 

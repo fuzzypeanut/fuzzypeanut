@@ -4,7 +4,7 @@ This guide is the starting point for working on FuzzyPeanut, or for building an 
 
 ## Repository organization
 
-This repository owns the platform. Use the [application and provider repositories](traceability.md#application-and-provider-repositories) for their source, migrations, packaging and tests. Any remaining application directories here are frozen during extraction. Components never import one another's internal code or query one another's databases.
+This repository owns the platform. Use the [application and provider repositories](traceability.md#application-and-provider-repositories) for their source, migrations, packaging and tests. Components never import one another's internal code or query one another's databases.
 
 | Path | Contents |
 | --- | --- |
