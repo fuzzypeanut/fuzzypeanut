@@ -144,6 +144,42 @@
           }
         ]
       }
+    },
+    "/settings/diagnosis/{member}/test/{setting}": {
+      "post": {
+        "operationId": "runDiagnosticTest",
+        "description": "Run the read-only test declared by a setting for one member. Check the same permission as a diagnosis, before reading the body. Change nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TestInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The answer, also when nothing matches the input",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TestAnswer"}}}
+          },
+          "400": {"description": "An input is malformed. Decide this without reading the member's data"},
+          "403": {"description": "Access denied"}
+        },
+        "parameters": [
+          {
+            "name": "member",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![\\s\\S])"
+            }
+          },
+          {
+            "name": "setting",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+(?![\\s\\S])"}
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -163,6 +199,42 @@
             "properties": {"value": {"$ref": "#/components/schemas/Value"}, "locked": {"const": false}}
           }
         ]
+      },
+      "TestInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["inputs"],
+        "properties": {
+          "inputs": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 8,
+            "propertyNames": {"maxLength": 32, "pattern": "^[a-z][a-z0-9-]*(?![\\s\\S])"},
+            "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 1000}
+          }
+        }
+      },
+      "TestAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["result", "details"],
+        "properties": {
+          "result": {"type": "string", "minLength": 1, "maxLength": 500, "description": "The answer in one sentence, as plain text"},
+          "details": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text"],
+              "properties": {
+                "text": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "Plain text"},
+                "source": {"type": "string", "enum": ["server", "organization", "personal"]},
+                "since": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?Z(?![\\s\\S])", "description": "When this entry was added, in UTC"}
+              }
+            }
+          }
+        }
       },
       "PersonalSnapshot": {
         "$ref": "#/components/schemas/Snapshot",

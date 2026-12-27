@@ -106,6 +106,7 @@ no permissions. Existing configuration v1 clients continue to work during adopti
 | personal | The authenticated member in the delegated organization |
 | effective | Read-only for that same member |
 | diagnosis/{member} | Separate diagnostic permission for the selected organization and application |
+| diagnosis/{member}/test/{setting} | The same permission. Only for a setting that declares a `test` |
 
 Use the [application settings permission check](../../components/authorization/README.md#settings-permissions)
 for server, organization and diagnostic requests. These require an interactive
@@ -201,6 +202,48 @@ to 30,000 distinct sourced entries. For a private diagnostic result return only
 source, bounds, count or content. Use the trusted declaration to project this
 response on the server. Structural schema validation alone cannot establish
 which IDs are private. Never log values or include them in a refusal.
+
+## Diagnostic tests
+
+An application can offer a read-only test beside a setting, for example "is mail
+from this sender blocked for this member?". The signed declaration names it:
+
+```json
+"test": {
+  "title": "Check a sender",
+  "description": "See whether mail from this sender reaches the member's Inbox.",
+  "inputs": [
+    {"id": "mailbox", "title": "Mailbox address", "maxLength": 254},
+    {"id": "sender", "title": "Sender address", "maxLength": 320},
+    {"id": "sender-name", "title": "Sender name", "maxLength": 200, "optional": true}
+  ]
+}
+```
+
+- A setting has at most one test, with 1 to 8 text inputs. A private setting
+  cannot have one.
+- The Shell shows the form in **Member settings** after the administrator opens
+  the member's settings and selects this setting. The administrative Gateway
+  sends `POST diagnosis/{member}/test/{setting}` with `{"inputs": {...}}`.
+  An empty optional input is left out.
+- The route needs the POST method and a route permission in the manifest.
+  Check the `diagnose` permission and the member's organization on every
+  request, before reading the body, as for a diagnosis. Change nothing.
+- Answer `{"result": "...", "details": [...]}` in plain text without line
+  breaks. `result` is one sentence. Each of at most 100 details has a `text`
+  and can have the `source` level and the UTC time `since` when it was added.
+  The Gateway refuses any other field or a level the setting does not declare.
+- Use 400 only for a malformed input, decided without the member's data. If
+  nothing matches the input, for example an unknown mailbox, say so in a
+  normal answer.
+- Never include a value of a private setting or the member's content, unless the
+  application's own PRD names it.
+- The Gateway records each answered test in Audit before showing it, in the
+  same way as a diagnosis and without the inputs. The member sees it in
+  **Settings access**. An application does not have to send its own record.
+
+Upgrade the Registry, Gateway and Shell before admitting a manifest with a
+`test`. Older validators reject the declaration.
 
 ## Built-in defaults
 

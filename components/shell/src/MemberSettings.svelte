@@ -5,6 +5,7 @@
   import Status from '../../design-system/src/Status.svelte'
   import {checkedEffective} from './setting-value'
   import EffectiveSetting from './EffectiveSetting.svelte'
+  import SettingTest from './SettingTest.svelte'
 
   let {organization, actor}: {organization:string; actor:string} = $props()
   let catalog = $state.raw<shell.ListDiagnosticApplicationsResponse>()
@@ -147,6 +148,11 @@
           {:else}<Status kind="empty">No matching resources.</Status>{/if}
         {:else if !value || !('private' in value)}
           <EffectiveSetting item={checkedEffective(field,value)} measured={field.readOnly} />
+        {/if}
+        {#if field.test}
+          {#key selected}
+            <SettingTest {organization} member={member.toLowerCase()} {plugin} setting={selected} test={field.test} />
+          {/key}
         {/if}
       </div>
     {/if}

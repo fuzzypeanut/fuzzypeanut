@@ -769,6 +769,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/account/settings-access", axum::routing::get(browser::settings::history))
         .route("/api/v1/admin/application-diagnosis/{member}", axum::routing::get(browser::settings::diagnostic_apps))
         .route("/api/v1/admin/application-diagnosis/{member}/{plugin}", axum::routing::get(browser::settings::diagnose))
+        .route("/api/v1/admin/application-diagnosis/{member}/{plugin}/{setting}", axum::routing::post(browser::settings::test))
         .route("/api/v1/admin/application-settings/{level}", axum::routing::get(browser::settings::list))
         .route("/api/v1/admin/application-settings/{level}/{plugin}",
             axum::routing::get(browser::settings::manage).put(browser::settings::manage))

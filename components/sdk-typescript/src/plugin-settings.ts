@@ -16,6 +16,19 @@ export type PersonalLayer = Value | {
   locked?: false
 }
 
+export type TestInput = {
+  inputs: Record<string, string>
+}
+
+export type TestAnswer = {
+  result: string
+  details: ({
+    text: string
+    source?: 'server' | 'organization' | 'personal'
+    since?: string
+  })[]
+}
+
 export type PersonalSnapshot = Snapshot & {
   values: Record<string, PersonalLayer | ResourceValues>
 }
@@ -131,6 +144,10 @@ export type ReadEffectiveSettingsResponse = Effective
 
 export type ReadDiagnosisSettingsResponse = Diagnosis
 
+export type RunDiagnosticTestRequest = TestInput
+
+export type RunDiagnosticTestResponse = TestAnswer
+
 export const OPERATIONS = [
   'readServerSettings',
   'writeServerSettings',
@@ -140,6 +157,7 @@ export const OPERATIONS = [
   'writePersonalSettings',
   'readEffectiveSettings',
   'readDiagnosisSettings',
+  'runDiagnosticTest',
 ] as const
 
 export function readServerSettings(params: {path: string; organization: string}, options: OperationOptions = {}): Promise<ReadServerSettingsResponse> {
@@ -172,4 +190,8 @@ export function readEffectiveSettings(params: {path: string; organization: strin
 
 export function readDiagnosisSettings(params: {path: string; organization: string; member: string}, options: OperationOptions = {}): Promise<ReadDiagnosisSettingsResponse> {
   return operation<ReadDiagnosisSettingsResponse>(`${applicationSettingsPath(params.path)}/diagnosis/${pathSegment(params.member)}`, {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function runDiagnosticTest(params: {path: string; organization: string; member: string; setting: string; body: RunDiagnosticTestRequest}, options: OperationOptions = {}): Promise<RunDiagnosticTestResponse> {
+  return operation<RunDiagnosticTestResponse>(`${applicationSettingsPath(params.path)}/diagnosis/${pathSegment(params.member)}/test/${pathSegment(params.setting)}`, {method: 'POST', headers: {'X-FP-Organization': params.organization}, body: JSON.stringify(params.body)}, options)
 }

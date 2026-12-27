@@ -21,7 +21,15 @@
     "description": "Dates hidden from the view.",
     "levels": ["server", "personal"],
     "type": "list",
-    "rule": "merge"
+    "rule": "merge",
+    "test": {
+      "title": "Check a date",
+      "description": "See whether an event on this date is hidden from the member.",
+      "inputs": [
+        { "id": "date", "title": "Date", "maxLength": 10 },
+        { "id": "label", "title": "Event name", "maxLength": 100, "optional": true }
+      ]
+    }
   },
   {
     "id": "org.fuzzypeanut.calendar.view",
