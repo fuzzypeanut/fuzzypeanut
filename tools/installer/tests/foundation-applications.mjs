@@ -628,7 +628,8 @@ async function sustain(name, adapter, seconds, restart) {
         } else if (response.status() < 300 && response.request().method() !== 'GET' && response.url().includes('/plugins/org.fuzzypeanut.' + adapter.plugin)) {
           const written = adapter.sent(response.request().postData() ?? '', index)
           if (written.length) void response.json().catch(() => ({})).then(({accepted, revision}) => {
-            if (accepted === false) return
+            // An answer that cannot be read, because the page was replaced, can be a refusal.
+            if (accepted === false || revision === undefined) return
             for (const k of written) acknowledged[`${index}-${k}`] ??= {clock: Date.now(), revision}
           })
         }

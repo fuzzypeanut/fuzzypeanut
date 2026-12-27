@@ -75,7 +75,7 @@ Earlier runs failed and led to the fixes below. After those fixes, each target p
 
 ### Lost edits after the first passes
 
-Four later Compose runs failed. The cause of each edit that the gate reported as lost or missing:
+Five later Compose runs failed. The cause of each edit that the gate reported as lost or missing:
 
 | Run | Edit | Cause |
 | --- | --- | --- |
@@ -84,13 +84,17 @@ Four later Compose runs failed. The cause of each edit that the gate reported as
 | Host load 31 | Spreadsheets, eight edits of one member | Harness error, inferred. The page was replaced while the member typed the next counter. The editor puts the text of an open cell in the draft, and the harness took a half-typed counter for the absence of all earlier edits. That run did not record the draft; a later one shows such half-typed text in a draft. |
 | Same installation, second run | Presentations, one edit | Defect, reproduced. After "Restore local draft" the editor ignored every edit until another member's change arrived. |
 | With all fixes below, repeated on one installation, 43 page reloads | Documents, three edits of one member | Harness error. A click that waited during the reload typed the next edit in the new page before the member had seen the draft. The next edit was saved, and the harness then took the three before it for saved too. No stored revision ever had them. Their draft was written after the last one and never deleted. |
+| Repeated with that harness error fixed. Started at load 10, other work took the host to 64 | Documents, one edit reported as acknowledged and then gone | Harness error. The page was replaced before the answer could be read, and the harness counted it as accepted. Documents also answers a refused push with status 200. Another member's save had just taken that revision, no stored revision ever had the edit, and it continued from the draft. |
 
-In the last three of these runs no edit that the server had acknowledged was missing. The first did not
-record that. The harness now records when the server acknowledged each edit, the save status, every draft write and what each offered draft held, and fails if an acknowledged edit is missing.
+In the four runs that recorded it, no edit that the server had accepted was missing. The harness now records when the server acknowledged each edit, the save status, every draft write and what each offered draft held, and fails if an acknowledged edit is missing.
 
 **With these fixes, a fresh Compose installation passed** (Documents `4328415`, Spreadsheets `c4e8094`, Presentations `142847a`,
 host load 6 at the start and 22 at most): 855, 683 and 821 edits, 14 page reloads, 18 unsaved edits continued from the
 draft, none lost or interrupted. Every edit had a draft write.
+
+The last run in the table does not count for or against the gate, because the host was overloaded: 75 page reloads in Documents and 98 in
+Spreadsheets. The Spreadsheets service still answered 503 at the end, and ten cells typed last were not stored within 60
+seconds. The server had acknowledged none of them. The gate needs a host without other work for about 15 minutes per target.
 
 ## Defects found and fixed
 
