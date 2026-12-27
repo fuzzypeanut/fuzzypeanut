@@ -39,8 +39,8 @@ three application workloads restart together. Afterwards they are replaced again
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets with these unmerged editor commits.** The gate stays open until it passes again with the
-merged and pinned editors, because Presentations changed after the runs.
+**Result: passed on both targets with these unmerged editor commits, and later on Compose with the final ones** ([below](#lost-edits-after-the-first-passes)).
+The gate stays open until it passes on both targets with the merged and pinned editors.
 
 What the runs show:
 
@@ -80,15 +80,17 @@ Four later Compose runs failed. The cause of each edit that the gate reported as
 | Run | Edit | Cause |
 | --- | --- | --- |
 | Host load 53, 112 page reloads | Spreadsheets, one edit | Harness error. It was typed in the new page, 6.8 s after the reload, and the editor was still saving it. |
-| Same run | Presentations, one edit typed 61 ms before the reload | **Not explained with certainty.** It was never saved, and the draft offered afterwards lacked it. It came half a second after the member had continued from a draft, so the first defect below explains it, and so does the moment between an edit and its draft. That run did not record which. |
+| Same run | Presentations, one edit typed 61 ms before the reload | **Not explained with certainty.** It was never saved, and no draft offered afterwards had it. The member had just continued from a draft, so the defect in the fourth row would explain it. So would a page replaced between the edit and its draft write. That run did not record which. |
 | Host load 31 | Spreadsheets, eight edits of one member | Harness error, inferred. The page was replaced while the member typed the next counter. The editor puts the text of an open cell in the draft, and the harness took a half-typed counter for the absence of all earlier edits. That run did not record the draft; a later one shows such half-typed text in a draft. |
 | Same installation, second run | Presentations, one edit | Defect, reproduced. After "Restore local draft" the editor ignored every edit until another member's change arrived. |
 | With all fixes below, repeated on one installation, 43 page reloads | Documents, three edits of one member | Harness error. A click that waited during the reload typed the next edit in the new page before the member had seen the draft. The next edit was saved, and the harness then took the three before it for saved too. No stored revision ever had them. Their draft was written after the last one and never deleted. |
 
-In the last three of these runs no edit that the server had acknowledged was missing. The first did not record that. The harness now records when the server acknowledged each edit, the save status, every
-draft write and what each offered draft held, and fails if an acknowledged edit is missing.
+In the last three of these runs no edit that the server had acknowledged was missing. The first did not
+record that. The harness now records when the server acknowledged each edit, the save status, every draft write and what each offered draft held, and fails if an acknowledged edit is missing.
 
-RESULTS
+**With these fixes, a fresh Compose installation passed** (Documents `4328415`, Spreadsheets `c4e8094`, Presentations `142847a`,
+host load 6 at the start and 22 at most): 855, 683 and 821 edits, 14 page reloads, 18 unsaved edits continued from the
+draft, none lost or interrupted. Every edit had a draft write.
 
 ## Defects found and fixed
 
@@ -115,7 +117,7 @@ RESULTS
 
 ## Remaining limits
 
-- The encrypted draft is written just after each edit, usually within a few milliseconds and at most WINDOW ms in these runs. A
+- The encrypted draft is written just after each edit, within 0.1 s for 99 of 100 edits and 0.5 s at most in the two runs that measured it (4,477 edits). A
   crash of the browser in that time loses the edit. The Shell waits for the write before it reloads a page. Browser
   encryption is asynchronous, so a synchronous write would need an unencrypted draft.
 - An edit made before the editor has ever obtained its draft key has no draft. The editor looks for a draft for up to 120
