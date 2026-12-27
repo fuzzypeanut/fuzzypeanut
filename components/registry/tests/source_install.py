@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 sys.argv = [sys.argv[0], "install"]
 sys.path.insert(0, "/tests")
@@ -512,7 +513,26 @@ try:
     # Issue #115: a disabled plugin keeps its data and can only be re-enabled, so the Available view lists it as
     # disabled and offers no second installation, which the Registry would refuse.
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
-    s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+
+    # The Shell sends the listed generation back with the re-enablement, so a list read during a disablement must be
+    # wholly before or wholly after it. The lock holds the read between its generation and its packages.
+    def reenablements():
+        status, view = post("catalog/install", {"operation": "enable"}, "catalog-install", ORG)
+        assert status == 200, view
+        return view["generation"], "org.example.notes" in {item["pluginId"] for item in view["packages"]}
+
+    assert reenablements() == (generation, False)
+    with ThreadPoolExecutor(1) as pool, connect(s.urls["migration"]) as db:
+        db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+        during = pool.submit(reenablements)
+        until(lambda: during.done() or sql("SELECT 1 FROM pg_locks WHERE NOT granted "
+                                           "AND relation='registry_execution_observation'::regclass"), "the held read", 4)
+        assert not during.done(), "the read did not wait"
+        disabled = s.catalog("revoke-approval", ORG, "org.example.notes", generation)["generation"]
+        db.rollback()
+        assert during.result() == (generation, False), (during.result(), generation, disabled)
+    assert reenablements() == (disabled, True)
+    print("PASS a list read during a disablement does not pair the disabled plugin with the earlier generation")
     item = offer("org.example.notes")
     assert (item["disabled"], item["installedVersion"], item["operation"]) == (True, None, None), item
     assert offer("org.example.alpha")["disabled"] is False
