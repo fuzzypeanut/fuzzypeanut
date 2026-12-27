@@ -19,7 +19,7 @@ ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifec
 | P-1 | Provider-independent SDK contracts and capability status | Done | `capabilityAvailability` and `capabilityPath` in all three SDKs with shared vectors (`sdk` job) |
 | P-2 | Configuration | Done for providers with a native settings route | The workspace lists the settings route of an infrastructure provider and the administrative page points to it |
 | P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies |
-| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced in the Registry database |
+| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced by the Registry. The database transaction enforces serving, test, scope, stored data, required consumers and revision. The service compares version ranges just before it. A consumer approved in between ends as if approved just after: it is matched again on every read and gets no provider |
 | P-5 | Limitations | Done | Signed limits in the source review, the admitted release review and the provider page |
 | P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change |
 | P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A stateful replacement is refused |
@@ -55,8 +55,9 @@ Taken without an owner answer. Each is the restrictive choice.
 4. A provider that does not declare its migration type is treated as stateful and is refused.
 5. A connection test counts for one hour and only for the tested release. It proves reachability and identity, not behavior.
 6. While an approved plugin requires the capability, the provider cannot change. The operator disables that plugin first.
-7. Members need permission for the new provider's route. A selection grants no access.
-8. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
+7. A reset meets the same stored-data and version conditions, for the owner's approved release. The way out of a refusal is to disable that plugin, reset, and enable it again after review.
+8. Members need permission for the new provider's route. A selection grants no access.
+9. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
 
 [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 

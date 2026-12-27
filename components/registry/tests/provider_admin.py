@@ -311,6 +311,29 @@ try:
                           ("fp.registry.provider.reset", CAPABILITY)], events
     assert len(events) == listing()["revision"]
     print("PASS every accepted change has one history entry and one Audit record, and refusals have none")
+
+    # The owner is upgraded while the mirror is selected. A reset binds the owner again, so it meets the same conditions.
+    withdraw(CONSUMER)
+    activate(consumer(True, "3.0.0"))
+    stateful = {"migration": "stateful", "exportContract": declaration["configurationSchema"],
+                "importContract": declaration["configurationSchema"]}
+    for version, code, offered, limits in (("2.0.0", "STATEFUL_MIGRATION_REQUIRED", "1.0.0", stateful),
+                                           ("3.0.0", "CONSUMER_INCOMPATIBLE", "2.0.0", {})):
+        withdraw(OWNER)
+        activate(provider(OWNER, offered, version, **limits))
+        refused(code, "reset")
+        # Approved and not serving yet is refused too: it would bind as soon as it serves.
+        withdraw(OWNER)
+        approve(provider(OWNER, offered, version, **limits))
+        refused(code, "reset")
+        assert bound() == MIRROR and optional() == {MIRROR: "1.2.0"}
+    # The way out: disable the owner, then reset. Enabling the owner again is a new reviewed approval.
+    withdraw(OWNER)
+    assert change("reset")[0] == 200
+    assert bound() == (404, "CAPABILITY_UNAVAILABLE") and optional() == {}
+    activate(provider(OWNER, "1.0.0", "4.0.0"))
+    assert bound() == OWNER and optional() == {OWNER: "1.0.0"}
+    print("PASS a reset to a stateful or incompatible owner is refused until that owner is disabled")
 finally:
     registry.terminate()
     registry.wait()

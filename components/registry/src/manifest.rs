@@ -160,8 +160,12 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
             return Err("REFERENCE_UNKNOWN");
         }
     }
-    let mut implemented = BTreeSet::new();
+    let (mut implemented, mut declared) = (BTreeSet::new(), BTreeSet::new());
     for provider in items(&value["providerDeclarations"]) {
+        // One declaration states the limits, and any claim, of an offered capability. A second would contradict it.
+        if !declared.insert(text(provider, "capability")) {
+            return Err("DUPLICATE_ID");
+        }
         // A claim to implement another package's capability. It binds nothing until an administrator selects it.
         if let Some(foreign) = provider["implements"].as_str() {
             if foreign.starts_with(&owned) {
@@ -234,8 +238,20 @@ mod tests {
         assert_eq!(validate(&manifest(json!([first]))), Ok(()));
         assert_eq!(validate(&manifest(json!([declaration("org.example.plugin.one", "org.example.plugin.data")]))),
             Err("NAMESPACE_VIOLATION"));
-        assert_eq!(validate(&manifest(json!([first, declaration("org.example.plugin.two", "org.other.files.store")]))),
-            Err("DUPLICATE_ID"));
+        // The same offer declared twice, with the same or another claim.
+        for implements in ["org.other.files.store", "org.other.files.archive"] {
+            assert_eq!(validate(&manifest(json!([first, declaration("org.example.plugin.two", implements)]))),
+                Err("DUPLICATE_ID"), "{implements}");
+        }
+        // Two offers claiming the same capability, then different ones.
+        for (implements, expected) in [("org.other.files.store", Err("DUPLICATE_ID")), ("org.other.files.archive", Ok(()))] {
+            let mut second = declaration("org.example.plugin.two", implements);
+            second["capability"] = json!("org.example.plugin.more");
+            let mut both = manifest(json!([first, second]));
+            both["capabilities"]["provided"].as_array_mut().unwrap()
+                .push(json!({"id":"org.example.plugin.more","version":"1.0.0","route":"read"}));
+            assert_eq!(validate(&both), expected, "{implements}");
+        }
     }
 
     #[test]

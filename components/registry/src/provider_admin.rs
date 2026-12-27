@@ -105,13 +105,23 @@ fn view(state: &Value) -> Value {
     json!({"revision": state["revision"], "capabilities": capabilities, "history": state["history"]})
 }
 
-/// Whether every approved consumer of the capability accepts the named offer's version.
+/// Whether every approved consumer of the capability accepts the version the change would bind: the named offer's, or
+/// after a reset that of the approved package owning the capability. With neither, nothing binds and nothing conflicts.
+///
+/// This reads state from before the change's transaction. A consumer or release approved in between is not seen, which
+/// leaves what approving it just after the change would leave: bindings are matched again on every read, so an optional
+/// consumer reports `incompatible` and binds nothing. The transaction itself refuses required consumers and stale pins.
 fn compatible(state: &Value, change: &Change) -> bool {
-    let offer = of(&state["offers"], &change.capability)
-        .find(|offer| offer["pluginId"].as_str() == change.plugin_id.as_deref());
-    offer.is_none_or(|offer| of(&state["consumers"], &change.capability)
-        .filter(|consumer| consumer["pluginId"] != offer["pluginId"])
-        .all(|consumer| accepts(&consumer["range"], &offer["version"])))
+    let (plugin, version) = if change.operation == "reset" {
+        (&Value::Null, &state["natives"][&change.capability])
+    } else {
+        of(&state["offers"], &change.capability)
+            .find(|offer| offer["pluginId"].as_str() == change.plugin_id.as_deref())
+            .map_or((&Value::Null, &Value::Null), |offer| (&offer["pluginId"], &offer["version"]))
+    };
+    version.is_null() || of(&state["consumers"], &change.capability)
+        .filter(|consumer| consumer["pluginId"] != *plugin)
+        .all(|consumer| accepts(&consumer["range"], version))
 }
 
 pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes: Bytes) -> Response {
@@ -135,7 +145,9 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
     }
     let Some(stored) = change.stored() else { return invalid("INVALID_REQUEST") };
     // Only against the revision the administrator reviewed: the database answers a replay or refuses a stale one.
-    if change.operation == "select" && state["revision"] == change.revision && !compatible(&state, &change) {
+    let binds = change.operation == "select"
+        || change.operation == "reset" && !state["selections"][&change.capability].is_null();
+    if binds && state["revision"] == change.revision && !compatible(&state, &change) {
         return outcome(json!({"code": "CONSUMER_INCOMPATIBLE"}));
     }
     let result: Result<Value, _> = sqlx::query_scalar(
@@ -241,6 +253,17 @@ mod tests {
     fn a_selection_must_satisfy_every_consumer() {
         assert!(!compatible(&state(json!({})), &change("select", Some("net.other.store"))));
         assert!(compatible(&state(json!({})), &change("select", Some("org.example.files"))));
+    }
+
+    #[test]
+    fn a_reset_must_satisfy_every_consumer_with_the_approved_native_release() {
+        let mut selected = state(json!({STORE:"net.other.store"}));
+        // The owner is not approved: the reset binds nothing.
+        assert!(compatible(&selected, &change("reset", None)));
+        selected["natives"] = json!({STORE:"1.4.0"});
+        assert!(compatible(&selected, &change("reset", None)));
+        selected["natives"] = json!({STORE:"2.0.0"});
+        assert!(!compatible(&selected, &change("reset", None)));
     }
 
     #[test]

@@ -30,6 +30,11 @@
     STATEFUL_MIGRATION_REQUIRED: 'The current or the new provider holds data, or does not say whether it does. Changing it needs a data migration, which this page cannot do.',
     TEST_REQUIRED: 'Test the connection to this provider first. A test counts for one hour.',
   }
+  const wayOut = 'Disable that plugin, use the default provider, then review and enable the plugin again.'
+  const resets: Record<string, string> = {
+    CONSUMER_INCOMPATIBLE: `At least one plugin does not accept the version that the plugin owning this capability now offers. ${wayOut}`,
+    STATEFUL_MIGRATION_REQUIRED: `The selected provider or the plugin owning this capability holds data, or does not say whether it does. If it is the owning plugin, there is a way on. ${wayOut}`,
+  }
   const failures: Record<string, string> = {
     ROUTE_UNAVAILABLE: 'The platform has no active route to it',
     WORKLOAD_UNAVAILABLE: 'It did not answer or could not prove its identity',
@@ -82,7 +87,7 @@
         pending = undefined
         opened = false
         await load(org, signal)
-        error = (failure.code && codes[failure.code]) || (failure.status === 403
+        error = (failure.code && (change.command.operation === 'reset' && resets[failure.code] || codes[failure.code])) || (failure.status === 403
           ? 'You do not have permission to manage capability providers.' : 'The change was refused. Review the current state.')
       } else {
         error = 'The change could not be confirmed. Try again to check the same request.'

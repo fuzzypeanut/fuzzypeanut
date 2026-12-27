@@ -158,6 +158,18 @@ RETURNS TABLE(plugin text, migration text) LANGUAGE sql STABLE SET search_path=p
 $$;
 REVOKE ALL ON FUNCTION registry_provider_migrations(text,text,text) FROM PUBLIC,fp_registry_runtime;
 
+-- What the approved package that owns WANTED offers under it. A reset binds this, now or once it serves.
+CREATE FUNCTION registry_native_provider(org text, wanted text) RETURNS TABLE(version text, migration text)
+LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
+    SELECT offered.value->>'version', declaration.value->>'migration'
+    FROM registry_approval p JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture
+    CROSS JOIN LATERAL jsonb_array_elements(c.manifest->'capabilities'->'provided') offered(value)
+    LEFT JOIN LATERAL jsonb_array_elements(c.manifest->'providerDeclarations') declaration(value)
+        ON declaration.value->>'capability'=offered.value->>'id'
+    WHERE p.organization=org AND offered.value->>'id'=wanted
+$$;
+REVOKE ALL ON FUNCTION registry_native_provider(text,text) FROM PUBLIC,fp_registry_runtime;
+
 CREATE FUNCTION registry_browser_providers(org text, signing_issuer text, signing_key text, signing_pem text,
     deadline timestamptz) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -187,6 +199,8 @@ BEGIN
         'capabilities',to_jsonb(coalesce(managed,'{}'::text[])),
         'offers',offers,
         'selections',registry_provider_selections(org),
+        'natives',coalesce((SELECT jsonb_object_agg(wanted,n.version)
+            FROM unnest(managed) wanted CROSS JOIN LATERAL registry_native_provider(org,wanted) n),'{}'::jsonb),
         'consumers',coalesce((SELECT jsonb_agg(jsonb_build_object('capability',consumed.value->>'id','pluginId',p.plugin,
                 'name',c.manifest->>'name','range',consumed.value->>'range',
                 'required',consumed.value->'optional' IS DISTINCT FROM 'true'::jsonb,
@@ -256,7 +270,9 @@ BEGIN
         -- No data moves with a selection, so every provider involved must hold configuration only.
         IF EXISTS (SELECT FROM registry_provider_migrations(org,wanted,previous) m
                 WHERE m.migration IS DISTINCT FROM 'configuration-only')
-            OR operation='select' AND offer.declaration->>'migration' IS DISTINCT FROM 'configuration-only' THEN
+            OR operation='select' AND offer.declaration->>'migration' IS DISTINCT FROM 'configuration-only'
+            OR operation='reset' AND EXISTS (SELECT FROM registry_native_provider(org,wanted) n
+                WHERE n.migration IS DISTINCT FROM 'configuration-only') THEN
             RETURN jsonb_build_object('code','STATEFUL_MIGRATION_REQUIRED');
         END IF;
         IF operation='select' THEN
