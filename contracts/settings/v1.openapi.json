@@ -158,7 +158,7 @@
             "description": "The answer, also when nothing matches the input",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TestAnswer"}}}
           },
-          "400": {"description": "An input is malformed. Decide this without reading the member's data"},
+          "400": {"description": "An input is malformed. This must never depend on the member's data, because a refusal is not recorded in Audit"},
           "403": {"description": "Access denied"}
         },
         "parameters": [

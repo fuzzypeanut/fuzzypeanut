@@ -233,9 +233,13 @@ from this sender blocked for this member?". The signed declaration names it:
   breaks. `result` is one sentence. Each of at most 100 details has a `text`
   and can have the `source` level and the UTC time `since` when it was added.
   The Gateway refuses any other field or a level the setting does not declare.
-- Use 400 only for a malformed input, decided without the member's data. If
-  nothing matches the input, for example an unknown mailbox, say so in a
-  normal answer.
+- A 400 must never depend on the member's data. The administrator sees that a
+  test was refused, and Audit records only an answered test, so such a refusal
+  would tell the administrator something about the member without a record.
+  Use 400 only for a malformed input, and decide it before reading anything
+  about the member. The same holds for every other refusal, apart from the
+  permission and membership checks above. If nothing matches the input, for
+  example an unknown mailbox, say so in a normal answer.
 - Never include a value of a private setting or the member's content, unless the
   application's own PRD names it.
 - The Gateway records each answered test in Audit before showing it, in the
