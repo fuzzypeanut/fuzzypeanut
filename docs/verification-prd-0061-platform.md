@@ -30,7 +30,9 @@ Limits of this evidence: the chart still runs one replica of each service, and `
 1. **A revoked device could finish an open WebDAV transfer.** The Gateway checked the credential only when a transfer began. With the earlier Gateway, downloads on all three replicas continued for the whole eight seconds the test watched ([output](evidence/prd-0061-platform/unfixed-gateway-download.txt)). The Gateway now checks the credential, policy and route every second in both directions, and the transfer keeps its concurrency slot.
 2. **A slow client lost its download.** When a check became due while a chunk waited for the client, the Gateway ended the transfer as if access had been withdrawn. This also affected browser downloads. It now repeats the check and continues, and ends a transfer whose client takes nothing for 30 seconds.
 
-Both have regression tests in `components/gateway/src/main.rs` (37 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
+3. **A re-enablement could be refused as stale.** The Registry read the organization's generation and its packages from two database snapshots. A disablement committed between them listed the disabled plugin with the earlier generation, and the Registry then refused the re-enablement the Shell offered. It now reads both from one snapshot. `components/registry/tests/source_install.py` holds the read open at that point: it returned generation 6 with the packages of generation 7 before the fix, and passes with it. The hosted `helm-replicas` job failed once at this step; its log does not show the refusal's code, so this defect is the likely cause, not a proven one.
+
+The first two have regression tests in `components/gateway/src/main.rs` (37 tests pass) and in `replicas.sh`. `components/gateway/tests/forwarding.py` also passed with two replicas of the fixed Gateway, run from a copy of `run-tls.sh` that names current images. CI does not run that suite.
 
 ## Replacement of all seven applications
 
@@ -45,7 +47,11 @@ Both have regression tests in `components/gateway/src/main.rs` (37 tests pass) a
 | Rollback restores the seven earlier releases | Passed |
 | Duration | Update 855 s, rollback 210 s |
 
-This script is not in CI: until the 0052 stack merges, `compat/suite.json` on this branch does not version all seven applications. The theme check covers the Shell and its policy, not a pixel comparison of each application.
+This script is not in CI: it needs a second checkout that gives all seven applications another version. This branch now includes the 0052 pins (`d6eac72fe06c`), so the next release of the seven applications can serve as that target. The theme check covers the Shell and its policy, not a pixel comparison of each application.
+
+## Presentations dependency advisories
+
+Reviewed for `1.0.0-dev.14` (`655b810`) with Trivy, which matches a downloaded database locally: no npm finding. One Rust finding, CVE-2023-49092 in `rsa` 0.9.10, is only in `Cargo.lock`: `cargo tree --locked -i rsa --target all --all-features` shows that no build includes it. Repeat this for each release. [PRD 0016](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-presentations-native.md#outstanding-qualification) in the Presentations repository still lists the review as open.
 
 ## Commands
 
