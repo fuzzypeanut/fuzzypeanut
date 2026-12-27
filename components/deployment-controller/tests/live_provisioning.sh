@@ -7,7 +7,7 @@
 # bindings, administrator-entered secrets opened with the controller's input key (PRD 0031 IN-4), the drop used by
 # retained-data purge, the Registry's provisioning records and queue gating, and the drop of a shared database only
 # after the last organization purged (IN-5). With FP_TEST_K3S=1 it then provisions on Restricted K3s without a Secret
-# read (IN-7).
+# read (IN-7), and the native install watcher drops a purged plugin's database and its generated Secret there (I7-15).
 #
 # Disposable fixture only. Requires Docker's containerd image store, so that locally built fixture images carry
 # repository digests as signed images do.
@@ -40,7 +40,7 @@ cleanup() {
         compose logs postgres 2>&1 | tail -n 40 || true
         migrations -a --format '{{.Names}} {{.Status}}' || true
     fi
-    docker rm -fv "$project-controller" "$project-k3s" >/dev/null 2>&1 || true
+    docker rm -fv "$project-controller" "$project-registry" "$project-k3s" >/dev/null 2>&1 || true
     docker network rm "$project-k3s" >/dev/null 2>&1 || true
     migrations -aq | xargs -r docker rm -f >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
@@ -600,7 +600,11 @@ kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
     # The Helm chart's Secret and migration Pod rules (components/deploy/helm/suite/templates/access.yaml).
     printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: executor, namespace: fp-workloads}\nrules:\n'
     printf -- '- {apiGroups: [""], resources: [pods], verbs: [create, get, delete]}\n'
-    printf -- '- {apiGroups: [""], resources: [secrets], verbs: [create, patch, delete]}\n---\n'
+    printf -- '- {apiGroups: [""], resources: [secrets], verbs: [create, patch, delete]}\n'
+    printf -- '- {apiGroups: [apps], resources: [deployments], verbs: [get, list, create, delete]}\n'
+    printf -- '- {apiGroups: [""], resources: [services], verbs: [get, list, create, delete]}\n'
+    printf -- '- {apiGroups: [""], resources: [pods], verbs: [list]}\n'
+    printf -- '- {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create, delete]}\n---\n'
     printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: executor, namespace: fp-workloads}\n'
     printf 'subjects: [{kind: ServiceAccount, name: controller, namespace: fp-control}]\n'
     printf 'roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: executor}\n---\n'
@@ -662,3 +666,97 @@ if kube --as="$actor" -n fp-workloads create secret generic "fp-generated-$zeros
     >"$root/work/unlabelled" 2>&1; then fail 'admission admitted an unlabelled provisioned-secret Secret'; fi
 grep -q 'may write and delete only' "$root/work/unlabelled" || fail "unexpected refusal: $(cat "$root/work/unlabelled")"
 pass 'Restricted K3s: provisioning without Secret get set the derived runtime password, ran the admitted migration Pod and wrote generated and administrator secrets to the labelled Secret, kept on rerun'
+
+# I7-15, Restricted K3s: once every holder has purged a plugin, the controller's own watcher drops its database and
+# deletes the Secret it wrote. The Registry's eligibility rule is checked above; here nothing holds either plugin. A
+# Secret of the same name that the operator made for another plugin stays.
+operator_plugin=org.example.operator-secret
+operator_scope="$(controller application-scope "$admin_org" "$operator_plugin" | tr -d '\r')"
+operator_secret="fp-generated-${operator_scope#fp-application-}"
+kube -n fp-workloads create secret generic "$operator_secret" --from-literal=secret.x=y >/dev/null
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$root/config:/config" --entrypoint sh "$postgres" -ec '
+    openssl genpkey -algorithm ED25519 -outform DER -out /config/controller.key
+    chmod 0600 /config/controller.key
+    openssl pkey -inform DER -in /config/controller.key -pubout -out /config/controller.pem'
+printf 'postgresql://fp_registry_runtime:%s@postgres/fp_registry?sslrootcert=/run/fp/ca.crt' \
+    "$(fixture_secret first-runtime)" >"$root/config/registry-runtime-url"
+client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_organization VALUES ('$admin_org',1);
+INSERT INTO registry_controller_key (issuer,organization,key_id,public_key)
+    VALUES ('controller','$admin_org','key-1','$(cat "$root/config/controller.pem")
+');
+INSERT INTO registry_provisioned_database(plugin,state) VALUES ('$admin_plugin','provisioned'),('$operator_plugin','provisioned');
+SQL
+docker run -d --name "$project-registry" --network "${project}_postgres" -v "$root/client:/run/fp:ro" \
+    -v "$root/config/registry-runtime-url:/registry-url:ro" -e FP_DATABASE_URL_FILE=/registry-url \
+    "$FP_TEST_REGISTRY_IMAGE" serve-handoff >/dev/null
+registry_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$project-registry")
+hosts+=$'\n'"$registry_ip client"
+kube -n kube-system patch configmap coredns --type=merge -p "$(jq -cn --arg hosts "$hosts" '{data:{NodeHosts:$hosts}}')" >/dev/null
+kube -n kube-system rollout restart deployment/coredns >/dev/null
+kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
+kube -n fp-control patch secret controller --type=json \
+    -p "[{\"op\":\"add\",\"path\":\"/data/controller.key\",\"value\":\"$(base64 -w0 <"$root/config/controller.key")\"}]" >/dev/null
+# POD ARGUMENTS: a controller Pod with the Registry credentials.
+controller_pod() {
+    kube apply -f - >/dev/null <<MANIFEST
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, namespace: fp-control}
+spec:
+  restartPolicy: Never
+  serviceAccountName: controller
+  securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: controller
+    image: $FP_TEST_CONTROLLER_IMAGE
+    imagePullPolicy: Never
+    args: [$2]
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    env:
+    - {name: FP_WORKLOAD_NAMESPACE, value: fp-workloads}
+    - {name: FP_REGISTRY_ORIGIN, value: "https://client:8443"}
+    - {name: FP_REGISTRY_CA_FILE, value: /trust/ca.crt}
+    - {name: FP_CONTROLLER_ISSUER, value: controller}
+    - {name: FP_CONTROLLER_KEY_ID, value: key-1}
+    - {name: FP_CONTROLLER_PRIVATE_KEY_FILE, value: /trust/controller.key}
+    - {name: FP_PROVISIONER_URL_FILE, value: /trust/kube-provisioner-url}
+    volumeMounts:
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - name: trust
+    secret: {secretName: controller, defaultMode: 288}
+MANIFEST
+}
+controller_pod watcher "watch-native-installs, kubernetes, $admin_org"
+drop_states() {
+    client "$owner_url" -c "SELECT string_agg(state,',' ORDER BY plugin) FROM registry_provisioned_database
+        WHERE plugin IN ('$admin_plugin','$operator_plugin')"
+}
+# The watcher looks for drops on its first pass and then about once a minute.
+for _ in $(seq 1 100); do [[ "$(drop_states)" == dropped,dropped ]] && break; sleep 1; done
+[[ "$(drop_states)" == dropped,dropped ]] || { kube -n fp-control logs watcher >&2; fail "the watcher did not finish the drops: $(drop_states)"; }
+[[ -z "$(kube -n fp-workloads get secret "$generated" --ignore-not-found -o name)" ]] || fail 'the generated Secret survived the drop'
+[[ "$(kube -n fp-workloads get secret "$operator_secret" -o 'jsonpath={.data.secret\.x}')" == eQ== ]] ||
+    fail "the operator's Secret was deleted or changed"
+[[ "$(objects "$admin_db")" == "0|0" ]] || fail 'the drop left the database or a role'
+pass "Restricted K3s: the controller's watcher dropped a purged plugin's database and roles and deleted its generated Secret, and kept an operator's Secret of that name"
+
+# PRD 0061, cross-adapter uninstall: a fence that only ran on Compose keeps a Kubernetes uninstall pending until the
+# Kubernetes controller has checked it, as components/registry/README.md tells the operator to do.
+moved_fence=88888888-8888-4888-8888-888888888888
+client "$owner_url" >/dev/null <<SQL
+INSERT INTO registry_candidate VALUES ('$candidate','amd64','org.example.moved','1.0.0','{}','{}') ON CONFLICT DO NOTHING;
+INSERT INTO registry_intent VALUES ('$admin_org','moved','org.example.moved','$candidate','amd64',0,0,'{}');
+INSERT INTO registry_execution_fence (organization,request_id,nonce) VALUES ('$admin_org','moved','$moved_fence');
+INSERT INTO registry_execution_observation (organization,request_id,target,state) VALUES ('$admin_org','moved','compose','cleaned');
+SQL
+uninstall_moved() {
+    client "$owner_url" -c "SELECT registry_uninstall_retained('$admin_org','org.example.moved','leave','kubernetes',1,'operator',NULL,NULL)"
+}
+[[ "$(uninstall_moved)" == cleanupPending ]] || fail 'a fence unknown to Kubernetes did not keep the uninstall pending'
+controller_pod moved "reconcile-connected, kubernetes, $admin_org, moved, $moved_fence"
+for _ in $(seq 1 60); do [[ "$(kube -n fp-control get pod moved -o 'jsonpath={.status.phase}')" =~ ^(Failed|Succeeded)$ ]] && break; sleep 1; done
+kube -n fp-control logs moved 2>&1 | grep -qx HANDOFF_DENIED || fail "cleanup check: $(kube -n fp-control logs moved 2>&1)"
+[[ "$(uninstall_moved)" == uninstalled ]] || fail 'the uninstall stayed pending after the Kubernetes cleanup check'
+pass 'a Kubernetes uninstall after a Compose execution stays pending until the Kubernetes controller has checked that fence, and then completes'
