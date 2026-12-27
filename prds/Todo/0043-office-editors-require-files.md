@@ -17,12 +17,12 @@ From now on, for each of the three editors:
 - **Manifests.** `components/documents/package.py`, `components/spreadsheets/package.py` and `components/presentations/package.py` declare `"dependencies": []` and only provide `org.fuzzypeanut.<editor>.resources`. Each needs a required dependency on Files (`optional: false`). The `navigation` parent stays Files.
 - **Cycle.** The manifest contract adds an optional binding only where it is acyclic ([`DEPENDENCY_CYCLE`](../../contracts/plugin-manifest.md)). Once an editor requires Files, Files' optional consumption of that editor's resources would close a cycle, which the contract resolves by dropping the optional binding, so Files would lose that editor's view. The Files-side entry points (create, open with) should become contributions from each editor to a Files extension point under [PRD 0042](../Done/0042-cross-app-contextual-actions.md). A contribution adds no dependency edge.
 - **Installer.** `DEPENDENCIES` in `tools/installer/plan.py` lists Files as depending on the editors. It must be inverted. The [gap analysis](../../docs/architecture-gap-analysis.md#5-proposed-prd-changes) places this under [PRD 0053](0053-ecosystem-follow-ons.md) INST-01, which replaces the hardcoded list with a selection resolved from manifests. Inverting the existing list is a small edit and lands with this PRD, so 0043 does not wait for INST-01.
-- **Open owner question.** What "keep their documents in Files" means for data ownership. [Files capabilities](../Done/files-capabilities.md) and the [Files PRD](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) say Files never stores editable Office content and each application keeps its own data. Until the owner answers, each editor's existing storage and sharing evidence stands, and no data is moved.
+- **Data ownership (provisional answer, 2026-12-27).** What "keep their documents in Files" means for data ownership was left open. [Files capabilities](../Done/files-capabilities.md) and the [Files PRD](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) say Files never stores editable Office content and each application keeps its own data. Provisionally that rule stands. Each editor keeps its content, versions and grants. Files lists, creates and links those items through the editor's authorized resource interface, and stores only references. Sharing a Files folder grants no access to an editor item linked in it. This is the restrictive choice: no data moves and no grant widens. If the owner later wants content or grants to move into Files, that is a new PRD with its own migration.
 
 ## Dependencies
 
 - [PRD 0042](../Done/0042-cross-app-contextual-actions.md) for the Files-side entry points.
-- The owner's answer to the data-ownership question above, before any data moves.
+- The owner may confirm or replace the provisional data-ownership answer above. No data moves before that.
 
 ## Qualification of the standalone editors
 
@@ -32,7 +32,7 @@ From now on, for each of the three editors:
 | Independent Files | Files works with no installed editor. Each activated editor contributes one action to the Files extension point without a reverse capability dependency. | Registry catalog snapshots before and after each activation, Files browser checks |
 | Administration | An administrator sees the three required consumers before disabling Files. Source and admitted installation failures explain missing dependencies. Removal stays blocked while an editor remains installed. | Shell tests, administrative Chromium and Registry PostgreSQL lifecycle checks |
 | Upgrade | Restore the unchanged editors after replacing Files and the unchanged Calendar after replacing Contacts. | PRD 0051 installer and controlled upgrade drivers on both targets |
-| Ownership | Preserve existing editor content and permissions until the owner decides which service owns editable data. | No storage migration in this integration |
+| Ownership | Existing editor content and permissions are unchanged. Files stores references only. | No storage or grant migration in any of the five repositories |
 
 ## Local integration evidence
 
@@ -43,5 +43,3 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 - A separate Registry source lifecycle run with ten mandatory consumers rejected an incompatible provider upgrade while retaining the live routes. Withdrawing the provider returned HTTP 404 on direct and indirect routes and HTTP 200 for the optional consumer. The five signed route lookups took 105.7–133.9 ms. Both uninstall interfaces blocked removal until the required consumers were uninstalled.
 - All 27 Shell tests and the production build passed. Svelte reported three warnings. Chromium through the Gateway showed three required editor fixtures in the Files disable dialog and excluded an optional fixture. Cancellation and disable replay passed. This targeted run used temporary signed fixtures and a prebuilt Registry with migration 0040 applied separately to the test database.
 - The deployed checks in `tools/distribution/files-interop.sh` and `tools/installer/tests/suite-browser.mjs` still need CI with the pinned workloads and both installer targets. Local fixtures do not establish end-to-end application compatibility.
-
-The owner still needs to decide whether editable content moves to Files or the editors keep their data and expose links through Files. This integration leaves content and sharing records untouched.
