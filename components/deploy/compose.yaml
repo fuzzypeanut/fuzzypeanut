@@ -17,6 +17,8 @@ services:
     # One PostgreSQL serves every service and application database. 768 MiB leaves room for the source-installed
     # applications' and plugins' connections; the 4 GiB small-host qualification caps the whole installation.
     mem_limit: 768m
+    # Every Shell confirms its applications each two seconds. With one CPU, 18 active members exhausted it.
+    cpus: 2
     command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
     environment:
       POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"
