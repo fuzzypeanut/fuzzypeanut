@@ -39,7 +39,7 @@ three application workloads restart together. Afterwards they are replaced again
 arrive without further input. When the Shell reloads a page, each edit that was not saved is in the local draft. The draft
 key survives the restarts. PostgreSQL does not crash.
 
-**Result: passed on both targets with these unmerged editor commits, and later on Compose with the final ones** ([below](#lost-edits-after-the-first-passes)).
+**Result: passed on both targets with these unmerged editor commits, and later on Compose with all but the last fix** ([below](#lost-edits-after-the-first-passes)).
 The gate stays open until it passes on both targets with the merged and pinned editors.
 
 What the runs show:
@@ -80,20 +80,21 @@ Five later Compose runs failed. The cause of each edit that the gate reported as
 | Run | Edit | Cause |
 | --- | --- | --- |
 | Host load 53, 112 page reloads | Spreadsheets, one edit | Harness error. It was typed in the new page, 6.8 s after the reload, and the editor was still saving it. |
-| Same run | Presentations, one edit typed 61 ms before the reload | **Not explained with certainty.** It was never saved, and no draft offered afterwards had it. The member had just continued from a draft, so the defect in the fourth row would explain it. So would a page replaced between the edit and its draft write. That run did not record which. |
+| Same run | Presentations, one edit typed 61 ms before the reload | **Not explained with certainty.** It was never saved, and no draft offered afterwards had it. The member had just continued from a draft, so either Presentations defect in this table would explain it. So would a page replaced between the edit and its draft write. That run did not record which. |
 | Host load 31 | Spreadsheets, eight edits of one member | Harness error, inferred. The page was replaced while the member typed the next counter. The editor puts the text of an open cell in the draft, and the harness took a half-typed counter for the absence of all earlier edits. That run did not record the draft; a later one shows such half-typed text in a draft. |
 | Same installation, second run | Presentations, one edit | Defect, reproduced. After "Restore local draft" the editor ignored every edit until another member's change arrived. |
 | With all fixes below, repeated on one installation, 43 page reloads | Documents, three edits of one member | Harness error. A click that waited during the reload typed the next edit in the new page before the member had seen the draft. The next edit was saved, and the harness then took the three before it for saved too. No stored revision ever had them. Their draft was written after the last one and never deleted. |
 | Repeated with that harness error fixed. Started at load 10, other work took the host to 64 | Documents, one edit reported as acknowledged and then gone | Harness error. The page was replaced before the answer could be read, and the harness counted it as accepted. Documents also answers a refused push with status 200. Another member's save had just taken that revision, no stored revision ever had the edit, and it continued from the draft. |
+| Same run | Presentations, one edit | Defect, reproduced. The edit was in its draft, which was never deleted. Another member had saved since, so "Restore local draft" did nothing, and the editor did not show "Download local draft" instead. |
 
 In the four runs that recorded it, no edit that the server had accepted was missing. The harness now records when the server acknowledged each edit, the save status, every draft write and what each offered draft held, and fails if an acknowledged edit is missing.
 
-**With these fixes, a fresh Compose installation passed** (Documents `4328415`, Spreadsheets `c4e8094`, Presentations `142847a`,
-host load 6 at the start and 22 at most): 855, 683 and 821 edits, 14 page reloads, 18 unsaved edits continued from the
+**With these fixes, a fresh Compose installation passed** (Documents `4328415`, Spreadsheets `c4e8094`, Presentations `142847a`, before the last fix in
+Presentations `0a5adca`; host load 6 at the start and 22 at most): 855, 683 and 821 edits, 14 page reloads, 18 unsaved edits continued from the
 draft, none lost or interrupted. Every edit had a draft write.
 
-The last run in the table does not count for or against the gate, because the host was overloaded: 75 page reloads in Documents and 98 in
-Spreadsheets. The Spreadsheets service still answered 503 at the end, and ten cells typed last were not stored within 60
+The last run in the table found a defect but cannot qualify the gate, because the host was overloaded: 279 page reloads. The
+Presentations service left two edits, each typed last by its member, unstored at the end. The Spreadsheets service still answered 503 at the end, and ten cells typed last were not stored within 60
 seconds. The server had acknowledged none of them. The gate needs a host without other work for about 15 minutes per target.
 
 ## Defects found and fixed
@@ -105,6 +106,7 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 | One failed request for an application's frontend left "The application could not be loaded." until the member reloaded the page. | The Shell repeats it while the service is away |
 | Presentations offered to restore a draft that lacked another member's saved change, which took that change back (found in review). | Such a draft can only be downloaded |
 | Presentations ignored edits after "Restore local draft" until another member's change arrived. They were not shown, saved or put in the draft. | The restored copy can be edited at once |
+| Presentations kept showing "Restore local draft" after another member had saved. The button did nothing and the download was missing. | The offer changes to the download |
 | A failed draft write was dropped, only the newest draft was offered, and Presentations deleted the draft when access ended (found in review). | The write is repeated, older drafts follow, and the draft stays |
 | Spreadsheets kept no drafts after edit access was withdrawn and returned. | Drafts continue |
 | The Shell reloaded the page without waiting for the draft of the last edit. | It waits for the editor to close, up to one second |
