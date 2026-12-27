@@ -7,6 +7,7 @@
   <fieldset>
     <legend>Capability provider</legend>
     <p><code>{provider.capability}</code> · {provider.version}</p>
+    {#if provider.implements}<p>Claims to implement <code>{provider.implements}</code></p>{/if}
     <p>Installing this package does not select it as the active provider.</p>
     <p>Declared support <code>{provider.supportedFeatures.join(', ') || 'None listed'}</code></p>
     <p>Unsupported features <code>{provider.unsupportedFeatures.join(', ') || 'None listed'}</code></p>

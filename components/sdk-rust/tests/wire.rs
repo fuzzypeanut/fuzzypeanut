@@ -33,6 +33,15 @@ fn canonical_api_paths() {
 }
 
 #[test]
+fn capability_paths() {
+    for case in fixture()["capabilityPathCases"].as_array().unwrap() {
+        let path = fuzzypeanut_sdk::capability_path(case["capability"].as_str().unwrap(),
+            u32::try_from(case["major"].as_u64().unwrap()).unwrap(), case["suffix"].as_str().unwrap());
+        assert_eq!(path.ok().as_deref(), case["path"].as_str(), "{case}");
+    }
+}
+
+#[test]
 fn capability_availability_decisions() {
     use fuzzypeanut_sdk::{CapabilityAvailability, CapabilityStatus, capability_availability};
 

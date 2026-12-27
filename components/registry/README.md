@@ -8,7 +8,7 @@ The initial Rust implementation provides an offline manifest and dependency vali
 - `verify-signature MANIFEST TRUST_STORE` verifies canonical detached Ed25519 and prints the SHA-256 candidate identity. The operator trust store maps key IDs to publisher, namespace, status and raw base64url public key. Mount it from an independently controlled source.
 
 
-- `verify-package MANIFEST TRUST_STORE BLOBS ARCH [--require-settings]` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory. Use `--require-settings` to reject a missing settings declaration during adoption checks. An explicit empty list is valid.
+- `verify-package MANIFEST TRUST_STORE BLOBS ARCH` additionally checks digest-bound artifact bytes and the selected Linux OCI image from a local content-addressed staging directory. Each blob is named by its lowercase SHA-256 hex digest. Supply an operator-staged immutable read-only directory.
 
 The commands operate on caller-supplied local files and do not change a catalog. Publisher trust lifecycle, OCI repository and deployment policy approval, organization approval, capability-provider bindings and live registry state are separate activation checks under [PRD 0003](../../prds/Done/0003-registry-routing-lifecycle.md).
 
@@ -100,3 +100,11 @@ An administrator the operator granted `platform.sources.manage` on the organizat
 - **Approvals across trust changes.** A trust change moves approvals and installation intents whose package is signed by a key that stays active to the new trust generation, from the Shell and from `catalog trust` alike. Packages signed by a revoked key keep the old generation, so they lose eligibility and are withdrawn (ADR 008).
 
 Each change writes a `registry_journal` row naming the administrator's account and the fingerprint, and an Audit event (`fp.registry.source.add|enable|disable|remove`, `fp.registry.publisher.trust|revoke`) in the administrator's organization. The serving Registry delivers those events when `FP_AUDIT_ORIGIN`, `FP_AUDIT_CA_FILE`, `FP_AUDIT_ISSUER` and `FP_AUDIT_KEY_FILE` (an Ed25519 PKCS#8 PEM writer key Audit trusts with `audit:write`) are set; until then they wait in the outbox. The installers provision the `owner-registry-audit` writer key.
+
+### Capability provider administration (PRD 0054)
+
+An administrator the operator granted `platform.providers.manage` on the organization resource tests and selects capability providers in the administrative Shell. No other permission implies it. A new installation grants it to the first administrator. An existing installation needs an explicit operator grant, as `platform.sources.manage` did.
+
+- **Selection.** `registry_provider_selection` holds at most one provider per organization and capability. `registry_bound_offers` applies it to optional bindings, installation plans and capability-addressed calls alike. The [manifest contract](../../contracts/plugin-manifest.md#implementing-another-packages-capability) lists the conditions.
+- **Consumers.** A change writes no consumer approval, intent or activation. A plugin that requires the capability is pinned to its provider when it is installed, so the change is refused with `PROVIDER_IN_USE` while such a plugin is approved.
+- **Evidence.** Each test, selection and reset writes a `registry_provider_event` row and an Audit event (`fp.registry.provider.testpassed|testfailed|select|reset`) in the administrator's organization. A failed test is an event too.

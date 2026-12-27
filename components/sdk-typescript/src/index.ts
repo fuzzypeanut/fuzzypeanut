@@ -6,7 +6,7 @@ export function encodeEventEnvelope(envelope: EventEnvelope): string {
 export interface Session { actorId: string; expiresAt: string; displayName?: string }
 export interface LocalCredentials { login: string; password: string; code: string }
 
-export {ApiError, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
+export {ApiError, capabilityPath, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
 import {ApiError} from './transport.js'
 import * as shell from './shell.js'
 import * as appearance from './appearance.js'
@@ -456,7 +456,16 @@ const release = {
   enable: [shell.readPluginReenableCatalog, shell.requestPluginReenable],
 } as const
 
+export type CapabilityProviderCommand = {operation: 'test' | 'select'; capability: string; pluginId: string; candidate: string} |
+  {operation: 'reset'; capability: string}
+
 export const administration = {
+  capabilityProviders: (organization: string, signal?: AbortSignal): Promise<shell.CapabilityProviderAdministration> =>
+    shell.readCapabilityProviders({organization}, {signal}),
+  /** Test, select or reset the provider of a capability. Reuse the request ID to retry an unconfirmed change. */
+  changeCapabilityProvider: (organization: string, change: CapabilityProviderCommand, revision: number,
+    requestId: string, signal?: AbortSignal) =>
+    shell.changeCapabilityProvider({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: change}, {signal}),
   sources: (organization: string, signal?: AbortSignal): Promise<SourceAdministration> =>
     shell.readSourceAdministration({organization}, {signal}) as Promise<SourceAdministration>,
   addSource: (organization: string, source: NewSource, revision: number, requestId: string, signal?: AbortSignal) =>

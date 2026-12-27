@@ -277,7 +277,7 @@ async fn authorized_optional(app: Arc<App>, handle: &str, organization: &str,
         .is_some_and(|consumer| consumer.candidate == route.consumer_candidate));
     let checks = futures_util::stream::iter(routes.map(|route| {
         let access = super::Access {app:app.clone(),org:organization.into(),handle:handle.into(),
-            method:axum::http::Method::GET,path:route.path};
+            method:axum::http::Method::GET,path:route.path,capability:None};
         async move {
             if !super::identifier(&route.capability) || route.version.is_empty() || route.version.len() > 128
                 || !super::canonical_path(&access.path) { return None; }
@@ -351,7 +351,7 @@ async fn authorized_actions(app: Arc<App>, handle: &str, organization: &str, vis
 {
     bounded_actions(visible, offers, ACTION_BOUND, |offer| {
         let access = super::Access {app:app.clone(),org:organization.into(),handle:handle.into(),
-            method:axum::http::Method::GET,path:offer.path.clone()};
+            method:axum::http::Method::GET,path:offer.path.clone(),capability:None};
         async move {
             let allowed = timeout(CHECK_TIMEOUT, async {
                 let binding = access.route().await?;
@@ -430,7 +430,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
     let checks = futures_util::stream::iter(routes.into_iter()
         .filter(|route| only_plugin.is_none_or(|plugin| plugin == route.plugin_id)).map(|route| {
         let access = super::Access { app:app.clone(), org:organization.to_owned(), handle:handle.to_owned(),
-            path:route.path.clone(), method:axum::http::Method::GET };
+            path:route.path.clone(), method:axum::http::Method::GET, capability:None };
         async move {
             if !super::canonical_path(&access.path) { return (route, RouteCheck::Unavailable); }
             let checked = timeout(CHECK_TIMEOUT, async {
@@ -442,7 +442,7 @@ async fn authorized_catalog(app: Arc<App>, handle: &str, organization: &str,
                 access.authorize(&binding).await?;
                 if route.configuration {
                     let write = super::Access { app:access.app.clone(),org:access.org.clone(),
-                        handle:access.handle.clone(),path:access.path.clone(),method:axum::http::Method::PUT };
+                        handle:access.handle.clone(),path:access.path.clone(),method:axum::http::Method::PUT,capability:None };
                     let binding = write.route().await?;
                     if binding["route"]["pluginId"] != route.plugin_id ||
                         binding["destination"]["candidate"] != route.candidate { return Err(DENIED); }
@@ -547,7 +547,7 @@ pub async fn application_settings(State(app): State<Arc<App>>,
     let path = format!("{}/settings",route.path);
     // A nested effective route can have a different permission from the application root.
     let access = super::Access { app:app.clone(), org:organization.to_owned(), handle,
-        path:format!("{path}/effective"), method:axum::http::Method::GET };
+        path:format!("{path}/effective"), method:axum::http::Method::GET, capability:None };
     if !super::canonical_path(&access.path) { return Err(DENIED); }
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
     if binding["route"]["pluginId"] != plugin || binding["destination"]["candidate"] != route.candidate {
@@ -1222,6 +1222,9 @@ const ENABLE_PLUGIN: &str = "platform.plugins.enable";
 const MANAGE_SOURCES: &str = "platform.sources.manage";
 const SOURCES: &str = "/api/v1/admin/sources";
 const PUBLISHERS: &str = "/api/v1/admin/publishers";
+/// Testing and selecting the provider of a capability for one organization (PRD 0054). No other permission implies it.
+const MANAGE_PROVIDERS: &str = "platform.providers.manage";
+pub(crate) const CAPABILITY_PROVIDERS: &str = "/api/v1/admin/capability-providers";
 /// One-click installation from configured sources (PRD 0031 increment 6): the Available view, its refresh, review and
 /// install under `platform.plugins.install`, and upgrades under `platform.plugins.upgrade`.
 const AVAILABLE: &str = "/api/v1/admin/plugins/available";
@@ -1433,6 +1436,9 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
         (PUBLISHERS, "GET" | "PUT") if app.registry_catalog_key.is_some() =>
             ("/internal/v1/registry/publishers/administration", MANAGE_SOURCES),
         (SOURCES | PUBLISHERS, _) => return Err(StatusCode::NOT_FOUND),
+        (CAPABILITY_PROVIDERS, "GET" | "PUT") if app.registry_catalog_key.is_some() =>
+            ("/internal/v1/registry/providers/administration", MANAGE_PROVIDERS),
+        (CAPABILITY_PROVIDERS, _) => return Err(StatusCode::NOT_FOUND),
         ("/api/v1/admin/server-appearance", "GET" | "PUT") =>
             ("/internal/v1/authorization/server-appearance", MANAGE_SERVER_SETTINGS),
         ("/api/v1/admin/organization-appearance", "GET" | "PUT") =>
@@ -1464,7 +1470,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let available = matches!(route, AVAILABLE | AVAILABLE_UPGRADE);
     let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
-        else if discovery || test_sign_in || route == PROVIDERS { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+        else if discovery || test_sign_in || matches!(route, PROVIDERS | CAPABILITY_PROVIDERS) { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
             if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
@@ -1534,6 +1540,8 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     if let Some(field) = field { change[name] = json!(field); }
                 }
                 Some(change)
+            } else if action==MANAGE_PROVIDERS {
+                Some(super::capability::change(&input, revision, &request_id.to_string())?)
             } else if matches!(action, DISABLE_PLUGIN | UNINSTALL_PLUGIN) {
                 let plugin: DisablePluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 if !super::identifier(&plugin.plugin_id) { return Err(INVALID); }
@@ -1587,7 +1595,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
             .bearer_auth(proof).json(&delegation)).await?;
         let token = delegated["proof"].as_str().ok_or(UNAVAILABLE)?;
         let peer = &app.authorization;
-        let upstream = if server_policy || matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES) || release.is_some() || available {
+        let upstream = if server_policy || matches!(action,MANAGE_PROVIDER_POLICY | STAGE_PROVIDER | ACTIVATE_PROVIDER | DISABLE_PLUGIN | UNINSTALL_PLUGIN | PURGE_PLUGIN | ADMIT_PLUGIN | MANAGE_SOURCES | MANAGE_PROVIDERS) || release.is_some() || available {
             let decision = if server_policy {
                 // An ordinary organization permission check does not establish server authority.
                 super::json_reply(peer.client.post(peer.url("/internal/v1/authorization/server-sign-in-access",None))
@@ -1636,11 +1644,16 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 let signer = app.registry_catalog_key.as_ref().ok_or(UNAVAILABLE)?;
                 let current = lookup(&app,&handle,Some(organization)).await?.ok_or(DENIED)?;
                 let actor = current["actorId"].as_str().filter(|id| Uuid::parse_str(id).is_ok()).ok_or(UNAVAILABLE)?;
+                let mutation = match mutation {
+                    Some(change) if action==MANAGE_PROVIDERS =>
+                        Some(super::capability::tested(&app, organization, actor, change).await?),
+                    other => other,
+                };
                 let command = if action==ADMIT_PLUGIN {
                     json!({"organization":organization,"actor":actor,"manifest":mutation})
                 } else if let Some(operation) = release {
                     json!({"organization":organization,"actor":actor,"operation":operation,"change":mutation})
-                } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES) || available {
+                } else if matches!(action,PURGE_PLUGIN | MANAGE_SOURCES | MANAGE_PROVIDERS) || available {
                     json!({"organization":organization,"actor":actor,"change":mutation})
                 } else if action==UNINSTALL_PLUGIN {
                     json!({"organization":organization,"actor":actor,"uninstall":{
@@ -1659,6 +1672,7 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                         PURGE_PLUGIN => "catalog-purge",
                         MANAGE_SOURCES if route==SOURCES => "source-admin",
                         MANAGE_SOURCES => "publisher-admin",
+                        MANAGE_PROVIDERS => "provider-admin",
                         INSTALL_PLUGIN | UPGRADE_PLUGIN | ROLLBACK_PLUGIN | ENABLE_PLUGIN => "catalog-install",
                         _ => "catalog-admin"
                     },"fence":hash}))?;

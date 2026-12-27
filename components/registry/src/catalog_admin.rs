@@ -108,9 +108,12 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
         return result(json!({"code":code}));
     }
     let Ok(active) = serde_json::from_value(current["active"].clone()) else { return unavailable(); };
+    let Ok(selections) = crate::catalog::provider_selections(&mut *tx,&command.organization).await else {
+        return unavailable();
+    };
     let plan = match crate::catalog::install_plan(&command.organization,&input.request_id,plugin,&input.candidate,
         &input.architecture,input.generation+1,trust_generation,current["manifest"].clone(),workloads,approval,
-        current["trust"].clone(),active) {
+        current["trust"].clone(),active,&selections) {
             Ok(value) => value,
             Err(code) => return result(json!({"code":code})),
         };

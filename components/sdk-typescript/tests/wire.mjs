@@ -33,6 +33,29 @@ test('rejects path escapes and preserves typed API errors', async () => {
     error.requestId === 'request-1')
 })
 
+test('capability paths match the shared contract', async () => {
+  const {capabilityPath} = await import('../dist/index.js')
+  for (const {capability, major, suffix, path} of fixture.capabilityPathCases) {
+    if (path === null) assert.throws(() => capabilityPath(capability, major, suffix), TypeError)
+    else assert.equal(capabilityPath(capability, major, suffix), path)
+  }
+})
+
+test('a provider change binds the tenant, reviewed revision and retry key', async () => {
+  const {administration} = await import('../dist/index.js')
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/v1/admin/capability-providers')
+    assert.equal(options.method, 'PUT')
+    assert.equal(options.headers.get('X-FP-Organization'), 'org-household')
+    assert.equal(options.headers.get('If-Match'), '"4"')
+    assert.equal(options.headers.get('Idempotency-Key'), 'fixture-retry')
+    assert.deepEqual(JSON.parse(options.body), {operation: 'reset', capability: 'org.example.files.store'})
+    return Response.json({revision: 5})
+  }
+  assert.deepEqual(await administration.changeCapabilityProvider('org-household',
+    {operation: 'reset', capability: 'org.example.files.store'}, 4, 'fixture-retry'), {revision: 5})
+})
+
 test('capability availability matches the shared contract', async () => {
   const {capabilityAvailability} = await import('../dist/index.js')
   for (const {reports,expected} of fixture.availabilityCases) {

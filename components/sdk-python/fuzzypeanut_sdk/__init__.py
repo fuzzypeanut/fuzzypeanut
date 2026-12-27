@@ -2,6 +2,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from http.client import HTTPException
 import json
+import re
 import ssl
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -41,6 +42,16 @@ def is_canonical_api_path(path: str) -> bool:
     return (raw.startswith("/api/v1/") and "%" not in raw and "#" not in path and "\\" not in path
             and not any(ord(character) <= 32 or ord(character) == 127 for character in path)
             and all(part not in ("", ".", "..") for part in raw[1:].split("/")))
+
+
+def capability_path(capability: str, major: int, suffix: str = "") -> str:
+    """The address of a capability's current provider, which the platform resolves on every request."""
+    path = f"/api/v1/capabilities/{capability}/v{major}{suffix}"
+    if (not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", capability) or len(capability) > 128
+            or type(major) is not int or not 1 <= major <= 4294967295 or suffix and not suffix.startswith("/")
+            or not is_canonical_api_path(path)):
+        raise ValueError("A capability ID, a major version and an absolute suffix are required")
+    return path
 
 
 class Client:

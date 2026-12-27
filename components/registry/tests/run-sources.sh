@@ -22,7 +22,7 @@ cleanup() {
         cat "$root/work/fetcher.log" 2>/dev/null | tail -n 80 || true
     fi
     docker rm -f "$project-binary" "$project-static" "$project-oci" "$project-https" "$project-offline" "$project-admin" \
-        "$project-install" \
+        "$project-install" "$project-providers" \
         >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
@@ -92,3 +92,9 @@ docker create --name "$project-install" --network "${project}_postgres" --user 9
     -v "$root/deps:/deps:ro" -v "$root/hosts:/hosts:ro" -v "$root/work:/work" -v "$PWD/contracts:/contracts:ro" \
     -v "$PWD/components/registry/tests:/tests:ro" "$python" python -Bu /tests/source_install.py >/dev/null
 docker start -a "$project-install"
+# PRD 0054: capability provider administration, the selected bindings and the consumer intents, on the same database.
+docker create --name "$project-providers" --network "${project}_postgres" --user 999:999 -e HOME=/tmp -e PYTHONPATH=/deps \
+    -v "$root/client:/fixture:ro" -v "$root/client:/run/fp:ro" -v "$root/fp-registry:/app/fp-registry:ro" \
+    -v "$root/deps:/deps:ro" -v "$root/work:/work" -v "$PWD/contracts:/contracts:ro" \
+    -v "$PWD/components/registry/tests:/tests:ro" "$python" python -Bu /tests/provider_admin.py >/dev/null
+docker start -a "$project-providers"

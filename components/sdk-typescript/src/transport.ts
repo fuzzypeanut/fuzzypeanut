@@ -112,6 +112,17 @@ export function routePath(path: string): string {
   return path
 }
 
+/** The address of a capability's current provider, which the platform resolves on every request. */
+export function capabilityPath(capability: string, major: number, suffix = ''): string {
+  if (typeof capability !== 'string' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)+$/.test(capability) || capability.length > 128 ||
+      !Number.isInteger(major) || major < 1 || major > 4294967295 || (suffix && !suffix.startsWith('/'))) {
+    throw new TypeError('Expected a capability ID, a major version and an absolute suffix')
+  }
+  const path = `/api/v1/capabilities/${capability}/v${major}${suffix}`
+  if (!isCanonicalApiPath(path)) throw new TypeError('Expected a canonical capability path')
+  return path
+}
+
 /** Only a discovered plugin settings collection can be the base of settings v1 requests. */
 export function applicationSettingsPath(path: string): string {
   if (!/^\/api\/v1\/plugins\/[a-z0-9.-]+(?:\/[A-Za-z0-9._~-]+)*\/settings$/.test(routePath(path))) {

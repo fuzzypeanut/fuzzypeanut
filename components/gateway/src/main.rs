@@ -1,5 +1,6 @@
 mod carddav;
 mod browser;
+mod capability;
 mod sealed;
 
 use axum::{
@@ -454,10 +455,20 @@ struct Access {
     method: Method,
     path: String,
     handle: String,
+    /// Set when the request addressed a capability instead of its provider.
+    capability: Option<capability::Capability>,
 }
 
 impl Access {
+    /// The live binding of the path. For a capability it must still be the provider's offered route.
     async fn route(&self) -> Result<Value> {
+        let Some(capability) = &self.capability else { return self.resolve().await };
+        let bound = capability.resolve(&self.app, &self.org).await?;
+        let binding = self.resolve().await?;
+        if bound.serves(&binding) { Ok(binding) } else { Err(DENIED) }
+    }
+
+    async fn resolve(&self) -> Result<Value> {
         let hash: String = digest(&SHA256, self.path.as_bytes()).as_ref().iter()
             .map(|byte| format!("{byte:02x}")).collect();
         let proof = self.app.registry_key.proof("fp.registry", "registry:resolve-route",
@@ -500,8 +511,6 @@ impl Access {
     }
 
     async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
-        let (workload,principal) = self.peer(binding)?;
-        let identity = &self.app.identity;
         let route = &binding["route"];
         let owner = route["pluginId"].as_str().ok_or(UNAVAILABLE)?;
         let id = route["routeId"].as_str().ok_or(UNAVAILABLE)?;
@@ -514,6 +523,17 @@ impl Access {
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
+        self.ready(binding).await?;
+        if self.route().await? != *binding {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+
+    /// Whether the bound workload answers a new challenge with its own identity.
+    async fn ready(&self, binding: &Value) -> Result<()> {
+        let (workload,principal) = self.peer(binding)?;
+        let identity = &self.app.identity;
         let challenge = Uuid::new_v4().to_string();
         let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
             .json(&json!({"challenge":challenge}))).await?;
@@ -522,10 +542,6 @@ impl Access {
             .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
         if ready["workload"] != principal || ready["challenge"] != challenge {
             return Err(UNAVAILABLE);
-        }
-
-        if self.route().await? != *binding {
-            return Err(DENIED);
         }
         Ok(())
     }
@@ -659,7 +675,8 @@ impl ForwardFailure {
 async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Response, ForwardFailure> {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path().to_owned();
-    if !canonical_path(&path) || !matches_request_origin(&parts, &app.public_origin)
+    let addressed = capability::Capability::parse(&path);
+    if !(addressed.is_some() || canonical_path(&path)) || !matches_request_origin(&parts, &app.public_origin)
         || !matches!(parts.method, Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE | Method::OPTIONS)
         || parts.headers.contains_key(header::UPGRADE)
     {
@@ -673,7 +690,16 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
-    let access = Access { app, org: org.into(), method: parts.method, path, handle };
+    let (path, capability) = match addressed {
+        Some((capability, suffix)) => {
+            let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
+            let path = format!("{}{suffix}", bound.path);
+            if !canonical_path(&path) { return Err(INVALID.into()); }
+            (path, Some(capability))
+        }
+        None => (path, None),
+    };
+    let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
     let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
         .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
@@ -785,6 +811,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/plugins/purge", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/admission", axum::routing::post(browser::admin_policy))
         .route("/api/v1/admin/sources", axum::routing::get(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
+        .route(browser::CAPABILITY_PROVIDERS, axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/publishers", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/available", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/available/upgrade", axum::routing::put(browser::admin_policy))

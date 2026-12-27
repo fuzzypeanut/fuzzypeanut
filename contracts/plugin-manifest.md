@@ -67,7 +67,8 @@ Start with the [Calendar declaration](fixtures/provider-declaration.json). Its d
 1. Run Registry `validate-local MANIFEST` on the complete package manifest. Check the offered capability version against the declaration range. Inspect the requested grants, limitations and migration requirements in the source and admitted release dialogs.
 2. Sign the complete release using your approved publisher workflow. Run `verify-package MANIFEST TRUST_STORE BLOBS ARCH` on the immutable staged bundle for each supported architecture. See the [Registry commands](../components/registry/README.md).
 3. In an isolated organization, verify required operations, unsupported features, tenancy, permission withdrawal, timeout and retry behavior, recovery and configuration validation. For a stateful provider, verify export, import and reconciliation while preserving canonical IDs. Record evidence for the [capability owner](../docs/infrastructure-providers.md) before requesting approval.
-4. Verify that revoking the old approval withdraws the binding. Stage, approve and activate a compatible replacement and check that the consumer candidate and activation are unchanged. An incompatible replacement must leave the optional feature unavailable. No automatic fallback is implied.
+4. To offer another package's capability, set `implements` in the provider declaration as described under [Implementing another package's capability](#implementing-another-packages-capability). Then test the connection, select the provider in the administrative Shell and check that every consumer works unchanged.
+5. Verify that revoking the old approval withdraws the binding. Stage, approve and activate a compatible replacement and check that the consumer candidate and activation are unchanged. An incompatible replacement must leave the optional feature unavailable. No automatic fallback is implied.
 
 For the platform reference test, build the Registry image with `components/registry/Dockerfile` from the repository root. Provide a wheel directory matching `components/identity/tests/requirements.lock` and the local test image tag.
 
@@ -77,4 +78,26 @@ FP_TEST_CATALOG_ONLY=1 FP_TEST_REGISTRY_IMAGE="$image" FP_TEST_WHEELS="$wheels" 
 bash tools/distribution/qualify-ci.sh sdk
 ```
 
-The catalog test uses PostgreSQL, signed packages and fixture activations. It exercises replacement within one package namespace. Live service behavior and state transfer require provider-specific tests. Consumers use `capabilityAvailability` (TypeScript) or `capability_availability` (Python and Rust) with the current platform decisions. Missing or contradictory reports yield no decision. Enable optional contributions only for `available`. Recheck authorization for each operation.
+The catalog test uses PostgreSQL, signed packages and fixture activations. It exercises replacement within one package namespace. `bash tools/distribution/qualify-ci.sh sources` runs the selection rules against PostgreSQL, and the `FP_TEST_PROVIDER_SWITCH=1` mode of the browser suite switches a live consumer between two provider workloads. Live service behavior and state transfer require provider-specific tests. Consumers use `capabilityAvailability` (TypeScript) or `capability_availability` (Python and Rust) with the current platform decisions. Missing or contradictory reports yield no decision. Enable optional contributions only for `available`. Recheck authorization for each operation.
+
+## Implementing another package's capability
+
+A package always advertises capabilities under its own namespace. A provider declaration may add `implements`, the ID of one capability that belongs to another package. The Registry refuses an ID in the package's own namespace (`NAMESPACE_VIOLATION`) and a second declaration of the same ID (`DUPLICATE_ID`).
+
+`implements` is a signed claim. It grants nothing and changes no binding. An administrator who holds `platform.providers.manage` selects the provider for one organization in **Capability providers** in the administrative Shell. Without a selection, only the package that owns the ID provides it. With one, only the selected package does. If the selected package stops serving, the capability is unavailable. The platform does not return to the owner's package on its own.
+
+The Registry accepts a selection when all of these hold:
+
+- The provider serves now, and its connection test passed for the same release within the last hour.
+- Its offered version lies in the range of every approved consumer in the organization.
+- Its declaration includes the `organization` scope.
+- Both the current and the new provider declare `migration` as `configuration-only`. A stateful or undeclared provider is refused, because no tool moves its data yet.
+- No approved plugin requires the capability. An operator disables that plugin first, changes the provider, then enables it again.
+
+The connection test resolves the provider's route, connects to its workload and has Identity verify the workload's answer to a new challenge. It calls no provider operation. It does not show that the provider behaves correctly, so run the capability's conformance suite before you publish.
+
+### Calling a capability instead of a plugin
+
+`/api/v1/capabilities/{capability}/v{major}/...` reaches the provider that the organization currently binds. The rest of the path is appended to the route that the provider offers. A consumer that uses this address keeps working after a provider switch without a new build. Use `capabilityPath` (TypeScript) or `capability_path` (Python and Rust) to form it.
+
+The Gateway resolves the binding on each request and rechecks it while the response streams. It then authorizes the caller for the provider's own route, exactly as when that route is called directly. Members therefore need access to the new provider's plugin. Only the offered route answers. Its settings and any nested route keep their own addresses.

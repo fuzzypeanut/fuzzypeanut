@@ -110,6 +110,16 @@ pub fn is_canonical_api_path(path: &str) -> bool {
         && !raw.contains('%') && !raw[1..].split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+/// The address of a capability's current provider, which the platform resolves on every request.
+pub fn capability_path(capability: &str, major: u32, suffix: &str) -> Result<String, Error> {
+    let words = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let path = format!("/api/v1/capabilities/{capability}/v{major}{suffix}");
+    if capability.len() > 128 || !capability.contains(['.', '-']) || !capability.split(['.', '-']).all(words)
+        || major == 0 || !(suffix.is_empty() || suffix.starts_with('/')) || !is_canonical_api_path(&path)
+    { return Err(Error::Path); }
+    Ok(path)
+}
+
 pub struct Client {
     origin: Url,
     transport: reqwest::Client,

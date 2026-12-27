@@ -4,6 +4,7 @@ import {operation, type OperationOptions, idempotencyKey, integerParameter, path
 export type ProviderReview = {
   id: string
   capability: string
+  implements?: string
   version: string
   contractRange: string
   service: string
@@ -16,6 +17,61 @@ export type ProviderReview = {
   migration: 'configuration-only' | 'stateful'
   exportContract?: ProviderContract
   importContract?: ProviderContract
+}
+
+export type CapabilityProviderAdministration = {
+  revision: number
+  capabilities: ({
+    capability: string
+    selected: string | null
+    providers: CapabilityProvider[]
+    consumers: CapabilityConsumer[]
+  })[]
+  history: CapabilityProviderChange[]
+}
+
+export type CapabilityProvider = {
+  pluginId: string
+  candidate: string
+  name: string
+  packageVersion: string
+  version: string
+  path: string
+  native: boolean
+  active: boolean
+  configurable: boolean
+  declaration: {
+    id: string
+    contractRange: string
+    supportedFeatures: string[]
+    unsupportedFeatures: string[]
+    scopes: ('installation' | 'organization' | 'namespace' | 'integration')[]
+    deploymentTargets: ('compose' | 'helm')[]
+    migration: 'configuration-only' | 'stateful'
+  } | null
+  test: {
+    code: 'ROUTE_UNAVAILABLE' | 'WORKLOAD_UNAVAILABLE' | null
+    testedAt: string
+    current: boolean
+  } | null
+}
+
+export type CapabilityConsumer = {
+  pluginId: string
+  name: string
+  range: string
+  required: boolean
+  status: 'available' | 'unavailable' | 'incompatible' | 'ambiguous' | 'inactive'
+}
+
+export type CapabilityProviderChange = {
+  operation: 'test' | 'select' | 'reset'
+  capability: string
+  pluginId: string | null
+  previous: string | null
+  code: string | null
+  actorId: string
+  occurredAt: string
 }
 
 export type ProviderContract = {
@@ -642,6 +698,19 @@ export type RemoveSourceResponse = {
   queued?: boolean
 }
 
+export type ReadCapabilityProvidersResponse = CapabilityProviderAdministration
+
+export type ChangeCapabilityProviderRequest = {
+  operation: 'test' | 'select' | 'reset'
+  capability: string
+  pluginId?: string
+  candidate?: string
+}
+
+export type ChangeCapabilityProviderResponse = {
+  revision: number
+}
+
 export type ReadPublisherTrustResponse = {
   revision: number
   publishers: ({
@@ -1104,6 +1173,8 @@ export const OPERATIONS = [
   'readSourceAdministration',
   'changeSource',
   'removeSource',
+  'readCapabilityProviders',
+  'changeCapabilityProvider',
   'readPublisherTrust',
   'changePublisherTrust',
   'readAvailablePlugins',
@@ -1346,6 +1417,14 @@ export function changeSource(params: {organization: string; ifMatch: string; ide
 
 export function removeSource(params: {organization: string; ifMatch: string; idempotencyKey: string; body: RemoveSourceRequest}, options: OperationOptions = {}): Promise<RemoveSourceResponse> {
   return operation<RemoveSourceResponse>('/api/v1/admin/sources', {method: 'DELETE', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
+}
+
+export function readCapabilityProviders(params: {organization: string}, options: OperationOptions = {}): Promise<ReadCapabilityProvidersResponse> {
+  return operation<ReadCapabilityProvidersResponse>('/api/v1/admin/capability-providers', {method: 'GET', headers: {'X-FP-Organization': params.organization}}, options)
+}
+
+export function changeCapabilityProvider(params: {organization: string; ifMatch: string; idempotencyKey: string; body: ChangeCapabilityProviderRequest}, options: OperationOptions = {}): Promise<ChangeCapabilityProviderResponse> {
+  return operation<ChangeCapabilityProviderResponse>('/api/v1/admin/capability-providers', {method: 'PUT', headers: {'X-FP-Organization': params.organization, 'If-Match': params.ifMatch, 'Idempotency-Key': idempotencyKey(params.idempotencyKey)}, body: JSON.stringify(params.body)}, options)
 }
 
 export function readPublisherTrust(params: {organization: string}, options: OperationOptions = {}): Promise<ReadPublisherTrustResponse> {
