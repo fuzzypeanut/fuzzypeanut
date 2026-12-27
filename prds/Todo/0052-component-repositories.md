@@ -1,6 +1,6 @@
 # PRD — Application and provider components in their own repositories
 
-Status: **Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
+Status: **R-1, R-3, R-7 and R-8 implemented; R-4 is [proven on AMD64 for the seven applications and open for `fp-auth`](#r-4-by-repository-amd64); R-2, R-5 and the official-source part of R-6 wait for publication under [PRD 0040](0040-official-container-distribution.md#owner-actions-manual). Approved 2026-12-17; open decisions D-2 to D-5 answered ([decision register](../../docs/decisions.md#identity-contextual-actions-component-repositories-and-mail-hosting-owner-directed-2026-12-17)).** It depends on the plugin template (R-1) and on [one-click installation from configured sources](../Done/0031-installation-from-sources.md) (R-6).
 
 **[Owner decision of 2026-12-24](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).** Use signed standalone Linux AMD64 artifacts for extraction and integration. Keep the historical ARM64 results separate from current qualification. Resume native ARM64 builds after stable 1.0 and complete dual-architecture qualification before claiming ARM64 support.
 
@@ -27,7 +27,7 @@ The components are already independent at runtime: separate builds, data, migrat
 
 - Application Dockerfiles build from the repository root.
 - Their Rust crates take path dependencies on `components/sdk-rust` (and `sdk-rust/office-provider` for the three office applications).
-- Their frontends copy `components/design-system/src` at build time ([web.Dockerfile](../../tools/installer/web.Dockerfile)).
+- Their frontends copy `components/design-system/src` at build time ([original web.Dockerfile](https://github.com/fuzzypeanut/fuzzypeanut/blob/f66e04b9e221d668262a9145a49ba1249e3d9f59/tools/installer/web.Dockerfile)).
 
 A third-party developer cannot reproduce how a first-party application is built, versioned, qualified and released, because no first-party application is built the way the specification requires plugins to be: from a template, against published SDKs, without editing platform code ([SPECIFICATION.md](../../SPECIFICATION.md), SDKs and plugin template). Shared CI, shared release timing and shared history also couple the application teams to one another and to the platform.
 
@@ -48,15 +48,19 @@ Each in-scope component is built, tested, versioned, signed and released from it
 | R-7 | **Platform repository cleanup.** Remove the moved directories, obsolete source-build workflow jobs and per-application owner-dev scripts when the component installs from its standalone signed artifact via the standard source path and its applicable R-6 qualification passes, including retained-data upgrade and relevant integration tests. Before beta, prove this using exact standalone commits and the local signed source; for fp-auth prove the verified bootstrap path. Do not wait for public publication or require mirror updates. Preserve qualification by moving application tests to their owning repository or testing installed artifacts from the platform. References in documentation, PRDs, STATUS.md and the traceability matrix point to the new repositories. Retire the old per-application platform worktrees in favor of [task branches in the owning repository](../../docs/developer-guide.md#git-worktree-development). |
 | R-8 | **No regression in boundaries or security.** Still true afterwards: no cross-component internal imports, no cross-service SQL, no hardcoded application registration, signed admission and fenced workloads unchanged, and no credentials or private deployment artifacts in any repository or its history. Every new repository passes the public-history check from its first commit. |
 
-### Remaining consumers before removal
+### Former consumers of the removed directories
 
-For each component, satisfy R-7 before deleting its directory. Check these consumers against the exact standalone revision and retain the test evidence.
+All eight directories are gone. These consumers now use the standalone revisions in `compat/suite.json`:
 
-- Qualify verified bootstrap with the pinned standalone native provider. Exercise the external OIDC selection independently.
-- Verify the standalone Mail pin, signed migration target and retained-data upgrade for 0063–0065.
-- Repoint `.github/workflows/qualification.yml` and `tools/distribution/qualify-ci.sh` to standalone artifacts and owning tests. Verify that the build contexts in `tools/distribution/images.tsv` and package mounts in `tools/installer/publish.py` resolve without the internal tree.
-- Replace `components/deploy/owner-dev-*` source consumers and the signed Mail `files-interop.sh` fixture with standalone inputs. Exercise Mail with Files and the Office providers.
-- Preserve `components/contacts-starter/tests/scaffold.sh` in the Contacts repository and run its isolated backend and frontend builds there.
+| Consumer | Now |
+| --- | --- |
+| Native provider bootstrap and external OIDC | The installer builds `fp-auth` from its pin. The `oidc` and `helm-oidc` jobs install without the provider image. |
+| `qualification.yml`, `qualify-ci.sh`, `images.tsv`, `publish.py` | Each builds, tests or packages the pinned checkout. An application without a pin fails; nothing falls back to `components/`. |
+| `files-interop.sh` | Mail, Files, the three Office providers and `fp-auth` come from their pins. |
+| `components/deploy/owner-dev-*` | Built from the pins (`component_source`). The Contacts, Files and Mail scripts stay for now, see below. |
+| Contacts `scaffold.sh` | Replaced in the Contacts repository by its isolated image builds. |
+
+**Provisional, for the owner:** R-7 also asks to remove the per-application owner-dev scripts. They are kept because `owner-dev.sh` needs them to start and stop an existing persistent development installation. Remove them when no such installation is needed any more; `suite.sh` covers new ones.
 
 ## Non-goals
 
@@ -337,4 +341,29 @@ Nothing is published before the beta (D-3), so neither the official source index
 | R-6 release and offline paths | `build-image.sh`, `build-frontend.sh`, `release.sh`, `images.tsv` | `release.yml` dry run and `release-install` (Compose, K3s, mirror) |
 | R-6 complete-suite workflows keep passing | the same | Criterion 5 |
 
-**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The Office applications follow at step 5. The pins move only in a pull request whose complete-suite workflows pass.
+**Remaining for R-6.** The official source index entries, and `suite.sh` installing from that index by digest under PRD 0040 D-C, both wait for real releases (R-5 after the beta and the PRD 0040 owner setup). So does `fp-auth` from its signed release during bootstrap. In controlled development the installer builds the selected native provider and applications from the standalone pins in `compat/suite.json`. The installation's local publisher key signs the application packages. The pins move only in a pull request whose complete-suite workflows pass.
+
+### 2026-12-27: Office repositories (step 5) and removal of the last copies (R-3, R-7)
+
+The [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) and [Presentations](https://github.com/fuzzypeanut/presentations) repositories start with the public histories of their component directories at platform `8c82ea4`. Each initial tree matched its source Git tree and had one public snapshot root. The initial splits contained 14, 8 and 8 commits. Their pull requests #1 to #3 are merged.
+
+`compat/suite.json` pins all seven applications and `fp-auth`. `components/documents`, `components/spreadsheets`, `components/presentations`, the installer's `web.Dockerfile` and the interim step that hid the copies from CI are removed. Application PRDs 0014 to 0016, 0049 and 0050 moved to their owning repositories. PRDs [0043](0043-office-editors-require-files.md) and 0071 cover several repositories and stay here.
+
+No application or provider source remains under `components/`. Official publication (R-2, R-5), the official source index and `fp-auth` from its signed release (R-6) still wait for PRD 0040.
+
+#### R-4 by repository (AMD64)
+
+What each repository's own CI proves against its pinned platform. ARM64 waits for [#246](https://github.com/fuzzypeanut/fuzzypeanut/issues/246).
+
+| Repository | Builds and tests itself | Registry admission | Controller reconcile | Browser |
+| --- | --- | --- | --- | --- |
+| Files, Contacts, Calendar | Yes | Yes, in the `install` job | Yes, in the `install` job | Yes: the installed module mounts in the Shell |
+| Mail | Yes | Yes, in the `install` job (merge queue and `main`) | Yes, same job | Yes: the installed module mounts in the Shell |
+| Documents, Spreadsheets, Presentations | Yes | Yes, in the `candidate / install` job ([documents#8](https://github.com/fuzzypeanut/documents/pull/8), [spreadsheets#11](https://github.com/fuzzypeanut/spreadsheets/pull/11), [presentations#10](https://github.com/fuzzypeanut/presentations/pull/10)) | Yes, same job | Yes: the installed module mounts in the Shell |
+| `fp-auth` | Yes, with conformance against the platform's Identity | Not run. The installer starts this provider as part of the platform; it is not installed from the Registry | Not run | Not run |
+
+The `install` job installs the platform with its own installer, adds the repository's test-signed release as a source, and installs it in the Administrative Shell. The platform's Registry admits it and its controller activates it. The job then checks the application through the Gateway and in Chromium. It passed on `main` for Files `bf5b64c`, Contacts `29eb1e7`, Calendar `a6c913a` and Mail `c1550b9`.
+
+The three Office repositories share one such job, in `plugin-candidate.yml` and `tools/distribution/install-plugin.sh`. It passed in the pull requests above; it reaches their `main` when those merge.
+
+This repository's installer and qualification workflows install the pinned applications and `fp-auth` and sign in through Chromium. That covers the combination, not R-4, which asks each repository to prove it.

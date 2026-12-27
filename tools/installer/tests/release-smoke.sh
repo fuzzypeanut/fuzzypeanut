@@ -141,6 +141,9 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
     refused other-index 'the source index from .* is not signed by the official index key.* (INDEX_KEY_MISMATCH)'
     # A-45 (R-11): an index, signed with the official index key, that revokes the versions suite.json pins.
     refused revoked-version 'the source index does not offer .* which suite.json pins (VERSION_REVOKED)'
+    refused other-package 'the contacts package candidate differs from suite.json'
+    refused other-image 'the contacts package metadata or .* image differs from suite.json'
+    pass "I-4 ($target): signed package and platform image mismatches refused before provisioning"
     [[ "$(docker image ls --format '{{.Repository}}' | grep '^fuzzypeanut-' | sort -u)" == fuzzypeanut-registry ]] ||
         { echo 'an image other than the verifying Registry was loaded before the index was accepted' >&2; exit 1; }
     docker image rm -f "$(docker image ls -q fuzzypeanut-registry | head -1)" >/dev/null

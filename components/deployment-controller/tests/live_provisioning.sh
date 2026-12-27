@@ -604,7 +604,7 @@ kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
     printf -- '- {apiGroups: [apps], resources: [deployments], verbs: [get, list, create, delete]}\n'
     printf -- '- {apiGroups: [""], resources: [services], verbs: [get, list, create, delete]}\n'
     printf -- '- {apiGroups: [""], resources: [pods], verbs: [list]}\n'
-    printf -- '- {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create, delete]}\n---\n'
+    printf -- '- {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, create]}\n---\n'
     printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: executor, namespace: fp-workloads}\n'
     printf 'subjects: [{kind: ServiceAccount, name: controller, namespace: fp-control}]\n'
     printf 'roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: executor}\n---\n'
