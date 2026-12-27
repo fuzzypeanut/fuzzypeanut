@@ -46,11 +46,12 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 
 ### Refreshed pins (2026-12-27, AMD64)
 
-`compat/suite.json` pins the `finish/0043-files-actions` commits of Files and the three editors, each based on its current main.
+`compat/suite.json` pins Files `ecea9e3` from its main, and the `finish/0043-files-actions` commits Documents `f86c5e1`, Spreadsheets `2013656` and Presentations `e4d8c21`, each containing its current main.
 
 - Files: the pinned compatibility service and browser suites and the license inventory passed, as did hosted CI on [files#25](https://github.com/fuzzypeanut/files/pull/25), including installation of the signed dry-run release.
-- Editors: the native module, signed manifest, unit test and runtime image builds passed for all three, and the Documents service suite passed.
-- `check-office-packages.sh` passed on the four signed manifests. `fp-registry resolve-dependencies` ordered Files before the editors and refused Documents alone with `DEPENDENCY_MISSING`.
-- The installer preflight checks, the Shell checks, tests and build, and the generated SDK check passed.
+- Editors: every step of each repository's CI list passed locally at the pinned commits. That covers the signed manifest and native module, the settings and standalone editor Chromium suites, the Rust tests, the image and its crate inventory, the live service suites, and the LibreOffice exchange for Spreadsheets. In the standalone Chromium suite, Presentations skipped 3 of its 29 tests.
+- `check-office-packages.sh` passed on the four signed manifests of the previous pins. `fp-registry resolve-dependencies` ordered Files before those editors and refused Documents alone with `DEPENDENCY_MISSING`. Neither was repeated at the current pins.
+- The installer preflight and contract checks, and the Shell checks, tests and build passed.
+- The Registry source suite passed, with the disable preview, premature-consumer refusal and ten-consumer checks. Two earlier local runs failed while the host was heavily loaded: one request got no answer within 5 seconds and another returned `CATALOG_UNAVAILABLE`. The cause was not established.
 
 Still open before this PRD closes: hosted installation, upgrade and interoperability runs of the complete suite at these pins (`installer.yml`, `release.yml` dry run and the `signed-compose` job).
