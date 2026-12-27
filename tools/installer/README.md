@@ -4,7 +4,7 @@
 
 | File | Role |
 | --- | --- |
-| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, remove |
+| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, files-external-storage, contacts-migration, contacts-migration-access, remove |
 | `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
 | `certificates.py` | Checks and reissues certificates under the existing CA and keys |
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
@@ -16,6 +16,8 @@
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+| `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |
+| `tests/contacts-migration-update.sh` | The same on an installation, called by `tests/upgrade.sh` (Compose) and `tests/helm.sh`: refused and approved update, access on and off, restore and rollback |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for both harnesses |
 

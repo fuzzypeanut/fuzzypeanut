@@ -71,6 +71,7 @@ postgres_evidence() {
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
     docker rm -f fp-ci-mailserver >/dev/null 2>&1 || true
+    if declare -F migration_cleanup >/dev/null; then migration_cleanup; fi
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -397,6 +398,18 @@ browser signin
 browser verify
 foreign_intact
 pass "rollback restored $old with that revision's own chart and the account and data from before the update"
+
+# PRD 0055: newly declared inputs and Contacts' access to import sources, on the chart.
+data_intact() {
+    forward
+    bash "$1" health
+    browser signin
+    browser verify
+    foreign_intact
+}
+# shellcheck source=tools/installer/tests/contacts-migration-update.sh
+source tools/installer/tests/contacts-migration-update.sh
+contacts_migration_update "$suite"
 
 bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]

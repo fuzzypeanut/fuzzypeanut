@@ -14,20 +14,23 @@ interruption converges on the same state. Nothing here prints a secret.
   settings-gateway              administrative Gateway client identity for approved workloads
   authorization-controller      Authorization's trust in the controller's key, which binds each workload it enrolls
                                 to its plugin for the recipient directory
-  inputs APP SCOPE UID          the operator inputs of Mail, Files or Calendar: Files' storage credential, and on
+  inputs APP SCOPE UID          the operator inputs of Mail, Files, Calendar or Contacts: Files' storage credential,
+                                Contacts' OAuth clients for imports (none until contacts-migration), and on
                                 Kubernetes each egress profile's destination document (the Compose controller delivers
                                 those itself); the controller generates Mail's key
   mail-servers SCOPE UID         replace Mail's operator-approved private mail servers with the JSON on standard input
   files-external-storage SCOPE UID
                                 replace Files' operator-approved S3-compatible external storage destinations and
                                 their credentials with the JSON on standard input
+  contacts-migration SCOPE UID  replace the import sources and OAuth clients an operator approved for Contacts with the JSON
+                                on standard input; prints the pinned addresses the Helm chart admits
   audit-writers                 Identity's, fp_auth's (when installed) and the Registry's Audit writer keys and Audit's trust in them,
                                 for installations created before those services wrote to Audit; keeps keys that exist
   provisioner                   the fp_provisioner password (operator/provisioner-password, for
                                 provision-provisioner.sh) and the controller's provisioner URL; makes the
                                 application input root and the workload credential root writable by the controller
                                 (PRD 0031)
-  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK EXTERNAL_NETWORK]
+  approvals ORG [MAIL_NETWORK STORAGE_NETWORK CALENDAR_NETWORK EXTERNAL_NETWORK MIGRATION_NETWORK]
                                 the operator's egress profiles (Compose: each network's ID and its destination
                                 document, which the controller delivers to a plugin bound to it); on Kubernetes
                                 profile names only, which the chart's fp-egress-profile-* policies enforce
@@ -263,9 +266,9 @@ def authorization_controller():
 
 
 def inputs(app, scope, uid):
-    if app not in ("files", "mail", "calendar"):
+    if app not in ("files", "mail", "calendar", "contacts"):
         raise SystemExit(f"{app} takes no operator inputs")
-    if not KUBERNETES and app != "files":
+    if not KUBERNETES and app not in ("files", "contacts"):
         return
     uid = int(uid)
     parent = root / "application-inputs"
@@ -279,6 +282,15 @@ def inputs(app, scope, uid):
     # the directory becomes the operator's application Secret, and the controller keeps generated secrets apart.
     os.chown(target, uid if KUBERNETES else 999, 999)
     target.chmod(0o750)
+    if app == "contacts":
+        # Sources approved with contacts-migration survive a rerun; none by default.
+        documents = {"secret.contacts-migration-oauth": {}}
+        if KUBERNETES:
+            documents["egress.contacts-migration.json"] = {"destinations": []}
+        for name, value in documents.items():
+            if not (target / name).exists():
+                secure(target / name, json.dumps(value), 0o440, uid)
+        return
     if app == "files":
         credential = dict(accessKeyId=(root / "storage" / "access").read_text().strip(),
                           secretAccessKey=(root / "storage" / "secret").read_text().strip())
@@ -443,6 +455,126 @@ def files_external_storage(scope, uid):
     print(f"Approved {len(destinations)} external storage destination(s).")
 
 
+def contacts_migration(scope, uid):
+    """Validate the operator's import sources and write them as Contacts' inputs: the destination document of the
+    contacts-migration egress profile and, apart from it, the OAuth clients. The rules are at least as strict as
+    Contacts' own, which turns every import off for one invalid entry. No message repeats a value of the clients."""
+    import ipaddress
+    import re
+    label = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    form = re.compile(rf"https://(?=[^/:]{{1,253}}(?:[/:]|$))(?P<host>{label}(?:\.{label})*)(?::(?P<port>[0-9]{{1,5}}))?/?")
+    google = ("https://oauth2.googleapis.com", "https://people.googleapis.com")
+    microsoft = ("https://login.microsoftonline.com", "https://graph.microsoft.com")
+
+    def fields(value, allowed, what):
+        if not isinstance(value, dict) or not set(value) <= set(allowed):
+            raise SystemExit(f"{what} takes only {', '.join(allowed)}.")
+        return value
+
+    def text(value):
+        return isinstance(value, str) and 0 < len(value.strip()) and len(value) <= 2048 and value.isprintable()
+
+    def parse(value):
+        """The host and port of an HTTPS origin with a host name. A last label that is a number makes it an address."""
+        match = form.fullmatch(value) if isinstance(value, str) else None
+        host, port = (match["host"].lower(), int(match["port"] or 443)) if match else ("", 0)
+        try:
+            if any(part.startswith("xn--") for part in host.split(".")):
+                host.encode().decode("idna")
+        except UnicodeError:
+            match = None
+        if not match or not 0 < port < 65536 or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
+            raise SystemExit("Each origin must be https:// with a host name, not an address, and an optional port.")
+        return host, port
+
+    try:
+        given = json.load(sys.stdin)
+    except ValueError:
+        raise SystemExit('Expected JSON of the form {"destinations": [...]}; see INSTALL.md.') from None
+    fields(given, ("destinations", "redirectUri", "google", "microsoft"), "The file")
+    entries = given.get("destinations")
+    if not isinstance(entries, list) or len(entries) > 32:
+        raise SystemExit("destinations must be a list of at most 32 origins.")
+    destinations, pinned = {}, []
+    for entry in entries:
+        fields(entry, ("origin", "carddav", "address", "ca"), "Each destination")
+        host, port = parse(entry.get("origin"))
+        origin = f"https://{host}" + ("" if port == 443 else f":{port}")
+        if origin in destinations:
+            raise SystemExit(f"{origin} is listed twice.")
+        document = {"origin": origin}
+        if not isinstance(entry.get("carddav", False), bool):
+            raise SystemExit(f"{origin}: carddav must be true or false.")
+        if entry.get("carddav"):
+            if origin in google + microsoft:
+                raise SystemExit(f"{origin}: carddav is not for Google's and Microsoft's own origins.")
+            document["carddav"] = True
+        if "address" in entry:
+            value = entry["address"]
+            try:
+                address = ipaddress.ip_address(value) if isinstance(value, str) and "%" not in value else None
+            except ValueError:
+                address = None
+            address = getattr(address, "ipv4_mapped", None) or address
+            if address is None or address.is_unspecified or address.is_loopback or address.is_link_local \
+                    or address.is_multicast or str(address) == "255.255.255.255":
+                raise SystemExit(f"{origin}: address must be one IPv4 or IPv6 address, not loopback, link-local or multicast.")
+            document["address"] = str(address)
+            pinned.append(dict(cidr=f"{address}/{address.max_prefixlen}", ports=[port]))
+        elif KUBERNETES and port != 443:
+            raise SystemExit(f"{origin}: on Helm an origin on another port than 443 needs address.")
+        if "ca" in entry:
+            ca = entry["ca"]
+            if not (isinstance(ca, str) and "-----BEGIN CERTIFICATE-----" in ca and subprocess.run(
+                    ["openssl", "x509", "-noout"], input=ca.encode(), capture_output=True).returncode == 0):
+                raise SystemExit(f"{origin}: ca must be the PEM text of the origin's certificate authority.")
+            document["ca"] = ca
+        destinations[origin] = document
+
+    clients = {}
+    for name, keys, origins in (("google", ("clientId", "clientSecret"), google),
+                                ("microsoft", ("clientId", "clientSecret", "tenant"), microsoft)):
+        if name not in given:
+            continue
+        client = fields(given[name], keys, name)
+        if set(client) != set(keys) or not all(text(value) for value in client.values()):
+            raise SystemExit(f"{name} needs {', '.join(keys)}, each non-empty text.")
+        if not re.fullmatch(r"[A-Za-z0-9-][A-Za-z0-9.-]*", client.get("tenant", "none")):
+            raise SystemExit(f"{name}: tenant must be the tenant's ID or domain name.")
+        for origin in origins:
+            if origin not in destinations:
+                raise SystemExit(f"{name} needs {origin} in destinations.")
+        clients[name] = client
+    if clients or "redirectUri" in given:
+        port = os.environ["FP_APP_PORT"]
+        expected = (f"https://{os.environ['FP_APP_HOST']}" + ("" if port == "443" else f":{port}")
+                    + f"/apps/{os.environ['FP_ORGANIZATION']}/org.fuzzypeanut.contacts")
+        if given.get("redirectUri") != expected:
+            raise SystemExit(f"redirectUri must be {expected}, as registered with the provider.")
+        # Contacts reads this address with the same rules as an origin.
+        parse(f"https://{os.environ['FP_APP_HOST']}")
+        clients["redirectUri"] = expected
+
+    target = root / "application-inputs" / scope
+    secret, delivered = target / "secret.contacts-migration-oauth", target / "egress.contacts-migration.json"
+    if not secret.exists() or not delivered.exists():
+        raise SystemExit("Contacts has no approved import inputs yet. Nothing was changed.")
+    document = json.dumps(dict(destinations=list(destinations.values())))
+    # The controller delivers at most this much.
+    if len(document) > 256 * 1024:
+        raise SystemExit("The destinations with their certificates are larger than 256 KiB.")
+    # On Compose the controller copied the profile document here when it provisioned Contacts; replace that copy too.
+    secure(delivered, document, 0o440, int(uid))
+    secure(secret, json.dumps(clients), 0o440, int(uid))
+    # The operator's profile document, which the controller delivers whenever it provisions Contacts again.
+    profile = root / "controller" / "egress" / "contacts-migration.json"
+    if profile.exists():
+        secure(profile, document)
+    print(f"Approved {len(destinations)} import source origin(s); sign-in clients: "
+          f"{', '.join(sorted(set(clients) - {'redirectUri'})) or 'none'}.", file=sys.stderr)
+    print(json.dumps(pinned))
+
+
 def audit_writers():
     entries = json.loads((root / "audit" / "trust.json").read_text())
     for name, services in (("owner-identity", ("identity",)), ("owner-auth", ("fp-auth", "admin-auth")),
@@ -487,7 +619,10 @@ def destinations():
     mail = directory / "mail-destinations.json"
     providers = json.loads(mail.read_text())["providers"] if mail.exists() else []
     external = directory / "files-external-storage.json"
+    migration = directory / "contacts-migration.json"
     documents = {
+        # Contacts' direct imports: none until the operator approves sources with contacts-migration.
+        "contacts-migration": json.loads(migration.read_text()) if migration.exists() else {"destinations": []},
         # Files' external storage: none until the operator approves destinations with files-external-storage.
         "files-external-storage": json.loads(external.read_text()) if external.exists() else {"destinations": []},
         "mail-destinations": dict(allowPublicHosts=os.environ.get("FP_MAIL_PUBLIC_HOSTS") == "1", providers=providers),
@@ -501,10 +636,12 @@ def destinations():
         secure(directory / f"{profile}.json", json.dumps(document))
 
 
-def approvals(organization, mail_network="", storage_network="", calendar_network="", external_network=""):
+def approvals(organization, mail_network="", storage_network="", calendar_network="", external_network="",
+              migration_network=""):
     # On Kubernetes a profile names no network: the operator's fp-egress-profile-* policies grant its destinations.
-    networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions", "files-external-storage"),
-                        (mail_network, storage_network, calendar_network, external_network)))
+    networks = dict(zip(("mail-destinations", "files-object-storage", "calendar-subscriptions", "files-external-storage",
+                         "contacts-migration"),
+                        (mail_network, storage_network, calendar_network, external_network, migration_network)))
     # Applications installed from a source carry their egress bindings in their approval, so no approvals list.
     if KUBERNETES:
         secure(root / "controller" / "application-inputs.json", {"egressProfiles": {profile: {} for profile in networks}})
@@ -518,6 +655,7 @@ def approvals(organization, mail_network="", storage_network="", calendar_networ
 COMMANDS = dict(publisher=publisher, provisioner=provisioner, storage=storage, broker=broker, policy=policy,
                 directory=directory, inputs=inputs, approvals=approvals,
                 **{"mail-servers": mail_servers, "files-external-storage": files_external_storage,
+                   "contacts-migration": contacts_migration,
                    "audit-writers": audit_writers, "authorization-controller": authorization_controller,
                    "settings-gateway": settings_gateway})
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

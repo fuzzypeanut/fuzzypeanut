@@ -187,6 +187,32 @@ spec:
         {{- end }}
     {{- end }}
 {{- end }}
+{{- if .Values.contactsMigration.enabled }}
+---
+# Contacts reads the import sources an operator approved (suite.sh contacts-migration) only while the operator allows it
+# (suite.sh contacts-migration-access): public HTTPS, and each pinned address on its port. Contacts connects only to the
+# origins in its operator-written destination document.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fp-egress-profile-contacts-migration
+  namespace: {{ $workloads }}
+spec:
+  podSelector: {matchLabels: {egress.fuzzypeanut.io/contacts-migration: approved}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8, {{ .Values.podCidr }}]}}]
+      ports: [{protocol: TCP, port: 443}]
+    {{- range .Values.contactsMigration.pinned }}
+    - to: [{ipBlock: {cidr: {{ .cidr | quote }}}}]
+      ports:
+        {{- range .ports }}
+        - {protocol: TCP, port: {{ int . }}}
+        {{- end }}
+    {{- end }}
+{{- end }}
 {{- if .Values.sources.enabled }}
 ---
 # The fetcher reaches HTTPS sources and registries outside the cluster, and operator mirrors on privateCidrs. A
