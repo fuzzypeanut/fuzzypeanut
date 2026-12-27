@@ -17,7 +17,7 @@
       "id": "org.fuzzypeanut.files",
       "repository": "https://github.com/fuzzypeanut/files",
       "version": "1.0.0-dev.16",
-      "commit": "971ea8f8130780c9fb640fc1eebeb5548ab391ae"
+      "commit": "d86e6698f19a3555002525866df5086d16c16daf"
     },
     {
       "id": "org.fuzzypeanut.mail",
@@ -35,19 +35,19 @@
       "id": "org.fuzzypeanut.documents",
       "repository": "https://github.com/fuzzypeanut/documents",
       "version": "1.0.0-dev.22",
-      "commit": "2a2d3d7a78c19371112e51391ce1e0490c4f9155"
+      "commit": "db7b15d33636b4bc5d12d1defa7e9d7c553f458d"
     },
     {
       "id": "org.fuzzypeanut.spreadsheets",
       "repository": "https://github.com/fuzzypeanut/spreadsheets",
       "version": "1.0.0-dev.18",
-      "commit": "6787487e5fc4281c4004006c61595b68c6089b21"
+      "commit": "8f3c7e6f2be3b369ca989987f3401e5c4767706c"
     },
     {
       "id": "org.fuzzypeanut.presentations",
       "repository": "https://github.com/fuzzypeanut/presentations",
       "version": "1.0.0-dev.15",
-      "commit": "64ff1939ae0955352d745ec04f396e6ddcf592db"
+      "commit": "e215085d9d38ed8d099a86864f6528081fc4ce59"
     }
   ]
 }
