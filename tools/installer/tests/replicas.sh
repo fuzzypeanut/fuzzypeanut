@@ -231,6 +231,8 @@ recovered=$(sql fp_identity "SELECT extract(epoch FROM max(created_at)) FROM ide
 [[ -n "$recovered" ]] || fail 'Identity recorded no recovery'
 echo 'MEASURE operator recovery of the administrator account' | tee -a "$results"
 report "$recovered" 0 "${sessions[@]}" 'open WebDAV download' 'open WebDAV upload'
+refusals=$(sql fp_identity "SELECT count(*) FROM device_credential_event WHERE action='refuse' AND occurred_at>=to_timestamp($recovered)")
+((refusals >= 1 && refusals <= 2 * replicas)) || fail "Identity recorded $refusals refusals for one open download and one upload on each replica"
 pass 'every replica refused the recovered account'"'"'s sessions, device credential, delegated proofs, open downloads and open uploads within five seconds of the commit, and none accepted them again'
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
@@ -246,9 +248,9 @@ observe_start load /state/load.json
 sleep 5
 events=()
 for service in "${services[@]}"; do
-    pod=$(platform get pods -l "app.kubernetes.io/name=$service" -o name | head -1)
+    pod=$(platform get pods -l "app.kubernetes.io/name=$service" -o jsonpath='{.items[0].metadata.name}')
     events+=("loss of one $service replica=$(now)")
-    platform delete "$pod" --grace-period=0 --force >/dev/null 2>&1
+    platform delete pod "$pod" --grace-period=0 --force >/dev/null 2>&1
     platform rollout status "deployment/$service" --timeout=300s >/dev/null
     sleep 10
 done
