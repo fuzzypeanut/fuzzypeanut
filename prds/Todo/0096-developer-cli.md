@@ -1,6 +1,6 @@
 # PRD — fp, the plugin developer command line
 
-Status: **Proposal, provisional.** Split out of [PRD 0053](0053-ecosystem-follow-ons.md), scope DX-01. The [owner decisions](#owner-decisions) carry recommended answers, and work that publishes nothing may start on those answers. This PRD does not block 1.0.
+Status: **Slice 1 (C-1 to C-10) is implemented in [`components/cli`](../../components/cli/README.md). C-11 to C-15 are open.** Split out of [PRD 0053](0053-ecosystem-follow-ons.md), scope DX-01. The [owner decisions](#owner-decisions) carry recommended answers, and work that publishes nothing may start on those answers. This PRD does not block 1.0.
 
 ## Problem
 
@@ -33,11 +33,11 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 | --- | --- | --- |
 | C-1 | **One set of rules.** `fp plugin validate` compiles the Registry's own source files for JSON parsing, the manifest schema, manifest rules, version ranges, SDK compatibility and extension point contracts. No rule is written twice. `fp` refuses a manifest exactly when these Registry rules do, with the same code. | 1 |
 | C-2 | **Clear messages.** Every refusal prints the Registry's code and one sentence that explains it. A schema refusal also prints the JSON path and the reason for each error, at most 20. A JSON syntax error prints line and column. Values from the file are printed without control characters. | 1 |
-| C-3 | **Contracts.** For every file that the manifest binds by path and digest, `fp` checks that the file exists beside the manifest and matches its digest, and that an extension point contract keeps to the version 1 profile. The all-zero digest that the templates use before packaging is reported as "not packaged yet" and is not an error. A frontend build output that does not exist yet is also a note. | 1 |
+| C-3 | **Contracts.** For every file that the manifest binds by path and digest, `fp` checks that the file exists beside the manifest and matches its digest, and that an extension point contract keeps to the version 1 profile. It follows no symbolic link below the plugin directory, and refuses a `plugin.json` that is a link. The all-zero digest that the templates use before packaging is reported as "not packaged yet" and is not an error. A frontend build output that does not exist yet is also a note. | 1 |
 | C-4 | **Advice is not refusal.** What the Registry accepts but a release needs, such as a missing `settings` declaration (PRD 0066 S-2) or a contract that is not valid JSON, is a warning. Warnings do not change the exit status. | 1 |
 | C-5 | **Scaffold from the published templates.** `fp plugin new` renders a local checkout of any of the three templates, application or provider. For the same answers the files, their contents and their executable bits equal cookiecutter 2.6.0's output. | 1 |
 | C-6 | **Refuse before writing.** Bad answers, an unknown template version, a symbolic link in the template and an existing destination are refused before any file is written. The rendered manifest must pass C-1. A failed write leaves no partial project behind. | 1 |
-| C-7 | **No template code runs.** `fp` never executes a template's hooks. It knows the hooks of the published templates by SHA-256 and performs the same steps itself. A template with other hooks is refused with advice to use cookiecutter or a newer `fp`. | 1 |
+| C-7 | **No template code runs.** `fp` never executes a template's hooks. It knows the hooks of the published templates by SHA-256 and performs the same steps itself. A template with other hooks is refused with advice to use cookiecutter or a newer `fp`. `fp` renders only the part of Jinja that the published templates use (`if`, `else`, `endif`, names, strings, comparisons, `~` and the filters `lower`, `replace` and `tojson`) and limits sizes, so a hostile template cannot hang or crash it. | 1 |
 | C-8 | **Offline and unprivileged.** Slice 1 has no network code, no Docker access and no controller, Registry or operator credentials. It works in a container with no network, no capabilities, a read-only root and a non-root user. | 1 |
 | C-9 | **No keys.** No command reads, creates, prints or exports a private key. Slice 1 has no option that takes a key. It opens only the manifest, the files the manifest binds, and the template. | 1 |
 | C-10 | **Exit status.** 0 for accepted, 1 for refused, 2 for wrong usage. Results go to standard output, refusals and warnings to standard error. | 1 |
@@ -53,10 +53,10 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 | --- | --- | --- |
 | A-1 | C-1 | A test runs `fp plugin validate` and `fp-registry validate-local` on the same good and bad manifests. Verdict and code agree on each. |
 | A-2 | C-2 | Invalid JSON, a duplicate member, a file over 256 KiB, a schema error, and each rule code print the code, an explanation and, for schema errors, the path. Escape sequences in a manifest do not reach the terminal. |
-| A-3 | C-3, C-4 | A changed contract file, a missing contract and a bad extension point contract are refused. An unpackaged digest, a missing `main.js` and a missing `settings` list are not. |
+| A-3 | C-3, C-4 | A changed contract file, a missing contract, a contract behind a linked file or parent directory, a linked `plugin.json` and a bad extension point contract are refused. An unpackaged digest, a missing `main.js` and a missing `settings` list are not. |
 | A-4 | C-5 | For the three templates at pinned commits, each as application and as provider, `fp plugin new` and cookiecutter 2.6.0 produce identical trees, with default and with awkward answers. |
 | A-5 | C-1, C-5 | `fp plugin validate` accepts each project from A-4. |
-| A-6 | C-6, C-7 | Every answer that the templates' own check refuses is refused by `fp`. So are a changed hook, a symbolic link and an existing destination. After each refusal the output directory is unchanged. |
+| A-6 | C-6, C-7 | Every answer that the templates' own check refuses is refused by `fp`. So are a changed hook, a symbolic link (also in place of the project or `hooks` directory), loops, macros, long or deep expressions, long answers and values, oversized templates, an existing destination and a link planted at the temporary name. After each refusal the output directory is unchanged. |
 | A-7 | C-8, C-9 | All tests of the binary run with `--network none --read-only --cap-drop ALL` as a non-root user. The dependency tree has no network client. |
 | A-8 | C-12 to C-15 | Written with each later slice. The complete PRD needs a Svelte and API plugin scaffolded, packaged, signed and running through Compose and Helm without a change to core source. |
 
@@ -64,14 +64,16 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 
 | Requirement | Acceptance | Status |
 | --- | --- | --- |
-| C-1 | A-1, A-5 | Open |
-| C-2, C-10 | A-2 | Open |
-| C-3, C-4 | A-3 | Open |
-| C-5 | A-4, A-5 | Open |
-| C-6, C-7 | A-6 | Open |
-| C-8, C-9 | A-7 | Open |
+| C-1 | A-1, A-5 | Implemented: `cases.py`, 27 manifests against `fp-registry validate-local`; `run.sh` compares the crate versions; SDK ranges in a unit test |
+| C-2, C-10 | A-2 | Implemented: `cases.py`; the unit test `every_registry_code_is_explained` |
+| C-3, C-4 | A-3 | Implemented: `cases.py`, contract file cases |
+| C-5 | A-4, A-5 | Implemented: `cases.py`, 12 projects against cookiecutter 2.6.0 |
+| C-6, C-7 | A-6 | Implemented: `cases.py`, refused answers, templates and destinations |
+| C-8, C-9 | A-7 | Implemented: `run.sh`, container flags and the lock file check |
 | C-11 | A-2, extended | Open, after #259 |
 | C-12 to C-15 | A-8 | Open, after 1.0 |
+
+`bash components/cli/tests/run.sh` runs all of it. The first complete local run passed on 2026-12-28 on AMD64.
 
 ## Owner decisions
 
