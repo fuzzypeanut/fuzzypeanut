@@ -15,7 +15,7 @@ for suite in suite-browser oidc-browser; do
         cat <<'END'
 const [token, how] = process.argv.slice(2)
 const link = 'https://fp-admin.localhost:8444/#invitation=' + token
-const error = new Error(`locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - fill("Pass "word") ${token}")\n  - navigating to "${link}", waiting until "load"\n    - Authorization: Basic Sent-credential\n    - cookie: __Host-first=Sent-cookie; second=Sent-cookie\n  - after`)
+const error = new Error(`locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - fill("Pass "word") ${token}")\n  - navigating to "${link}", waiting until "load"\n  - next=${encodeURIComponent(link)}&after\n    - Authorization: Basic Sent-credential\n    - cookie: __Host-first=Sent-cookie; second=Sent-cookie\n  - after`)
 error.log = [`fill("${token}")`, link, '    - authorization: Bearer Sent-credential', '    - Cookie: __Host-first=Sent-cookie; second=Sent-cookie']
 if (how === 'await') await Promise.reject(error)
 if (how === 'timer') setTimeout(() => { throw error })
@@ -36,6 +36,7 @@ END
         grep -qF -- '- Authorization: [withheld]' "$work/log"
         grep -qF 'fill([withheld])' "$work/log"
         grep -qF '#invitation=[withheld]' "$work/log"
+        grep -qF '%23invitation%3D[withheld]' "$work/log"
         grep -q 'Timeout 30000ms exceeded' "$work/log"
         grep -q -- '- after' "$work/log"
     done
