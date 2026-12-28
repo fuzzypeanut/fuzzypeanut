@@ -347,6 +347,17 @@ impl Adapter {
         Ok((reference, image))
     }
 
+    /// Removes a container that was inspected at `path` as never started, and returns what is there now. Another controller
+    /// can have started it since: the engine then refuses the removal, and the container stays as it is.
+    async fn discard_never_started(&self, path: &str, container: Value) -> Result<(StatusCode, Value)> {
+        let id = container["Id"].as_str().filter(|id| docker_id(id)).ok_or("ADAPTER_RESPONSE_INVALID")?;
+        match self.call(Method::DELETE, &format!("/containers/{id}"), &[], None).await?.0 {
+            StatusCode::NO_CONTENT => Ok((StatusCode::NOT_FOUND, Value::Null)),
+            StatusCode::NOT_FOUND | StatusCode::CONFLICT => self.call(Method::GET, path, &[], None).await,
+            _ => Err("ADAPTER_CREATE_FAILED"),
+        }
+    }
+
     async fn docker_start(&self, workload: &Workload, owner: &str, fence: &Fence<'_>) -> Result<()> {
         let architecture = node_architecture()?;
         let platform = workload.index.as_ref().map(|_| workload.platform_digest());
@@ -376,11 +387,7 @@ impl Adapter {
             // An earlier pass stopped waiting for the engine, which finished creating the container after the cleanup.
             // Its networks or mounts can be incomplete, so it is created again.
             fence.current().await?;
-            let (deleted, _) = self.call(Method::DELETE, &path.replace("/json", ""), &[("force", "true")], None).await?;
-            if !matches!(deleted, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) {
-                return Err("ADAPTER_CREATE_FAILED");
-            }
-            status = StatusCode::NOT_FOUND;
+            (status, container) = self.discard_never_started(&path, container).await?;
         }
         if status == StatusCode::NOT_FOUND {
             fence.current().await?;
@@ -728,6 +735,12 @@ fn safe_runtime_shape(workload: &Value, connected: bool) -> bool {
             .into_iter().all(|field| field.is_null() || *field == json!([]))))
 }
 
+/// Whether a pass ended only because the Docker Engine did not answer in time. The Registry confirmed the fence before the
+/// pass asked the engine anything, so what runs may go on running, and the next pass completes or replaces the rest.
+fn engine_was_silent(target: &Target, error: &str) -> bool {
+    matches!(target, Target::Compose) && error == "ADAPTER_UNAVAILABLE"
+}
+
 /// Whether `container` belongs to this execution and was created but never started.
 fn never_started(container: &Value, owner: &str) -> bool {
     container["Config"]["Labels"][OWNER] == owner && container["State"]["Status"] == "created"
@@ -808,6 +821,7 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
             // The Registry confirmed the fence in this pass, but the settings on Compose lack a database URL that can be
             // restored, or cannot be parsed. Cleanup would delete them with everything an operator added.
             Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
+            Err(error) if engine_was_silent(&adapter.target, error) => Err(error),
             Err(error) => {
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if error == "HANDOFF_DENIED" => {
@@ -922,8 +936,10 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::{OWNER, engine_image_approved, installation_id, never_started};
+    use super::{Adapter, OWNER, Target, engine_image_approved, engine_was_silent, installation_id, never_started};
+    use reqwest::{Client, StatusCode, Url};
     use serde_json::{Value, json};
+    use std::{io::{Read, Write}, net::TcpListener, thread};
 
     const INDEX: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
     const AMD64: &str = "sha256:81db34b9582d1915398680a246fbe6c9f9c6dcb6ddc362cefe43f9f1ccafb5e2";
@@ -941,6 +957,62 @@ mod tests {
     }
 
     fn reference() -> String { format!("docker.io/probe@{INDEX}") }
+
+    /// Discards a container that was inspected as created, against an engine that gives `answers` one after another.
+    /// Returns the result and the requests that the engine received.
+    fn discard(answers: Vec<(u16, Value)>) -> (super::Result<(StatusCode, Value)>, Vec<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let engine = thread::spawn(move || answers.into_iter().map(|(status, body)| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut request, mut buffer) = (Vec::new(), [0; 1024]);
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let body = if status == 204 { String::new() } else { body.to_string() };
+            write!(stream, "HTTP/1.1 {status} Fixture\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            String::from_utf8(request).unwrap().lines().next().unwrap().to_owned()
+        }).collect::<Vec<_>>());
+        let adapter = Adapter { target: Target::Compose, origin, client: Client::builder().no_proxy().build().unwrap() };
+        let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            adapter.discard_never_started("/containers/fp-a/json", json!({"Id":"c".repeat(64)})));
+        (result, engine.join().unwrap())
+    }
+
+    #[test]
+    fn a_container_that_another_controller_started_is_never_removed() {
+        let delete = format!("DELETE /containers/{} HTTP/1.1", "c".repeat(64));
+        let inspect = "GET /containers/fp-a/json HTTP/1.1".to_owned();
+        // Removed by its ID and without force.
+        let (result, requests) = discard(vec![(204, Value::Null)]);
+        assert_eq!(result, Ok((StatusCode::NOT_FOUND, Value::Null)));
+        assert_eq!(requests, [delete.clone()]);
+        // The engine refuses to remove a running container: the pass goes on with it as it is now.
+        let running = json!({"Id":"c".repeat(64),"State":{"Status":"running","Running":true}});
+        let (result, requests) = discard(vec![(409, json!({"message":"container is running"})), (200, running.clone())]);
+        assert_eq!(result, Ok((StatusCode::OK, running)));
+        assert_eq!(requests, [delete.clone(), inspect.clone()]);
+        // Another controller already replaced it.
+        let other = json!({"Id":"d".repeat(64),"State":{"Status":"running","Running":true}});
+        let (result, requests) = discard(vec![(404, json!({"message":"no such container"})), (200, other.clone())]);
+        assert_eq!(result, Ok((StatusCode::OK, other)));
+        assert_eq!(requests, [delete.clone(), inspect]);
+        let (result, requests) = discard(vec![(500, json!({"message":"driver"}))]);
+        assert_eq!(result, Err("ADAPTER_CREATE_FAILED"));
+        assert_eq!(requests, [delete]);
+    }
+
+    #[test]
+    fn a_silent_engine_does_not_cost_a_running_application_its_container() {
+        assert!(engine_was_silent(&Target::Compose, "ADAPTER_UNAVAILABLE"));
+        for error in ["HANDOFF_DENIED", "HANDOFF_UNAVAILABLE", "ADAPTER_WORKLOAD_MISMATCH", "ADAPTER_CREATE_FAILED"] {
+            assert!(!engine_was_silent(&Target::Compose, error), "{error}");
+        }
+        let kubernetes = Target::Kubernetes { namespace: "a".into(), token: "b".into(), installation: None };
+        assert!(!engine_was_silent(&kubernetes, "ADAPTER_UNAVAILABLE"));
+    }
 
     #[test]
     fn only_this_executions_container_that_never_started_is_created_again() {
