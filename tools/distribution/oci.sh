@@ -12,6 +12,16 @@ describe_image() {
         python -I /describe_image.py /image.tar "$@"
 }
 
+# attach or check: the notices of a frontend MODULE inside the module, from its image's notice bundle.
+module_notices() {
+    local command=$1 notices module
+    notices=$(realpath "$2") module=$(realpath "$3")
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$distribution/module-notices.py:/module-notices.py:ro" \
+        -v "$notices:/notices.tar:ro" -v "$module:/main.js$([[ "$command" == attach ]] || echo :ro)" \
+        python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+        python -I /module-notices.py "$command" /notices.tar /main.js
+}
+
 # The caller selects the source, prepares WORK/notices and sets SOURCE_DATE_EPOCH.
 # Build the same labelled development image, attestations and notice sidecar on both paths.
 build_oci() {

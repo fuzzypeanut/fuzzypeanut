@@ -50,6 +50,7 @@ build_oci "$work" "$arch" "$image" "$tree" "$tree/Dockerfile" "https://github.co
 if [[ $# -gt 0 ]]; then
     docker buildx build --platform "linux/$arch" --file "$tree/Web.Dockerfile" --output "type=local,dest=$work/web" "$tree"
     [[ -s "$work/web/dist/main.js" && ! -L "$work/web/dist/main.js" ]] || { echo 'Expected a native main.js' >&2; exit 1; }
+    module_notices attach "$work/$image.notices.tar" "$work/web/dist/main.js"
     mv "$work/web/dist/main.js" "$output/$image.main.js"
 fi
 printf '%s\n' "$revision" >"$work/$image.revision"

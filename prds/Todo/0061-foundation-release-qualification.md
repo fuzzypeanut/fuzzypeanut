@@ -28,6 +28,17 @@ Every binary release is blocked until each published artifact carries its own no
 | N-4 | MPL-2.0 components include their source-availability statement. OFL fonts include their license and copyright notices. |
 | N-5 | The release fails if any component in an artifact has an undeclared license, a license outside the approved policy ([docs/licenses](../../docs/licenses/README.md#dependency-licensing-policy)), or a missing notice. |
 
+### Where each artifact stands (2026-12-28)
+
+| Artifact | N-1 to N-5 |
+| --- | --- |
+| Container images | Met by `tools/distribution/notices.sh` and `describe_image.py` in every `Container candidates` and `Release` run ([PRD 0040](0040-official-container-distribution.md#increment-1-notice-bundles-and-sbom-coverage)). The bundle is in the image and attached to it as a referrer. |
+| Frontend modules and signed plugin packages | The package serves one `main.js`. The release puts the module's notices inside it, generated with the image's bundle, and refuses a module without them (`tools/distribution/module-notices.py`). The bundle attached to the application's image also has them. Code vendored inside an npm package is covered by the notices in its sources and, for a pre-built file, by a reviewed text for that exact version in `tools/distribution/notices/licenses`; the build fails when a source map names a package without one. **Limit:** vendored code without a comment, a source map or a dependency entry cannot be detected. |
+| SDK packages and the design system | They contain only FuzzyPeanut sources and code compiled from them, and declare third-party packages as dependencies. The `sdk` job checks `LICENSE` and `NOTICE` in each package. Publishing them needs the owner (PRD 0052 D-3). |
+| Helm charts | They contain only FuzzyPeanut files. The `Release` dry-run packages every chart from the signed installer and checks `LICENSE` and `NOTICE`. |
+
+The first real release still has to show the published copies ([PRD 0040](0040-official-container-distribution.md) A-4). Third-party infrastructure images are referenced by digest and not rebuilt.
+
 ## Verification status
 
 Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
