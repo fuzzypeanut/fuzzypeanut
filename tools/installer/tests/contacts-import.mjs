@@ -38,13 +38,14 @@ try {
   const saved = async () => JSON.parse(await readFile('/state/import-book', 'utf8').catch(() => 'null'))
   const contacts = async book => {
     const items = (await call('GET', `/contacts?book=${book}`)).items
-    return Promise.all(items.sort((a, b) => a.name.localeCompare(b.name)).map(item => call('GET', `/contacts?id=${item.id}`)))
+    return Promise.all(items.sort((a, b) => a.name.localeCompare(b.name)).map(item => call('GET', `/contacts?id=${item.id}&book=${book}`)))
   }
   const imported = async book => {
     const found = await contacts(book)
-    assert.deepEqual(found.map(({name, email, groups}) => ({name, email, groups: [...groups].sort()})), [
-      {name: 'Import One', email: 'one@import.invalid', groups: ['Family']},
-      {name: 'Import Two', email: 'two@import.invalid', groups: ['Chess club', 'Family']}])
+    // Contacts keeps an address with a type (the source has TYPE=HOME) under its label.
+    assert.deepEqual(found.map(({name, profile, groups}) => ({name, emails: profile.emails, groups: [...groups].sort()})), [
+      {name: 'Import One', emails: [{label: 'home', value: 'one@import.invalid'}], groups: ['Family']},
+      {name: 'Import Two', emails: [{label: 'home', value: 'two@import.invalid'}], groups: ['Chess club', 'Family']}])
     // Direct imports leave photographs out (the migration guide of Contacts).
     for (const contact of found) assert.ok(!contact.profile.photo, 'a direct import stored a photograph')
   }
