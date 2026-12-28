@@ -765,6 +765,7 @@ directory() {
     configure directory "$FP_ORGANIZATION" members contacts calendar mail files documents spreadsheets presentations
     platform_restart identity authorization
     platform_ready
+    ensure_applications
     mark directory
 }
 
@@ -796,6 +797,66 @@ reconcile_connected() {
     return 1
 }
 
+# Lists "REQUEST FENCE PLUGIN" of every installation whose fence may still run, as the Registry records it.
+installed_workloads() {
+    local installs
+    installs=$(registry native-installs "$FP_ORGANIZATION" "$fp_target") || return
+    jq -er '.installations | map("\(.requestId) \(.fence) \(.pluginId)") | join("\n")' <<<"$installs"
+}
+
+# Lists, in the same form, the installed applications that do not run. All of them get the same two minutes to become
+# ready. When in doubt an application counts as missing. The controller must not read the list from standard input.
+missing_applications() {
+    local installs request fence plugin handoff errors index=0
+    local -a ready=()
+    installs=$(installed_workloads) || return
+    errors=$(mktemp) || return
+    while read -r request fence plugin <&3; do
+        [[ -n "$request" ]] || continue
+        workload_ready "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" </dev/null >/dev/null 2>&1 &
+        ready+=("$!")
+    done 3<<<"$installs"
+    while read -r request fence plugin <&3; do
+        [[ -n "$request" ]] || continue
+        wait "${ready[index++]}" && continue
+        if handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>"$errors" </dev/null); then
+            # A plugin without a service has no workload.
+            jq -e '.workloads | type == "object" and (has("api") | not)' <<<"$handoff" >/dev/null 2>&1 && continue
+        elif grep -q HANDOFF_DENIED "$errors" && installs=$(installed_workloads) &&
+            ! grep -qxF "$request $fence $plugin" <<<"$installs"; then
+            # Disabled or uninstalled since. A denial alone can also mean that the controller itself is refused.
+            continue
+        fi
+        printf '%s %s %s\n' "$request" "$fence" "$plugin"
+    done 3<<<"$installs"
+    rm -f "$errors"
+}
+application_names() { awk '!seen[$3]++ {print $3}' | sed 's/^org\.fuzzypeanut\.//' | paste -sd, - | sed 's/,/, /g'; }
+
+# The controller removes a workload when the Registry does not confirm it, also when the Registry is only away for a
+# moment. Before install or update reports success, start again what is missing. No new attempt starts after ten minutes.
+ensure_applications() {
+    local missing again='' list request fence plugin until=$((SECONDS + 600))
+    while true; do
+        missing=$(missing_applications) || fail 'The installed applications could not be listed. Run the same command again.'
+        if [[ -n "$missing" ]]; then
+            (( SECONDS < until )) || break
+            say "Starting again: $(application_names <<<"$missing")"
+            list=$missing again+=$missing$'\n'
+        elif [[ -n "$again" ]]; then
+            # On Kubernetes the controller records a workload as running only once its Pod is ready.
+            list=$again again=''
+        else
+            return 0
+        fi
+        while read -r request fence plugin <&3; do
+            [[ -z "$request" ]] || reconcile_connected "$request" "$fence" || true
+        done 3< <(sort -u <<<"$list")
+    done
+    platform_logs registry controller
+    fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -816,14 +877,14 @@ reconcile_applications() {
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
         fi
     done
-    while read -r request fence plugin; do
+    while read -r request fence plugin <&3; do
         [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
         fi
-    done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
+    done 3< <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
     for entry in "${started[@]}"; do
         read -r request fence plugin approved <<<"$entry"
@@ -1602,13 +1663,16 @@ check_shells() {
     done
 }
 
-# Waits until HOST, a running application workload, reports healthy.
+# Waits until HOST, a running application workload, reports healthy. One that is missing or stopped cannot.
 workload_ready() {
-    local attempt
+    local attempt workload
     for attempt in $(seq 1 60); do
-        [[ $(docker inspect "$1" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
-            return 0
-        sleep 2
+        workload=$(docker inspect "$1" --format '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}') || return 1
+        case $workload in
+          running|'running healthy') return 0 ;;
+          running*|created|restarting*) sleep 2 ;;
+          *) return 1 ;;
+        esac
     done
     return 1
 }
@@ -1704,6 +1768,10 @@ case "${1:-}" in
     ;;
   health)
     check_shells
+    stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
+    [[ -z "$stopped" ]] ||
+        fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"
+    echo 'Every installed application is running.'
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;

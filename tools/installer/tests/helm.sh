@@ -132,6 +132,8 @@ agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i update networkpolicies || true)" == no ]]
 pass 'both namespaces enforce Restricted Pod Security, seven workloads run in fp-workloads, and the controller cannot read Secrets or change NetworkPolicies'
 
+source tools/installer/tests/registry-outage.sh
+registry_outage
 forward
 bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
