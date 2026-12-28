@@ -15,6 +15,7 @@
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
+| `tests/second-organization.sh` | Sourced by `qualify.sh`: a second organization inherits what the preview lists (PRD 0066 S-13) |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 | `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |
 | `tests/contacts-migration-update.sh` | The same on an installation, called by `tests/upgrade.sh` (Compose) and `tests/helm.sh`: refused and approved update, access on and off, restore and rollback |
