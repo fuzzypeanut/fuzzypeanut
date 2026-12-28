@@ -4,7 +4,7 @@
   "namespace": "org.fuzzypeanut",
   "registry": "ghcr.io/fuzzypeanut",
   "source": {
-    "url": "https://fuzzypeanut.github.io/fuzzypeanut/",
+    "url": "https://fuzzypeanut.github.io/fuzzypeanut/dev/",
     "name": "fuzzypeanut-development-not-for-production",
     "hosts": [
       "pkg-containers.githubusercontent.com"
@@ -18,5 +18,6 @@
     "publicKey": "UNSET-owner-actions-2-and-3",
     "fingerprint": "UNSET-owner-actions-2-and-3"
   },
-  "overlapPublishers": []
+  "overlapPublishers": [],
+  "revokedPublishers": []
 }

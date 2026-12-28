@@ -309,7 +309,7 @@ try:
         other_trust = WORK / "different-trust.json"
         other_trust.write_text("{}")
         catalog("trust", 0, other_trust, "--resume", error="STALE_GENERATION")
-        assert catalog("trust-generation") == {"trustGeneration": 1}
+        assert catalog("trust-generation") == {"trustGeneration": 1, "trust": json.loads(Path(trust).read_text())}
         print("PASS exact initial trust and controller key replay, role and material conflicts, permanent withdrawal")
         # The runtime role reaches sources only through the fetcher's functions.
         with connect(urls["runtime"]) as db:

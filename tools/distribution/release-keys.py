@@ -2,6 +2,7 @@
 
   fill OFFICIAL PUBLISHER_KEY INDEX_KEY    write the keys' public parts into OFFICIAL (the owner's follow-up commit)
   check OFFICIAL PUBLISHER_KEY INDEX_KEY   fail unless the keys' public parts equal OFFICIAL's signing keys
+  check-index OFFICIAL INDEX_KEY           the same for the index key alone, which the weekly re-signing holds
   pem OFFICIAL                             print the signing publisher public key as PEM
   trust OFFICIAL                           print the Registry trust file: every committed publisher key, active
   fingerprint OFFICIAL                     print the index key fingerprint
@@ -13,9 +14,15 @@ Registry keeps every key it ever trusted under its ID and can only mark it revok
   add-publisher OFFICIAL PUBLIC_KEY KEY_ID   commit a new publisher key beside the signing key (trusted, not signing)
   sign-with OFFICIAL KEY_ID                  make the committed key KEY_ID the signing key; the old one stays trusted
   remove-publisher OFFICIAL KEY_ID           remove a key that no longer signs from the committed trust
+  revoke-publisher OFFICIAL KEY_ID           the same for a compromised key, which is also named in
+                                             `revokedPublishers`: a rollback does not trust it again (PRD 0095 R-19)
   index-key OFFICIAL INDEX_KEY KEY_ID        commit a new index key: its fingerprint and key ID replace the old ones
   select OFFICIAL KEY KEY                    print which of the two publisher secrets (FP_RELEASE_PUBLISHER_KEY and
                                              FP_RELEASE_PUBLISHER_KEY_NEXT; empty when unset) is the signing key
+
+Every command refuses a file whose channel, notice, source name and key IDs do not belong
+together (PRD 0095 R-4, R-10): stable key IDs begin with org.fuzzypeanut.stable-, and no development release is signed
+with such a key. The IDs are labels; what keeps the channels apart is that each has its own keys.
 
 A key file is a PEM private key (the release secrets) or a PEM public key (`release-*.pub`). Only public parts are
 printed or written, never key material.
@@ -31,6 +38,10 @@ import sys
 # RFC 8410 SubjectPublicKeyInfo of an Ed25519 key, without the 32 key bytes.
 PREFIX = bytes.fromhex("302a300506032b6570032100")
 KEY_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+# Each channel's notice and source name. suite.json, install.sh and the signed index carry them.
+CHANNELS = {"development": ("development release, not for production", "fuzzypeanut-development-not-for-production"),
+            "stable": ("stable release", "fuzzypeanut-stable")}
+STABLE_KEY_ID = "org.fuzzypeanut.stable-"
 
 
 def raw_public(path):
@@ -62,6 +73,7 @@ def public_parts(publisher_key, index_key):
 def load(official):
     document = json.loads(Path(official).read_text())
     document.setdefault("overlapPublishers", [])
+    document.setdefault("revokedPublishers", [])
     return document
 
 
@@ -70,7 +82,19 @@ def publishers(document):
     return [document["publisher"], *document["overlapPublishers"]]
 
 
+def validate_channel(document):
+    channel, source = document.get("channel"), document["source"]
+    if channel not in CHANNELS or (document.get("notice"), source["name"]) != CHANNELS[channel]:
+        raise SystemExit("official-release.json: the notice and source name do not belong to its channel")
+    # The last development release also trusts, but never signs with, the stable key (PRD 0095 R-11).
+    checked = [document["publisher"], *(document["overlapPublishers"] if channel == "stable" else [])]
+    for key_id in (*(publisher["keyId"] for publisher in checked), source["indexKeyId"]):
+        if key_id.startswith(STABLE_KEY_ID) != (channel == "stable"):
+            raise SystemExit(f"official-release.json: {key_id} is not a {channel} key")
+
+
 def validate(document):
+    validate_channel(document)
     seen = set()
     for publisher in publishers(document):
         raw = decoded(publisher["publicKey"])
@@ -79,6 +103,10 @@ def validate(document):
         if not KEY_ID.fullmatch(publisher["keyId"]) or {publisher["keyId"], publisher["publicKey"]} & seen:
             raise SystemExit(f"official-release.json: {publisher['keyId']} repeats a key ID or key, or is invalid")
         seen |= {publisher["keyId"], publisher["publicKey"]}
+    revoked = document["revokedPublishers"]
+    if not all(isinstance(key_id, str) and KEY_ID.fullmatch(key_id) for key_id in revoked) \
+            or len(set(revoked)) != len(revoked) or seen & set(revoked):
+        raise SystemExit("official-release.json: revokedPublishers holds a repeated, invalid or still committed key ID")
     if not re.fullmatch(r"[a-f0-9]{64}", document["source"]["indexKeyFingerprint"]):
         raise SystemExit("official-release.json has no index key fingerprint yet (PRD 0040 owner actions 2 and 3: generate the keys, then `fill`)")
     return document
@@ -110,6 +138,12 @@ def check(official, publisher_key, index_key):
     if parts["indexKeyFingerprint"] != document["source"]["indexKeyFingerprint"]:
         raise SystemExit("The index signing key does not match the fingerprint committed in official-release.json")
     print(f"publisher {parts['fingerprint']}\nindex {parts['indexKeyFingerprint']}")
+
+
+def check_index(official, index_key):
+    document, _ = committed(official)
+    if sha256(raw_public(index_key)).hexdigest() != document["source"]["indexKeyFingerprint"]:
+        raise SystemExit("The index signing key does not match the fingerprint committed in official-release.json")
 
 
 def pem(official):
@@ -160,6 +194,13 @@ def remove_publisher(official, key_id):
     save(official, document)
 
 
+def revoke_publisher(official, key_id):
+    remove_publisher(official, key_id)
+    document, _ = committed(official)
+    document["revokedPublishers"].append(key_id)
+    save(official, document)
+
+
 def index_key(official, key, key_id):
     document, _ = committed(official)
     new = sha256(raw_public(key)).hexdigest()
@@ -181,9 +222,10 @@ def select(official, first, second):
     print(matching[0])
 
 
-COMMANDS = {"fill": (fill, 3), "check": (check, 3), "pem": (pem, 1), "trust": (trust, 1),
+COMMANDS = {"fill": (fill, 3), "check": (check, 3), "check-index": (check_index, 2), "pem": (pem, 1), "trust": (trust, 1),
             "fingerprint": (fingerprint, 1), "add-publisher": (add_publisher, 3), "sign-with": (sign_with, 2),
-            "remove-publisher": (remove_publisher, 2), "index-key": (index_key, 3), "select": (select, 3)}
+            "remove-publisher": (remove_publisher, 2), "revoke-publisher": (revoke_publisher, 2),
+            "index-key": (index_key, 3), "select": (select, 3)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

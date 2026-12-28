@@ -5,8 +5,8 @@ directory=$(cd "$(dirname "$0")" && pwd -P)
 case "${1:-}" in
   plan|prepare)
     if [[ "$1" == prepare ]]; then
-      [[ $# == 6 ]] || { echo "Usage: fp.sh prepare MANIFEST SIGNATURE TRUST_KEY ARCH DIRECTORY" >&2; exit 2; }
-      exec bash "$directory/plan.sh" "$2" "$3" "$4" "$5" --prepare "$6"
+      [[ $# == 6 || $# == 7 ]] || { echo "Usage: fp.sh prepare MANIFEST SIGNATURE TRUST_KEY ARCH DIRECTORY [development|stable]" >&2; exit 2; }
+      exec bash "$directory/plan.sh" "$2" "$3" "$4" "$5" ${7:+--channel "$7"} --prepare "$6"
     fi
     shift
     exec bash "$directory/plan.sh" "$@"

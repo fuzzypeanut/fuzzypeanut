@@ -7,7 +7,7 @@ One command installs the platform and all seven native applications: Contacts, D
 From a published development release, with no clone and no build ([section 3](#3-install)):
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 From source, building every image on this machine:
@@ -74,16 +74,16 @@ bash tools/installer/suite.sh install
 
 ### From a published development release
 
-Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes.
+Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes. Releases support Linux AMD64 (x86-64) only; ARM64 is not supported yet, and `install.sh` refuses such a machine before it downloads anything.
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 `install.sh` downloads the installer bundle, `fuzzypeanut-installer.tar.gz`, and verifies its signature with the FuzzyPeanut publisher key it carries. Nothing is unpacked or run unless the signature verifies. It then unpacks the bundle to `~/.local/share/fuzzypeanut-installer/<version>` (or `FP_INSTALLER_DIR`) and runs its `suite.sh install`. That installer installs its own release and no other:
 
-1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, or one that names another installer bundle than its own.
-2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. An expired index is refused.
+1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, one that names another installer bundle than its own, or one of another release channel.
+2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. The installer also checks that the index is the development source's. An expired index is refused.
 3. It fetches every platform, infrastructure and application image by digest, checks every blob against its digest, and loads the images into Docker's image store. Nothing pulls them again later, so running, `start`, `stop`, `backup`, `restore` and `reissue-certificates` need neither GitHub Pages nor GHCR.
 4. It installs the seven applications from the release's tree, copied to `FP_HOME/runtime/sources/official` as the **official** local directory source. The platform fetches, verifies, provisions and activates each one, trusting the release publisher key for the `org.fuzzypeanut` namespace.
 
@@ -100,17 +100,17 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | Variable | Meaning |
 | --- | --- |
 | `FP_MIRROR` | A mirror directory or an HTTPS copy of one; nothing else is contacted |
-| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/`) |
+| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/dev/`) |
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
-**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json` or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
+**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json`, a release of another channel or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
 
 ```bash
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
 
@@ -299,7 +299,7 @@ A backup is a consistent set taken while the installation runs:
 
 Backups contain credentials and are written with owner-only permissions. Keep them off shared folders and out of Git, and copy them to separate storage.
 
-`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. It also refuses a backup that would make a revoked publisher key trusted again ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
 
 ### Updating and rolling back
 
@@ -316,13 +316,23 @@ The steps:
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
 
+#### Applications that do not run during an update
+
+| Application | What `update` does |
+| --- | --- |
+| Disabled in the Administrative Shell | Leaves it disabled and keeps its data. **Enable** then starts it at the new release, after you review its permissions. |
+| Requires an application that is disabled or uninstalled, for example Calendar without Contacts | Disables it as well, because the new release cannot start without the other one. Enable the required application first, then this one. This also happens if only the new release has that requirement, so an application that was running can stop; `update` lists these applications before it stops the first one. |
+| Uninstalled, or never installed | Skips it. After the update, **Available** offers the new release. |
+
+An application that is enabled but does not run for another reason, for example because its workload failed, still stops the update, which returns to the earlier revision.
+
 An installation made before applications were installed from the local source cannot be updated this way. That includes `FP_TARGET=helm` installations made before Helm moved to the local source, and the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 
-To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
+To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. A publisher key that was revoked since stays revoked, and rollback refuses to return to a release signed with one ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 
 ## 11. Certificates and enrollment renewal
 

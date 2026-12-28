@@ -14,7 +14,7 @@
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
-| `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
+| `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for both harnesses |
@@ -28,6 +28,8 @@ The installer planning command uses Docker and opens and verifies the exact mani
 ```sh
 bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
 ```
+
+Add `--channel development` or `--channel stable` after the architecture to refuse a release of any other channel. The release tools and the released installer always do. Exit status 3 means the signature is good but the release is refused for the reason printed.
 
 The manifest contains a suite version and two platform maps. Each platform lists digest-pinned runtime images and the independently versioned signed Registry package digests. The output lists both the runtime references and the provider-first application activation order. Planning makes no changes to an installation. The [complete-suite PRD](../../prds/Todo/0051-installation-complete-suite.md) tracks the remaining deployment and qualification gates.
 

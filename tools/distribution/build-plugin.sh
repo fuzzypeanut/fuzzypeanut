@@ -45,7 +45,7 @@ export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
 bash "$distribution/notices.sh" --standalone "$tree" "$image" "$arch" "$work/notices" "$@"
 build_oci "$work" "$arch" "$image" "$tree" "$tree/Dockerfile" "https://github.com/$repository" "$revision" \
-    --label "org.opencontainers.image.description=$repository: development release, not for production" \
+    --label "org.opencontainers.image.description=$repository: $image_notice" \
     --label "org.opencontainers.image.licenses=$license" --tag "ghcr.io/$repository:git-$revision"
 if [[ $# -gt 0 ]]; then
     docker buildx build --platform "linux/$arch" --file "$tree/Web.Dockerfile" --output "type=local,dest=$work/web" "$tree"
