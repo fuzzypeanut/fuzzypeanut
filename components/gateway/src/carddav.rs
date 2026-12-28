@@ -369,7 +369,7 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let Some(found) = device(app, &command).await? else { return Ok(None) };
     let org = found["organization"].as_str().filter(|value| identifier(value)).ok_or(UNAVAILABLE)?;
     let provider = Provider::resolve(app, org, dav).await?;
-    let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new() };
+    let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new(), capability: None };
     let binding = provider.route(&access).await?;
     command["route"] = device_route(&binding)?;
     let Some(credential) = device(app, &command).await? else { return Ok(None) };
@@ -530,6 +530,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             method: Method::GET,
             path: format!("{}{collection}", provider.prefix),
             handle,
+            capability: None,
         };
         let binding = provider.route(&access).await?;
         let proof = access.authorize(&binding).await?;

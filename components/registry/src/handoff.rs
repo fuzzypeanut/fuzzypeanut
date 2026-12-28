@@ -421,6 +421,8 @@ pub async fn serve() -> Result<(), &'static str> {
         .route("/internal/v1/registry/applications", post(crate::routing::applications))
         .route("/internal/v1/registry/application-settings", post(crate::routing::application_settings))
         .route("/internal/v1/registry/capabilities/provider", post(crate::routing::provider))
+        .route("/internal/v1/registry/capabilities/binding", post(crate::provider_admin::binding))
+        .route("/internal/v1/registry/providers/administration", post(crate::provider_admin::administration))
         .route("/internal/v1/registry/catalog/administration", post(crate::catalog_admin::administration))
         .route("/internal/v1/registry/sources/administration", post(crate::source_admin::sources))
         .route("/internal/v1/registry/sources/install", post(crate::source_install::available)
