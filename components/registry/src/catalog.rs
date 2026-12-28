@@ -903,17 +903,17 @@ mod tests {
         let upgrade = |from: &str, manifest: &serde_json::Value| verify_release_change(
             Some(("sha256:old".into(), "amd64".into(), release(from, ">=1.0.0 <2.0.0"))),
             "sha256:new", "amd64", manifest, ReleaseApproval::Upgrade, false);
-        let first = release("1.0.1-dev.1", ">=1.0.0-dev.1 <=1.0.1-dev.1");
-        let second = release("1.0.1-dev.2", ">=1.0.0-dev.1 <=1.0.1-dev.2");
-        let stable = release("1.0.1", ">=1.0.0-dev.1 <=1.0.1-dev.2");
+        // Every release declares the range that the packagers have used since before 1.0.0.
+        let packaged = |version: &str| release(version, ">=1.0.0-dev.1 <2.0.0");
+        let (first, second, stable) = (packaged("1.0.1-dev.1"), packaged("1.0.1-dev.2"), packaged("1.0.1"));
         for (from, to) in [("1.0.0", &first), ("1.0.0", &second), ("1.0.1-dev.1", &second), ("1.0.1-dev.2", &stable),
             ("1.0.0", &stable), ("1.0.0-dev.30", &stable)]
         {
             assert_eq!(upgrade(from, to), Ok(()), "{from} to {}", to["version"]);
         }
-        // Not back to an older build, and not with the range that the packages declare before 1.0.0.
+        // Not back to an older build, and not from a development build with a range that names no prerelease.
         assert_eq!(upgrade("1.0.1", &second), Err("INCOMPATIBLE_UPGRADE"));
-        assert_eq!(upgrade("1.0.1-dev.1", &release("1.0.1-dev.2", ">=1.0.0-dev.1 <2.0.0")), Err("INCOMPATIBLE_UPGRADE"));
+        assert_eq!(upgrade("1.0.1-dev.1", &release("1.0.1-dev.2", ">=1.0.0 <2.0.0")), Err("INCOMPATIBLE_UPGRADE"));
     }
 
     #[test]
