@@ -380,14 +380,23 @@ database_exists() {
     claims=$(kubectl -n "$namespace" get persistentvolumeclaims -o name) || return 0
     grep -qxF persistentvolumeclaim/data-postgres-0 <<<"$claims"
 }
-database_running() { [[ "$(ns get statefulset postgres -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == [1-9]* ]]; }
+# Whether PostgreSQL is scaled up, ready or not. If that cannot be told, it counts as running, so that nobody stops it.
+database_running() {
+    local replicas
+    replicas=$(ns get statefulset postgres --ignore-not-found -o jsonpath='{.spec.replicas}' 2>/dev/null) || return 0
+    [[ "$replicas" == [1-9]* ]]
+}
 database_stop() { ns scale statefulset/postgres --replicas=0 >/dev/null; }
 database_up() {
-    if helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1; then
+    local answer
+    if answer=$(helm status fuzzypeanut -n "$namespace" 2>&1 >/dev/null); then
         ns scale statefulset/postgres --replicas=1 >/dev/null
-    else
+    elif [[ "$answer" == *'release: not found'* ]]; then
         ensure_cluster
         release false
+    else
+        # On a running installation, release false would remove the platform.
+        fail "Helm cannot say whether the release fuzzypeanut exists: $answer"
     fi
     say "Waiting for the PostgreSQL StatefulSet" >&2
     ns rollout status statefulset/postgres --timeout=10m >/dev/null

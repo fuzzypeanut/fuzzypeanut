@@ -278,6 +278,92 @@ unreadable=''
 eval "$(declare -f strict_database_up | sed '1s/strict_//')"
 reset_data() { :; }
 
+# An earlier restore loaded the publisher keys but not the journal, and PostgreSQL answers.
+dumped "$present" ''
+: >"$home/.restoring"
+restoring
+expect 'restore after an unfinished one counts every revoked key, because the journal may be missing' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'Warning: an earlier restore did not finish' "$work/out"
+grep -q 'was revoked since: A\..*Nothing was changed' "$work/out"
+dumped "$backup_trust" ''
+: >"$home/.restoring"
+restoring
+expect 'restore after an unfinished one goes on if no revoked key returns' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -q 'Warning: an earlier restore did not finish' "$work/out"
+
+# The installers' own functions of both targets, with a command that fails: what cannot be told counts as running, so a
+# refused restore stops nothing, and a running installation is never replaced by one of PostgreSQL alone.
+# steps TARGET FAILS [HELM_ERROR]: the calls numbered in FAILS fail; HELM_ERROR is Helm's answer, none if the release exists.
+steps() {
+    local fails=$2 helm_error=${3:-}
+    dumped "$present" A
+    rm -f "$work/n" "$work/steps"; : >"$work/steps"
+    status=0
+    (
+        set -e
+        if [[ "$1" == helm ]]; then source=tools/installer/kubernetes.sh; else source=tools/installer/suite.sh; fi
+        for name in database_exists database_running database_up query_registry; do
+            [[ "$1 $name" != 'compose database_up' ]] || continue
+            extract "$source" "$name" | grep -q . || { echo "FAIL $name was not found in $source" >&2; exit 3; }
+            eval "$(extract "$source" "$name")"
+        done
+        eval "$(grep '^database_stop() ' "$source")"
+        namespace=fuzzypeanut-system project=fp
+        call() {
+            local n=$(( $(cat "$work/n" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" >"$work/n"
+            [[ " $fails " != *" $n "* ]]
+        }
+        ns() { kubectl -n "$namespace" "$@"; }
+        kubectl() {
+            call || return 1
+            case "$*" in
+              *persistentvolumeclaims*) echo persistentvolumeclaim/data-postgres-0 ;;
+              *spec.replicas*) echo 1 ;;
+              *psql*) echo '{"A":{"status":"revoked"}}' ;;
+              *scale*) echo "scale ${*: -1}" >>"$work/steps" ;;
+            esac
+        }
+        helm() { [[ -z "$helm_error" ]] || { echo "$helm_error" >&2; return 1; }; }
+        ensure_cluster() { :; }
+        release() { echo "release $1" >>"$work/steps"; }
+        dc() {
+            call || return 1
+            case "$*" in
+              ps*) echo container ;;
+              *psql*) echo '{"A":{"status":"revoked"}}' ;;
+              stop*|up*) echo "$*" >>"$work/steps" ;;
+            esac
+        }
+        database_up_compose() { echo up >>"$work/steps"; }
+        [[ "$1" == helm ]] || database_up() { database_up_compose; }
+        docker() { echo fp_postgres-data; }
+        if [[ -n "${only_up:-}" ]]; then database_up; else check_restored_trust "$home/backup" ''; fi
+    ) >"$work/out" 2>&1 || status=$?
+}
+stepped() { # DESCRIPTION STATUS STEPS
+    [[ $status == "$2" && "$(paste -sd';' "$work/steps")" == "$3" ]] ||
+        { printf 'FAIL %s\nstatus %s, steps %s\nexpected %s, %s\n' "$1" "$status" "$(paste -sd';' "$work/steps")" "$2" "$3" >&2; cat "$work/out" >&2; exit 1; }
+    pass "$1"
+}
+for target in compose helm; do
+    # The calls of a refused restore: whether data exists (Helm only), whether PostgreSQL runs, the query.
+    if [[ $target == helm ]]; then running=2; else running=1; fi
+    steps $target ''
+    stepped "a refused restore stops nothing on a running installation ($target)" 1 ''
+    grep -q 'was revoked since: A\.' "$work/out"
+    steps $target $running
+    stepped "a refused restore stops nothing when it cannot tell whether PostgreSQL runs ($target)" 1 ''
+    grep -q 'was revoked since: A\.' "$work/out"
+done
+steps helm 3 'Error: Kubernetes cluster unreachable'
+stepped 'restore is refused and changes nothing when the query and Helm both fail once' 1 ''
+grep -q 'The current database does not answer.*Nothing was changed' "$work/out"
+only_up=1 steps helm '' 'Error: release: not found'
+stepped 'PostgreSQL alone is installed only when Helm says that there is no release' 0 'release false'
+only_up=1 steps helm '' ''
+stepped 'PostgreSQL of an existing release is only scaled up' 0 'scale --replicas=1'
+
 # A rollback that is refused late changes nothing and leaves no record. T is revoked afterwards, and then PostgreSQL stops
 # answering.
 updated "$dropped" '' '[]'
