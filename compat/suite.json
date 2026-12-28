@@ -11,7 +11,7 @@
       "id": "org.fuzzypeanut.contacts",
       "repository": "https://github.com/fuzzypeanut/contacts",
       "version": "1.0.0-dev.32",
-      "commit": "318d157bc73ed6f01d5767b78f0c2228c0ef9b77"
+      "commit": "7c252f74e0661eae0fd7fc67befecf73740d883b"
     },
     {
       "id": "org.fuzzypeanut.files",
