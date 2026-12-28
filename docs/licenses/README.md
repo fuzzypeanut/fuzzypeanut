@@ -4,7 +4,7 @@ All original FuzzyPeanut software and documentation is licensed under [Apache-2.
 
 | File | Contents |
 | --- | --- |
-| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in all 16 Rust components, marked `shipped` (compiled into a binary) or `build-only` |
+| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in all 17 Rust components, marked `shipped` (compiled into a binary) or `build-only` |
 | [javascript.tsv](javascript.tsv) | Every npm package in all frontend lock files, marked `runtime` (may be bundled) or `dev-only` |
 | [python.tsv](python.tsv) | Pinned Python test and conformance tooling. Nothing in Python is shipped. |
 | [summary.generated.md](summary.generated.md) | License counts and the entries that need review |
@@ -45,6 +45,7 @@ Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. T
 | Component | License | Disposition |
 | --- | --- | --- |
 | `psycopg`, `psycopg-binary` | LGPL-3.0-only | Test harnesses only. Never installed in a shipped image. |
+| `text-unidecode` (dependency of cookiecutter) | Artistic-1.0 or GPL | Only in the developer CLI's comparison test. Never installed in a shipped image. |
 | Redis 8.6.8 (operator alternative overlay only) | RSALv2 / SSPLv1 / AGPLv3 (tri-licensed) | Resolved on 2026-12-08: no longer bundled. Valkey (BSD-3-Clause) is the default cache. Operators who choose Redis accept its terms. |
 | Playwright image, cross-compilation image, GreenMail, CNCF Distribution 3.0.0 (`registry@sha256:6c5666b8…`, the OCI registry in the source-fetching tests) | Apache-2.0 | Test and development tooling only. Not distributed. |
 

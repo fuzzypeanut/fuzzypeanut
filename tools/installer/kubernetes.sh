@@ -199,6 +199,11 @@ chart_values() {
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
     # Private mail servers the operator approved with suite.sh mail-servers: their networks and ports.
     [[ ! -s "$state/mail-egress.json" ]] || chart_args+=(--set-json "mailPrivateServers=$(cat "$state/mail-egress.json")")
+    # Contacts' direct imports, switched with suite.sh contacts-migration-access, and the pinned addresses the operator
+    # approved with suite.sh contacts-migration.
+    chart_args+=(--set "contactsMigration.enabled=$([[ "$FP_CONTACTS_MIGRATION" == 1 ]] && echo true || echo false)")
+    [[ ! -s "$state/contacts-migration-egress.json" ]] ||
+        chart_args+=(--set-json "contactsMigration.pinned=$(cat "$state/contacts-migration-egress.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")

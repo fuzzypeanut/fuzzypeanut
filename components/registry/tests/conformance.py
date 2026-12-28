@@ -584,6 +584,26 @@ with tempfile.TemporaryDirectory() as tmp:
         assert catalog("inspect-intent", "org-cap", "cap")["bindings"][capability]["candidate"] == candidate
         print("PASS a signed replacement requesting a new mandatory grant is refused before withdrawal")
 
+        # PRD 0055: a release that declares an input its predecessor did not needs that exact input approved.
+        listed = copy.deepcopy(manifest)
+        listed["version"] = "13.1.0"
+        listed["services"][0]["egressProfiles"] = [*listed["services"][0].get("egressProfiles", []), "new-profile"]
+        listed_digest = signed_candidate("new-input", listed)
+        field = lambda name: {value for service in manifest["services"] for value in service.get(name, [])}
+        approval.write_text(json.dumps({"grants": [item["id"] for item in manifest["permissions"]["requests"]], "frontend": True,
+            "inputs": {"egress": {name: name for name in field("egressProfiles")},
+                       "secrets": {name: "generated" if name in field("generatedSecrets") else "operator"
+                                   for name in field("secretRefs")}}}))
+        assert catalog("approve", "org-inputs", candidate, "amd64", 0, approval)["generation"] == 1
+        preflight = ("check-replacement", "org-inputs", manifest["id"], listed_digest, "amd64", 1)
+        named = f"{manifest['id']}:egress:new-profile\nINPUTS_UNAPPROVED"
+        catalog(*preflight, error=named)
+        catalog(*preflight, '["egress:other-profile"]', error=named)
+        catalog(*preflight, "not JSON", error="INVALID_REQUEST")
+        assert catalog(*preflight, '["egress:new-profile"]')["candidate"] == listed_digest
+        assert catalog("generation", "org-inputs")["generation"] == 1
+        print("PASS a signed replacement declaring a new input is refused without its exact approval")
+
         optional_consumer = copy.deepcopy(consumer)
         optional_consumer["version"] = "1.0.1"
         optional_consumer["capabilities"]["consumed"][0]["optional"] = True
