@@ -860,8 +860,14 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         if !workload_identity(identity) {
                             return Err("INVALID_WORKLOAD_IDENTITY");
                         }
+                        let root = credential_root();
+                        let root = std::path::Path::new(&root);
+                        if snapshot.provisioning.get(&service).is_some_and(|plan| plan["database"] == true) {
+                            crate::provision::restore_database_url(adapter, &root.join(identity), identity, &snapshot.plugin)
+                                .await?;
+                        }
                         // A bundle that exists, whoever wrote it, is used as it is.
-                        enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
+                        enrollment.compose(root, identity, &name,
                             fence.organization, &snapshot.plugin, audit).await?;
                     }
                     let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,
