@@ -986,6 +986,15 @@ carry_revocations() {
     say "Kept these publisher keys revoked: $(jq -r 'keys | join(", ")' "$home/revoked-publishers.json")"
 }
 
+# A restore that did not finish left incomplete data, which may lack publisher keys that were revoked. Nothing starts on it.
+refuse_unfinished_restore() {
+    [[ -f "$home/.restoring" ]] || return 0
+    if [[ "$(cat "$home/.restoring")" == rollback ]]; then
+        fail 'A rollback did not finish, so the data is incomplete. Run rollback again.'
+    fi
+    fail 'A restore did not finish, so the data is incomplete. Run restore again, with the same or another backup.'
+}
+
 # Before restore stops anything: refuses if a publisher key that was revoked for good would be trusted again with the
 # database of backup SOURCE (PRD 0095 R-19).
 check_restored_trust() {
@@ -1138,8 +1147,9 @@ restore() {
     say "Restoring $source"
     record_revocations
     teardown
+    # What an unfinished restore leaves is incomplete. Only a rollback has recorded the revocations before.
+    if [[ "${3:-}" == --rolling-back ]]; then echo rollback; else echo restore; fi >"$home/.restoring"
     reset_data
-    : >"$home/.restoring"
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
         'rm -rf /home/runtime /home/state /home/settings /home/tag
@@ -1330,6 +1340,7 @@ update() {
         rollback_update
         fail 'Rolled back the interrupted update. Run update again.'
     fi
+    refuse_unfinished_restore
     old=$(cat "$home/tag")
     new=$(installer_revision)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
@@ -1390,7 +1401,6 @@ update() {
         operator audit audit migrate >/dev/null
         registry migrate >/dev/null
         printf '%s\n' "$new" >"$home/tag"
-        rm -f "$home/.restoring"
         start_platform
         # These fences still authorize the previous builds until their replacements are approved.
         reconcile_applications "$old"
@@ -1474,8 +1484,9 @@ record_revocations() {
 # is trusted again, because the earlier release's applications need it. A key that was revoked for good stays revoked;
 # if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
+# The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
 rollback_update() {
-    local carried='' record old new target tooling signer named trusted revoked='{}' status=0 revocations=$home/revoked-publishers.json
+    local carried='' unfinished='' record old new target tooling signer named trusted revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
@@ -1491,17 +1502,24 @@ rollback_update() {
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
     fi
+    # Of rollback itself, the record tells what was revoked; of restore, nothing does.
+    [[ ! -f "$home/.restoring" ]] || unfinished=$(cat "$home/.restoring")
     if [[ "${1:-}" == --ignore-revocations ]]; then
         rm -f "$revocations"
+        carried='{}'  # so that it can be run again if it is interrupted
         echo 'Warning: publisher keys revoked since the update started are trusted again. Revoke them again in the Administrative Shell, under Publishers.' >&2
-    elif [[ "$(cat "$home/tag")" != "$old" ]]; then
+    elif [[ "$unfinished" == restore && ${action[0]} == restore ]]; then
+        fail "An earlier restore did not finish, so the Registry's database can be incomplete, and a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
+    elif [[ "$(cat "$home/tag")" == "$old" && ( -f "$home/update-in-progress" || "$unfinished" == rollback ) ]]; then
         # The update stopped the platform before its backup, and writes the new tag before it starts it again, so
-        # nothing was revoked while the tag is still the old one. A rollback that stopped halfway left its record, which
-        # stands alone only if the data is gone or a restore of it did not finish: otherwise the platform may have run
-        # since, and an administrator may have revoked another key.
+        # nothing was revoked while the tag is still the old one. A rollback that stopped halfway left its record.
+        [[ -f "$revocations" ]] || carried='{}'
+    else
+        # The record of an earlier rollback stands alone only if the data is gone or that rollback did not finish:
+        # otherwise the platform may have run since, and an administrator may have revoked another key.
         if revoked=$(revoked_publishers compromised "$new"); then
             [[ ! -f "$revocations" ]] || revoked=$(jq -c --slurpfile earlier "$revocations" '$earlier[0] + .' <<<"$revoked")
-        elif [[ -f "$revocations" ]] && { [[ -f "$home/.restoring" ]] || ! database_exists; }; then
+        elif [[ -f "$revocations" ]] && { [[ "$unfinished" == rollback ]] || ! database_exists; }; then
             revoked=$(cat "$revocations")
         else
             fail "The Registry's database cannot be read, so a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
@@ -1532,7 +1550,7 @@ rollback_update() {
         record_revocations
         teardown
         # An earlier installer's restore does not record that it deletes the data.
-        [[ ${action[0]} != restore ]] || : >"$home/.restoring"
+        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
@@ -1550,7 +1568,7 @@ rollback_update() {
         }
         record_revocations
         teardown
-        [[ ${action[0]} != restore ]] || : >"$home/.restoring"
+        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
@@ -1685,7 +1703,7 @@ case "${1:-}" in
     [[ ! -f "$home/update-in-progress" ]] ||
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
-    rm -f "$home/.restoring"  # the data that now runs can hold later revocations
+    refuse_unfinished_restore
     start_platform
     reconcile_applications
     echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"

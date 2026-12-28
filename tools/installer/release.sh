@@ -541,6 +541,7 @@ release_update() {
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
+    refuse_unfinished_restore
     installed=$(cat "$home/tag")
     refuse_other_channel
     work=$(mktemp -d)
