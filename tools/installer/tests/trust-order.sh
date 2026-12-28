@@ -16,7 +16,7 @@ pass() { printf 'PASS %s\n' "$*"; }
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
 # shellcheck disable=SC1090
-source <(for name in update replacement_plan pinned_package; do extract tools/installer/suite.sh "$name"; done
+source <(for name in update replacement_plan pinned_package refuse_unfinished_restore; do extract tools/installer/suite.sh "$name"; done
     # trust_digest was the helper of the order this test refuses, so that it names the fault on that code as well.
     for name in release_py release_trust trust_digest; do extract tools/installer/release.sh "$name"; done)
 for name in update replacement_plan release_py; do

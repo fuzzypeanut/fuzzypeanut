@@ -28,7 +28,7 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations check_restored_trust record_revocations rollback_update restore dump_database'
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore dump_database'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
@@ -283,16 +283,149 @@ reset_data() { :; }
 
 # An earlier restore loaded the publisher keys but not the journal, and PostgreSQL answers.
 dumped "$present" ''
-: >"$home/.restoring"
+echo restore >"$home/.restoring"
 restoring
 expect 'restore after an unfinished one counts every revoked key, because the journal may be missing' 1 '' 'A:revoked,B:active,T:active'
 grep -q 'Warning: an earlier restore did not finish' "$work/out"
 grep -q 'was revoked since: A\..*Nothing was changed' "$work/out"
 dumped "$backup_trust" ''
-: >"$home/.restoring"
+echo restore >"$home/.restoring"
 restoring
 expect 'restore after an unfinished one goes on if no revoked key returns' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 grep -q 'Warning: an earlier restore did not finish' "$work/out"
+
+# A rollback after a restore of another backup that did not finish. That backup already holds the revocation of A or T,
+# the backup from before the update trusts both, and the restore stops with the keys loaded and the journal not.
+good_load=$(declare -f load_database)
+halfway() { # TRUST_LOADED TAG_LOADED [RECORD], RECORD being left over from an earlier rollback
+    dumped "$1" 'A T'
+    mkdir "$home/other"
+    cp "$home/backup/storage.tar.gz" "$home/other"
+    dump_database | gzip >"$home/other/postgres.sql.gz"
+    [[ -z "${3:-}" ]] || echo "$3" >"$home/revoked-publishers.json"
+    halfway_trust=$1
+    load_database() { cat >/dev/null; sql "UPDATE registry_authority SET trust='$halfway_trust'; DELETE FROM registry_journal"; echo 'ERROR: No space left on device' >&2; }
+    status=0
+    (set -e; restore "$home/other" --replace-data) >"$work/out" 2>&1 || status=$?
+    [[ $status != 0 && -f "$home/.restoring" ]] || { echo 'FAIL the restore did not stop halfway' >&2; cat "$work/out" >&2; exit 1; }
+    eval "$good_load"
+    echo "$2" >"$home/tag"
+    : >"$work/log"
+}
+refused() { # DESCRIPTION TRUST
+    expect "$1" 1 '' "$2"
+    grep -q 'An earlier restore did not finish.*Nothing was rolled back.*rollback --ignore-revocations' "$work/out"
+}
+for tag in 1.0.1 1.0.0; do
+    halfway "$present" "$tag"
+    run
+    refused "a rollback is refused after a restore that loaded the keys and not the journal (tag $tag)" 'A:revoked,B:active,T:active'
+    [[ ! -e "$home/revoked-publishers.json" ]]
+done
+run --ignore-revocations
+expect 'the operator can go back after an unfinished restore' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+halfway '{}' 1.0.1
+run
+refused 'the same after a restore that loaded neither' ''
+halfway "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" 1.0.1 '{}'
+run
+refused 'a record left by an earlier rollback does not vouch for an unfinished restore' 'A:active,B:active,T:revoked'
+# Nothing starts on the incomplete data.
+for unfinished in 'restore|A restore did not finish.*Run restore again' 'rollback|A rollback did not finish.*Run rollback again'; do
+    echo "${unfinished%%|*}" >"$home/.restoring"
+    : >"$state/directory"
+    printf 'FP_ORGANIZATION=org\nFP_APP_HOST=fp-app.localhost\nFP_ADMIN_HOST=fp-admin.localhost\nFP_APP_PORT=8443\nFP_ADMIN_PORT=8444\nFP_TARGET=compose\n' >"$settings"
+    for command in start update; do
+        status=0
+        FP_HOME=$home FP_SOURCE=local FP_TARGET=compose bash tools/installer/suite.sh "$command" >"$work/out" 2>&1 || status=$?
+        [[ $status != 0 && -f "$home/.restoring" ]] && grep -q "${unfinished#*|}" "$work/out" ||
+            { echo "FAIL $command after an unfinished ${unfinished%%|*}: status $status" >&2; cat "$work/out" >&2; exit 1; }
+        pass "$command is refused after an unfinished ${unfinished%%|*}, and says what to do"
+    done
+done
+
+# The rollback itself stops at the same point. Its record is complete, so it can be run again.
+for tag in 1.0.1 1.0.0; do
+    dumped "{$(entry A revoked), $(entry B active), $(entry T revoked org.example)}" T
+    load_database() { cat >/dev/null; sql "UPDATE registry_authority SET trust='$backup_trust'; DELETE FROM registry_journal"; echo 'ERROR: No space left on device' >&2; }
+    run
+    [[ $status != 0 && -f "$home/.restoring" && "$(jq -r 'keys[]' "$home/revoked-publishers.json")" == T ]]
+    eval "$good_load"
+    echo "$tag" >"$home/tag"
+    : >"$work/log"
+    run
+    expect "a rollback that stopped halfway can be run again and keeps the key revoked (tag $tag)" \
+        0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+done
+# Also the rollback of an update that failed before it wrote its tag, when nothing could have been revoked.
+dumped "$backup_trust" ''
+echo 1.0.0 >"$home/tag"
+mv "$home/last-update" "$home/update-in-progress"
+load_database() { cat >/dev/null; sql 'DELETE FROM registry_authority'; echo 'ERROR: No space left on device' >&2; }
+run
+[[ $status != 0 && -f "$home/.restoring" ]]
+load_database() { cat >/dev/null; sql "INSERT INTO registry_authority VALUES (true, 7, '$backup_trust')"; }
+: >"$work/log"
+run
+expect 'the rollback of an update that failed early can be run again too' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+eval "$good_load"
+
+# After a finished restore of the earlier release's backup the tag is the old one, but the platform ran.
+dumped "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" T
+echo 1.0.0 >"$home/tag"
+run
+expect 'a rollback after a finished restore of the earlier release keeps a later revocation' \
+    0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+
+# The same while the update still counts as unfinished: a restore finished in between, or an earlier rollback stopped after
+# it had started the platform. A key revoked then stays revoked.
+dumped "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" T
+echo 1.0.0 >"$home/tag"
+mv "$home/last-update" "$home/update-in-progress"
+run
+expect 'the rollback of an unfinished update keeps a key revoked after a restore finished in between' \
+    0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+dumped "$backup_trust" ''
+mv "$home/last-update" "$home/update-in-progress"
+eval "real_$(declare -f reconcile_applications)"
+reconcile_applications() { return 1; }
+run
+[[ $status != 0 && ! -e "$home/.restoring" && -f "$home/update-in-progress" ]]
+eval "$(declare -f real_reconcile_applications | sed '1s/real_//')"
+sql "UPDATE registry_authority SET trust=jsonb_set(trust,'{T,status}','\"revoked\"');
+    INSERT INTO registry_journal (operator,action,subject) VALUES ('administrator','publisher-revoke','8 T org.example org.example 00')"
+: >"$work/log"
+run
+expect 'a rollback that stopped after it started the platform, run again, keeps a key revoked since' \
+    0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+
+# The update stopped before its backup was complete, so rollback only starts the earlier release, but a restore of another
+# backup then failed: nothing starts on its data, whatever the operator accepts.
+eval "real_$(declare -f installed_apps 2>/dev/null || echo 'installed_apps() { :; }')"
+installed_apps() { :; }
+for option in '' --ignore-revocations; do
+    for mark in restore '' rollback; do
+        updated "$backup_trust" '' '[]'
+        echo 1.0.0 >"$home/tag"
+        mv "$home/last-update" "$home/update-in-progress"
+        rm -r "$home/backup"
+        echo "$mark" >"$home/.restoring"
+        run $option
+        expect "a rollback without a backup starts nothing after an unfinished restore (mark '$mark', option '$option')" 1 '' 'A:active,B:active,T:active'
+        grep -q 'A restore did not finish.*Nothing was started' "$work/out"
+        [[ -f "$home/.restoring" && -f "$home/update-in-progress" ]]
+    done
+done
+rm "$home/.restoring"
+run
+expect 'without an unfinished restore that rollback starts the earlier release' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+eval "$(declare -f real_installed_apps | sed '1s/real_//')"
+# A mark without its text, as after a power cut, counts as an unfinished restore.
+updated "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" '' '[]'
+: >"$home/.restoring"
+run
+expect 'an empty mark counts as an unfinished restore' 1 '' 'A:active,B:active,T:revoked'
+grep -q 'An earlier restore did not finish' "$work/out"
 
 # The installers' own functions of both targets, with a command that fails: what cannot be told counts as running, so a
 # refused restore stops nothing, and a running installation is never replaced by one of PostgreSQL alone.
@@ -387,7 +520,7 @@ unreadable=''
 expect 'an earlier record does not stand in for a database that exists and does not answer' 1 '' 'A:revoked,B:active,T:revoked'
 grep -q 'rollback --ignore-revocations' "$work/out"
 # But it does once a rollback has started to replace the data, which an unfinished database then holds.
-: >"$home/.restoring"
+echo rollback >"$home/.restoring"
 unreadable=1
 load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
 jq -n '{T: {publisher: "org.example", namespace: "org.example", public_key: "AAAA", status: "revoked"}}' >"$home/revoked-publishers.json"
