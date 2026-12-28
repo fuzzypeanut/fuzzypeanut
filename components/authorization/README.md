@@ -70,7 +70,11 @@ The service rereads the operator file and checks membership and route access aga
 
 ## Settings permissions
 
-Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`. An organization administrator needs the latter two on their own organization. Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
+Fresh Compose and Helm installations grant the first installation administrator three independent actions on the exact bootstrap organization resource owned by `fp.authorization`. The actions are `platform.settings.server.manage`, `platform.settings.organization.manage` and `platform.settings.diagnose`.
+
+In a new organization, `install-policy` gives the latter two to every member who may use `platform.application-access.manage` on that organization under the supplied policy. The command and its preview list these members as `settingsAdministrators`. The installation ceiling must allow the actions too. To withhold one, deny it in the first policy file at the organization, group or member level, or in a member's rule. An existing organization keeps its policy: every later `install-policy` stores the file as written, so leaving a grant out withdraws it.
+
+Never infer server authority from a role name or application access. Check server authority against the installation's trusted administrative organization, never a caller-selected organization.
 
 Operators can withdraw each entitlement independently. Existing policy snapshots are unchanged.
 

@@ -475,6 +475,38 @@ impl Policy {
         Some(allowed)
     }
 
+    /// PRD 0066 S-5. In a new organization, a member the operator lets manage application access also manages its
+    /// settings and diagnoses its members. Any deny, or a rule the operator wrote for the action, wins. Server
+    /// settings are never granted here. Returns the members who received a permission.
+    pub(crate) fn grant_settings_defaults(&mut self, org: &str) -> Vec<Uuid> {
+        const DEFAULTS: [&str; 2] = ["platform.settings.organization.manage", "platform.settings.diagnose"];
+        let administers = crate::admin::organization_check(org, "platform.application-access.manage");
+        // The installation ceiling is not known here. It still applies to every check.
+        let ceiling = Scope { allow: HashSet::from([administers.action.clone()]), deny: HashSet::new(), application_actions: None };
+        let mut administrators: Vec<Uuid> = self.members.keys().copied()
+            .filter(|&actor| self.permits(actor, &administers, &ceiling)).collect();
+        administrators.sort_unstable();
+        administrators.retain(|&actor| {
+            let mut granted = false;
+            for action in DEFAULTS {
+                let resource = crate::admin::organization_check(org, action).resource;
+                let Some(member) = self.members.get(&actor) else { continue };
+                let denied = self.organization.deny.contains(action) || member.scopes.deny.contains(action)
+                    || member.group_ids.iter().any(|id| self.groups.get(id).is_none_or(|group| group.deny.contains(action)));
+                let decided = self.entitlements.iter().any(|rule| rule.actor_id == Some(actor)
+                    && rule.action == action && rule.resource == resource);
+                if denied || decided { continue; }
+                self.organization.allow.insert(action.into());
+                if let Some(member) = self.members.get_mut(&actor) { member.scopes.allow.insert(action.into()); }
+                self.entitlements.push(Entitlement { actor_id: Some(actor), group_id: None, effect: Effect::Allow,
+                    action: action.into(), resource });
+                granted = true;
+            }
+            granted
+        });
+        administrators
+    }
+
     /// The caller checks the interactive route separately. Its permission
     /// alone never gives settings access. Re-evaluate the operator-selected
     /// administration entitlement in this same organization snapshot.
@@ -581,6 +613,50 @@ mod tests {
         }
         policy.members.get_mut(&actor).unwrap().group_ids.clear();
         assert!(!bound(&policy, &request, &scope));
+    }
+
+    #[test]
+    fn a_new_organization_gives_its_administrators_the_settings_defaults() {
+        let actions = ["platform.settings.organization.manage", "platform.settings.diagnose"];
+        let server = "platform.settings.server.manage";
+        let manage = "platform.application-access.manage";
+        let (admin, member) = (Uuid::parse_str(MEMBER).unwrap(), Uuid::from_u128(7));
+        let resource = json!({"organizationId":"home","owner":"fp.authorization",
+            "type":"platform.organization","id":"home","capabilityVersion":"1.0.0"});
+        let ceiling: Scope = serde_json::from_value(json!({"allow":[manage, server, actions[0], actions[1]]})).unwrap();
+        let base = json!({"organization":{"allow":[manage]}, "groups":{"staff":{}},
+            "members":{(MEMBER):{"scopes":{"allow":[manage]},"groupIds":["staff"]},
+                       (member.to_string()):{"scopes":{},"groupIds":["staff"]}},
+            "entitlements":[{"actorId":MEMBER,"action":manage,"resource":resource,"effect":"allow"}]});
+        let allowed = |policy: &Policy, actor: Uuid, action: &str| policy.permits(actor,
+            &serde_json::from_value(json!({"organizationId":"home","action":action,"resource":resource})).unwrap(), &ceiling);
+        let mut policy: Policy = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(policy.grant_settings_defaults("home"), [admin]);
+        assert!(policy.valid("home"));
+        for action in actions {
+            assert!(allowed(&policy, admin, action) && !allowed(&policy, member, action));
+        }
+        assert!(!allowed(&policy, admin, server));
+        assert!(policy.grant_settings_defaults("home").is_empty());
+        // A deny at any level, and a rule for the action, are the operator's decision.
+        for (path, value) in [("/organization/deny", json!([actions[1]])), ("/groups/staff/deny", json!([actions[1]])),
+            ("/members/8f9e3c0c-8a29-4d39-9a8e-111111111111/scopes/deny", json!([actions[1]])),
+            ("/entitlements/1", json!({"actorId":MEMBER,"action":actions[1],"resource":resource,"effect":"deny"}))] {
+            let mut document = base.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            match document.pointer_mut(parent).unwrap() {
+                Value::Array(rules) => rules.push(value),
+                target => target[key] = value,
+            }
+            let mut policy: Policy = serde_json::from_value(document).unwrap();
+            assert_eq!(policy.grant_settings_defaults("home"), [admin], "{path}");
+            assert!(allowed(&policy, admin, actions[0]) && !allowed(&policy, admin, actions[1]), "{path}");
+        }
+        // Without the administration permission nobody receives anything.
+        let mut document = base;
+        document["entitlements"] = json!([]);
+        let mut policy: Policy = serde_json::from_value(document).unwrap();
+        assert!(policy.grant_settings_defaults("home").is_empty());
     }
 
     #[test]

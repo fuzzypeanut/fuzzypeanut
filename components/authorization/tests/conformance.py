@@ -425,7 +425,8 @@ def main():
         def mutation(revision, appearance):
             return {"revision":revision, "appearance":appearance, "requestId":str(uuid4())}
 
-        empty = {"inheritedServerSettings":{"appearance":None}, "serverAppearanceRevision":0}
+        empty = {"inheritedServerSettings":{"appearance":None}, "serverAppearanceRevision":0,
+                 "settingsAdministrators":[]}
         assert appearance_policy(anchor, preview=True) == empty
         assert appearance_policy(anchor) == empty
         appearance_policy(anchor, preview=True, allowed=False)
@@ -483,7 +484,8 @@ def main():
                 assert sorted(status for status, _ in results) == [200,409], results
                 assert effective(anchor) == (200, base_theme)
                 preview = appearance_policy(later, preview=True)
-                assert preview == {"inheritedServerSettings":{"appearance":base_theme}, "serverAppearanceRevision":1}
+                assert preview == {"inheritedServerSettings":{"appearance":base_theme}, "serverAppearanceRevision":1,
+                                   "settingsAdministrators":[]}
                 assert effective(later)[0] == 403
                 with psycopg.connect(urls["migration"]) as db:
                     for table in ("organization_policy", "policy_operator_journal"):
@@ -514,7 +516,8 @@ def main():
                 lock = mutation(1, locked)
                 assert appearance_api(lock) == (200, {"revision":2,"appearance":locked})
                 assert appearance_policy(new_org) == {
-                    "inheritedServerSettings":{"appearance":locked}, "serverAppearanceRevision":2}
+                    "inheritedServerSettings":{"appearance":locked}, "serverAppearanceRevision":2,
+                    "settingsAdministrators":[]}
                 assert effective(new_org) == (200, locked)
                 assert appearance_api(tenant=new_org, local=True) == (
                     200, {"revision":1,"appearance":{"branding":None,"allowOverrides":True}})
@@ -593,7 +596,7 @@ def main():
         administer = "org.example.notes.administer"
         runtime.update(FP_SETTINGS_ADMIN_ORGANIZATION=home, FP_DELEGATION_ISSUER="caller",
                        FP_SETTINGS_GATEWAY_ISSUER="gateway")
-        (folder / "ceiling.json").write_text(json.dumps({"allow": [*actions, administer]}))
+        (folder / "ceiling.json").write_text(json.dumps({"allow": [*actions, administer, manage]}))
         other_signer = "fp.workload." + "b" * 64
         (folder / "trust.json").write_text(json.dumps({
             name: {"public_key_file": str(public), "scopes": ["authorization:check"]}
@@ -682,6 +685,35 @@ def main():
                               {"memberId": None}, {"permission": "platform.plugins.install"}):
                     assert authorize("server", extra=extra)[0] == 400
                 print("PASS server anchor, organization isolation, diagnostic membership and actor override refusal")
+
+                # S-5. A new organization's administrator starts with organization settings and diagnosis.
+                fresh = str(uuid4())
+                manager = {**organization, "organizationId": fresh, "id": fresh}
+                created = {"organization": {"allow": [use, manage]}, "groups": {},
+                           "members": {actor: {"groupIds": [], "scopes": {"allow": [use, manage]}},
+                                       target: {"groupIds": [], "scopes": {"allow": [use]}}},
+                           "entitlements": [{"actorId": actor, "effect": "allow", "action": manage, "resource": manager},
+                                            *({"actorId": who, "effect": "allow", "action": use, "resource": route(fresh)}
+                                              for who in (actor, target))]}
+                shown = install(0, target=fresh, snapshot=created, preview=True)
+                assert shown["settingsAdministrators"] == [actor]
+                assert install(0, target=fresh, snapshot=created) == shown
+                for name in ("organization", "diagnose"):
+                    assert authorize(name, fresh)[1]["decision"] == "allow"
+                    assert authorize(name, fresh, sub=target)[1]["decision"] == "deny"
+                assert authorize("server", fresh)[0] == 403
+                # Later installs store the operator's file as written, so leaving the permissions out withdraws them.
+                install(1, target=fresh, snapshot=created)
+                for name in ("organization", "diagnose"):
+                    assert authorize(name, fresh)[1]["decision"] == "deny"
+                # A deny in the first file keeps the permission away from the start.
+                withheld = str(uuid4())
+                refused = json.loads(json.dumps(created).replace(fresh, withheld))
+                refused["organization"]["deny"] = [permissions["diagnose"]]
+                install(0, target=withheld, snapshot=refused)
+                assert authorize("organization", withheld)[1]["decision"] == "allow"
+                assert authorize("diagnose", withheld)[1]["decision"] == "deny"
+                print("PASS a new organization gives its administrator settings and diagnosis, and an operator can withhold or withdraw both")
                 for invalid in (dict(organization_id=away), dict(action=server_action), dict(resource_owner="org.other"),
                                 dict(resource_type="platform.organization"), dict(resource_id="other"),
                                 dict(capability_version="2.0.0"), dict(delegated_by=None), dict(delegated_by=other_signer),
