@@ -7,7 +7,7 @@ One command installs the platform and all seven native applications: Contacts, D
 From a published development release, with no clone and no build ([section 3](#3-install)):
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 From source, building every image on this machine:
@@ -74,16 +74,16 @@ bash tools/installer/suite.sh install
 
 ### From a published development release
 
-Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes.
+Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes. Releases support Linux AMD64 (x86-64) only; ARM64 is not supported yet, and `install.sh` refuses such a machine before it downloads anything.
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 `install.sh` downloads the installer bundle, `fuzzypeanut-installer.tar.gz`, and verifies its signature with the FuzzyPeanut publisher key it carries. Nothing is unpacked or run unless the signature verifies. It then unpacks the bundle to `~/.local/share/fuzzypeanut-installer/<version>` (or `FP_INSTALLER_DIR`) and runs its `suite.sh install`. That installer installs its own release and no other:
 
-1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, or one that names another installer bundle than its own.
-2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. An expired index is refused.
+1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, one that names another installer bundle than its own, or one of another release channel.
+2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. The installer also checks that the index is the development source's. An expired index is refused.
 3. It fetches every platform, infrastructure and application image by digest, checks every blob against its digest, and loads the images into Docker's image store. Nothing pulls them again later, so running, `start`, `stop`, `backup`, `restore` and `reissue-certificates` need neither GitHub Pages nor GHCR.
 4. It installs the seven applications from the release's tree, copied to `FP_HOME/runtime/sources/official` as the **official** local directory source. The platform fetches, verifies, provisions and activates each one, trusting the release publisher key for the `org.fuzzypeanut` namespace.
 
@@ -100,17 +100,17 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | Variable | Meaning |
 | --- | --- |
 | `FP_MIRROR` | A mirror directory or an HTTPS copy of one; nothing else is contacted |
-| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/`) |
+| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/dev/`) |
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
-**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json` or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
+**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json`, a release of another channel or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
 
 ```bash
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
 
@@ -319,6 +319,8 @@ The steps:
 An installation made before applications were installed from the local source cannot be updated this way. That includes `FP_TARGET=helm` installations made before Helm moved to the local source, and the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
+
+The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated.
 
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
 

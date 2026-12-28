@@ -19,6 +19,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 sys.argv = [sys.argv[0], "install"]
 sys.path.insert(0, "/tests")
@@ -444,6 +445,21 @@ try:
     print("PASS a plugin needing a database and an administrator secret is approved with its inputs; only the "
           "admitted controller holding the fence takes the sealed value, and delivery deletes it")
 
+    # Review the very same staged and signed packages as admitted candidates in a second fixture
+    # organization, before any approval. Their available-source and admitted summaries must agree.
+    review_org = "org-review"
+    s.catalog("controller-key", "admit-admin", "fixture-install-admin", review_org, "default", WORK / "admin.pub")
+    for candidate in (notes.candidate, heavy.candidate):
+        sql("INSERT INTO registry_admission(organization,candidate,architecture,actor) VALUES (%s,%s,'amd64',%s)",
+            (review_org, candidate, ACTOR))
+    status, admitted = post("catalog/install", {}, "catalog-install", review_org)
+    assert status == 200 and admitted["installations"] == [], admitted
+    assert {pkg["candidate"]: pkg["providers"] for pkg in admitted["packages"]} == {
+        notes.candidate: summary["providers"], heavy.candidate: ledger["providers"]}
+    status, unrelated = post("catalog/install", {"operation":"upgrade"}, "catalog-install", review_org)
+    assert status == 200 and unrelated["packages"] == [], unrelated
+    print("PASS signed provider declarations match across release reviews and stay scoped to eligible packages")
+
     # Owner decision 2026-12-12: advancing the organization generation carries the intents of every plugin whose
     # approval did not change. The upgrade of Notes stays executable after Ledger's install advanced the generation;
     # Notes 1.0.0, whose own approval the upgrade replaced, stays fenced.
@@ -497,7 +513,26 @@ try:
     # Issue #115: a disabled plugin keeps its data and can only be re-enabled, so the Available view lists it as
     # disabled and offers no second installation, which the Registry would refuse.
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
-    s.catalog("revoke-approval", ORG, "org.example.notes", generation)
+
+    # The Shell sends the listed generation back with the re-enablement, so a list read during a disablement must be
+    # wholly before or wholly after it. The lock holds the read between its generation and its packages.
+    def reenablements():
+        status, view = post("catalog/install", {"operation": "enable"}, "catalog-install", ORG)
+        assert status == 200, view
+        return view["generation"], "org.example.notes" in {item["pluginId"] for item in view["packages"]}
+
+    assert reenablements() == (generation, False)
+    with ThreadPoolExecutor(1) as pool, connect(s.urls["migration"]) as db:
+        db.execute("LOCK TABLE registry_execution_observation IN ACCESS EXCLUSIVE MODE")
+        during = pool.submit(reenablements)
+        until(lambda: during.done() or sql("SELECT 1 FROM pg_locks WHERE NOT granted "
+                                           "AND relation='registry_execution_observation'::regclass"), "the held read", 4)
+        assert not during.done(), "the read did not wait"
+        disabled = s.catalog("revoke-approval", ORG, "org.example.notes", generation)["generation"]
+        db.rollback()
+        assert during.result() == (generation, False), (during.result(), generation, disabled)
+    assert reenablements() == (disabled, True)
+    print("PASS a list read during a disablement does not pair the disabled plugin with the earlier generation")
     item = offer("org.example.notes")
     assert (item["disabled"], item["installedVersion"], item["operation"]) == (True, None, None), item
     assert offer("org.example.alpha")["disabled"] is False

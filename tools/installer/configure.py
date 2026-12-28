@@ -459,6 +459,21 @@ def audit_writers():
                 secure(root / service / "audit.key", private.read_bytes())
         secure(root / "audit" / f"{name}.pub", public.read_bytes())
         entries[name] = {"keys": {"default": f"/run/fp/{name}.pub"}, "scopes": ["audit:write"]}
+    # Upgrade the previous Gateway configuration exactly once. Never
+    # restore a history permission removed after the upgrade.
+    app_path = root / "app" / "gateway.json"
+    app = json.loads(app_path.read_text())
+    if "audit" not in app:
+        admin = json.loads((root / "admin" / "gateway.json").read_text())
+        if "owner-admin" in entries:
+            scopes = entries["owner-admin"]["scopes"]
+            entries["owner-admin"]["scopes"] = sorted(set(scopes) | {"audit:diagnosis","audit:own-diagnoses"})
+        secure(root / "audit" / "owner-app.pub", (operator / "owner-app.pub").read_bytes())
+        entries.setdefault("owner-app", {"keys":{"default":"/run/fp/owner-app.pub"}, "scopes":["audit:own-diagnoses"]})
+        app["audit"] = dict(admin["audit"], key=app["sessionKey"])
+        secure(root / "audit" / "trust.json", entries)
+        secure(app_path, app, owner=app_path.stat().st_uid)
+        return
     secure(root / "audit" / "trust.json", entries)
 
 

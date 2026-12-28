@@ -83,6 +83,7 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
     }
     // Settings can refer to private application records without publishing a resource capability.
     for setting in items(&value["settings"]) {
+        unique(&setting["test"]["inputs"], "id")?;
         for field in ["perResource", "referenceType"] {
             if setting.get(field).is_some() && !text(setting, field).starts_with(&owned) {
                 return Err("NAMESPACE_VIOLATION");
@@ -160,7 +161,21 @@ pub fn validate(value: &Value) -> Result<(), &'static str> {
             return Err("REFERENCE_UNKNOWN");
         }
     }
+    let (mut implemented, mut declared) = (BTreeSet::new(), BTreeSet::new());
     for provider in items(&value["providerDeclarations"]) {
+        // One declaration states the limits, and any claim, of an offered capability. A second would contradict it.
+        if !declared.insert(text(provider, "capability")) {
+            return Err("DUPLICATE_ID");
+        }
+        // A claim to implement another package's capability. It binds nothing until an administrator selects it.
+        if let Some(foreign) = provider["implements"].as_str() {
+            if foreign.starts_with(&owned) {
+                return Err("NAMESPACE_VIOLATION");
+            }
+            if !implemented.insert(foreign) {
+                return Err("DUPLICATE_ID");
+            }
+        }
         let offer = items(&capabilities["provided"])
             .find(|item| text(item, "id") == text(provider, "capability"))
             .ok_or("REFERENCE_UNKNOWN")?;
@@ -207,6 +222,37 @@ mod tests {
         assert_eq!(validate(&manifest), Ok(()));
         manifest["providerDeclarations"][0]["capability"] = json!("org.example.plugin.missing");
         assert_eq!(validate(&manifest), Err("REFERENCE_UNKNOWN"));
+    }
+
+    #[test]
+    fn a_provider_may_claim_one_foreign_capability_once() {
+        let manifest = |declarations: serde_json::Value| json!({
+            "id":"org.example.plugin","services":[{"id":"api"}],
+            "permissions":{"requests":[{"id":"org.example.plugin.read"}]},
+            "registrations":{"routes":[{"id":"read","prefix":"/api/v1/plugins/org.example.plugin",
+                "methods":["GET"],"service":"api","permission":"org.example.plugin.read"}]},
+            "capabilities":{"provided":[{"id":"org.example.plugin.data","version":"1.0.0","route":"read"}]},
+            "providerDeclarations":declarations});
+        let declaration = |id: &str, implements: &str| json!({"id":id,"service":"api","implements":implements,
+            "capability":"org.example.plugin.data","contractRange":">=1.0.0 <2.0.0"});
+        let first = declaration("org.example.plugin.one", "org.other.files.store");
+        assert_eq!(validate(&manifest(json!([first]))), Ok(()));
+        assert_eq!(validate(&manifest(json!([declaration("org.example.plugin.one", "org.example.plugin.data")]))),
+            Err("NAMESPACE_VIOLATION"));
+        // The same offer declared twice, with the same or another claim.
+        for implements in ["org.other.files.store", "org.other.files.archive"] {
+            assert_eq!(validate(&manifest(json!([first, declaration("org.example.plugin.two", implements)]))),
+                Err("DUPLICATE_ID"), "{implements}");
+        }
+        // Two offers claiming the same capability, then different ones.
+        for (implements, expected) in [("org.other.files.store", Err("DUPLICATE_ID")), ("org.other.files.archive", Ok(()))] {
+            let mut second = declaration("org.example.plugin.two", implements);
+            second["capability"] = json!("org.example.plugin.more");
+            let mut both = manifest(json!([first, second]));
+            both["capabilities"]["provided"].as_array_mut().unwrap()
+                .push(json!({"id":"org.example.plugin.more","version":"1.0.0","route":"read"}));
+            assert_eq!(validate(&both), expected, "{implements}");
+        }
     }
 
     #[test]

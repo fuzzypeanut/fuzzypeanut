@@ -19,6 +19,9 @@
   import Navigation from '../../design-system/src/Navigation.svelte'
   import NavItem from '../../design-system/src/NavItem.svelte'
   import ServerSettings from './ServerSettings.svelte'
+  import ManagedApplications from './ManagedApplications.svelte'
+  import SettingsAccess from './SettingsAccess.svelte'
+  import MemberSettings from './MemberSettings.svelte'
   import AppearanceSettings from './Appearance.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
   import { fonts, ocean, parseTheme, resolveTheme, type Font, type Theme as PaletteTheme } from '../../design-system/src/theme'
@@ -33,6 +36,7 @@
   import Plugins from './Plugins.svelte'
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
+  import CapabilityProviders from './CapabilityProviders.svelte'
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
   import PersonalApplication from './PersonalApplication.svelte'
@@ -59,7 +63,7 @@
   import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'providers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -787,17 +791,20 @@
     error = ''
     notice = ''
     enrollment = false
+    let reloading = false
     try {
       await localSession.logout()
-      if (loaded.size) { window.location.reload(); return }
+      // The session has ended. Closing the application, which may store a last draft, only delays the reload.
+      reloading = loaded.size > 0
       session = undefined
       organizations = []
       organizationLabels = {}
       singleOrganization = false
       organization = ''
       view = methods?.administration ? 'overview' : 'workspace'
+      if (reloading) reloadPage()
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
-    finally { busy = false }
+    finally { busy = reloading }
   }
 </script>
 
@@ -899,6 +906,7 @@
             {/if}
             <NavItem label="Sources" icon="applications" active={view === 'sources'} onclick={() => view = 'sources'} />
             <NavItem label="Publishers" icon="applications" active={view === 'publishers'} onclick={() => view = 'publishers'} />
+            <NavItem label="Capability providers" icon="applications" active={view === 'providers'} onclick={() => view = 'providers'} />
           {/if}
         {:else}
           {#snippet applicationLink(application: ApplicationSummary)}
@@ -1018,6 +1026,9 @@
           </div>
         </section>
       {/if}
+      {#if organization}
+        {#key JSON.stringify([session.actorId,organization])}<SettingsAccess {organization} />{/key}
+      {/if}
       <!-- Native credentials exist only with fp_auth (PRD 0041: none with an external identity provider). -->
       {#if methods?.local}
       <section class="fp-panel" aria-label="Sign-in options">
@@ -1077,7 +1088,7 @@
     {:else if (view === 'serverSettings' || view === 'organization') && methods?.administration}
       {#key organization}
         {#if view === 'serverSettings'}
-          <ServerSettings {organization} single={singleOrganization} />
+          {#key session.actorId}<ServerSettings {organization} single={singleOrganization} signIn={!!methods.authenticationPolicyAdministration} />{/key}
           {#if methods.authenticationPolicyAdministration && organization}
             {#key providerRevision}
               <AuthenticationPolicy {organization} server single={singleOrganization} onchanged={refreshProviderChoices} />
@@ -1101,6 +1112,17 @@
             {/key}
           {/if}
         {/if}
+        {#if organization}
+          {#if view === 'serverSettings'}
+            <ManagedApplications {organization} level="server" />
+          {/if}
+          {#if view === 'organization' || singleOrganization}
+            {#key singleOrganization}
+              <ManagedApplications {organization} level="organization" single={singleOrganization} />
+              {#key session.actorId}<MemberSettings {organization} actor={session.actorId} />{/key}
+            {/key}
+          {/if}
+        {/if}
       {/key}
     {:else if view === 'members'}
       {#key organization}<OrganizationMembers {organization}
@@ -1120,6 +1142,8 @@
       {#key organization}<Sources {organization} />{/key}
     {:else if view === 'publishers' && methods?.pluginAdministration}
       {#key organization}<Publishers {organization} />{/key}
+    {:else if view === 'providers' && methods?.pluginAdministration}
+      {#key organization}<CapabilityProviders {organization} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
       <Accounts enrollmentAvailable={!!methods.invitations} resetAvailable={!!methods.localEnrollment}
         roleAdministrationAvailable={methods.accountRoleAdministration} providerStepUp={methods.administratorStepUp === 'provider'} />

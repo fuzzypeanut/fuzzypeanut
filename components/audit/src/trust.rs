@@ -31,6 +31,7 @@ pub struct Claims {
     pub action: Option<String>,
     pub target: Option<String>,
     pub event_id: Option<String>,
+    pub application_id: Option<String>,
     /// SHA-256 of the exact workload-key admission request body.
     pub workload_key_digest: Option<String>,
 }
@@ -78,7 +79,8 @@ impl Trust {
         let mut signers = HashMap::new();
         for (issuer, entry) in entries {
             ensure!(identifier(&issuer) && !entry.scopes.is_empty()
-                    && entry.scopes.iter().all(|s| s == "audit:read" || s == "audit:write" || s == ADMISSION_SCOPE)
+                    && entry.scopes.iter().all(|s| s == "audit:read" || s == "audit:write" || s == ADMISSION_SCOPE
+                        || (!workload_issuer(&issuer) && matches!(s.as_str(), "audit:diagnosis" | "audit:own-diagnoses")))
                     // Only a platform principal may admit workload keys, and it holds that scope alone.
                     && !(workload_issuer(&issuer) && entry.scopes.contains(ADMISSION_SCOPE))
                     && (entry.scopes.iter().all(|s| s != ADMISSION_SCOPE) || entry.scopes.len() == 1),

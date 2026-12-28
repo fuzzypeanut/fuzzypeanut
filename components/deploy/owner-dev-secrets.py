@@ -251,7 +251,8 @@ trust("identity",{"owner-app":session_scopes+device_scopes["owner-app"],"owner-a
     "owner-controller":["identity:workload-admission"]})
 trust("authorization",{"owner-app":["authorization:list-organizations"],"owner-admin":["authorization:list-organizations"],
     "owner-delegate":["authorization:check"]})
-trust("audit",{"owner-admin":["audit:read"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
+trust("audit",{"owner-admin":["audit:read","audit:diagnosis","audit:own-diagnoses"],
+               "owner-app":["audit:own-diagnoses"],"owner-identity":["audit:write"],"owner-auth":["audit:write"],
                "owner-registry-audit":["audit:write"],"owner-controller":["audit:workload-admission"]})
 actions=["platform.groups.create","platform.groups.remove","platform.groups.members.manage",
          "platform.groups.permissions.read","platform.audit.read","platform.organizations.profile.manage",
@@ -261,6 +262,8 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          # Installation-wide sources and publisher trust (PRD 0031 D-2): the first administrator holds it (Q9);
          # every other administrator needs an explicit grant, since no other action implies it.
          "platform.sources.manage",
+         # PRD 0054. Testing and selecting capability providers. No other action implies it.
+         "platform.providers.manage",
          # PRD 0066 S-5. Only the first installation administrator gets all three at bootstrap.
          "platform.settings.server.manage","platform.settings.organization.manage","platform.settings.diagnose",
          "org.fuzzypeanut.calendar.read"]
@@ -275,7 +278,7 @@ for role, port in ports.items():
     key=signer(f"owner-{role}")
     config={"publicOrigin":f"https://{hosts[role]}:{port}","identity":peer("identity"),
             "registry":peer("registry"),"authorization":peer("authorization"),
-            "registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
+            "audit":{**peer("audit"),"key":key},"registryKey":key,"identityKey":key,"sessionKey":key,"membershipKey":key,
             "sessionRevocationKey":key,"workloads":{}}
     if oidc:
         # The Shell's own adapter instance; the browser leaves for the issuer's origin to sign in.
@@ -287,7 +290,7 @@ for role, port in ports.items():
         config["localProviderId"] = local_provider_id
     if role=="admin":
         config.update(administrationOnly=True, applicationOrigin=f"https://{hosts['app']}:{ports['app']}",
-            audit={**peer("audit"),"key":key}, accountAdministrationKey=signer("owner-accounts"),
+            accountAdministrationKey=signer("owner-accounts"),
             localEnrollment=True, accountRoleAdministration=True, authenticationPolicyAdministration=True,
             registryCatalogKey=signer("owner-registry"), registryPackageAdmission=True, registryUninstallTarget="kubernetes" if kubernetes else "compose",
             controllerInputKey=input_key_public(root))

@@ -1182,6 +1182,10 @@ paths:
                         publisher: {type: string}
                         version: {type: string}
                         activeVersion: {type: [string, 'null']}
+                        providers:
+                          type: array
+                          description: Signed declarations and offered versions for this exact candidate and architecture.
+                          items: {$ref: '#/components/schemas/ProviderReview'}
                         architecture: {enum: [amd64, arm64]}
                         permissions:
                           type: array
@@ -1548,6 +1552,61 @@ paths:
                 name: {type: string, maxLength: 63}
                 fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses: *source_change_responses
+  /api/v1/admin/capability-providers:
+    get:
+      operationId: readCapabilityProviders
+      security: [{platformSession: []}]
+      description: Lists the organization's managed capabilities, each with the active releases that offer it, their signed limits and last connection test, the selected provider, the approved consumers and what each currently gets, and the latest 20 changes. Requires platform.providers.manage, which no other permission implies.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Capability providers and their revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CapabilityProviderAdministration'}
+        '401': {description: Browser session required}
+        '403': {description: platform.providers.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: changeCapabilityProvider
+      security: [{platformSession: []}]
+      description: 'Tests the connection to a provider, selects the provider of a capability for this organization, or resets the capability to the package that owns it. A test connects to the workload and verifies its identity; it calls no provider operation. A selection needs a passed test of the same release within the last hour, a compatible version for every approved consumer, organization scope and configuration-only migration on both sides. It names that release: after an upgrade or rollback of the provider the capability is unavailable until the current release is tested and selected. A reset needs no test; the approved release of the owning package must meet the version and migration conditions. Consumers are neither changed nor reactivated. Every change is audited.'
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, capability]
+              properties:
+                operation: {enum: [test, select, reset]}
+                capability: {type: string, maxLength: 128}
+                pluginId: {type: string, maxLength: 128, description: Required for test and select}
+                candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The reviewed release. Required for test and select}
+      responses:
+        '200':
+          description: Committed revision, or the original revision on exact replay. Read the outcome of a test from the list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: platform.providers.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'STALE_GENERATION, IDEMPOTENCY_CONFLICT, PROVIDER_UNAVAILABLE, PROVIDER_UNCHANGED, PROVIDER_IN_USE, CONSUMER_INCOMPATIBLE, SCOPE_UNSUPPORTED, STATEFUL_MIGRATION_REQUIRED or TEST_REQUIRED'}
+        '428': {description: Expected revision required}
+        '503': {description: Catalog authority unavailable}
   /api/v1/admin/publishers:
     get:
       operationId: readPublisherTrust
@@ -1752,25 +1811,8 @@ paths:
                         description: {type: [string, 'null']}
                   providers:
                     type: array
-                    description: Signed provider declarations with the offered capability versions. Review does not select or activate a provider.
-                    items:
-                      type: object
-                      required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]
-                      properties:
-                        id: {type: string}
-                        capability: {type: string}
-                        version: {type: string}
-                        contractRange: {type: string}
-                        service: {type: string}
-                        configurationSchema: {$ref: '#/components/schemas/ProviderContract'}
-                        supportedFeatures: {type: array, items: {type: string}}
-                        unsupportedFeatures: {type: array, items: {type: string}}
-                        permissions: {type: array, items: {type: string}}
-                        scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
-                        deploymentTargets: {type: array, items: {enum: [compose, helm]}}
-                        migration: {enum: [configuration-only, stateful]}
-                        exportContract: {$ref: '#/components/schemas/ProviderContract'}
-                        importContract: {$ref: '#/components/schemas/ProviderContract'}
+                    description: Review does not select or activate a provider.
+                    items: {$ref: '#/components/schemas/ProviderReview'}
                   frontend: {type: boolean}
                   routes:
                     type: array
@@ -2390,6 +2432,40 @@ paths:
         '409': {description: 'Group has members or permission rules, or the request conflicts with current state'}
         '428': {description: Revision precondition required}
         '503': {description: Authoritative operation unavailable}
+  /api/v1/account/settings-access:
+    get:
+      operationId: readSettingsAccess
+      description: Retained settings diagnoses of the current member in the selected organization, newest first.
+      security: [{platformSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: before, in: query, schema: {type: integer, minimum: 1, maximum: 9007199254740991}}
+      responses:
+        '200':
+          description: A null cursor means no older entries remain.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, before]
+                properties:
+                  before: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740991}
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [actorId, applicationId, occurredAt]
+                      properties:
+                        actorId: {type: string, format: uuid}
+                        applicationId: {type: string, maxLength: 128}
+                        occurredAt: {type: string, format: date-time}
+        '400': {description: Invalid cursor or unexpected parameters}
+        '401': {description: Sign in required}
+        '403': {description: No active membership}
+        '503': {description: History unavailable}
   /api/v1/admin/audit/access:
     get:
       operationId: inspectAuditAccess
@@ -2469,6 +2545,81 @@ paths:
         '403': {description: Access denied or foreign origin}
         '404': {description: Unavailable on this origin}
         '503': {description: 'Audit or policy authority unavailable, or the export exceeded the relay limit'}
+  /api/v1/admin/application-diagnosis/{member}:
+    get:
+      operationId: listDiagnosticApplications
+      description: List applications for a read-only diagnosis. Check the selected member's organization and the administrator's current route and diagnosis permissions without reading values.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: query, name: plugin, description: Limit the permission check to this application ID, schema: {type: string, minLength: 1, maxLength: 128}}
+      responses:
+        '200':
+          description: Authorized applications and whether the list is incomplete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
+        '400': {description: Invalid organization, member or filter}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable}
+  /api/v1/admin/application-diagnosis/{member}/{plugin}:
+    get:
+      operationId: readApplicationDiagnosis
+      description: Read effective settings of a member in this organization. The administrative Gateway checks the signed declarations and returns only a set or unset marker for a private setting.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: plugin, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Signed declarations and effective settings with sources
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [settings, diagnosis]
+                properties:
+                  settings:
+                    type: array
+                    minItems: 1
+                    items: {$ref: '#/components/schemas/SettingDeclaration'}
+                  diagnosis: {$ref: '../settings/v1.openapi.json#/components/schemas/Diagnosis'}
+        '400': {description: Invalid organization or member}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable or invalid diagnostic response}
+  /api/v1/admin/application-diagnosis/{member}/{plugin}/{setting}:
+    post:
+      operationId: runApplicationTest
+      description: Run the read-only test that a signed setting declares, for one member of this organization. Requires the diagnosis permission and an Audit receipt, as a diagnosis does. Inputs are not audited.
+      security: [{platformSession: []}]
+      parameters:
+        - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
+        - {in: path, name: member, required: true, schema: {type: string, format: uuid}}
+        - {in: path, name: plugin, required: true, schema: {type: string}}
+        - {in: path, name: setting, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '../settings/v1.openapi.json#/components/schemas/TestInput'}
+      responses:
+        '200':
+          description: The application's answer as plain text
+          content:
+            application/json:
+              schema: {$ref: '../settings/v1.openapi.json#/components/schemas/TestAnswer'}
+        '400': {description: Invalid organization, member or input}
+        '401': {description: Sign-in required}
+        '403': {description: Access denied or no such test}
+        '404': {description: Administrative origin required}
+        '503': {description: Service unavailable or invalid answer}
   /api/v1/admin/application-settings/{level}:
     get:
       operationId: listManagedApplications
@@ -2482,21 +2633,7 @@ paths:
           description: Authorized applications and whether the list is incomplete
           content:
             application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [applications, unavailable]
-                properties:
-                  unavailable: {type: boolean}
-                  applications:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required: [id, label]
-                      properties:
-                        id: {type: string}
-                        label: {type: string}
+              schema: {$ref: '#/components/schemas/SettingsApplications'}
         '400': {description: Invalid organization or level}
         '401': {description: Sign-in required}
         '403': {description: Access denied}
@@ -2509,7 +2646,7 @@ paths:
       - {in: path, name: plugin, required: true, schema: {type: string}}
     get:
       operationId: readManagedSettings
-      description: Read only the selected management level, subject to the exact application route and the independent settings permission.
+      description: Read the selected level with its route and settings permission. Organization reads can include the server layers that apply to that organization.
       security: [{platformSession: []}]
       responses:
         '200':
@@ -2742,12 +2879,115 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    ProviderReview:
+      type: object
+      required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]
+      properties:
+        id: {type: string}
+        capability: {type: string}
+        implements: {type: string, description: Capability of another package this offer claims to implement}
+        version: {type: string}
+        contractRange: {type: string}
+        service: {type: string}
+        configurationSchema: {$ref: '#/components/schemas/ProviderContract'}
+        supportedFeatures: {type: array, items: {type: string}}
+        unsupportedFeatures: {type: array, items: {type: string}}
+        permissions: {type: array, items: {type: string}}
+        scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
+        deploymentTargets: {type: array, items: {enum: [compose, helm]}}
+        migration: {enum: [configuration-only, stateful]}
+        exportContract: {$ref: '#/components/schemas/ProviderContract'}
+        importContract: {$ref: '#/components/schemas/ProviderContract'}
+    CapabilityProviderAdministration:
+      type: object
+      required: [revision, capabilities, history]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        capabilities:
+          type: array
+          items:
+            type: object
+            required: [capability, selected, providers, consumers]
+            properties:
+              capability: {type: string}
+              selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability.'}
+              providers: {type: array, items: {$ref: '#/components/schemas/CapabilityProvider'}}
+              consumers: {type: array, items: {$ref: '#/components/schemas/CapabilityConsumer'}}
+        history: {type: array, items: {$ref: '#/components/schemas/CapabilityProviderChange'}}
+    CapabilityProvider:
+      type: object
+      required: [pluginId, candidate, name, packageVersion, version, path, native, active, configurable, declaration, test]
+      properties:
+        pluginId: {type: string}
+        candidate: {type: string}
+        name: {type: string}
+        packageVersion: {type: string}
+        version: {type: string, description: Offered capability version}
+        path: {type: string, description: Route prefix of the offer}
+        native: {type: boolean, description: Whether the package owns the capability ID}
+        active: {type: boolean, description: Whether this provider currently binds}
+        configurable: {type: boolean, description: Whether the package has a native settings route in the workspace}
+        declaration:
+          description: Signed limits. Null when the package declares none.
+          type: [object, 'null']
+          required: [id, contractRange, supportedFeatures, unsupportedFeatures, scopes, deploymentTargets, migration]
+          properties:
+            id: {type: string}
+            contractRange: {type: string}
+            supportedFeatures: {type: array, items: {type: string}}
+            unsupportedFeatures: {type: array, items: {type: string}}
+            scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
+            deploymentTargets: {type: array, items: {enum: [compose, helm]}}
+            migration: {enum: [configuration-only, stateful]}
+        test:
+          description: The latest connection test. Null when never tested.
+          type: [object, 'null']
+          required: [code, testedAt, current]
+          properties:
+            code: {enum: [ROUTE_UNAVAILABLE, WORKLOAD_UNAVAILABLE, null], description: Null when the test passed}
+            testedAt: {type: string, format: date-time}
+            current: {type: boolean, description: Whether it tested this release within the last hour}
+    CapabilityConsumer:
+      type: object
+      required: [pluginId, name, range, required, status]
+      properties:
+        pluginId: {type: string}
+        name: {type: string}
+        range: {type: string}
+        required: {type: boolean}
+        status: {enum: [available, unavailable, incompatible, ambiguous, inactive]}
+    CapabilityProviderChange:
+      type: object
+      required: [operation, capability, pluginId, previous, code, actorId, occurredAt]
+      properties:
+        operation: {enum: [test, select, reset]}
+        capability: {type: string}
+        pluginId: {type: [string, 'null']}
+        previous: {type: [string, 'null'], description: Plugin ID selected before the change}
+        code: {type: [string, 'null']}
+        actorId: {type: string, format: uuid}
+        occurredAt: {type: string, format: date-time}
     ProviderContract:
       type: object
       required: [path, digest]
       properties:
         path: {type: string}
         digest: {type: string}
+    SettingsApplications:
+      type: object
+      additionalProperties: false
+      required: [applications, unavailable]
+      properties:
+        unavailable: {type: boolean}
+        applications:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label]
+            properties:
+              id: {type: string}
+              label: {type: string}
     ManagedSettings:
       type: object
       additionalProperties: false
@@ -2758,6 +2998,18 @@ components:
           minItems: 1
           items: {$ref: '#/components/schemas/SettingDeclaration'}
         snapshot: {$ref: '../settings/v1.openapi.json#/components/schemas/Snapshot'}
+        workspaceOrigin:
+          type: string
+          format: uri
+          description: The configured workspace HTTPS origin when organization settings require the application's own editor.
+        existingSharedBooks:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          description: Books shared across the selected organization. Only on organization reads of Contacts sharing policy.
+        inherited:
+          $ref: '../settings/v1.openapi.json#/components/schemas/ManagedValues'
+          description: Only on organization reads when the application returns inherited server values.
     SettingDeclaration:
       type: object
       description: Public setting declaration from the signed plugin manifest
@@ -2778,6 +3030,29 @@ components:
         private: {type: boolean}
         referenceType: {type: string}
         perResource: {type: string}
+        readOnly: {type: boolean}
+        editor: {type: string, const: application}
+        test:
+          type: object
+          description: A read-only check that an administrator can run for one member
+          additionalProperties: false
+          required: [title, description, inputs]
+          properties:
+            title: {type: string, maxLength: 100}
+            description: {type: string, maxLength: 1000}
+            inputs:
+              type: array
+              minItems: 1
+              maxItems: 8
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, title, maxLength]
+                properties:
+                  id: {type: string}
+                  title: {type: string, maxLength: 100}
+                  maxLength: {type: integer, minimum: 1, maximum: 1000}
+                  optional: {type: boolean}
         choices:
           type: array
           minItems: 1
@@ -2807,4 +3082,5 @@ components:
         outcome: {type: string, enum: [success, denied, failure]}
         target: {type: string}
         occurredAt: {type: string, format: date-time}
+        applicationId: {type: string, description: Signed application ID for a settings disclosure}
         requestId: {type: string}

@@ -44,6 +44,24 @@ class WireContract(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 client.request(path)
 
+    def test_capability_paths(self):
+        from fuzzypeanut_sdk import capability_path
+        for case in FIXTURE["capabilityPathCases"]:
+            arguments = case["capability"], case["major"], case["suffix"]
+            with self.subTest(case=case):
+                if case["path"] is None:
+                    self.assertRaises(ValueError, capability_path, *arguments)
+                else:
+                    self.assertEqual(capability_path(*arguments), case["path"])
+
+    def test_capability_availability(self):
+        from fuzzypeanut_sdk import capability_availability
+        for case in FIXTURE["availabilityCases"]:
+            reports = [CapabilityStatus("other", CapabilityAvailability.UNAVAILABLE)]
+            reports.extend(CapabilityStatus("search", CapabilityAvailability(value)) for value in case["reports"])
+            with self.subTest(case=case):
+                self.assertEqual(capability_availability("search", reports), case["expected"])
+
     def test_optional_capability_decisions(self):
         for case in FIXTURE["optionalCapabilityCases"]:
             statuses = [CapabilityStatus(item["capability"], CapabilityAvailability(item["availability"]))
@@ -177,6 +195,14 @@ class SettingsCombiningContract(unittest.TestCase):
             settings.resolve_limit({"server": {"min": float("inf")}}, 0)
         with self.assertRaises(ValueError):
             settings.resolve_limit({"server": {"min": True}}, 0)
+
+    def test_override_writes(self):
+        from fuzzypeanut_sdk import settings
+        vectors = Path(__file__).resolve().parents[3] / "contracts/settings/override-writes-v1.json"
+        for case in json.loads(vectors.read_text()):
+            with self.subTest(case=case):
+                self.assertEqual(settings.can_write_override(case["declared"], case["levels"],
+                                                             case["target"], case["proposal"]), case["expected"])
 
     def test_limit_writes(self):
         from fuzzypeanut_sdk import settings

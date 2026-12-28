@@ -1,6 +1,6 @@
 # PRD 0066 — Server, organization and personal settings
 
-Status: **Implementation in progress; proposed 2026-12-22 from the owner's direction of the same day.** Items marked *proposed* need the owner's confirmation.
+Status: **Platform part implemented; application adoption and S-2 are open (2026-12-27).** Proposed 2026-12-22 from the owner's direction of the same day. Items marked *proposed* are implemented as written and need the owner's confirmation. [Progress by requirement](#progress-by-requirement) lists what is open.
 
 ## Decision
 
@@ -51,7 +51,7 @@ Example: an organization requires at least 30 days of trash retention, then the 
 An organization administrator, for members of that organization, or a server administrator, for any member, can answer "why isn't this working for Olivia?" without asking Olivia to search her settings:
 
 - Choose a member and an application, and see each effective setting, its value and the level it comes from.
-- Applications can add a test. Mail's takes a sender address and answers, for example, "Blocked by Olivia's personal settings".
+- Applications can add a test. Mail's takes a sender address and answers, for example, "Blocked by Olivia's personal settings". *Provisional (2026-12-27):* the setting's signed declaration names the [test](../../contracts/settings/README.md#diagnostic-tests) and its text inputs, and the Shell shows the form and a plain-text answer.
 - The view is read-only. Administrators can't change another member's personal settings.
 - Personal settings that are written content or secrets, such as email signatures, templates and credentials, are not shown. The declaration marks them `private`, and the view shows only that they are set.
 - *Proposed:* every view is audited, and the member can see who looked, when, and at which application. Personal settings pages state that administrators can view them.
@@ -89,7 +89,7 @@ The value is days. The member chose 45, and "none" means that no limit is set.
 | Reverse order: the server's maximum of 7 is already set | at most 7 | at least 30 refused, `LIMIT_CONFLICT` | 7 or less | 7 |
 | Opposite bounds: the server sets a minimum of 60 over an organization maximum of 30, and confirms | at least 60 | at most 30 (stored) | 60 to 60 | 60 |
 
-The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. Enforcement in a transaction, authorized confirmation, notices and application-specific deletion safeguards remain open.
+The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercise S-12 and S-15 in the three SDKs. The helpers check proposed values against the inherited range and identify affected organizations. The administrative Gateway and the Shell carry the refusals, the confirmation and the notice. Each application enforces its limits in its own transaction and adds its own deletion safeguards.
 
 ## Core settings
 
@@ -103,7 +103,7 @@ The [limit write vectors](../../contracts/settings/limit-writes-v1.json) exercis
 
 The server level of theme and sign-in policy is new. It starts unset, so an upgrade changes nothing. Existing appearance and sign-in values, routes and permissions keep working. They gain declarations and appear on the shared pages.
 
-[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. [Gateway](../../components/gateway/README.md) exposes administrative reads and writes for the server theme. Shell administration, source display and the remaining core settings are open.
+[Authorization server appearance](../../components/authorization/README.md#server-appearance) covers the shared theme and font policy in the service. Existing personal preferences stay in Identity. [Gateway](../../components/gateway/README.md) exposes administrative reads and writes for the server theme. The Shell's Server settings, Organization settings and Personal settings pages edit the core settings and show the level each value comes from. Their declarations are in [core-appearance-v1.json](../../contracts/settings/core-appearance-v1.json).
 
 ## Not settings
 
@@ -119,11 +119,43 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) | Working hours |
 | Documents, Spreadsheets and Presentations | [0071](0071-office-settings-levels.md) | Default page size |
 
+## Progress by requirement
+
+"Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell. "Applications" are PRDs 0067 to 0071.
+
+| ID | Platform | Open |
+| --- | --- | --- |
+| S-1 | Schema, conformance fixtures and Registry tests | Applications declare their settings |
+| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default, once every first-party application has a declaration |
+| S-3 | Contract, fixtures and generated SDK types | Applications run the fixtures. Removal of application configuration v1 follows S-2 |
+| S-4 | Core settings are stored and enforced in Authorization and Identity | Applications |
+| S-5 | Three separate grants, checked by Authorization and by the Gateway on every request | Applications check them in the service too |
+| S-6 | Server, Organization and Personal settings pages on both origins | An application's own screen shows the same values |
+| S-7 | Sources, locks and limits in the editors | None |
+| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application | Applications answer the diagnosis route and declare their tests |
+| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*) | An application with its own personal settings screen states there that administrators can view it |
+| S-10 | Core settings and the open personal editor within 5 seconds | Applications, including background work |
+| S-11 | Gateway and Authorization scoping | Applications, one account in two organizations |
+| S-12 | Rust, TypeScript and Python SDKs and shared vectors. Rust template | Python and TypeScript templates await merge |
+| S-13 | One organization, then two, with the inherited values listed first | None |
+| S-14 | Inherited values without other organizations, including the raw response | Applications supply the inherited values |
+| S-15 | Shared vectors, both refusals, the confirmation and the notice | Applications apply them in their transaction |
+
 ## Implementation increments
 
-- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. CI qualification, signed declaration, service-side write validation, permissions, storage, audit, Shell and application adoption remain distinct acceptance gates; this PRD stays in `Todo/`.
+- [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. Application adoption and S-2 are separate acceptance gates; this PRD stays in `Todo/` until they are met.
 
 - S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
+
+- S-3, S-7 and S-12 use [shared override write checks](../../contracts/settings/README.md#checking-an-override-write) for declared scopes, inherited locks and resets. Application adoption and transactional enforcement remain open.
+
+- [Personal route schemas](../../contracts/settings/README.md#personal-route-constraints) distinguish a member’s numeric choice from a managed bound and exclude personal locks from snapshots, writes and effective results (S-3, S-7 and S-8).
+
+- The [personal settings refresh](../../contracts/settings/README.md#personal-settings-refresh) updates a clean editor from a separate session and retains the original revision while a member is typing (S-3, S-6, S-7 and S-10). Application and background-worker timing still require separate verification.
+
+### Personal choices outside current bounds
+
+For S-7 and S-15, a member whose saved number falls outside a tightened range can read the stored choice, effective number and sources of the bounds on the input. The editor keeps the saved choice until the member explicitly changes or clears it. The signed Shell fixture checks the accessible description and the SDK checks new choices against the inherited range.
 
 ## Order
 
@@ -138,3 +170,32 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 - Settings per group or per device.
 - An administrator changing a member's personal settings.
 - Moving the operator's configuration files, such as provider approval and secrets, into the interface.
+
+### S-9 diagnostic history
+
+| Requirement | Acceptance | Check |
+| --- | --- | --- |
+| Record a diagnostic disclosure | Before releasing a report the Gateway must obtain a durable Audit receipt identifying the actor, member, organization, application and time. No settings payload enters Audit. | Signed report, scope denial, Audit outage and ledger content checks |
+| Member access | The selected workspace's member sees their own retained history in Account, newest first. No target selector or broad audit grant is needed. | Chromium and raw responses for member, administrator, other organization and pagination |
+
+### Scope of override locks (S-3, S-7, S-8)
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Override lock | Only an explicitly declared level with a lower level can lock an override. An inherited lock remains visible to the last level. | Gateway checks organization and server documents, write requests and diagnostics. Shell checks stored and inherited drafts. |
+
+### Adoption preflight (S-2)
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Rehearse declaration enforcement on the signed suite | A strict preflight must fail on a missing declaration, accept an explicit empty array, and still check trust, signatures, SDK compatibility and artifacts. Ordinary installs remain compatible until all seven applications adopt settings. | Signed Registry conformance fixtures and the installer preflight option |
+
+### Local integration evidence and release gates
+
+| Requirements | Local evidence | Remaining verification |
+| --- | --- | --- |
+| S-1, S-2 | Registry validates declarations. To check a signed suite before rollout, append `--require-settings` to the normal `fp.sh preflight` command with a Registry image supporting the option. | The pinned Contacts release at `b7e5032` has no declaration. Rehearse all seven signed releases together before enforcing the check by default or retiring application configuration v1. |
+| S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. Provision organization administrators with explicit organization and diagnosis grants. A role name alone confers no access. |
+| S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. Verify the preview in the actual second-organization provisioning flow. |
+| S-10 | Applications own the read path for requests and background work. | Measure propagation within five seconds in each service, including background consumers. |
+| S-12, S-15 | The SDK qualification job checks shared vectors. Gateway and Shell tests cover inherited limits and locks. | Check the template examples against the released SDK versions. |

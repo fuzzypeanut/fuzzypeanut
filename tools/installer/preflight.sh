@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 6 ]] || { echo 'Usage: fp.sh preflight MANIFEST SIGNATURE RELEASE_KEY ARCH PACKAGE_DIRECTORY PUBLISHER_TRUST' >&2; exit 2; }
+[[ $# == 6 || ( $# == 7 && ${7:-} == --require-settings ) ]] || { echo 'Usage: fp.sh preflight MANIFEST SIGNATURE RELEASE_KEY ARCH PACKAGE_DIRECTORY PUBLISHER_TRUST [--require-settings]' >&2; exit 2; }
 directory=$(cd "$(dirname "$0")" && pwd -P)
 [[ -d "$5/blobs" && -f "$6" ]] ||
     { echo 'A complete local package bundle and an independently approved Registry trust file are required.' >&2; exit 1; }
@@ -29,7 +29,7 @@ operations=$(docker run -i --pull never --rm --network none --read-only --cap-dr
             actual=$(docker run --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
                 --user "$(id -u):$(id -g)" --mount "type=bind,source=$bundle,target=/bundle,readonly" \
                 --mount "type=bind,source=$trust,target=/trust.json,readonly" "$registry" \
-                verify-package "/bundle/$name.json" /trust.json /bundle/blobs "$architecture") ||
+                verify-package "/bundle/$name.json" /trust.json /bundle/blobs "$architecture" "${@:7}") ||
                 { echo "Registry rejected the signed package for $name." >&2; exit 1; }
             [[ "$actual" == "$value" ]] || { echo "Registry candidate mismatch for $name." >&2; exit 1; }
         fi

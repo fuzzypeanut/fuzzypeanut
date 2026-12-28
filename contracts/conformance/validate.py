@@ -119,6 +119,33 @@ def main():
         [["replace", "/settings/8/levels", ["server", "organization"]]],
         [["replace", "/settings/8/rule", "override"]],
         [["add", "/settings/8/referenceType", "org.fuzzypeanut.calendar.item"]],
+        [["replace", "/settings/9/readOnly", "true"]],
+        [["replace", "/settings/9/readOnly", False]],
+        [["replace", "/settings/9/type", "text"]],
+        [["replace", "/settings/9/levels", ["organization"]]],
+        [["add", "/settings/9/private", True]],
+        [["add", "/settings/9/perResource", "org.fuzzypeanut.calendar.collection"]],
+        [["add", "/settings/9/rule", "limit"]],
+        [["add", "/settings/9/value", 123]],
+        [["remove", "/settings/10/editor"]],
+        [["remove", "/settings/10/private"]],
+        [["remove", "/settings/10/perResource"]],
+        [["replace", "/settings/10/levels", ["personal"]]],
+        [["replace", "/settings/10/type", "list"]],
+        [["add", "/settings/10/referenceType", "org.fuzzypeanut.calendar.item"]],
+        [["replace", "/settings/11/editor", "unknown"]],
+        [["replace", "/settings/11/private", False]],
+        [["replace", "/settings/11/levels", ["server"]]],
+        [["add", "/settings/11/perResource", "org.fuzzypeanut.calendar.item"]],
+        [["remove", "/settings/11/referenceType"]],
+        [["add", "/settings/2/private", True]],
+        [["remove", "/settings/2/test/inputs"]],
+        [["replace", "/settings/2/test/inputs", []]],
+        [["replace", "/settings/2/test/title", " "]],
+        [["add", "/settings/2/test/path", "/other"]],
+        [["replace", "/settings/2/test/inputs/0/id", "Date"]],
+        [["replace", "/settings/2/test/inputs/0/maxLength", 1001]],
+        [["replace", "/settings/2/test/inputs/1/optional", "yes"]],
         [["replace", "/settings", None]],
     ]
     for patch in invalid_settings:
@@ -130,14 +157,16 @@ def main():
     provider["category"] = "infrastructure-provider"
     provider["providerDeclarations"] = [read("fixtures/provider-declaration.json")]
     manifest.validate(provider)
+    manifest.validate(mutate(provider, [["add", "/providerDeclarations/0/implements", "org.example.files.store"]]))
     for invalid in (
+        mutate(provider, [["add", "/providerDeclarations/0/implements", "not a capability"]]),
         mutate(provider, [["remove", "/providerDeclarations"]]),
         mutate(provider, [["replace", "/providerDeclarations/0/migration", "stateful"]]),
         mutate(provider, [["replace", "/category", "application"]]),
     ):
         if manifest.is_valid(invalid):
             raise ValueError("Expected provider declaration rejection")
-    print("PASS infrastructure-provider declaration and three structural rejections")
+    print("PASS infrastructure-provider declaration and four structural rejections")
 
     ai_tool = copy.deepcopy(examples["application"])
     ai_tool["registrations"]["aiTools"] = [read("fixtures/ai-tool-declaration.json")]

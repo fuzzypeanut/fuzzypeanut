@@ -80,7 +80,12 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
         Some(_) => reply(StatusCode::CONFLICT,state),
         None => reply(StatusCode::OK,state),
     };
-    let Ok(initial) = bind_state(false).fetch_one(&db).await else { return unavailable(); };
+    // One snapshot: the function reads the generation and the packages in separate statements. A withdrawal committed
+    // between them would pair the new packages with the old generation, which every change based on it then fails.
+    let Ok(mut snapshot) = db.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await
+        else { return unavailable(); };
+    let Ok(initial) = bind_state(false).fetch_one(&mut *snapshot).await else { return unavailable(); };
+    if snapshot.commit().await.is_err() { return unavailable(); }
     let Some(input) = command.change.as_ref() else { return result(initial); };
     if initial["accepted"]==true || initial["code"].is_string() { return result(initial); }
     let grants: std::collections::BTreeSet<_> = input.grants.iter().cloned().collect();
@@ -108,9 +113,12 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
         return result(json!({"code":code}));
     }
     let Ok(active) = serde_json::from_value(current["active"].clone()) else { return unavailable(); };
+    let Ok(selections) = crate::catalog::provider_selections(&mut *tx,&command.organization).await else {
+        return unavailable();
+    };
     let plan = match crate::catalog::install_plan(&command.organization,&input.request_id,plugin,&input.candidate,
         &input.architecture,input.generation+1,trust_generation,current["manifest"].clone(),workloads,approval,
-        current["trust"].clone(),active) {
+        current["trust"].clone(),active,&selections) {
             Ok(value) => value,
             Err(code) => return result(json!({"code":code})),
         };
