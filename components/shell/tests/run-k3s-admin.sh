@@ -6,7 +6,8 @@ run_k3s_admin() {
     local ip digest loader="fp-fixture-python:$project" loader_digest
     k3s="$project-k3s"
     kube() { docker exec -i "$k3s" kubectl "$@"; }
-    docker network create "$k3s" >/dev/null
+    # FP_TEST_K3S_SUBNET: an explicit subnet for a host whose Docker address pools are exhausted.
+    docker network create ${FP_TEST_K3S_SUBNET:+--subnet "$FP_TEST_K3S_SUBNET"} "$k3s" >/dev/null
     docker run -d --privileged --name "$k3s" --network "$k3s" "$cluster" server \
         --disable traefik --disable servicelb --disable metrics-server >/dev/null
     local node=
@@ -46,6 +47,16 @@ run_k3s_admin() {
     kube -n fp-shell create secret generic admin-runtime --from-file=/tmp/fp-credentials
     docker exec "$k3s" rm -rf /tmp/fp-credentials
     ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$service")
+    # The provider cases run the OIDC adapters in the cluster (k3s_oidc_adapters), so the fixture serves neither port.
+    local adapters=0 fixture_adapters='
+    - {name: federation, port: 8449}
+    - {name: provider, port: 8451}' adapter_egress=
+    if [[ "${FP_TEST_ADMIN_K3S:-0}" == 1 && "${FP_TEST_PROVIDER_POLICY:-0}" == 1 ]]; then
+        adapters=1 fixture_adapters=
+        adapter_egress='
+  - to: [{podSelector: {matchLabels: {fp-test/role: oidc-adapter}}}]
+    ports: [{protocol: TCP, port: 8449}, {protocol: TCP, port: 8451}]'
+    fi
     kube -n fp-shell apply -f - <<YAML
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -80,11 +91,10 @@ ports:
     - {name: policy, port: 8445}
     - {name: registry, port: 8447}
     - {name: audit, port: 8450}
-    - {name: application, port: 8448}
-    - {name: federation, port: 8449}
-    - {name: provider, port: 8451}
+    - {name: application, port: 8448}$fixture_adapters
 endpoints: [{addresses: ["$ip"]}]
 YAML
+    if [[ $adapters == 1 ]]; then k3s_oidc_adapters "$ip"; fi
     cat >"$root/admin-values.yaml" <<YAML
 image: docker.io/library/fp-shell@$digest
 runtimeSecret: admin-runtime
@@ -103,7 +113,7 @@ egress:
   - to:
       - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
         podSelector: {matchLabels: {k8s-app: kube-dns}}
-    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]$adapter_egress
 YAML
     if [[ "${FP_TEST_WORKSPACE_K3S:-0}" == 1 ]]; then
         docker exec "$k3s" mkdir /tmp/fp-blobs
@@ -149,4 +159,79 @@ YAML
     done
     docker exec "$k3s" grep 'Forwarding from 127.0.0.1' /tmp/fp-admin-forward
     browser_network="container:$k3s"
+}
+# PRD 0019 on Kubernetes: every OIDC adapter the fixture exported runs as a Restricted Pod from the adapter image, in
+# place of the fixture's own process. Like the suite chart's adapters it reads its Secret at /run/fp and reaches only
+# Identity, PostgreSQL and its approved provider address. It answers under the name fp-client, which its certificate
+# carries, through an EndpointSlice of its own.
+k3s_oidc_adapters() {
+    local fixture=$1 name port port_name pod_ip digest postgres_ip
+    docker save "$oidc" | docker exec -i "$k3s" ctr -n k8s.io images import - >/dev/null
+    digest=$(docker exec "$k3s" ctr -n k8s.io images list "name==docker.io/library/$oidc" | awk 'NR==2 {print $3}')
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+    docker exec "$k3s" ctr -n k8s.io images tag "docker.io/library/$oidc" "docker.io/library/fp-oidc-wrapper@$digest" >/dev/null
+    postgres_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q postgres)")
+    for name in primary secondary; do
+        docker run --rm --network none --user 999:999 -v "$root/ready:/ready:ro" --entrypoint test "$postgres" \
+            -d "/ready/k3s-oidc/$name" || continue
+        port=8449 port_name=federation
+        if [[ $name == secondary ]]; then port=8451 port_name=provider; fi
+        docker exec "$k3s" mkdir -p "/tmp/oidc-$name"
+        docker run --rm --network none --user 999:999 -v "$root/ready:/ready:ro" --entrypoint tar "$postgres" \
+            -C "/ready/k3s-oidc/$name" -cf - . | docker exec -i "$k3s" tar -xf - -C "/tmp/oidc-$name"
+        kube -n fp-shell create configmap "oidc-$name" --from-env-file="/tmp/oidc-$name/adapter.env"
+        docker exec "$k3s" rm "/tmp/oidc-$name/adapter.env"
+        kube -n fp-shell create secret generic "oidc-$name" --from-file="/tmp/oidc-$name"
+        docker exec "$k3s" rm -rf "/tmp/oidc-$name"
+        kube -n fp-shell apply -f - <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oidc-$name}
+spec:
+  replicas: 1
+  selector: {matchLabels: {fp-test/adapter: $name}}
+  template:
+    metadata: {labels: {fp-test/adapter: $name, fp-test/role: oidc-adapter}}
+    spec:
+      automountServiceAccountToken: false
+      hostAliases: [{ip: "$postgres_ip", hostnames: [postgres]}]
+      securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: adapter
+          image: docker.io/library/fp-oidc-wrapper@$digest
+          imagePullPolicy: Never
+          envFrom: [{configMapRef: {name: oidc-$name}}]
+          ports: [{containerPort: $port}]
+          readinessProbe: {tcpSocket: {port: $port}, periodSeconds: 2}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: runtime, mountPath: /run/fp, readOnly: true}]
+      volumes: [{name: runtime, secret: {secretName: oidc-$name, defaultMode: 0440}}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oidc-$name}
+spec:
+  podSelector: {matchLabels: {fp-test/adapter: $name}}
+  policyTypes: [Ingress, Egress]
+  ingress: [{from: [{podSelector: {matchLabels: {app.kubernetes.io/name: fuzzypeanut-shell}}}], ports: [{protocol: TCP, port: $port}]}]
+  egress:
+    - {to: [{ipBlock: {cidr: "$fixture/32"}}], ports: [{protocol: TCP, port: 8444}]}
+    - {to: [{ipBlock: {cidr: "$postgres_ip/32"}}], ports: [{protocol: TCP, port: 5432}]}
+    - {to: [{ipBlock: {cidr: "$dex_address/32"}}], ports: [{protocol: TCP, port: 5556}]}
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+YAML
+        kube -n fp-shell rollout status "deployment/oidc-$name" --timeout=120s ||
+            { kube -n fp-shell logs "deployment/oidc-$name" >&2 || true; return 1; }
+        pod_ip=$(kube -n fp-shell get pods -l "fp-test/adapter=$name" -o 'jsonpath={.items[0].status.podIP}')
+        kube -n fp-shell apply -f - <<YAML
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata: {name: fp-client-oidc-$name, labels: {kubernetes.io/service-name: fp-client}}
+addressType: IPv4
+ports: [{name: $port_name, port: $port}]
+endpoints: [{addresses: ["$pod_ip"]}]
+YAML
+        echo "PASS OIDC adapter $name runs as a Restricted Pod on K3s"
+    done
 }
