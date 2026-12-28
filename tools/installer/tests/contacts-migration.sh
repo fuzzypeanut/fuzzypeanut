@@ -147,7 +147,7 @@ attempt "${exact[2]}" "${exact[1]}" "${exact[0]}"
 declares=([contacts]='' [files]='' [calendar]='')
 attempt "${exact[0]}"
 [[ ! -e "$calls" ]]
-grep -q 'declares no new input' "$work/out"
+grep -q 'needs no approval of a new input for the applications that run' "$work/out"
 for wrong in '--approve-input' '--approve-input contacts' '--approve-input org.a:network:x' '--approve-input org.a:egress:X' '--yes' \
     "--approve-input ${exact[0]} --approve-input ${exact[0]}"; do
     # shellcheck disable=SC2086

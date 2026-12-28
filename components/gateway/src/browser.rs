@@ -1265,6 +1265,8 @@ struct InstallPluginInput {
     architecture: String,
     grants: Vec<String>,
     frontend: bool,
+    #[serde(rename="approvedInputs")]
+    approved_inputs: Option<Vec<String>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1524,8 +1526,10 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                     app.controller_input_key.as_deref())?)
             } else if release.is_some() {
                 let value: InstallPluginInput = serde_json::from_slice(&input).map_err(|_| INVALID)?;
-                Some(json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
-                    "frontend":value.frontend,"generation":revision,"requestId":request_id.to_string()}))
+                let mut change = json!({"candidate":value.candidate,"architecture":value.architecture,"grants":value.grants,
+                    "frontend":value.frontend,"generation":revision,"requestId":request_id.to_string()});
+                if let Some(inputs) = value.approved_inputs { change["approvedInputs"] = json!(inputs); }
+                Some(change)
             } else if action==PURGE_PLUGIN {
                 let mut command: serde_json::Value = serde_json::from_slice(&input).map_err(|_| INVALID)?;
                 let object = command.as_object_mut().ok_or(INVALID)?;

@@ -152,7 +152,7 @@ installation "$both"
 unchanged='contacts files' pinned=old pinned_files=old approved_inputs=(org.fuzzypeanut.contacts:egress:x)
 run
 expect 'approved inputs that no release declares stop the update before the dropped key is revoked' 1 'trust A,B,C;rolled back'
-grep -q 'declares no new input' "$work/out"
+grep -q 'needs no approval of a new input for the applications that run' "$work/out"
 
 # An application whose version did not change must still be the package the release pins: otherwise it would keep running
 # a package signed with the key that is about to be revoked.
