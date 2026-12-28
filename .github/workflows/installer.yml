@@ -48,6 +48,7 @@ jobs:
           bash tools/installer/test-settings-policy.sh
           bash components/deploy/tests/owner-dev-audit.sh
           bash tools/installer/tests/packager-inputs.sh
+          bash tools/installer/tests/withhold-test.sh
           bash tools/installer/tests/reconcile-retry.sh
           bash tools/installer/tests/contacts-migration.sh
           bash tools/installer/tests/egress-profiles.sh
@@ -59,13 +60,13 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-plan.py
           # PRD 0095: each release channel refuses the other's suite, index and keys, and an AMD64 release another host.
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 \
             --mount "type=bind,source=$PWD,target=/repo,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /repo/tools/distribution/tests/channels.py
           bash tools/installer/tests/release-channel.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -76,13 +77,13 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-publish.py
           # PRD 0041 IDP-3: the external identity provider preflight.
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-identity.py
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \

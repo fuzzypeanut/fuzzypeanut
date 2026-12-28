@@ -6,7 +6,7 @@ directory=$(cd "$(dirname "$0")" && pwd -P)
     { echo 'A complete local package bundle and an independently approved Registry trust file are required.' >&2; exit 1; }
 bundle=$(realpath "$5")
 trust=$(realpath "$6")
-tool=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+tool=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 docker compose version >/dev/null
 plan=$(bash "$directory/plan.sh" "$1" "$2" "$3" "$4") || exit 1
 operations=$(docker run -i --pull never --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \

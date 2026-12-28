@@ -8,7 +8,7 @@ files_plugin=org.fuzzypeanut.files
 files_image=${FP_FILES_IMAGE:-fuzzypeanut-files:owner-dev}
 files_web_image=${FP_FILES_WEB_IMAGE:-fuzzypeanut-files-web:owner-dev}
 storage_project=${project}-storage
-files_postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+files_postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 # Existing unified applications: plugin, lifecycle marker. Providers precede consumers.
 unified_apps=(
     "org.fuzzypeanut.contacts contacts-workload"
