@@ -4,12 +4,12 @@ Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#contro
 
 ## Dependencies
 
-ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifecycle, and AI-08 for shared AI interaction.
+ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution lifecycle. Shared AI interaction moved to AI-08 of [PRD 0060](0060-ai-roadmap.md).
 
 ## Acceptance and traceability
 
 - Expose provider-independent SDK contracts, capability status and native provider administration for configuration, testing, policy, limitations, audit and approved replacement. Demonstrate a conforming provider switch without rebuilding a consuming plugin. Publish provider author contracts and conformance instructions.
-- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Implement shared prompt/stream/preview/confirmation and AI preferences only with AI-08 and verified APIs.
+- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Shared prompt/stream/preview/confirmation and AI preferences moved to AI-08 of [PRD 0060](0060-ai-roadmap.md), which implements them with verified APIs.
 - Preserve capability authorization, fail-closed contradictory status and ordinary application operation while providers are absent or unavailable.
 
 ## Requirement status
@@ -26,10 +26,10 @@ ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifec
 | P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
 | P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
 | P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
-| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Open, blocked by AI-08** | [PRD 0060](0060-ai-roadmap.md) AI-08 does not exist. Nothing stands in for it |
+| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | Now part of AI-08 in [PRD 0060](0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
 | P-12 | Capability authorization, fail-closed contradictory status, ordinary operation without a provider | Done | Two bound offers are refused as ambiguous. A stopped or withdrawn selected provider makes only the capability unavailable |
 
-This PRD stays in Todo for P-11 only.
+P-11 was moved, not completed. No other requirement is open.
 
 ### Verification, 2026-12-27, AMD64
 
