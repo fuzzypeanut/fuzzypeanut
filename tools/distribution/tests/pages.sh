@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The Pages site holds the published trees of both channels, each verified (PRD 0095 R-6): the real release.sh against a
+# The Pages site holds the published trees of both channels, each verified (PRD 0095 R-6), and last-stable reads the
+# stable suite that the next development release must exceed (R-3): the real release.sh against a
 # throwaway registry, with test-only keys. The trees are small but signed like published ones; their applications are
 # fixtures.
 #
@@ -104,8 +105,22 @@ refused() { # MESSAGE WHAT
     [[ $status != 0 ]] && grep -qF -- "$1" "$work/log" || { cat "$work/log" >&2; echo "FAIL $2: expected a refusal with '$1'" >&2; exit 1; }
 }
 
+# last_stable: the last stable suite in $work/last$n, for the version check of the next development release (R-2, R-3).
+last_stable() {
+    n=$((n + 1))
+    FP_PLAIN_HTTP=1 bash tools/distribution/release.sh last-stable "$destination" "$work/stable/official.json" "$work/last$n" >"$work/log" 2>&1
+}
+# No suite is written before the first stable release, before and after the first development one.
+no_stable() {
+    last_stable || { cat "$work/log" >&2; echo 'FAIL last-stable without a stable release' >&2; exit 1; }
+    grep -q 'There is no stable release' "$work/log"
+    [[ ! -e "$work/last$n/suite.json" ]]
+}
+
 refused 'has no development release' 'nothing published'
+no_stable
 publish development
+no_stable
 expect 'development alone'
 diff -r "$work/development/site" "$work/out$n/pages/dev"
 [[ "$(ls "$work/out$n/pages")" == dev ]]
@@ -117,6 +132,10 @@ diff -r "$work/stable/site" "$work/out$n/pages/stable"
 [[ "$(ls "$work/out$n/pages" | paste -sd' ')" == 'dev stable' ]]
 pass 'after it, every deployment holds /dev/ and /stable/, byte for byte as published'
 
+last_stable || { cat "$work/log" >&2; exit 1; }
+cmp "$work/stable/site/suite.json" "$work/last$n/suite.json"
+pass 'last-stable finds no suite before the first stable release, and its verified suite.json after it'
+
 # Each case changes the published stable tree, which must stop the deployment, and puts it back.
 cp -r "$work/stable/site" "$work/good"
 restore() { rm -rf "$work/stable/site"; cp -r "$work/good" "$work/stable/site"; }
@@ -124,6 +143,9 @@ base=$work/stable
 cp "$work/development/site/suite.json" "$work/development/site/suite.sig" "$base/site/"
 publish stable
 refused 'suite.json is not a signed stable suite' 'the development suite as stable'
+status=0
+last_stable || status=$?
+[[ $status != 0 && ! -e "$work/last$n/suite.json" ]] && grep -qF 'suite.json is not a signed stable suite' "$work/log"
 restore
 printf 'x' >>"$base/site/install.sh"
 publish stable

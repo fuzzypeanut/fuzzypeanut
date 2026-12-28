@@ -21,14 +21,17 @@
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
 #       deployment replaces the whole site, so every one needs both (PRD 0095 R-6). Without a stable release the site
 #       holds dev alone. Needs no key.
+#   last-stable DESTINATION STABLE OUT
+#       Write the suite.json of DESTINATION's last stable release to OUT/suite.json, for FP_STABLE_SUITE below, after
+#       verifying source:stable as pages does. Before the first stable release it writes none. Needs no key.
 #
 # Environment: FP_RELEASE_KEYS, a private directory holding publisher/publisher.key and index/index.key (PKCS#8
 # PEM, mode 0600), which the caller creates and removes (resign: index/index.key alone); no key is ever copied below OUT. FP_STAGING, the staging
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
-# FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, whose signature the caller verified. A
-# release that is not newer is refused (PRD 0095 R-2, R-3). Nothing sets it before there is a stable channel.
+# FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, as last-stable wrote it. A release that
+# is not newer is refused (PRD 0095 R-2, R-3).
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -521,7 +524,24 @@ pages() {
     chmod -R a+rX "$out/pages"
 }
 
+last_stable() {
+    [[ $# == 3 ]] || fail 'Usage: release.sh last-stable DESTINATION STABLE OUT'
+    local stable
+    stable=$(realpath "$2")
+    [[ "$(jq -er .channel "$stable")" == stable ]] || fail 'Name the stable release description'
+    published_trees "$1" "$3"
+    [[ ! -e "$out/suite.json" && ! -e "$out/stable" ]] || fail "$out already holds a stable release"
+    if ! tree_exists stable; then
+        say "There is no stable release at $destination yet; nothing to compare the versions with"
+        return 0
+    fi
+    fetch_tree "$stable" "$out/stable"
+    cp "$out/stable/suite.json" "$out/suite.json"
+    say "The last stable release is $(jq -er .version "$out/suite.json")"
+}
+
 case "${1:-}" in
     stage | publish | resign | pages) command=$1; shift; "$command" "$@" ;;
+    last-stable) shift; last_stable "$@" ;;
     *) sed -n '2,/^# Environment: /p' "$0" | sed '$d' >&2; exit 2 ;;
 esac

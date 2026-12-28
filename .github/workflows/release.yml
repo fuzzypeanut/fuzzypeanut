@@ -537,6 +537,13 @@ jobs:
         run: |
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
           printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # PRD 0095 R-2, R-3: a development release must be newer than the last stable one. An unreadable or unverified
+      # stable release stops the publication; before the first one there is nothing to compare.
+      - name: Read the last stable release
+        run: |
+          bash tools/distribution/release.sh last-stable ghcr.io/fuzzypeanut tools/installer/official-release-stable.json \
+            "$RUNNER_TEMP/last-stable"
+          [[ ! -f "$RUNNER_TEMP/last-stable/suite.json" ]] || echo "FP_STABLE_SUITE=$RUNNER_TEMP/last-stable/suite.json" >>"$GITHUB_ENV"
       - name: Stage and verify the release
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
