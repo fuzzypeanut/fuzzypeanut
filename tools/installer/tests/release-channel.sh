@@ -60,7 +60,7 @@ for channel in development stable; do
     sign "$other" "$work/tree-$channel-foreign-key"
 done
 
-revoked_keys='{}'
+revoked_keys='{}' trusted_key=
 # Runs COMMAND of CHANNEL's release.sh against TREE, for a host of architecture ARCH, with an installation of VERSION.
 installer() {
     local channel=$1 tree=$2 arch=$3 version=$4 bundle=$work/$1
@@ -80,6 +80,8 @@ installer() {
      update() { echo 'UPDATE STARTED'; }
      # The Registry's revoked publisher keys (suite.sh); rollback-trust.sh checks how they are read.
      revoked_publishers() { [[ "$revoked_keys" != unreadable ]] && printf '%s\n' "$revoked_keys"; }
+     # Whether the Registry trusts the key KEY_ID with PUBLIC_KEY (suite.sh): trusted_key names the one it does.
+     trusts_publisher() { [[ "$trusted_key" != unreadable ]] || return; if [[ "$1 $2" == "$trusted_key" ]]; then echo t; else echo f; fi; }
      # shellcheck disable=SC1090
      source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p; /^refuse_unfinished_restore() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
@@ -169,6 +171,36 @@ output=$(FP_SUITE_TAG=1.0.0 installer stable "$work/tree-stable-1.2.0" amd64 1.0
 [[ "$output" == *'INSTALLER 1.2.0 RUNS update (FP_SUITE_TAG=unset)'* && "$(cat "$work/1.2.0/tools/installer/RELEASE")" == 1.2.0 ]] ||
     { printf '%s\n' "$output" >&2; exit 1; }
 pass 'stable: 1.0.0 updates directly to 1.2.0, with the installer of 1.2.0'
+
+# PRD 0095 R-11: from development to stable, and never back. The last development release commits the stable publisher key
+# beside its own, and the stable installer goes on only if the installation trusts that key.
+offer 1.4.0 stable
+refused 'is not a release signed by the FuzzyPeanut publisher key' \
+    development "$work/tree-stable-1.4.0" amd64 0.1.0-dev.7 release_update
+[[ ! -e "$work/1.4.0" ]]
+cp "$work/development/tools/installer/official-release.json" "$work/official.development"
+py python -B "$repo/tools/distribution/release-keys.py" add-publisher "$work/development/tools/installer/official-release.json" \
+    "$work/keys/stable-publisher.key" org.fuzzypeanut.stable-release-1
+output=$(installer development "$work/tree-stable-1.4.0" amd64 0.1.0-dev.7 release_update)
+[[ "$output" == *'INSTALLER 1.4.0 RUNS update'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+# Each key signs only its own channel.
+refused "${shown[stable]}" development "$work/tree-stable-foreign-key" amd64 0.1.0-dev.6 release_update
+refused "${shown[development]}" development "$work/tree-development-foreign-key" amd64 0.1.0-dev.6 release_update
+output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 release_update)
+[[ "$output" == *'UPDATE STARTED'* ]]
+refused 'this installation runs the stable release 1.0.0' development "$work/tree-development" amd64 1.0.0 release_update
+cp "$work/official.development" "$work/development/tools/installer/official-release.json"
+pass 'development: an installer that commits the stable key hands over to a stable release, without it refuses, and neither key signs the other channel'
+trusted_key="org.fuzzypeanut.stable-release-1 $(jq -r .publisher.publicKey "$work/stable/tools/installer/official-release.json")"
+output=$(installer stable "$work/tree-stable" amd64 0.1.0-dev.7 release_update)
+[[ "$output" == *'UPDATE STARTED'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+refused "${shown[development]}" stable "$work/tree-development-foreign-key" amd64 0.1.0-dev.6 release_update
+trusted_key="org.fuzzypeanut.stable-release-1 $(jq -r .publisher.publicKey "$work/development/tools/installer/official-release.json")"
+refused 'does not trust the key of the stable releases' stable "$work/tree-stable" amd64 0.1.0-dev.7 release_update
+trusted_key=unreadable
+refused 'The Registry cannot be asked which publisher keys it trusts' stable "$work/tree-stable" amd64 0.1.0-dev.7 release_update
+trusted_key=
+pass 'stable: the installer updates a development installation only if that trusts its publisher key'
 
 # The publisher key was rotated in two steps since: 1.0.0 commits the new key as its overlap key, or does not know it.
 py openssl genpkey -algorithm ED25519 -out "$work/keys/rotated-publisher.key"

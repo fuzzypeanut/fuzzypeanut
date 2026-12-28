@@ -301,7 +301,7 @@ release_kind() {
     else echo source; fi
 }
 # Fails when FP_HOME holds an installation, finished or not, that is not of this release installer's channel (PRD 0095
-# R-4). Moving one to the other channel needs both publisher keys (R-11).
+# R-4). Only release_update moves one to the other channel, from development to stable (R-11).
 refuse_other_channel() {
     local tag own found
     [[ -f "$home/tag" ]] || return 0
@@ -1074,6 +1074,13 @@ revoked_publishers() {
         CROSS JOIN LATERAL jsonb_each(trust) WHERE value->>'status'='revoked'$only"
     # Without data, starting PostgreSQL would only make an empty database.
     query_registry "$query" 2>/dev/null || { database_exists && database_up && query_registry "$query"; }
+}
+# Prints t if the Registry trusts the publisher key KEY_ID with PUBLIC_KEY, otherwise f. Both come from the installer's
+# checked release description.
+trusts_publisher() {
+    [[ "$1" =~ ^[A-Za-z0-9._:-]{1,128}$ && "$2" =~ ^[A-Za-z0-9_-]{43}$ ]] || return
+    query_registry "SELECT coalesce(bool_or(value->>'status'='active' AND value->>'public_key'='$2'),false)
+        FROM registry_authority CROSS JOIN LATERAL jsonb_each(trust) WHERE key='$1'"
 }
 # The publisher keys that the signed installer of release VERSION names as compromised (revokedPublishers), a JSON list.
 named_publishers() {

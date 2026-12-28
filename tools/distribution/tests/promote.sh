@@ -5,7 +5,8 @@
 #   promote.sh DESTINATION CANDIDATE DEVELOPMENT WORK
 #       DESTINATION holds the published development release CANDIDATE, signed as DEVELOPMENT describes. WORK is a new
 #       directory; it keeps the stable release description, the keys and the promoted release for later steps.
-# Environment: FP_STAGING, FP_PLAIN_HTTP and FP_TRIVY_IMAGE as for release.sh.
+# Environment: FP_STAGING, FP_PLAIN_HTTP and FP_TRIVY_IMAGE as for release.sh. FP_STABLE_KEYS, optional: a directory
+# with the test-only stable keys, publisher/publisher.key and index/index.key; otherwise they are generated.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 [[ $# == 4 ]] || { sed -n '5,8p' "$0" >&2; exit 2; }
@@ -21,7 +22,13 @@ digest() { curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json, appli
     "http://${destination%/*}/v2/${destination##*/}/$1/manifests/$2" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }'; }
 
 install -d -m 700 "$work/keys" "$work/keys/publisher" "$work/keys/index"
-for key in publisher index; do py openssl genpkey -algorithm ED25519 -out "$work/keys/$key/$key.key"; done
+for key in publisher index; do
+    if [[ -n "${FP_STABLE_KEYS:-}" ]]; then
+        cp "$FP_STABLE_KEYS/$key/$key.key" "$work/keys/$key/"
+    else
+        py openssl genpkey -algorithm ED25519 -out "$work/keys/$key/$key.key"
+    fi
+done
 cp tools/installer/official-release-stable.json "$work/official.json"
 py python -B tools/distribution/release-keys.py fill "$work/official.json" "$work/keys/publisher/publisher.key" "$work/keys/index/index.key"
 FP_PLAIN_HTTP=1 bash tools/distribution/release.sh pages "$destination" "$development" "$work/official.json" "$work/before" >/dev/null

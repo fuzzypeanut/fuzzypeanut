@@ -180,6 +180,15 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
             "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py add-publisher /work/official.json \
             /work/test-keys/overlap/publisher.key org.fuzzypeanut.test-overlap
+          # And the key of the stable release that this one is promoted to below, as the last development release before
+          # 1.0.0 does, so that its installations can move to stable (PRD 0095 R-11).
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/test-keys:/keys" "$PYTHON_IMAGE" sh -ec '
+            umask 077; mkdir -p /keys/stable/publisher /keys/stable/index
+            openssl genpkey -algorithm ED25519 -out /keys/stable/publisher/publisher.key
+            openssl genpkey -algorithm ED25519 -out /keys/stable/index/index.key'
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
+            "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py add-publisher /work/official.json \
+            /work/test-keys/stable/publisher/publisher.key org.fuzzypeanut.stable-release-1
       - name: Stage the release (dry-run)
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
@@ -230,6 +239,7 @@ jobs:
         env:
           FP_PLAIN_HTTP: '1'
           FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
+          FP_STABLE_KEYS: ${{ runner.temp }}/test-keys/stable
         run: |
           bash tools/distribution/tests/promote.sh localhost:5001/fuzzypeanut "0.1.0-dev.$GITHUB_RUN_NUMBER" \
             "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/promotion"
@@ -333,6 +343,8 @@ jobs:
           fixtures=$RUNNER_TEMP/release-fixtures/www
           mkdir -p "$fixtures"
           for variant in update update-tampered update-other-installer; do cp -r "$RUNNER_TEMP/later/site" "$fixtures/$variant"; done
+          # The stable release promoted from this one (PRD 0095 R-11).
+          cp -r "$RUNNER_TEMP/promotion/release/site" "$fixtures/stable"
           sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/update-tampered/suite.json"
           if cmp -s "$fixtures/update-tampered/suite.json" "$fixtures/update/suite.json"; then exit 1; fi
           jq --arg zero "sha256:$(printf '%064d' 0)" '.installer["fuzzypeanut-installer.tar.gz"] = $zero' \

@@ -110,7 +110,15 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**Stable releases.** None has been published yet; `/stable/` will hold them from 1.0.0 on ([PRD 0095](prds/Todo/0095-stable-releases.md)). They are installed, updated and verified in the same way, with `https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh` and the keys in `tools/installer/official-release-stable.json`. A stable installation only updates to stable releases. An installation of a development release cannot move to stable yet: each installer refuses the other channel. That step is part of the work for 1.0.0 (PRD 0095 R-11).
+**Stable releases.** None has been published yet; `/stable/` will hold them from 1.0.0 on ([PRD 0095](prds/Todo/0095-stable-releases.md)). They are installed, updated and verified in the same way, with `https://fuzzypeanut.github.io/fuzzypeanut/stable/install.sh` and the keys in `tools/installer/official-release-stable.json`. A stable installation only updates to stable releases. An installation moves from development to stable with its data, if its development release already trusts the stable publisher key; the last one before 1.0.0 does. Update to that release first, then run `update` once with the stable address. An installation that does not trust the key is refused and stays as it is.
+
+```bash
+bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update                       # to the newest development release
+FP_RELEASE_URL=https://fuzzypeanut.github.io/fuzzypeanut/stable/ \
+  bash ~/.local/share/fuzzypeanut-installer/<new version>/tools/installer/suite.sh update                 # to stable
+```
+
+From then on it follows stable releases, and its installer refuses development releases. Only `rollback` returns to the development release, from the backup made before the update; whatever was written since is lost.
 
 **On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
