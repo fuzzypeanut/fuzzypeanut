@@ -50,7 +50,7 @@ grep -q 'contacts-migration-access on|off' "$work/out"
 take() { source <(sed -n "/^$1() {\$/,/^}\$/p" "${2:-$suite}"); declare -F "$1" >/dev/null; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 for function in save_contacts_migration contacts_migration_network parse_update inputs_of refuse_inputs unapproved_notice \
-    replace_applications; do take "$function"; done
+    stage_application replace_applications; do take "$function"; done
 saved=$(cat "$settings")
 save_contacts_migration 1
 [[ "$FP_CONTACTS_MIGRATION" == 1 && "$(value)" == 1 && "$(stat -c %a "$settings")" == 600 ]]
@@ -114,14 +114,14 @@ prepare_image() { :; }
 registry() {
     if [[ $1 != check-replacement ]]; then echo "$1" >>"$calls"; return 1; fi
     local app=${3#org.fuzzypeanut.} input
-    [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate"}'; return; }
+    [[ "$(jq -r 'sort | join(" ")' <<<"$7")" != "${declares[$app]}" ]] || { echo '{"candidate":"candidate","requires":[],"missing":[]}'; return; }
     echo 'Container created' >&2
     for input in ${declares[$app]}; do echo "$3:$input" >&2; done
     echo INPUTS_UNAPPROVED >&2
     return 1
 }
 plan=$(jq -nc '{generation: 1, retire: [("contacts", "files", "calendar") |
-    {pluginId: "org.fuzzypeanut.\(.)", version: "1.0.0", candidate: "earlier", grants: []}]}')
+    {pluginId: "org.fuzzypeanut.\(.)", version: "1.0.0", candidate: "earlier", grants: []}], disabled: [], absent: []}')
 contacts=org.fuzzypeanut.contacts
 exact=("$contacts:egress:contacts-migration" "$contacts:secret:contacts-migration-oauth" org.fuzzypeanut.calendar:secret:feed)
 attempt() { # the approved inputs; leaves the notice in WORK/out and the Registry's calls in CALLS

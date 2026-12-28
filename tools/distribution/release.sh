@@ -13,14 +13,17 @@
 #       Copy the staged images, their referrers and the source artifact to DESTINATION (ghcr.io/fuzzypeanut).
 #       Every tag is checked first; a tag that exists with another digest stops the publication before any push.
 #   resign DESTINATION N OFFICIAL OUT
-#       Re-sign DESTINATION's current source index (source:dev) with serial N and a new expiry, without rebuilding,
-#       and push it as source:dev.N; OUT/site is the new tree.
+#       Re-sign DESTINATION's current source index of OFFICIAL's channel (source:dev or source:stable) with serial N
+#       and a new expiry, without rebuilding, and push it as source:dev.N or source:stable.N; OUT/site is the new
+#       tree. Needs only the index key, which cannot sign a package or a suite (PRD 0095 R-10).
 #
 # Environment: FP_RELEASE_KEYS, a private directory holding publisher/publisher.key and index/index.key (PKCS#8
-# PEM, mode 0600), which the caller creates and removes; no key is ever copied below OUT. FP_STAGING, the staging
+# PEM, mode 0600), which the caller creates and removes (resign: index/index.key alone); no key is ever copied below OUT. FP_STAGING, the staging
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
+# FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, whose signature the caller verified. A
+# release that is not newer is refused (PRD 0095 R-2, R-3). Nothing sets it before there is a stable channel.
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -72,15 +75,20 @@ verify_file() {
         "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
         fail "$2: the signature does not verify with the committed publisher key"
 }
+# load_keys [index]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
 load_keys() {
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
     # Only development releases are made here. Stable ones need the separate keys, gates and owner approval of PRD 0095.
-    [[ "$(jq -er .channel "$official")" == development ]] ||
+    [[ "${1:-}" == index || "$(jq -er .channel "$official")" == development ]] ||
         fail 'This script makes only development releases; the release description names another channel'
-    [[ -f "$keys/publisher/publisher.key" && -f "$keys/index/index.key" ]] || fail 'FP_RELEASE_KEYS lacks a key'
+    [[ -f "$keys/index/index.key" && ( "${1:-}" == index || -f "$keys/publisher/publisher.key" ) ]] || fail 'FP_RELEASE_KEYS lacks a key'
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
-    py tools/distribution/release-keys.py check "$official" "$keys/publisher/publisher.key" "$keys/index/index.key"
+    if [[ "${1:-}" == index ]]; then
+        py tools/distribution/release-keys.py check-index "$official" "$keys/index/index.key"
+    else
+        py tools/distribution/release-keys.py check "$official" "$keys/publisher/publisher.key" "$keys/index/index.key"
+    fi
     py tools/distribution/release-keys.py pem "$official" >"$out/publisher.pem"
     py tools/distribution/release-keys.py trust "$official" >"$out/trust.json"
     fingerprint=$(py tools/distribution/release-keys.py fingerprint "$official")
@@ -103,7 +111,9 @@ verify_index() {
 }
 # Searches every output for the private keys themselves (A-7).
 no_key_material() {
-    ! grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$keys/publisher/publisher.key" "$keys/index/index.key") "$@" ||
+    local material
+    material=$(find "$keys" -name '*.key' -exec grep -hE '^[A-Za-z0-9+/=]{16,}$' {} +) || fail 'The release keys cannot be read'
+    ! grep -rlF -f - "$@" <<<"$material" ||
         fail 'Key material found in the release output'
 }
 # Every tag of the release, checked before anything is pushed: absent, or already this release's digest (a rerun).
@@ -326,7 +336,12 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
           platforms: (to_entries | map({key: $names[.key], value: {
             infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: .value}}) | from_entries)}' \
         "${receipts[@]}" >"$out/suite-inputs.json"
-    py tools/distribution/assemble-suite.py "${scope[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
+    local -a after=()
+    if [[ -n "${FP_STABLE_SUITE:-}" ]]; then
+        cp "$FP_STABLE_SUITE" "$out/stable-suite.json"
+        after=(--after "$out/stable-suite.json")
+    fi
+    py tools/distribution/assemble-suite.py "${scope[@]}" "${after[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
     bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
     for arch in "${architectures[@]}"; do
         bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
@@ -391,15 +406,18 @@ resign() {
     mounts+=(-v "$official:$official:ro" -v "$out:$out")
     destination_http=()
     [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
-    load_keys
-    local digest serial arch
-    say "Re-signing $destination/source:dev with serial $n"
+    load_keys index
+    local digest serial arch channel tag
+    channel=$(jq -er .channel "$official")
+    tag=stable
+    [[ "$channel" == stable ]] || tag=dev
+    say "Re-signing $destination/source:$tag with serial $n"
     mkdir "$out/pulled"
-    (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:dev" >/dev/null)
-    [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail 'source:dev holds no source tree'
+    (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
+    [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail "source:$tag holds no source tree"
     # The published release's own Registry, from its verified suite.json, signs and verifies the new index.
     arch=$(docker version --format '{{.Server.Arch}}')
-    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
+    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel "$channel" >/dev/null
     registry_image=$(jq -er --arg arch "$arch" '.platforms[$arch].images.registry' "$out/pulled/site/suite.json")
     registry_image=$destination/${registry_image#"$official_registry/"}
     docker pull -q "$registry_image" >/dev/null
@@ -411,14 +429,14 @@ resign() {
     verify_index "$out/site/index.json" "$n"
     no_key_material "$out"
     printf '    serial %s -> %s\n' "$serial" "$n"
-    guard "$destination/source:dev.$n" none || fail "source:dev.$n already exists"
+    guard "$destination/source:$tag.$n" none || fail "source:$tag.$n already exists"
     chmod -R a+rX "$out/site"
     (cd "$out" && oras push "${destination_http[@]}" --artifact-type application/vnd.fuzzypeanut.source.v1 \
-        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: development release, not for production" \
-        "$destination/source:dev.$n" site >/dev/null)
-    digest=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:dev.$n" | jq -er .digest)
-    oras tag "${destination_http[@]}" "$destination/source:dev.$n" dev >/dev/null
-    check_pushed "$destination/source:dev" "$digest" "${destination_http[@]}"
+        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: $(jq -er .notice "$official")" \
+        "$destination/source:$tag.$n" site >/dev/null)
+    digest=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$tag.$n" | jq -er .digest)
+    oras tag "${destination_http[@]}" "$destination/source:$tag.$n" "$tag" >/dev/null
+    check_pushed "$destination/source:$tag" "$digest" "${destination_http[@]}"
 }
 
 case "${1:-}" in
