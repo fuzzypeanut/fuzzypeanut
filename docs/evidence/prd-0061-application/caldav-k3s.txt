@@ -1,0 +1,11 @@
+# https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52298299671, job helm (ubuntu-24.04), pull request #264 at 6cfce64aa2d85bddc5eabd9a857e0f285f159615.
+# Its lines about CalDAV, unchanged, from qualification.txt in the artifact helm-evidence-ubuntu-24.04.
+PASS six members enrolled with their invitations, joined the organization and signed in
+PASS through the Gateway, no grant, Availability, Limited and Full cannot create, update or delete over CalDAV and the stored event is unchanged
+PASS an Editor creates, updates and deletes over CalDAV in the owner's calendar; unconditional and stale writes are refused
+PASS an Editor cannot set visibility, invite attendees, or replace or delete events with attendees or private details
+PASS in five races the owner and an Editor wrote with one ETag and exactly one write committed
+PASS a Manager creates, updates and deletes over CalDAV
+PASS revoking the grant refuses the next CalDAV write, and a device cannot write to a shared calendar outside its scope
+PASS a group grant allows a CalDAV write, and removing the member from the group refuses the next one
+PASS platform Audit attributes the shared CalDAV writes to the member who made them

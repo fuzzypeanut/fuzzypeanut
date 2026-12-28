@@ -13,8 +13,10 @@ pub(crate) async fn connect() -> Result<PgPool> {
     let url = fs::read_to_string(path).map_err(|_| "CATALOG_UNAVAILABLE")?;
     let options = PgConnectOptions::from_str(url.trim()).map_err(unavailable)?
         .ssl_mode(PgSslMode::VerifyFull)
-        .options([("statement_timeout", "2500"), ("lock_timeout", "1500")]);
-    PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(2))
+        // Planning the serving views takes 30 to 70 ms and running them 1 to 2 ms. By default PostgreSQL plans a
+        // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
+        .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
+    PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(2))
         .connect_with(options).await.map_err(unavailable)
 }
 
@@ -663,11 +665,13 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
     Ok(json!({"generation":generation, "retire":retire}))
 }
 
-/// Check the staged candidate against the live approval before the first revocation.
+/// Check the staged candidate against the live approval before the first revocation. ACCEPTED is a JSON array of
+/// the newly declared inputs the operator approved for it, each egress:PROFILE or secret:REFERENCE.
 /// The generation is checked again by revoke-approval. This read grants no authority.
-async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str, expected: i64) -> Result<Value> {
+async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str, expected: i64, accepted: &str) -> Result<Value> {
     id(org)?;
     id(plugin)?;
+    let accepted = serde_json::from_str(accepted).map_err(|_| "INVALID_REQUEST")?;
     let (generation, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, sqlx::types::Json<Approval>, Value)>("
         SELECT o.generation,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
         FROM registry_approval p JOIN registry_organization o USING (organization)
@@ -679,7 +683,7 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     if generation != expected { return Err("STALE_GENERATION"); }
     if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
     version::check_sdks(&manifest)?;
-    crate::source_install::check_replacement(&manifest, approval.0)?;
+    crate::source_install::check_replacement(&manifest, approval.0, &accepted)?;
     Ok(json!({"candidate":digest}))
 }
 
@@ -793,8 +797,8 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             Ok(json!({"generation": generation.unwrap_or(0)}))
         }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
-        ["check-replacement", org, plugin, digest, arch, expected] =>
-            check_replacement(&db, org, plugin, digest, arch, generation(expected)?).await,
+        ["check-replacement", org, plugin, digest, arch, expected, accepted @ ..] if accepted.len() < 2 =>
+            check_replacement(&db, org, plugin, digest, arch, generation(expected)?, accepted.first().unwrap_or(&"[]")).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
