@@ -993,7 +993,7 @@ try {
         await dialog.waitFor({state: 'hidden'})
         pass('disabling Contacts warns about Calendar and omits optional Mail before confirmation')
         await shell.getByRole('button', {name: 'Disable Files', exact: true}).click()
-        await dialog.waitFor()
+        await affected.waitFor()
         assert.deepEqual((await affected.locator('code').allTextContents()).sort(),
           officeLibraries.map(([, id]) => id).sort())
         await dialog.getByRole('button', {name: 'Close', exact: true}).click()

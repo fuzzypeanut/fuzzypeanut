@@ -7,11 +7,15 @@
   import Status from '../../design-system/src/Status.svelte'
   import Table from '../../design-system/src/Table.svelte'
 
-  let {organization}: {organization:string} = $props()
+  let {organization, onuninstalled}: {organization:string; onuninstalled?: () => void} = $props()
   let catalog = $state<RetainedUninstallCatalog>()
   let loadFailed = $state(false)
   type Command = {pluginId:string; generation:number; requestId:string}
-  let pending = $state<Command & {dependents: NonNullable<RetainedUninstallCatalog['plugins'][number]['dependents']>}>()
+  type State = RetainedUninstallCatalog['plugins'][number]['state']
+  let selected = $state('')
+  let check = $state<'loading' | 'failed' | 'gone'>('loading')
+  let pending = $state<Command & {dependents: {pluginId:string; name?:string; state?:State}[]}>()
+  let checks = 0
   let open = $state(false)
   let busy = $state(false)
   let error = $state('')
@@ -19,10 +23,12 @@
   const scope = new AbortController()
   onDestroy(() => scope.abort())
 
+  const read = (org: string) => retryTransportOnce(signal => administration.retainedUninstallCatalog(org,signal), scope.signal)
+
   async function load(org: string) {
     loadFailed = false
     try {
-      const result = await retryTransportOnce(signal => administration.retainedUninstallCatalog(org,signal), scope.signal)
+      const result = await read(org)
       if (!scope.signal.aborted) catalog = result
     } catch (failure) {
       if (scope.signal.aborted) return
@@ -33,12 +39,33 @@
 
   $effect(() => { void load(organization) })
 
-  function prepare({pluginId, dependents = []}: RetainedUninstallCatalog['plugins'][number]) {
-    if (!catalog || busy) return
-    pending = {pluginId,generation:catalog.generation,requestId:crypto.randomUUID(),dependents}
+  /** Opens the dialog with the current dependents: another administrator may have changed them since the page loaded. */
+  async function prepare(pluginId: string) {
+    if (busy) return
+    const turn = ++checks
+    selected = pluginId
+    pending = undefined
+    check = 'loading'
     error = ''
     message = ''
     open = true
+    let current: RetainedUninstallCatalog
+    try {
+      current = await read(organization)
+    } catch {
+      if (!scope.signal.aborted && turn === checks) check = 'failed'
+      return
+    }
+    if (scope.signal.aborted || turn !== checks) return
+    catalog = current
+    const plugin = current.plugins.find(item => item.pluginId === pluginId)
+    if (plugin?.state !== 'disabled') {
+      check = 'gone'
+      return
+    }
+    const states = new Map(current.plugins.map(item => [item.pluginId, item.state]))
+    pending = {pluginId,generation:current.generation,requestId:crypto.randomUUID(),
+      dependents:(plugin.dependents ?? []).map(item => ({...item, state:states.get(item.pluginId)}))}
   }
 
   async function uninstall(command: Command) {
@@ -55,6 +82,7 @@
       message = result.state==='uninstalled'
         ? `Uninstalled ${command.pluginId}. Its data was retained.`
         : 'Uninstall requested. Workload cleanup is pending.'
+      if (result.state==='uninstalled') onuninstalled?.()
       await load(organization)
     } catch (failure) {
       if (scope.signal.aborted) return
@@ -84,7 +112,7 @@
       <td>{plugin.state==='disabled' ? 'Disabled' : plugin.state==='cleanupPending' ? 'Cleanup pending' : 'Uninstalled, data retained'}</td>
       <td>
         {#if plugin.state==='disabled'}
-          <Button disabled={busy} aria-label={`Uninstall ${plugin.pluginId}`} onclick={() => prepare(plugin)}>Uninstall</Button>
+          <Button disabled={busy} aria-label={`Uninstall ${plugin.pluginId}`} onclick={() => prepare(plugin.pluginId)}>Uninstall</Button>
         {:else if plugin.request}
           {@const command = {...plugin.request,pluginId:plugin.pluginId}}
           <Button aria-disabled={busy} aria-label={`Check uninstall for ${plugin.pluginId}`} onclick={() => uninstall(command)}>Check cleanup</Button>
@@ -98,10 +126,11 @@
   {#if pending}
     {@const command = pending}
     {#if command.dependents.length}
-      <p>These plugins require {command.pluginId}. Uninstall them first.</p>
+      <p>These plugins require {command.pluginId}. It can be uninstalled when they are uninstalled.</p>
       <ul aria-label="Plugins to uninstall first">
         {#each command.dependents as item (item.pluginId)}
-          <li>{item.name ? item.name + " " : ""}<code>{item.pluginId}</code></li>
+          <li>{item.name ? item.name + " " : ""}<code>{item.pluginId}</code>: {item.state === 'cleanupPending'
+            ? 'cleanup pending, use Check cleanup' : item.state === 'disabled' ? 'disabled' : 'still enabled'}</li>
         {/each}
       </ul>
     {:else}
@@ -109,5 +138,16 @@
       {#if error}<Status kind="error">{error}</Status>{/if}
       <Button primary disabled={busy} onclick={() => uninstall(command)}>Confirm uninstall</Button>
     {/if}
+  {:else if check === 'loading'}
+    <Status kind="loading">Checking which plugins require {selected}…</Status>
+  {:else if check === 'failed'}
+    <Status kind="error">The plugins that require {selected} could not be loaded.</Status>
+    <Button onclick={() => prepare(selected)}>Try again</Button>
+  {:else}
+    <Status>{selected} is no longer waiting to be uninstalled.</Status>
   {/if}
 </Dialog>
+
+<style>
+  code { overflow-wrap: anywhere; }
+</style>
