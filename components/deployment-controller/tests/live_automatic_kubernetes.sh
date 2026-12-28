@@ -20,6 +20,8 @@ prepare_kubernetes() {
         sleep 1
     done
     kube -n kube-system rollout status deployment/coredns --timeout=120s
+    docker update --restart=no "$node" >/dev/null # A crash after the start must fail the test.
+    echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$node")"
     docker network connect "${project}_postgres" "$node"
     if [[ "${enrollment:-0}" == 1 ]]; then
         kube_admission_policy "components/deployment-controller/kubernetes/$profile-admission.yaml" | kube apply -f -

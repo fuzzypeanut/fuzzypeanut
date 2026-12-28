@@ -240,7 +240,7 @@ case "${1:-}" in
       FP_TEST_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
-    # The step ends after 30 minutes and usually takes 13. Two groups that run out of time leave room for the others. After those two something
+    # The step ends after 35 minutes and usually takes 13. Two groups that run out of time leave room for the others. After those two something
     # general is wrong: stop, and name the groups that did not run.
     failed=() skipped=() expired=0
     for modes in 'FP_TEST_APPEARANCE=1' \

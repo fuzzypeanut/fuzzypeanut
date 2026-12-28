@@ -23,6 +23,8 @@ run_k3s_admin() {
         sleep 1
     done
     kube -n kube-system rollout status deployment/coredns --timeout=120s
+    docker update --restart=no "$k3s" >/dev/null # A crash after the start must fail the test.
+    echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$k3s")"
     docker network connect "${project}_postgres" "$k3s"
     kube create namespace fp-shell
     kube label namespace fp-shell pod-security.kubernetes.io/enforce=restricted

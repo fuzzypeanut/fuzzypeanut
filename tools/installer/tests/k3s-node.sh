@@ -2,8 +2,9 @@
 # Starts a disposable single-node K3s in Docker (container NAME) with its Restricted-capable admission, kube-router
 # NetworkPolicy enforcement and local-path volumes, its API published on loopback only, waits until it and CoreDNS are
 # ready, and writes its kubeconfig to KUBECONFIG_FILE. FP_TEST_K3S_PORT is its loopback API port (default 6443).
-# K3s sometimes exits on a hosted runner because the kubelet cannot set up its control groups yet. Like K3s's own
-# service unit, every harness starts it again then, up to three times.
+# K3s sometimes exits on a hosted runner because the kubelet cannot set up its control groups yet. Every
+# harness lets Docker start it again then, up to three times, but only until CoreDNS is ready: a later crash leaves the
+# node stopped, so that it fails the test.
 set -euo pipefail
 node=${1:?Usage: k3s-node.sh NAME KUBECONFIG_FILE}
 config=${2:?Usage: k3s-node.sh NAME KUBECONFIG_FILE}
@@ -18,3 +19,5 @@ chmod 0600 "$config"
 export KUBECONFIG=$config
 for _ in $(seq 1 90); do kubectl -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 2; done
 kubectl -n kube-system rollout status deployment/coredns --timeout=180s >/dev/null
+docker update --restart=no "$node" >/dev/null # A crash after the start must fail the test.
+echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$node")"

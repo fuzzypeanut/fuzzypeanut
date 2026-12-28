@@ -578,6 +578,8 @@ done
 kube wait --for=condition=Ready nodes --all --timeout=120s >/dev/null
 for _ in $(seq 1 60); do kube -n kube-system get deployment coredns -o name >/dev/null 2>&1 && break; sleep 1; done
 kube -n kube-system rollout status deployment/coredns --timeout=120s >/dev/null
+docker update --restart=no "$node" >/dev/null # A crash after the start must fail the test.
+echo "K3s restarts during the start: $(docker inspect --format '{{.RestartCount}}' "$node")"
 docker network connect "${project}_postgres" "$node"
 docker save "$FP_TEST_CONTROLLER_IMAGE" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null
 docker save "$fixture_repository:fast" | docker exec -i "$node" ctr -n k8s.io images import - >/dev/null

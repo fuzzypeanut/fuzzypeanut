@@ -241,7 +241,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -252,7 +252,7 @@ jobs:
         timeout-minutes: 30
         run: bash tools/distribution/qualify-ci.sh browser images
       - name: Run the browser suite
-        timeout-minutes: 30
+        timeout-minutes: 35
         run: bash tools/distribution/qualify-ci.sh browser tests
   sources:
     needs: changes
