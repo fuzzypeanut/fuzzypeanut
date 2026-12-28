@@ -924,20 +924,58 @@ ensure_applications() {
     fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
 }
 
+# Sorts missing applications, as missing_applications lists them, into the names in stopped, waiting (for a secret or a
+# network profile) and broken (their database could not be set up). The last two carry the Registry's code. start
+# changes nothing for them; the controller tries the set-up again by itself. A revision without that record has none.
+sort_missing() {
+    local request fence plugin code codes
+    stopped='' waiting='' broken=''
+    [[ -n "$1" ]] || return 0
+    codes=$(query_registry "SELECT request_id||' '||string_agg(DISTINCT code,'/') FROM registry_provisioning
+        WHERE state='failed' GROUP BY request_id" 2>/dev/null) || codes=''
+    while read -r request fence plugin; do
+        code=$(awk -v request="$request" '$1 == request {print $2}' <<<"$codes")
+        plugin=${plugin#org.fuzzypeanut.}
+        case $code in
+          '') stopped+=${stopped:+, }$plugin ;;
+          *FAILED*) broken+="${broken:+, }$plugin ($code)" ;;
+          *) waiting+="${waiting:+, }$plugin ($code)" ;;
+        esac
+    done <<<"$1"
+}
+
 # Ends start, restore and rollback, whose own work is done by now: prints DONE and REST if every installed application
-# runs. Otherwise the line names those that do not, and the status is 75, which no failed step of a restore uses. A
-# rollback that ran an earlier revision's restore thereby knows that the data is back.
+# runs or waits for input. Otherwise the line names those that do not run, with the command START, and the status is 75,
+# which no failed step of a restore uses. A rollback that ran an earlier revision's start thereby knows that it is back.
 finish() {
-    local missing reason
-    if ! missing=$(missing_applications); then
-        reason='the installed applications could not be listed. To check them: bash tools/installer/suite.sh health'
-    elif [[ -n "$missing" ]]; then
-        reason="these applications are not running: $(application_names <<<"$missing"). To start them: bash tools/installer/suite.sh start"
-    else
+    local missing errors reason='' start=${3:-bash tools/installer/suite.sh start} stopped waiting broken
+    errors=$(mktemp)
+    if ! missing=$(missing_applications 2>"$errors"); then
+        if grep -q USAGE "$errors"; then
+            # The Registry of an earlier revision has no such list.
+            rm -f "$errors"
+            printf '%s%s\n' "$1" "$2"
+            echo 'This revision cannot list its applications, so it is unknown whether all of them run. suite.sh status shows them.'
+            return 0
+        fi
+        cat "$errors" >&2
+        rm -f "$errors"
+        printf 'Error: %s, but the installed applications could not be listed. To check them: bash tools/installer/suite.sh health\n' "$1" >&2
+        return 75
+    fi
+    rm -f "$errors"
+    sort_missing "$missing"
+    [[ -z "$waiting" ]] || echo "Waiting for input, so not running: $waiting. start does not change that; see INSTALL.md, Troubleshooting." >&2
+    [[ -z "$stopped" ]] || reason=" these applications are not running: $stopped. To start them: $start"
+    if [[ -n "$broken" ]]; then
+        [[ -z "$reason" ]] || reason+='. Also,'
+        reason+=" these applications could not be set up: $broken. start does not change that; see INSTALL.md, Troubleshooting"
+    fi
+    if [[ -z "$reason" ]]; then
         printf '%s%s\n' "$1" "$2"
         return 0
     fi
-    printf 'Error: %s, but %s\n' "$1" "$reason" >&2
+    printf 'Error: %s, but%s\n' "$1" "$reason" >&2
     return 75
 }
 
@@ -1707,6 +1745,7 @@ unapproved_notice() {
 rollback_update() {
     local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
+    local start='bash tools/installer/suite.sh start'
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
@@ -1783,6 +1822,7 @@ rollback_update() {
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
         [[ $status == 0 || $status == 75 ]] || fail "Returning to release $old failed; run rollback again."
         echo "Use the installer of $old from now on: bash $tooling/$installer/suite.sh"
+        start="bash $tooling/$installer/suite.sh start"
     else
         # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
         # bring it back. This checkout first takes down what it is running now.
@@ -1802,6 +1842,7 @@ rollback_update() {
         git -C "$checkout" worktree remove --force "$tooling/checkout"
         rmdir "$tooling"
         [[ $status == 0 || $status == 75 ]] || fail "Returning to revision $old failed; run rollback again."
+        start="git checkout $old && bash tools/installer/suite.sh start"
     fi
     # An earlier installer may not know the record, so it is applied, and thereby checked, here too.
     carry_revocations
@@ -1815,7 +1856,7 @@ rollback_update() {
     fi
     rm -f "$home/update-in-progress" "$home/last-update" "$revocations" "$home/.restoring"
     unstarted=0
-    finish "Rolled back to $old" . || unstarted=$?
+    finish "Rolled back to $old" . "$start" || unstarted=$?
     # PRD 0095 R-13. The rollback of a failed update loses nothing, and says so itself.
     [[ "$requested" != 1 ]] || echo 'Changes made after that update are lost: this is the data from before it.'
 }
@@ -1957,10 +1998,12 @@ case "${1:-}" in
     # The Shells answer without asking the services behind them.
     platform_ready 15
     echo 'Identity, Authorization and sign-in are ready.'
-    stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
-    [[ -z "$stopped" ]] ||
-        fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"
-    echo 'Every installed application is running.'
+    missing=$(missing_applications) || fail 'The installed applications could not be listed.'
+    sort_missing "$missing"
+    [[ -z "$waiting$broken" ]] || echo "Not set up: $waiting${waiting:+${broken:+, }}$broken. start does not change that; see INSTALL.md, Troubleshooting." >&2
+    [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
+    [[ -z "$broken" ]] || fail "Installed but not running: $broken."
+    if [[ -z "$waiting" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
@@ -2098,7 +2141,8 @@ case "${1:-}" in
   backup) backup "${2:-}" ;;
   restore)
     restore "${2:-}" "${3:-}" "${4:-}"
-    finish 'Restore complete' .
+    # The rollback that runs this checks at its own end, and names the right installer.
+    [[ "${4:-}" == --rolling-back ]] || finish 'Restore complete' .
     ;;
   renew-enrollment)
     [[ -f "$state/enrollment" ]] || fail 'There is no installation to renew enrollment for.'

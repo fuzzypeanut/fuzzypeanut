@@ -28,7 +28,7 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {/,/^}\$/p" "$1" | sed "/^$2() {.*}\$/q"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore finish application_names dump_database'
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore finish sort_missing dump_database'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
