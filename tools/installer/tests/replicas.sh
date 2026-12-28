@@ -298,6 +298,7 @@ observe_start load /state/before.json 4 0
 sleep 10
 killed=$(now) since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker kill "$node" >/dev/null
+dead=$(now) # a write that was sent by now and has no answer was in flight when the node died
 sleep 2
 observe_stop
 docker start "$node" >/dev/null
@@ -309,7 +310,7 @@ measure "every Pod runs again $(awk -v a="$killed" -v b="$(now)" 'BEGIN { printf
 sleep 20
 observe_stop
 observe denials /state/before.json
-observe unanswered /state/before.json "$killed" | tee -a "$results"
+observe unanswered /state/before.json "$dead" | tee -a "$results"
 observe outages /state/after.json "restart of the node=$killed" | tee -a "$results"
 jq -es '(.[0].unanswered | keys) - (.[1].writes | keys) == []' "$work/observer/before.json" "$work/observer/after.json" >/dev/null ||
     fail 'a write in flight at the kill was never answered on repetition'

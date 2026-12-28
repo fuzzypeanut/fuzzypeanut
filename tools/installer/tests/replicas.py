@@ -10,7 +10,7 @@ attributed to one replica. The node, PostgreSQL and this process share the host'
                first repeat the writes that EARLIER left unanswered, with their keys
   outages IN NAME=T...  measure the unavailability after each failure, which must never look like a denial
   denials IN   no failure in IN looked like a denial
-  unanswered IN T  at least one write of IN was sent before T and had no answer
+  unanswered IN T  at least one write of IN was fully sent in its first attempt, before T, and had no answer
   absent       no file exists from an upload that a withdrawal interrupted
   verify IN    every write `load` had acknowledged exists exactly once
 
@@ -49,10 +49,12 @@ class Pinned(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
-def exchange(address, name, method, path, headers, body=None, port=8443):
+def exchange(address, name, method, path, headers, body=None, port=8443, sent=None):
     connection = Pinned(address, name, port)
     try:
         connection.request(method, path, body=body, headers=headers)
+        if sent:
+            sent()
         response = connection.getresponse()
         return response.status, response.read()
     finally:
@@ -285,14 +287,16 @@ def load(out, writers=2, pause=.2, earlier=None):
         """A client that repeats an unanswered write with the same idempotency key until it is acknowledged."""
         while not STOP.exists():
             with lock:
-                name, (key, attempts, began) = repeat.pop() if repeat else (f"Replica write {uuid4()}", (str(uuid4()), 0, time.time()))
+                name, (key, attempts, first) = repeat.pop() if repeat else (f"Replica write {uuid4()}", (str(uuid4()), 0, None))
+            sent = [first]  # when the first attempt was fully sent
             while True:
                 attempts += 1
                 try:
                     status, body = exchange(address, shell_name("app"), "POST", CONTACTS,
                         {**browser_headers("app"), "Idempotency-Key": key, "Content-Type": "application/json"},
                         json.dumps({"name": name, "email": "replica@example.invalid", "telephone": "+1 555 0100"}),
-                        port=CONFIG["servicePort"])
+                        port=CONFIG["servicePort"],
+                        sent=(lambda: sent.__setitem__(0, time.time())) if attempts == 1 else None)
                 except (OSError, http.client.HTTPException) as failure:
                     status, body = type(failure).__name__, b""
                 if status in (200, 201):
@@ -305,7 +309,7 @@ def load(out, writers=2, pause=.2, earlier=None):
                     break
                 if STOP.exists():
                     with lock:  # Never acknowledged: no claim is made about it, unless a later load repeats it.
-                        unanswered[name] = [key, attempts, began]
+                        unanswered[name] = [key, attempts, sent[0]]
                     break
                 time.sleep(.2)
             time.sleep(pause)
@@ -326,7 +330,7 @@ def denials(source):
 
 
 def unanswered(source, moment):
-    waiting = [began for _, _, began in json.loads(Path(source).read_text())["unanswered"].values() if began < moment]
+    waiting = [sent for _, _, sent in json.loads(Path(source).read_text())["unanswered"].values() if sent and sent < moment]
     if not waiting:
         sys.exit("FAIL no write was in flight at the failure, so its repetition is not tested")
     print(f"MEASURE {len(waiting)} writes were sent before the failure and had no answer")
