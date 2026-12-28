@@ -2,7 +2,8 @@
 # Multi-replica recovery and revocation measurements (PRD 0061; PRD 0006 AR-4) on a disposable Restricted K3s node in
 # Docker. Installs the suite with FP_TARGET=helm, runs FP_TEST_REPLICAS (default 3) replicas of every platform service
 # that serves requests, and asks each replica directly, so one slow replica cannot hide behind the Service:
-#   1. an administrator removes a member: every replica denies the member's next request;
+#   1. policy withdraws one permission of a member: every replica denies the member's next request, and ends the open
+#      downloads and uploads that needed it;
 #   2. an administrator disables a plugin: every Gateway replica stops serving it;
 #   3. an operator recovers the administrator's account: every replica refuses the old sessions, device credential,
 #      delegated proofs, and open downloads and uploads;
@@ -182,6 +183,14 @@ install_policy() {
 contacts='Contacts through the Gateway'
 sessions=('browser session' "$contacts" 'WebDAV device credential' 'new delegation for the session' 'last delegated proof issued')
 report() { observe report /state/samples.json "$@" | tee -a "$results"; }
+files=('WebDAV device credential' 'open WebDAV download' 'open WebDAV upload')
+# Identity records one refusal for each transfer a withdrawal ended: a download and an upload on each Gateway replica.
+refusals() {
+    local count
+    count=$(sql fp_identity "SELECT count(*) FROM device_credential_event WHERE action='refuse' AND occurred_at>=to_timestamp($1)")
+    measure "refusals of open transfers recorded by Identity: $count"
+    [[ "$count" == $((2 * replicas)) ]] || fail "Identity recorded $count refusals for $((2 * replicas)) ended transfers"
+}
 
 browser signin
 configure_observer
@@ -203,6 +212,26 @@ report "$withdrawn" 0 "$contacts" 'last delegated proof issued'
 install_policy "$work/policy.json"
 pass 'every replica denied the withdrawn permission within five seconds of its commit and kept serving everything else'
 
+# The same for Files, with one open download and upload on each Gateway replica. The device credential stays valid.
+cp "$work/with-download.json" "$work/observer/replicas.json"
+head -c 201326592 /dev/zero >"$work/observer/download.bin"
+device=$(jq -r '"\(.device.username):\(.device.password)"' "$work/observer/replicas.json")
+curl -sf --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
+    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\""
+rm "$work/observer/download.bin"
+jq --arg actor "$actor" '.members[$actor].scopes.deny += ["org.fuzzypeanut.files.workspace"]' "$work/policy.json" >"$work/withdrawn.json"
+observe_start watch /state/samples.json
+install_policy "$work/withdrawn.json"
+sleep 8
+observe_stop
+withdrawn=$(sql fp_authorization "SELECT extract(epoch FROM max(occurred_at)) FROM policy_operator_journal WHERE actor='replica-test'")
+echo "MEASURE policy withdrawal of Files from one member" | tee -a "$results"
+report "$withdrawn" 0 "${files[@]}"
+refusals "$withdrawn"
+install_policy "$work/policy.json"
+jq 'del(.download)' "$work/with-download.json" >"$work/observer/replicas.json"
+pass 'every replica ended the open downloads and uploads within five seconds of the policy commit, and Identity recorded each'
+
 # 2. An administrator disables Contacts for the organization and enables it again.
 journal=$(sql fp_registry 'SELECT coalesce(max(id),0) FROM registry_journal')
 observe_start watch /state/samples.json
@@ -218,11 +247,6 @@ pass 'every Gateway replica stopped serving the disabled plugin within five seco
 
 # 3. Recovery of the administrator's account by the operator, with one open download and upload on each Gateway replica.
 cp "$work/with-download.json" "$work/observer/replicas.json"
-head -c 201326592 /dev/zero >"$work/observer/download.bin"
-device=$(jq -r '"\(.device.username):\(.device.password)"' "$work/observer/replicas.json")
-curl -sf --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
-    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\""
-rm "$work/observer/download.bin"
 observe_start watch /state/samples.json
 bash "$suite" recover-administrator >/dev/null
 sleep 8
@@ -231,8 +255,7 @@ recovered=$(sql fp_identity "SELECT extract(epoch FROM max(created_at)) FROM ide
 [[ -n "$recovered" ]] || fail 'Identity recorded no recovery'
 echo 'MEASURE operator recovery of the administrator account' | tee -a "$results"
 report "$recovered" 0 "${sessions[@]}" 'open WebDAV download' 'open WebDAV upload'
-refusals=$(sql fp_identity "SELECT count(*) FROM device_credential_event WHERE action='refuse' AND occurred_at>=to_timestamp($recovered)")
-((refusals >= 1 && refusals <= 2 * replicas)) || fail "Identity recorded $refusals refusals for one open download and one upload on each replica"
+refusals "$recovered"
 pass 'every replica refused the recovered account'"'"'s sessions, device credential, delegated proofs, open downloads and open uploads within five seconds of the commit, and none accepted them again'
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover

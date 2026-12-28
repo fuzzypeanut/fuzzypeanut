@@ -572,33 +572,54 @@ async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confi
     }
 }
 
-/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free, and
-/// one device cannot take them all.
+/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free. One
+/// device, one account with several devices, and one organization with several accounts can each take only a part.
 struct Streams {
     all: Arc<Semaphore>,
-    devices: Mutex<BTreeMap<Uuid, Weak<Semaphore>>>,
+    shares: Mutex<BTreeMap<Share, Weak<Semaphore>>>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Share {
+    Device(Uuid),
+    Account(Uuid),
+    Organization(String),
 }
 
 const STREAMS: usize = 64;
+const ORGANIZATION_STREAMS: usize = 48;
+const ACCOUNT_STREAMS: usize = 32;
 const DEVICE_STREAMS: usize = 16;
+
+impl Share {
+    fn limit(&self) -> usize {
+        match self {
+            Self::Device(_) => DEVICE_STREAMS,
+            Self::Account(_) => ACCOUNT_STREAMS,
+            Self::Organization(_) => ORGANIZATION_STREAMS,
+        }
+    }
+}
 
 impl Streams {
     fn new() -> Self {
-        Self { all: Arc::new(Semaphore::new(STREAMS)), devices: Mutex::new(BTreeMap::new()) }
+        Self { all: Arc::new(Semaphore::new(STREAMS)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    fn open(&self, device: Uuid) -> Result<Vec<OwnedSemaphorePermit>> {
-        let own = {
-            let mut devices = self.devices.lock().map_err(|_| UNAVAILABLE)?;
-            devices.retain(|_, slots| slots.strong_count() > 0);
-            devices.get(&device).and_then(Weak::upgrade).unwrap_or_else(|| {
-                let slots = Arc::new(Semaphore::new(DEVICE_STREAMS));
-                devices.insert(device, Arc::downgrade(&slots));
+    fn open(&self, device: Uuid, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
+        shares.retain(|_, slots| slots.strong_count() > 0);
+        let mut permits = Vec::with_capacity(4);
+        for share in [Share::Device(device), Share::Account(account), Share::Organization(organization.into())] {
+            let slots = shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let slots = Arc::new(Semaphore::new(share.limit()));
+                shares.insert(share, Arc::downgrade(&slots));
                 slots
-            })
-        };
-        let own = own.try_acquire_owned().map_err(|_| UNAVAILABLE)?;
-        Ok(vec![own, self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?])
+            });
+            permits.push(slots.try_acquire_owned().map_err(|_| UNAVAILABLE)?);
+        }
+        permits.push(self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?);
+        Ok(permits)
     }
 }
 
@@ -635,7 +656,8 @@ struct Transfer {
     _slots: Vec<OwnedSemaphorePermit>,
 }
 
-/// How long an authorized client may leave one chunk waiting before its transfer, and the slot it holds, end.
+/// How long an authorized client may leave one chunk waiting, or send nothing of an upload, before its transfer, and
+/// the slots it holds, end.
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Until when a transfer's authority was last confirmed. `None`: it ended.
@@ -1106,18 +1128,23 @@ mod tests {
     }
 
     #[test]
-    fn one_device_cannot_take_every_stream() {
-        let (streams, slow, other) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
-        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow).unwrap()).collect();
-        assert_eq!(streams.open(slow).err(), Some(UNAVAILABLE));
-        assert!(streams.open(other).is_ok());
+    fn no_device_account_or_organization_can_take_every_stream() {
+        let (streams, slow, member) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
+        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow, member, "one").unwrap()).collect();
+        assert_eq!(streams.open(slow, member, "one").err(), Some(UNAVAILABLE));
         held.pop();
-        held.push(streams.open(slow).unwrap());
-        // All devices together stay within the total, and what they release is available again.
-        while let Ok(slots) = streams.open(Uuid::new_v4()) { held.push(slots); }
+        held.push(streams.open(slow, member, "one").unwrap());
+        // More devices of the same account.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), member, "one") { held.push(slots); }
+        assert_eq!(held.len(), ACCOUNT_STREAMS);
+        // More accounts of the same organization.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "one") { held.push(slots); }
+        assert_eq!(held.len(), ORGANIZATION_STREAMS);
+        // A refused request keeps no slot, and another organization is still served, within the total.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "two") { held.push(slots); }
         assert_eq!(held.len(), STREAMS);
         held.clear();
         assert_eq!(streams.all.available_permits(), STREAMS);
-        assert!(streams.open(slow).is_ok());
+        assert!(streams.open(slow, member, "one").is_ok());
     }
 }
