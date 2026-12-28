@@ -8,7 +8,7 @@
 #   FP_RELEASE_URL       the release's source tree, served over HTTPS (ending in /); CURL_CA_BUNDLE for a test server
 #   FP_IMAGE_REGISTRY    optional: a stand-in registry holding the release's images (pull requests)
 #   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/,
-#                        other-index/ (A-28, A-33; only the dry-run has the test key that signs other-installer) and
+#                        other-index/, other-channel/, other-source/ (A-28, A-33; only the dry-run has the test key that signs other-installer) and
 #                        revoked-version/, an index that revokes the pinned versions (A-45, PRD 0040 R-11)
 #   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release), update-tampered/ and
 #                        update-other-installer/: update, its refusals and rollback (A-50 to A-52; pull requests)
@@ -34,6 +34,8 @@ pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
 # shellcheck source=tools/installer/tests/browser.sh
 source "$harness/browser.sh"
+# shellcheck source=tools/installer/tests/withhold.sh
+source "$harness/withhold.sh"
 state=$work/browser
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
@@ -129,7 +131,7 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
         local variant=$1 expected=$2 status=0
         curl -fsSL "${url}install.sh" | FP_RELEASE_URL="$FP_TEST_REFUSALS$variant/" FP_HOME="$work/refused-$variant" \
             FP_INSTALLER_DIR="$work/refused-installer" bash >"$work/$variant.log" 2>&1 || status=$?
-        cat "$work/$variant.log"
+        withhold <"$work/$variant.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/$variant.log" || { echo "$variant was not refused" >&2; exit 1; }
         [[ ! -e "$work/refused-$variant/runtime" && ! -e "$work/refused-$variant/state/initialized" ]]
         cluster_untouched || { echo "$variant changed the cluster" >&2; exit 1; }
@@ -137,8 +139,11 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
     [[ $(release_images) == 0 ]]
     refused tampered-suite 'suite.json from .* is not a release signed'
     refused other-installer 'suite.json from .* names another installer'
+    refused other-channel 'the release at .* cannot be used here. This is a stable release; a development release was expected'
     [[ $(release_images) == 0 ]] || { echo 'an image was loaded before suite.json was accepted' >&2; exit 1; }
     refused other-index 'the source index from .* is not signed by the official index key.* (INDEX_KEY_MISMATCH)'
+    refused other-source 'the source index from .* is fuzzypeanut-stable, but this installer belongs to fuzzypeanut-development'
+    pass "PRD 0095 A-3 ($target): a stable suite and a stable index, signed with this development release's own keys, were refused by their channel"
     # A-45 (R-11): an index, signed with the official index key, that revokes the versions suite.json pins.
     refused revoked-version 'the source index does not offer .* which suite.json pins (VERSION_REVOKED)'
     refused other-package 'the contacts package candidate differs from suite.json'
@@ -166,8 +171,10 @@ fi
 installer=$work/installer
 suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
-curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash 2>&1 | tee "$work/install.out"
+install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
+run_withheld "$work/install.out" install_line
 grep -q 'development release, not for production' "$work/install.out"
+grep -q 'Linux AMD64 (x86-64) only; ARM64 is not supported yet' "$work/install.out"
 grep -q 'installed with all seven applications' "$work/install.out"
 version=$(cat "$installer/tools/installer/RELEASE")
 plan=$FP_HOME/verified-plan/plan.json
@@ -432,8 +439,8 @@ mkdir "$work/no-network"
 printf '#!/bin/sh\necho "curl $*" >>%q\nexit 7\n' "$work/curl.log" >"$work/no-network/curl"
 chmod 0755 "$work/no-network/curl"
 since=$(date +%s)
-PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" FP_INSTALLER_DIR="$work/installer-mirror" \
-    bash "$mirror/install.sh" 2>&1 | tee "$work/mirror.out"
+run_withheld "$work/mirror.out" env PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" \
+    FP_INSTALLER_DIR="$work/installer-mirror" bash "$mirror/install.sh"
 grep -q 'installed with all seven applications' "$work/mirror.out"
 [[ ! -s "$work/curl.log" ]] || { cat "$work/curl.log" >&2; exit 1; }
 no_pulls "$since"

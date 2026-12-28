@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(mktemp -d /tmp/fp-audit-blackbox.XXXXXXXX)
 project="fp-audit-$(basename "$root" | cut -d . -f 2 | tr '[:upper:]' '[:lower:]')"
 export FP_SECRETS_DIR="$root"
-postgres=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+postgres=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
 cleanup() {

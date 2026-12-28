@@ -216,20 +216,27 @@ case "${1:-}" in
     ;;
   browser)
     # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
-    # separate fresh fixture run; K3s, plugin admission and other modes stay with their own gates.
+    # separate fresh fixture run. The provider modes run again with the Gateway and the OIDC adapters on Restricted
+    # K3s (PRD 0019); plugin admission and other modes stay with their own gates.
     # The Gateway accepts account and provider administration only on the administrative origin.
-    build_provider
-    for component in identity authorization gateway oidc-wrapper audit; do
-      build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
-    done
-    build . components/registry/Dockerfile fp-ci-registry:local
-    build . components/shell/Dockerfile fp-ci-shell:local --build-arg FP_GATEWAY_IMAGE=fp-ci-gateway:local
-    docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-    mkdir "$work/wheels"
-    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$provider/tests:/tests:ro" -v "$work/wheels:/wheels" \
-      "$python" python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
-      --require-hashes -r /tests/rust-requirements.lock --dest /wheels
-    export FP_TEST_WHEELS="$work/wheels" FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_TEST_SHELL_IMAGE=fp-ci-shell:local \
+    # CI runs "browser images" and "browser tests" as two steps with their own limits. Without a second word both run.
+    [[ "$default_app" =~ ^(|images|tests)$ ]]
+    wheels="${RUNNER_TEMP:-$work}/shell-browser-wheels"
+    if [[ "$default_app" != tests ]]; then
+      build_provider
+      for component in identity authorization gateway oidc-wrapper audit; do
+        build "components/$component" "components/$component/Dockerfile" "fp-ci-$component:local"
+      done
+      build . components/registry/Dockerfile fp-ci-registry:local
+      build . components/shell/Dockerfile fp-ci-shell:local --build-arg FP_GATEWAY_IMAGE=fp-ci-gateway:local
+      docker build -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      mkdir "$wheels"
+      docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$provider/tests:/tests:ro" -v "$wheels:/wheels" \
+        "$python" python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+        --require-hashes -r /tests/rust-requirements.lock --dest /wheels
+    fi
+    if [[ "$default_app" == images ]]; then exit 0; fi
+    export FP_TEST_WHEELS="$wheels" FP_TEST_BROWSER_IMAGE=fp-ci-browser:local FP_TEST_SHELL_IMAGE=fp-ci-shell:local \
       FP_TEST_AUTH_IMAGE=fp-ci-fp-auth:local FP_TEST_IDENTITY_IMAGE=fp-ci-identity:local \
       FP_TEST_AUTHORIZATION_IMAGE=fp-ci-authorization:local FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local \
       FP_TEST_OIDC_IMAGE=fp-ci-oidc-wrapper:local FP_TEST_AUDIT_IMAGE=fp-ci-audit:local
@@ -245,10 +252,13 @@ case "${1:-}" in
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_INSTALL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1 FP_TEST_FEDERATED_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1' \
-        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1'; do
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1' \
+        'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1' \
+        'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1'; do
       echo "::group::Browser suite ${modes:-default}"
       # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
       if ! env $modes bash components/shell/tests/run-browser.sh; then failed+=("${modes:-default}"); fi

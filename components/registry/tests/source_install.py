@@ -36,6 +36,7 @@ SOURCE = "household"
 KEY_ID = "org.example.install-key"
 ADMIN = Ed25519PrivateKey.generate()
 ACTIVATOR = Ed25519PrivateKey.generate()
+GATEWAY = Ed25519PrivateKey.generate()
 CONTROLLER = Ed25519PrivateKey.generate()
 WORK = s.WORK / "install"
 WORK.mkdir(exist_ok=True)
@@ -119,6 +120,31 @@ def post(path, command, kind, organization):
             return response.status, json.load(response)
     except urllib.error.HTTPError as failure:
         return failure.code, json.load(failure)
+
+
+def route_status(plugin):
+    """Use the Gateway's signed route lookup and its two-second CHECK_TIMEOUT."""
+    path = f"/api/v1/plugins/{plugin}"
+    now = int(time.time())
+    claims = {"iss": "fixture-route-reader", "sub": "fixture-route-reader", "aud": "fp.registry",
+              "scope": "registry:resolve-route", "org": ORG, "request": "GET",
+              "fence": hashlib.sha256(path.encode()).hexdigest(), "iat": now, "exp": now + 4}
+    content = ".".join(s.encoded(json.dumps(part).encode()) for part in ({"alg": "EdDSA", "kid": "default"}, claims))
+    token = content + "." + s.encoded(GATEWAY.sign(content.encode()))
+    body = json.dumps({"organization": ORG, "method": "GET", "path": path}).encode()
+    request = urllib.request.Request(f"{ORIGIN}/internal/v1/registry/routes/resolve", body, {
+        "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    started = time.monotonic()
+    try:
+        with urllib.request.urlopen(request, context=client, timeout=2) as response:
+            json.load(response)
+            status = response.status
+    except urllib.error.HTTPError as failure:
+        status = failure.code
+    elapsed = time.monotonic() - started
+    assert elapsed < 2, (plugin, status, elapsed)
+    print(f"MEASURE signed route lookup for {plugin} returned {status} in {elapsed*1000:.1f} ms")
+    return status
 
 
 def controller(path, organization, request, fence, *, key=None, scope=None):
@@ -241,6 +267,7 @@ def current(request):
 
 
 s.catalog("migrate")
+s.catalog("controller-key", "admit-gateway", "fixture-route-reader", ORG, "default", pem(GATEWAY, WORK / "gateway.pub"))
 s.catalog("controller-key", "admit-admin", "fixture-install-admin", ORG, "default", pem(ADMIN, WORK / "admin.pub"))
 s.catalog("controller-key", "admit-activator", "fixture-install-activator", ORG, "default",
           pem(ACTIVATOR, WORK / "activator.pub"))
@@ -445,6 +472,21 @@ try:
     print("PASS a plugin needing a database and an administrator secret is approved with its inputs; only the "
           "admitted controller holding the fence takes the sealed value, and delivery deletes it")
 
+    # Review the very same staged and signed packages as admitted candidates in a second fixture
+    # organization, before any approval. Their available-source and admitted summaries must agree.
+    review_org = "org-review"
+    s.catalog("controller-key", "admit-admin", "fixture-install-admin", review_org, "default", WORK / "admin.pub")
+    for candidate in (notes.candidate, heavy.candidate):
+        sql("INSERT INTO registry_admission(organization,candidate,architecture,actor) VALUES (%s,%s,'amd64',%s)",
+            (review_org, candidate, ACTOR))
+    status, admitted = post("catalog/install", {}, "catalog-install", review_org)
+    assert status == 200 and admitted["installations"] == [], admitted
+    assert {pkg["candidate"]: pkg["providers"] for pkg in admitted["packages"]} == {
+        notes.candidate: summary["providers"], heavy.candidate: ledger["providers"]}
+    status, unrelated = post("catalog/install", {"operation":"upgrade"}, "catalog-install", review_org)
+    assert status == 200 and unrelated["packages"] == [], unrelated
+    print("PASS signed provider declarations match across release reviews and stay scoped to eligible packages")
+
     # Owner decision 2026-12-12: advancing the organization generation carries the intents of every plugin whose
     # approval did not change. The upgrade of Notes stays executable after Ledger's install advanced the generation;
     # Notes 1.0.0, whose own approval the upgrade replaced, stays fenced.
@@ -459,7 +501,11 @@ try:
     reader = package("org.example.reader", "1.0.0", dependencies=[dict(dependency, optional=False)])
     report = package("org.example.report", "1.0.0", dependencies=[
         {"id": reader.manifest["id"], "range": ">=1.0.0 <2.0.0", "optional": False}])
-    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report], serial=3,
+    # Ten mandatory consumers including the two-hop Report. Optional Beta must retain its route.
+    readers = [package(f"org.example.reader{i}", "1.0.0", dependencies=[dict(dependency, optional=False)])
+               for i in range(8)]
+    current_packages = [notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, *readers]
+    write_index(current_packages, serial=3,
                 revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
     sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
     assert refresh()
@@ -605,13 +651,43 @@ try:
         activate(request)
         return package.manifest["id"]
 
+    # A published or approved provider alone cannot satisfy a required dependency.
+    # Refuse the installation without an approval or intent, then retry the same
+    # signed consumer below once its provider has actually activated.
+    status, reviewed = review(reader)
+    assert status == 200, reviewed
+    premature = confirm("install", reader, reviewed)
+    request = premature["requestId"]
+    before = sql("SELECT coalesce(max(generation), 0) FROM registry_organization WHERE organization=%s", (ORG,))
+    assert call(premature) == (200, {"requestId": request, "accepted": True})
+    state = until(lambda: (request_state(request) or {}).get("state") in ("pending", "refused")
+                  and request_state(request), "the missing provider refusal")
+    assert state["state"] == "refused" and state["code"] == "DEPENDENCY_MISSING", state
+    assert sql("SELECT coalesce(max(generation), 0) FROM registry_organization WHERE organization=%s", (ORG,)) == before
+    assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s",
+                   (ORG, reader.manifest["id"]))
+    assert not sql("SELECT 1 FROM registry_intent WHERE organization=%s AND request_id=%s", (ORG, request))
+    print("PASS a consumer needs its active provider and a refused attempt writes no approval or intent")
+
     activate(pair[0]["requestId"])
     activate(pair[1]["requestId"])
     target = alpha.manifest["id"]
     optional = beta.manifest["id"]
     dependent = install_dependent(reader)
     indirect = install_dependent(report)
-    chain = {target, dependent, indirect}
+    siblings = [install_dependent(pkg) for pkg in readers]
+    chain = {target, dependent, indirect, *siblings}
+    assert route_status(dependent) == route_status(indirect) == 200
+
+    # The confirmation uses the same organization catalog and generation as the disable command.
+    status, catalog = post("catalog/administration", {}, "catalog-admin", ORG)
+    assert status == 200, catalog
+    affected = {p["pluginId"]: p["requiredBy"] for p in catalog["plugins"]}
+    assert affected[target] == sorted([dependent, indirect, *siblings]), affected
+    assert affected[dependent] == [indirect]
+    assert affected[indirect] == affected[optional] == []
+    assert post("catalog/administration", {}, "catalog-admin", "another-org")[0] == 403
+    print("PASS disablement shows required dependents in this organization and omits optional users")
 
     def visible(db):
         return {row[0] for row in db.execute("SELECT plugin FROM registry_browser_applications WHERE organization=%s",
@@ -625,24 +701,80 @@ try:
         assert not chain.intersection(visible(db)) and optional in visible(db)
         db.rollback()
         assert chain | {optional} <= visible(db)
+    # The provider's own signed upgrade range accepts 1.0.0. Reader requires Alpha <2.0.0:
+    # the Registry must reject the upgrade before changing approvals or losing any live route.
+    future = package(target, "2.0.0")
+    write_index([*current_packages, future], serial=4,
+                revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer(target)["version"] == future.version, "the provider upgrade", timeout=240)
+    status, reviewed = review(future)
+    assert status == 200, reviewed
+    command = confirm("upgrade", future, reviewed)
+    request = command["requestId"]
     generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+    assert catalog["generation"] == generation
+    assert call(command) == (200, {"requestId": request, "accepted": True})
+    state = until(lambda: (request_state(request) or {}).get("state") in ("pending", "refused")
+                  and request_state(request), "the upgrade outside the consumer's range")
+    assert state["state"] == "refused" and state["code"] == "DEPENDENCY_MISSING", state
+    assert offer(target)["installedVersion"] == alpha.version
+    assert current(pair[0]["requestId"]) and executable(pair[0]["requestId"])
+    with connect(s.urls["runtime"]) as db:
+        assert chain | {optional} <= visible(db)
+    print("PASS upgrading beyond a required consumer's range leaves the provider and dependents serving")
     generation = s.catalog("revoke-approval", ORG, target, generation)["generation"]
     with connect(s.urls["runtime"]) as db:
         assert not chain.intersection(visible(db)) and optional in visible(db)
         assert not db.execute("SELECT 1 FROM registry_serving_activation WHERE organization=%s AND plugin=%s",
                               (ORG, dependent)).fetchall()
+    assert route_status(dependent) == route_status(indirect) == 404
+    assert route_status(optional) == 200
+    print("PASS signed route lookup with ten mandatory consumers stays within the Gateway deadline")
     assert sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, dependent))
     print("PASS provider loss withdraws direct and transitive dependents without removing approvals or optional users")
     removal = {"plugin": target, "requestId": str(uuid.uuid4()), "generation": generation}
     assert post("catalog/administration", {"uninstall": {"target": "compose", "change": removal}},
                 "catalog-admin", ORG) == (409, {"code": "DEPENDENCY_IN_USE"})
+    generation = s.catalog("revoke-approval", ORG, indirect, generation)["generation"]
+
+    # The dialogs name what blocks an uninstallation: also disabled plugins, which no longer appear as required dependents.
+    def named(*packages):
+        return sorted(({"pluginId": p.manifest["id"], "name": p.manifest["name"]} for p in packages),
+                      key=lambda item: item["pluginId"])
+
+    def blockers():
+        status, disabled = post("catalog/administration", {"uninstall": {"target": "compose"}}, "catalog-admin", ORG)
+        assert status == 200, disabled
+        return {p["pluginId"]: p["dependents"] for p in disabled["plugins"]}
+
+    status, catalog = post("catalog/administration", {}, "catalog-admin", ORG)
+    assert status == 200, catalog
+    shown = {p["pluginId"]: (p["requiredBy"], p["disabledDependents"]) for p in catalog["plugins"]}
+    assert shown[dependent] == ([], named(report)), shown
+    assert shown[siblings[0]] == shown[optional] == ([], [])
+    assert blockers()[target] == named(reader, *readers)
+    assert post("catalog/administration", {"uninstall": {"target": "compose"}}, "catalog-admin", "another-org")[0] == 403
+    print("PASS disablement names disabled dependents of an approved plugin in this organization")
     generation = s.catalog("revoke-approval", ORG, dependent, generation)["generation"]
     s.catalog("uninstall-retain", ORG, target, "remove-provider", "compose", generation, error="DEPENDENCY_IN_USE")
     assert not sql("SELECT 1 FROM registry_uninstall WHERE organization=%s AND plugin=%s", (ORG, target))
-    s.catalog("revoke-approval", ORG, indirect, generation)
+    for plugin in siblings:
+        generation = s.catalog("revoke-approval", ORG, plugin, generation)["generation"]
+    names = blockers()
+    assert names[target] == named(reader, *readers), names
+    assert names[dependent] == named(report)
+    assert names[indirect] == []
+    for plugin in siblings:
+        uninstall(plugin, f"remove-{plugin}")
     uninstall(indirect, "remove-indirect")
+    names = blockers()
+    assert names[target] == named(reader) and names[dependent] == [], names
     uninstall(dependent, "remove-consumer")
+    assert blockers()[target] == []
     uninstall(target, "remove-provider")
+    print("PASS the uninstall catalog names exactly the direct dependents that are not uninstalled yet")
     assert current(pair[1]["requestId"])
     print("PASS required dependencies block uninstall until the disabled consumer is uninstalled; "
           "optional dependencies and retained history do not")
@@ -654,7 +786,7 @@ try:
     source = until(lambda: next((item for item in listed()["sources"] if item["name"] == SOURCE
                                          and item["refresh"]["state"] == "refused"), None),
                    "the refused refresh", timeout=240)
-    assert source["serial"] == 3 and source["refresh"]["code"], source
+    assert source["serial"] == 4 and source["refresh"]["code"], source
     assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
     print("PASS a refused refresh keeps the previous verified index and shows its code")
 

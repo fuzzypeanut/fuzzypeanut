@@ -1,7 +1,9 @@
 <script lang="ts">
   import {onMount} from 'svelte'
+  import {dependencyError} from './dependency-error'
   import {administration, ApiError, type ApplicationActions, type AvailablePlugin, type AvailablePlugins,
     type InstallReview} from '../../sdk-typescript/src/index'
+  import ProviderReview from './ProviderReview.svelte'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
@@ -56,7 +58,7 @@
     STALE_GENERATION: 'The catalog changed meanwhile. Review the plugin again.',
     REVIEW_REQUIRED: 'Review the plugin again.',
   }
-  const explain = (code?: string | null) => (code && codes[code]) || (code ? `Refused (${code}).` : 'Refused.')
+  const explain = (code?: string | null) => dependencyError(code) || (code && codes[code]) || (code ? `Refused (${code}).` : 'Refused.')
   const busyStates = new Set(['queued', 'fetching', 'installing', 'pending', 'submitted', 'running'])
   let progressing = $derived(!!view && (view.requests.some(request => busyStates.has(request.state))
     || view.sources.some(source => source.refresh && ['queued', 'refreshing'].includes(source.refresh.state))))
@@ -262,31 +264,7 @@
             <p>Service <code>{service.id}</code>{service.database ? ' · own database' : ''}{service.audit ? ' · writes audit records' : ''}</p>
           {/each}
         </details>
-        {#each review.providers ?? [] as provider (provider.id)}
-          <fieldset>
-            <legend>Capability provider</legend>
-            <p><code>{provider.capability}</code> · {provider.version}</p>
-            <p>Installing this package does not select it as the active provider.</p>
-            <p>Declared support <code>{provider.supportedFeatures.join(', ') || 'None listed'}</code></p>
-            <p>Unsupported features <code>{provider.unsupportedFeatures.join(', ') || 'None listed'}</code></p>
-            <p>Available scopes {provider.scopes.join(', ')}</p>
-            <p>Deployment targets {provider.deploymentTargets.map(target => target === 'helm' ? 'Helm' : 'Compose').join(', ')}</p>
-            <p>Migration {provider.migration === 'stateful' ? 'includes stored data' : 'covers configuration only'}</p>
-            <details>
-              <summary>Provider contracts</summary>
-              <p>Provider <code>{provider.id}</code> · Service <code>{provider.service}</code></p>
-              <p>Contract range <code>{provider.contractRange}</code></p>
-              <p>Permissions <code>{provider.permissions.join(', ') || 'None listed'}</code></p>
-              <p>Configuration <code>{provider.configurationSchema.path}</code> · <code>{provider.configurationSchema.digest}</code></p>
-              {#if provider.exportContract}
-                <p>Export <code>{provider.exportContract.path}</code> · <code>{provider.exportContract.digest}</code></p>
-              {/if}
-              {#if provider.importContract}
-                <p>Import <code>{provider.importContract.path}</code> · <code>{provider.importContract.digest}</code></p>
-              {/if}
-            </details>
-          </fieldset>
-        {/each}
+        <ProviderReview providers={review.providers} />
         {#if review.permissions.length}
           <fieldset disabled={busy || !!confirmation}>
             <legend>Plugin permissions</legend>

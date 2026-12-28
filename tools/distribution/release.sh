@@ -26,8 +26,8 @@ umask 022
 cd "$(dirname "$0")/../.."
 repo=$PWD
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-# ORAS 1.4.0 (multi-architecture index).
-oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+# ORAS 1.5.0 (multi-architecture index).
+oras_image=ghcr.io/oras-project/oras@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
 staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
 official_registry=ghcr.io/fuzzypeanut
 # Install order of suite.sh: capability providers before their consumers.
@@ -74,6 +74,9 @@ verify_file() {
 }
 load_keys() {
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
+    # Only development releases are made here. Stable ones need the separate keys, gates and owner approval of PRD 0095.
+    [[ "$(jq -er .channel "$official")" == development ]] ||
+        fail 'This script makes only development releases; the release description names another channel'
     [[ -f "$keys/publisher/publisher.key" && -f "$keys/index/index.key" ]] || fail 'FP_RELEASE_KEYS lacks a key'
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
@@ -94,6 +97,9 @@ verify_index() {
     summary=$(registry_tool -v "$1:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint")
     [[ "$(jq -r '.serial, .expired' <<<"$summary" | paste -sd' ')" == "$2 false" ]] ||
         fail "The signed index does not have serial $2: $summary"
+    # The Registry knows an index only by its key; its name says which channel it is of (PRD 0095 R-4).
+    [[ "$(jq -r .source.name "$1")" == "$(jq -er .source.name "$official")" ]] ||
+        fail 'The index is not the one official-release.json names'
 }
 # Searches every output for the private keys themselves (A-7).
 no_key_material() {
@@ -271,7 +277,8 @@ stage() {
 
     say 'Building and signing the installer bundle and install.sh (R-14)'
     # The bundle carries the official-release.json this release is signed against (the committed one on main) and
-    # tools/installer/RELEASE, its version, which makes its suite.sh install this release (increment 4).
+    # tools/installer/RELEASE, its version, which makes its suite.sh install this release (increment 4), and
+    # tools/installer/ARCHITECTURES, the platforms it was built for (PRD 0095 R-16).
     # FP_TARGET=helm also applies the deployment controller's admission policy, so the bundle carries it (increment 5).
     git archive --format=tar HEAD -- tools/installer tools/distribution/release-keys.py components/deploy \
         components/deployment-controller/kubernetes/connected-admission.yaml LICENSE NOTICE \
@@ -280,9 +287,10 @@ stage() {
     mkdir -p "$out/installer-release/tools/installer"
     cp "$official" "$out/installer-release/tools/installer/official-release.json"
     printf '%s\n' "$suite_version" >"$out/installer-release/tools/installer/RELEASE"
+    printf '%s\n' "$release_arches" >"$out/installer-release/tools/installer/ARCHITECTURES"
     # A chart packaged on its own must retain the installer's attributions.
     # Select the chart directories and both originals from the same Git archive.
-    local chart extra=(tools/installer/official-release.json tools/installer/RELEASE)
+    local chart extra=(tools/installer/official-release.json tools/installer/RELEASE tools/installer/ARCHITECTURES)
     tar -xf "$out/installer.tar" -C "$out/installer-release" --wildcards LICENSE NOTICE 'components/deploy/helm/*/Chart.yaml'
     for chart in "$out"/installer-release/components/deploy/helm/*/Chart.yaml; do
         chart=${chart%/Chart.yaml}
@@ -295,10 +303,12 @@ stage() {
     gzip -9n <"$out/installer.tar" >"$out/site/fuzzypeanut-installer.tar.gz"
     rm -rf "$out/installer.tar" "$out/installer-release"
     py -c 'import sys; from pathlib import Path
-template, url, version, pem = sys.argv[1:]
+template, url, version, pem, notice, architectures = sys.argv[1:]
 text = Path(template).read_text().replace("@FP_RELEASE_URL@", url).replace("@FP_RELEASE_VERSION@", version)
+text = text.replace("@FP_RELEASE_NOTICE@", notice).replace("@FP_RELEASE_ARCHITECTURES@", architectures)
 sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip()))' \
         tools/installer/install.sh.in "$(jq -er .source.url "$official")" "$suite_version" "$out/publisher.pem" \
+        "$(jq -er .notice "$official")" "$release_arches" \
         >"$out/site/install.sh"
     for file in fuzzypeanut-installer.tar.gz install.sh; do
         bash tools/distribution/sign-suite-candidate.sh "$out/site/$file" "$keys/publisher/publisher.key" >"$out/site/$file.sig"
@@ -319,7 +329,7 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
     py tools/distribution/assemble-suite.py "${scope[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
     bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
     for arch in "${architectures[@]}"; do
-        bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" >/dev/null
+        bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
     done
     [[ "$(jq -r .channel "$out/site/suite.json")" == development ]] || fail 'suite.json is not marked development'
     no_key_material "$out" "$artifacts"
@@ -359,7 +369,7 @@ publish() {
     [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || to=(--to-plain-http)
     for entry in "${pending[@]}"; do
         read -r name tag digest <<<"$entry"
-        oras cp -r --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
+        oras cp --include-referrers --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
         printf '    %s/%s:%s %s\n' "$destination" "$name" "$tag" "$digest"
     done
     tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")
@@ -389,7 +399,7 @@ resign() {
     [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail 'source:dev holds no source tree'
     # The published release's own Registry, from its verified suite.json, signs and verifies the new index.
     arch=$(docker version --format '{{.Server.Arch}}')
-    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" >/dev/null
+    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
     registry_image=$(jq -er --arg arch "$arch" '.platforms[$arch].images.registry' "$out/pulled/site/suite.json")
     registry_image=$destination/${registry_image#"$official_registry/"}
     docker pull -q "$registry_image" >/dev/null

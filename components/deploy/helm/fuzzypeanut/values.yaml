@@ -2,7 +2,7 @@
 # Set the corresponding label only on approved workload templates.
 services:
   postgres:
-    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     secretName: fp-postgres
     uid: 999
     command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
@@ -15,8 +15,10 @@ services:
     probe: ["pg_isready","-h","127.0.0.1","-U","postgres"]
     dataPath: /var/lib/postgresql
     storage: 5Gi
-    memory: 512Mi
-    cpu: "1"
+    # The limit covers many concurrent editors (compose.yaml has the reason); the request is the idle need.
+    memory: 1536Mi
+    memoryRequest: 512Mi
+    cpu: "2"
   rabbitmq:
     image: rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7
     secretName: fp-rabbitmq

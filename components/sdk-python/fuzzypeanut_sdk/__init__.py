@@ -2,6 +2,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from http.client import HTTPException
 import json
+import re
 import ssl
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -41,6 +42,16 @@ def is_canonical_api_path(path: str) -> bool:
     return (raw.startswith("/api/v1/") and "%" not in raw and "#" not in path and "\\" not in path
             and not any(ord(character) <= 32 or ord(character) == 127 for character in path)
             and all(part not in ("", ".", "..") for part in raw[1:].split("/")))
+
+
+def capability_path(capability: str, major: int, suffix: str = "") -> str:
+    """The address of a capability's current provider, which the platform resolves on every request."""
+    path = f"/api/v1/capabilities/{capability}/v{major}{suffix}"
+    if (not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", capability) or len(capability) > 128
+            or type(major) is not int or not 1 <= major <= 4294967295 or suffix and not suffix.startswith("/")
+            or not is_canonical_api_path(path)):
+        raise ValueError("A capability ID, a major version and an absolute suffix are required")
+    return path
 
 
 class Client:
@@ -122,12 +133,15 @@ def api_error(status: int, raw: bytes, mutation: bool) -> ApiError:
     return ApiError(status, code, request_id)
 
 
+def capability_availability(name: str, effective: Sequence[CapabilityStatus]) -> CapabilityAvailability | None:
+    """Return the agreed current status, or None for missing or conflicting reports."""
+    reports = {status.availability for status in effective if status.capability == name}
+    return reports.pop() if len(reports) == 1 else None
+
+
 def allows_optional_contribution(
     required: Sequence[str], effective: Sequence[CapabilityStatus]
 ) -> bool:
     """Require a current available decision for each optional capability."""
-    available = {status.capability for status in effective
-                 if status.availability == CapabilityAvailability.AVAILABLE}
-    blocked = {status.capability for status in effective
-               if status.availability != CapabilityAvailability.AVAILABLE}
-    return all(capability in available and capability not in blocked for capability in required)
+    return all(capability_availability(name, effective) == CapabilityAvailability.AVAILABLE
+               for name in required)

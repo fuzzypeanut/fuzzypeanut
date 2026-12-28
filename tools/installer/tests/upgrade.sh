@@ -3,20 +3,25 @@
 # and seeds synthetic data with that revision's own browser test, then qualifies on that one installation:
 #   1. an update that fails after its backup (a new image withdrawn once the backup exists) rolls back automatically,
 #      keeping a write acknowledged while the new images were building, before maintenance began;
-#   2. an update interrupted during maintenance (after retirement for the Contacts bump) blocks start,
+#   2. an update interrupted during maintenance (after retiring the dependent applications) blocks start,
 #      and rerunning update restores the prior installation;
 #   3. an update to this checkout keeps the account and every write, and every application opens, after the
 #      installation's index key was replaced: the update configures the new index key's fingerprint (PRD 0040 R-11);
 #   4. rollback and restore refuse before stopping or deleting anything when an image they need is missing or the
 #      backup belongs to another revision, leaving the running installation and its data untouched;
-#   5. rollback returns to the earlier revision with its data.
+#   5. rollback returns to the earlier revision with its data;
+#   6. PRD 0055: an update that declares new application inputs needs them approved, and Contacts reaches import
+#      sources only while the operator allows it (contacts-migration-update.sh).
 #
-#   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION
+#   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION|providers
+#
+# With 'providers' (PRD 0043) the earlier revision is this checkout and the target only bumps the Contacts and Files
+# releases, so the update must replace both and restore their four required consumers from unchanged packages.
 #
 # Decision Q8 (PRD 0031): an installation made before the default applications were installed from the local source is
 # not updated in place, so when BASE_REVISION predates that switch the qualification is rebaselined: the earlier
-# revision is this checkout and the update target is a disposable commit on top of it that only bumps the Contacts
-# release. The results then say REBASELINED; such a run is not evidence of upgrading from BASE_REVISION.
+# revision is this checkout and the update target is a disposable commit on top of it that only bumps the Contacts and Files
+# releases. The results then say REBASELINED; such a run is not evidence of upgrading from BASE_REVISION.
 #
 # PRD 0040 R-12: an installation whose applications run under the earlier org.example namespace is not updated in
 # place either. When BASE_REVISION installs that namespace, the qualification first installs it, seeds data and checks
@@ -25,7 +30,8 @@
 # Destroys the installation it creates; never run it against an installation you want to keep.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-base=${1:?Usage: upgrade.sh BASE_REVISION}
+source tools/installer/tests/provider-update.sh
+base=${1:?Usage: upgrade.sh BASE_REVISION|providers}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
@@ -87,9 +93,12 @@ earlier="$work/earlier"
 target="$work/target"
 trap 'git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
 rebaseline=
-if ! git show "$base:$suite" | grep -q '^source_applications()'; then
+if [[ "$base" == providers ]]; then
+    rebaseline='PRD 0043: from this checkout to Contacts and Files release bumps, not from an earlier revision'
+    printf 'REBASELINED upgrading from this checkout to Contacts and Files release bumps on top of it (PRD 0043)\n' | tee -a "$results"
+elif ! git show "$base:$suite" | grep -q '^source_applications()'; then
     rebaseline='decision Q8: from this checkout, not from the base revision'
-    printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
+    printf 'REBASELINED %s predates installing the applications from the local source (PRD 0031, decision Q8); upgrading from this checkout to Contacts and Files release bumps on top of it instead\n' \
         "$(git rev-parse --short=12 "$base")" | tee -a "$results"
 elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
     # PRD 0040 R-12: install the base revision's org.example applications and prove that update refuses them.
@@ -120,20 +129,17 @@ elif git show "$base:$suite" | grep -q 'plugin="org\.example\.\$1"'; then
     docker images --format '{{.Repository}}:{{.Tag}}' | { grep -x "fuzzypeanut-.*:$old" || true; } | xargs -r docker rmi >/dev/null || true
     if [[ ${FP_CI_RECLAIM_BUILD_CACHE:-} == 1 ]]; then docker builder prune -af >/dev/null; df -h "$(dirname "$FP_HOME")" | tail -1; fi
     rebaseline='PRD 0040 R-12: from this checkout, not from the org.example base revision'
-    printf 'REBASELINED %s installs the applications under org.example (PRD 0040 R-12); upgrading from this checkout to a Contacts release bump on top of it instead\n' \
+    printf 'REBASELINED %s installs the applications under org.example (PRD 0040 R-12); upgrading from this checkout to Contacts and Files release bumps on top of it instead\n' \
         "$old" | tee -a "$results"
 fi
 if [[ -n "$rebaseline" ]]; then
     base=HEAD
     git worktree add -q --detach "$target" HEAD
-    # Contacts' version is in the pinned suite manifest (PRD 0052 R-6).
+    # Provider versions are in the pinned suite manifest (PRD 0052 R-6).
     manifest=compat/suite.json
-    release=$(jq -r '.components[] | select(.id == "org.fuzzypeanut.contacts") | .version' "$manifest")
-    [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] || { echo "Cannot read the Contacts release from $manifest" >&2; exit 1; }
-    jq --arg version "${release%.*}.$(( ${release##*.} + 1 ))" \
-        '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) = $version' "$manifest" >"$work/suite.json"
+    bump_providers "$manifest" >"$work/suite.json"
     cp "$work/suite.json" "$target/$manifest"
-    git -C "$target" -c user.name=qualification -c user.email=qualification@invalid commit -q -a -m 'Qualification: bump the Contacts release'
+    git -C "$target" -c user.name=qualification -c user.email=qualification@invalid commit -q -a -m 'Qualification: bump the Contacts and Files releases'
     current=$target
     suite="$target/$suite"
 fi
@@ -177,13 +183,13 @@ browser "$earlier" signin
 verify_all "$earlier"
 pass "an update that failed after its backup rolled back to $old automatically with every write acknowledged before maintenance"
 
-# 2. Stop after the provider and consumer have both been retired in the controlled
-# Contacts upgrade. An arbitrary earlier revision need not require any replacement.
+# 2. Stop after the providers and required consumers have been retired in the controlled
+# Contacts and Files upgrade. An arbitrary earlier revision need not require any replacement.
 log="$evidence/update-interrupted.out"
 setsid bash "$suite" update >"$log" 2>&1 &
 updating=$!
 if [[ "$current" == "$target" ]]; then
-    await 3600 'the retirement of Calendar and Contacts' grep -q 'Retired the affected applications and retained their data' "$log"
+    await 3600 'the retirement of both providers and their consumers' grep -q 'Retired the affected applications and retained their data' "$log"
 else
     await 3600 'the platform migrations' grep -qx "$new" "$FP_HOME/tag"
 fi
@@ -231,12 +237,12 @@ fi
 grep -qx INDEX_KEY_MISMATCH "$work/index-refused.err"
 pass 'an index signed with a new index key is refused with INDEX_KEY_MISMATCH against the fingerprint the installation configured'
 
-# 3. The update. The Contacts-only bump must preserve Calendar's exact signed package.
+# 3. The update. The provider bumps must preserve all four consumer packages.
 if [[ "$current" == "$target" ]]; then
     bash "$earlier/tools/installer/suite.sh" status >/dev/null
     mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
     [[ -n "$mail_fence" ]]
-    calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
+    consumer_digests=$(consumer_packages)
 fi
 started=$(date +%s)
 bash "$suite" update | tee "$evidence/update.out"
@@ -259,11 +265,8 @@ bash tools/installer/tests/input-key.sh "$FP_HOME/runtime" "$(sed -n "s/^python_
 if [[ "$current" == "$target" ]]; then
     bash "$suite" status >/dev/null
     [[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
-    [[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
-    grep -q '^    contacts -> ' "$evidence/update.out"
-    grep -q '^    calendar -> ' "$evidence/update.out"
-    [[ $(grep -c '^    [a-z]* -> ' "$evidence/update.out") == 2 ]]
-    pass 'a Contacts-only version bump replaced Contacts and its required consumer Calendar, retained their data and left unrelated apps alone'
+    check_provider_update "$evidence/update.out" "$consumer_digests"
+    pass 'provider bumps replaced Contacts and Files and all four required consumers, retained their data and left unrelated apps alone'
 fi
 bash "$suite" update | grep -q 'Already up to date'
 pass 'rerunning update on an updated installation changed nothing'
@@ -310,6 +313,18 @@ bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
 pass "rollback returned the installation to $old with the account and data from before the update"
+
+# 6. Newly declared inputs, from the earlier revision again.
+data_intact() {
+    local checkout=${1%/tools/installer/suite.sh}
+    bash "$1" health
+    browser "$checkout" signin
+    verify_all "$checkout"
+}
+# shellcheck source=tools/installer/tests/contacts-migration-update.sh
+source tools/installer/tests/contacts-migration-update.sh
+trap 'migration_cleanup; git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
+contacts_migration_update "$earlier/tools/installer/suite.sh"
 if [[ "$current" == "$target" ]]; then
     echo "REBASELINED complete-suite upgrade, failure, interruption and rollback qualification ($rebaseline)" | tee -a "$results"
 else

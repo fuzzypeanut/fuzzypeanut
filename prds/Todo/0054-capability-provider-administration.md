@@ -4,14 +4,94 @@ Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#contro
 
 ## Dependencies
 
-ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifecycle, and AI-08 for shared AI interaction.
+ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution lifecycle. Shared AI interaction moved to AI-08 of [PRD 0060](0060-ai-roadmap.md).
 
 ## Acceptance and traceability
 
 - Expose provider-independent SDK contracts, capability status and native provider administration for configuration, testing, policy, limitations, audit and approved replacement. Demonstrate a conforming provider switch without rebuilding a consuming plugin. Publish provider author contracts and conformance instructions.
-- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Implement shared prompt/stream/preview/confirmation and AI preferences only with AI-08 and verified APIs.
+- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Shared prompt/stream/preview/confirmation and AI preferences moved to AI-08 of [PRD 0060](0060-ai-roadmap.md), which implements them with verified APIs.
 - Preserve capability authorization, fail-closed contradictory status and ordinary application operation while providers are absent or unavailable.
 
-## Verification status
+## Requirement status
 
-Reactive contribution withdrawal and shared capability status passed. Broader native provider management and approved switch remain open. AI implementation retains its roadmap dependencies. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+| ID | Requirement | Status | Evidence |
+| --- | --- | --- | --- |
+| P-1 | Provider-independent SDK contracts and capability status | Done | `capabilityAvailability` and `capabilityPath` in all three SDKs with shared vectors (`sdk` job) |
+| P-2 | Configuration | Done for providers with a native settings route | The workspace lists the settings route of an infrastructure provider and the administrative page points to it |
+| P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies. A release without a route is recorded as a failed test |
+| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced by the Registry. One transaction holds the organization's catalog lock while it reads the consumers, compares version ranges, enforces serving, test, scope, stored data, required consumers and revision, and stores the change. `provider_admin.py` approves an incompatible consumer release while a selection waits: the selection is refused |
+| P-5 | Limitations | Done | Signed limits in the source review, the admitted release review and the provider page |
+| P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change |
+| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A selection names the tested release: an upgrade or rollback of the provider binds nothing until that release is tested and selected. A stateful replacement is refused |
+| P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
+| P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
+| P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
+| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | By agreement of the owner, 2026-12-28. Now part of AI-08 in [PRD 0060](0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
+| P-12 | Capability authorization, fail-closed contradictory status, ordinary operation without a provider | Done | Two bound offers are refused as ambiguous. A stopped or withdrawn selected provider makes only the capability unavailable |
+
+P-11 was moved, not completed. The owner agreed to the move on 2026-12-28. No other requirement is open.
+
+### Verification, 2026-12-27, AMD64
+
+| Command | Result |
+| --- | --- |
+| `cargo test` for Registry and Gateway in their pinned build images | 65 and 51 passed, with the PRD 0066 settings stack merged |
+| `qualify-ci.sh sdk` | Passed in all three SDKs, with contract validation |
+| `components/registry/tests/run-sources.sh` | Passed, including `provider_admin.py`: claims, test, revision, replay, stored data, scope, incompatible and required consumers, refused resets, history and Audit |
+| `FP_TEST_CATALOG_ONLY=1 components/gateway/tests/run-tls.sh` | Passed |
+| `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed: test, switch, native settings route, stopped provider, reset, Audit and refusal without the permission |
+| `run-browser.sh` modes optional bindings, contextual actions, source trust, source install, plugin disablement and uninstall, server settings | Passed |
+| `tools/installer/test-settings-policy.sh` | Passed for Compose and Helm grants |
+
+### Verification, 2026-12-28, AMD64
+
+Run after the Registry checks a change under its catalog lock, a selection names its release, and a test without a route fails.
+
+| Command | Result |
+| --- | --- |
+| `qualify-ci.sh unit gateway` and `unit registry` | 52 and 65 passed. The new Gateway test fails when the failure code is left out |
+| `components/registry/tests/run-sources.sh` | Passed, with two new cases in `provider_admin.py`: a consumer release approved while a selection waits, and upgrades and rollbacks of the selected provider that change scope, migration or version |
+| `generate_sdk.py` | 11 generated files unchanged |
+
+The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
+
+### Provisional decisions
+
+Taken without an owner answer. Each is the restrictive choice.
+
+1. A package states `implements` in its signed declaration, and an administrator's selection makes it bind. A claim alone binds nothing. This resolves the trusted binding policy that the replacement evidence below called for.
+2. The selection is per organization. Installation-wide, namespace and integration selection are not offered.
+3. A selected provider that stops serving, or runs another release than the selected one, leaves the capability unavailable. There is no fallback.
+4. A provider that does not declare its migration type is treated as stateful and is refused.
+5. A connection test counts for one hour and only for the tested release. It proves reachability and identity, not behavior.
+6. While an approved plugin requires the capability, neither the provider nor its selected release can change. The operator disables that plugin first. An upgrade of a selected provider therefore interrupts a plugin that requires it until it is enabled again.
+7. A reset meets the same stored-data and version conditions, for the owner's approved release. The way out of a refusal is to disable that plugin, reset, and enable it again after review.
+8. Members need permission for the new provider's route. A selection grants no access.
+9. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
+
+[Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+
+## Admitted release review
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Provider limitations | Each eligible release carries the signed provider declaration with its own offered version, including scope, unsupported features and migration contracts. A non-provider has an empty list. | Registry source installation fixture compares admitted packages with signed source reviews |
+| Administration and replacement | Install, upgrade, rollback and re-enable dialogs use the same provider review as the Available page. Review does not select a provider or change any approval. | Shared Shell component, generated SDK, browser fixture |
+
+### SDK capability availability
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Provider-independent capability status | Report the exact platform status for a capability. Missing and contradictory decisions yield no usable status regardless of order. Only available enables optional contributions. | Rust, Python and TypeScript wire tests read shared vectors for all five statuses, repeated decisions, missing decisions and conflicting decisions. |
+
+### Replacement evidence
+
+The [provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) document package validation, activation and conformance. The PostgreSQL catalog fixture changes the signed release and OCI workload under a single provider namespace. Approval alone leaves discovery empty. After a simulated activation, the new candidate appears with the original consumer candidate and activation request. Withdrawal removes the binding. An incompatible successor stays unavailable. The SDK job passed the shared availability cases and Chromium confirmed matching signed provider reviews before and after admission.
+
+This fixture exercises Registry decisions. Each real provider implementation still needs its own behavioral qualification. Replacement between packages follows the [requirement status](#requirement-status). Stateful migration tools belong to the capability that owns the data.
+
+### Work with AI reservation
+
+| Requirement | Acceptance | Verification |
+| --- | --- | --- |
+| Optional Work with AI | Offer a host registration hook for the preliminary AI capability IDs. Only exact verified versions enable the contribution. Withdraw on disable, workspace teardown and explicit disposal. No prompt or requests before AI-08. | SDK tests exercise missing support, unsupported versions, repeated callbacks, withdrawal and resubscription. |

@@ -1,0 +1,194 @@
+"""Release channels in the release tools (PRD 0095 R-4, R-7, R-10): suite assembly, image labels and key descriptions.
+
+Needs no image, registry or release key. Run from anywhere with Python 3.11 and openssl."""
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+REPOSITORY = Path(__file__).resolve().parents[3]
+TOOLS = REPOSITORY / "tools/distribution"
+OFFICIAL = REPOSITORY / "tools/installer/official-release.json"
+sys.path[:0] = [str(TOOLS), str(REPOSITORY / "tools/installer")]
+from plan import DEPENDENCIES, resolve  # noqa: E402
+
+DIGEST = "sha256:" + "a" * 64
+NOTICE = "for production only when a signed stable release names its digest"
+IMAGES = [line.split()[0] for line in (TOOLS / "images.tsv").read_text().splitlines()
+          if line.strip() and not line.startswith("#")]
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), TOOLS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Assembly(unittest.TestCase):
+    def assemble(self, *options, **changes):
+        inputs = {"version": "0.1.0-dev.7", "installer": {"fuzzypeanut-installer.tar.gz": DIGEST, "install.sh": DIGEST},
+                  "platforms": {"amd64": {
+                      "infrastructure": {"postgres": f"docker.io/library/postgres@{DIGEST}",
+                                         "object-storage": f"docker.io/versity/versitygw@{DIGEST}"},
+                      "packages": {app: {"version": "1.0.0", "digest": DIGEST} for app in DEPENDENCIES}}}}
+        inputs = {key: value for key, value in {**inputs, **changes}.items() if value is not None}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "amd64").mkdir()
+            for image in IMAGES:
+                (work / "amd64" / f"{image}.revision").write_text("c" * 40)
+            (work / "inputs.json").write_text(json.dumps(inputs))
+            module = load("assemble-suite")
+            with (mock.patch.object(module, "describe", lambda *_: DIGEST),
+                  mock.patch.object(sys, "argv", ["assemble-suite.py", *options, str(work / "inputs.json"), directory]),
+                  mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO())):
+                module.main()
+        return json.loads(output.getvalue())
+
+    def refused(self, *options, **changes):
+        with self.assertRaises(SystemExit) as refusal:
+            self.assemble(*options, **changes)
+        self.assertEqual(refusal.exception.code, 2)
+
+    def test_a_release_is_development_unless_the_inputs_say_otherwise(self):
+        suite = self.assemble("--amd64-only")
+        self.assertEqual(suite["channel"], "development")
+        resolve(suite, "amd64", "development")
+        with self.assertRaises(ValueError):
+            resolve(suite, "amd64", "stable")
+        self.refused("--amd64-only", version="1.0.0")
+        self.refused("--amd64-only", version="1.0.0-dev.1")
+
+    def test_stable(self):
+        stable = {"channel": "stable", "version": "1.0.0", "candidate": {"version": "0.1.0-dev.7", "digest": DIGEST}}
+        suite = self.assemble("--amd64-only", **stable)
+        self.assertEqual((suite["channel"], suite["candidate"], set(suite["platforms"])),
+                         ("stable", stable["candidate"], {"amd64"}))
+        resolve(suite, "amd64", "stable")
+        with self.assertRaises(ValueError):
+            resolve(suite, "amd64", "development")
+        for change in ({"version": "1.0.0-dev.1"}, {"version": "0.1.0"}, {"candidate": None}, {"installer": None},
+                       {"candidate": {"version": "1.0.0", "digest": DIGEST}}, {"channel": "development"}, {"channel": "beta"}):
+            with self.subTest(change=change):
+                self.refused("--amd64-only", **{**stable, **change})
+        self.refused(**stable)  # both architectures
+
+
+class Labels(unittest.TestCase):
+    def merge(self, description):
+        """release-image.py merge of a minimal image with attestations, labelled DESCRIPTION."""
+        blobs = {}
+
+        def put(document):
+            content = json.dumps(document).encode()
+            digest = hashlib.sha256(content).hexdigest()
+            blobs[digest] = content
+            return {"digest": f"sha256:{digest}", "size": len(content)}
+        config = put({"config": {"Labels": {"org.opencontainers.image.source": "https://example.org/x",
+                                            "org.opencontainers.image.revision": "c" * 40,
+                                            "org.opencontainers.image.description": description}}})
+        image = put({"config": config})
+        layers = [{"annotations": {"in-toto.io/predicate-type": kind}}
+                  for kind in ("https://spdx.dev/Document", "https://slsa.dev/provenance/v1")]
+        attestation = {**put({"layers": layers}), "annotations": {
+            "vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": image["digest"]}}
+        index = put({"manifests": [{**image, "platform": {"os": "linux", "architecture": "amd64"}}, attestation]})
+        files = {f"blobs/sha256/{digest}": content for digest, content in blobs.items()}
+        files["index.json"] = json.dumps({"manifests": [
+            {**index, "mediaType": "application/vnd.oci.image.index.v1+json"}]}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            with tarfile.open(f"{directory}/x.oci.tar", "w") as archive:
+                for name, content in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+            return subprocess.run([sys.executable, "-B", TOOLS / "release-image.py", "--amd64-only", "merge", "x", "t",
+                                   "https://example.org/x", "c" * 40, f"{directory}/x.oci.tar", f"{directory}/out"],
+                                  capture_output=True, text=True)
+
+    def test_only_the_neutral_label_is_released(self):
+        accepted = self.merge(f"FuzzyPeanut x: {NOTICE}")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for label in ("FuzzyPeanut x: development release, not for production", "FuzzyPeanut x: stable release", ""):
+            with self.subTest(label=label):
+                refused = self.merge(label)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("is not labelled", refused.stderr)
+
+    def test_both_builders_use_the_neutral_label(self):
+        self.assertIn(f"image_notice='{NOTICE}'\n", (TOOLS / "oci.sh").read_text())
+        for builder in ("build-image.sh", "build-plugin.sh"):
+            self.assertRegex((TOOLS / builder).read_text(), r'image\.description=[^"]*: \$image_notice"')
+
+
+class Keys(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name)
+        self.development = json.loads(OFFICIAL.read_text())
+        self.stable = json.loads(OFFICIAL.read_text())
+        self.stable.update(channel="stable", notice="stable release")
+        self.stable["source"].update(name="fuzzypeanut-stable", indexKeyId="org.fuzzypeanut.stable-index-1")
+        self.stable["publisher"]["keyId"] = "org.fuzzypeanut.stable-release-1"
+        for name in ("development", "stable"):
+            for key in ("publisher", "index"):
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.work / f"{name}-{key}.key"],
+                               check=True, capture_output=True)
+            self.write(name, getattr(self, name))
+            self.assertEqual(self.run_keys("fill", name, name).returncode, 0)
+
+    def write(self, name, document):
+        (self.work / f"{name}.json").write_text(json.dumps(document))
+
+    def run_keys(self, command, name, keys=None):
+        files = [self.work / f"{keys}-{key}.key" for key in ("publisher", "index")] if keys else []
+        return subprocess.run([sys.executable, "-B", TOOLS / "release-keys.py", command, self.work / f"{name}.json", *files],
+                              capture_output=True, text=True)
+
+    def test_each_channel_refuses_the_other_channels_keys(self):
+        for channel, other in (("development", "stable"), ("stable", "development")):
+            with self.subTest(channel=channel):
+                accepted = self.run_keys("check", channel, channel)
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertIn("does not match", self.run_keys("check", channel, other).stderr)
+
+    def test_a_description_belongs_to_one_channel(self):
+        for channel, other in (("development", "stable"), ("stable", "development")):
+            own, foreign = getattr(self, channel), getattr(self, other)
+            for change in ({"channel": other}, {"notice": foreign["notice"]}, {"publisher": foreign["publisher"]},
+                           {"source": {**own["source"], "name": foreign["source"]["name"]}},
+                           {"source": {**own["source"], "indexKeyId": foreign["source"]["indexKeyId"]}}):
+                with self.subTest(channel=channel, change=change):
+                    self.write("changed", {**own, **change})
+                    refused = self.run_keys("fill", "changed", channel)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertRegex(refused.stderr, "do not belong to its channel|is not a (development|stable) key")
+        # The last development release will trust the stable key beside its own (R-11); a stable release never the reverse.
+        filled = {name: json.loads((self.work / f"{name}.json").read_text()) for name in ("development", "stable")}
+        self.write("both", {**filled["development"], "overlapPublishers": [filled["stable"]["publisher"]]})
+        self.assertEqual(self.run_keys("trust", "both").returncode, 0)
+        self.write("both", {**filled["stable"], "overlapPublishers": [filled["development"]["publisher"]]})
+        self.assertIn("is not a stable key", self.run_keys("trust", "both").stderr)
+
+
+class Address(unittest.TestCase):
+    def test_development_is_served_below_dev(self):
+        official = json.loads(OFFICIAL.read_text())
+        self.assertEqual(official["channel"], "development")
+        self.assertEqual(official["source"]["url"], "https://fuzzypeanut.github.io/fuzzypeanut/dev/")
+        workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
+        self.assertIn(f"URL: {official['source']['url']}\n", workflow)
+        self.assertEqual(workflow.count('"$RUNNER_TEMP/pages/dev"'), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

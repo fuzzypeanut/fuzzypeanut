@@ -4,7 +4,7 @@
 
 | File | Role |
 | --- | --- |
-| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, remove |
+| `suite.sh` | Entry point: install, start, stop, status, health, backup, restore, renew-enrollment, recover-administrator, reissue-certificates, mail-servers, files-external-storage, contacts-migration, contacts-migration-access, remove |
 | `configure.py` | Writes the installation's private operator inputs: publisher key, database and storage credentials, policy, workload and egress approvals, sharing directory |
 | `certificates.py` | Checks and reissues certificates under the existing CA and keys |
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
@@ -14,10 +14,16 @@
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
-| `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
+| `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+| `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight` |
+| `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |
+| `tests/contacts-migration-update.sh` | The same on an installation, called by `tests/upgrade.sh` (Compose) and `tests/helm.sh`: refused and approved update, access on and off, restore and rollback |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
-| `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for both harnesses |
+| `tests/replicas.sh`, `tests/replicas.py` | Revocation, recovery and replica loss with three replicas on a disposable K3s node (`installer.yml` `helm-replicas`) |
+| `tests/replacement.sh` | Replacement of all seven applications by the releases of another checkout, on a disposable K3s node; run by hand |
+| `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for every K3s harness |
+| `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s: shared-calendar CalDAV writes, also run by `installer.yml` (`clean-install`, `helm`), and, run by hand, sustained Office collaboration with six members per application and presenter and audience windows through reloads, a service restart and the end of the session ([record](../../docs/verification-prd-0061-application.md)) |
 
 The release path verifies `suite.json` with `plan.sh` and records it with `fp.sh prepare`, described below.
 
@@ -28,6 +34,8 @@ The installer planning command uses Docker and opens and verifies the exact mani
 ```sh
 bash tools/installer/plan.sh suite.json suite.sig release.pem amd64
 ```
+
+Add `--channel development` or `--channel stable` after the architecture to refuse a release of any other channel. The release tools and the released installer always do. Exit status 3 means the signature is good but the release is refused for the reason printed.
 
 The manifest contains a suite version and two platform maps. Each platform lists digest-pinned runtime images and the independently versioned signed Registry package digests. The output lists both the runtime references and the provider-first application activation order. Planning makes no changes to an installation. The [complete-suite PRD](../../prds/Todo/0051-installation-complete-suite.md) tracks the remaining deployment and qualification gates.
 
