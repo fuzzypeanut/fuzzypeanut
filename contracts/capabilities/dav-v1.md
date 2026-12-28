@@ -45,7 +45,11 @@ the public namespace `/dav/<protocol>/`.
   `Overwrite`, `Timeout`, `Lock-Token` and `Range`. It returns `Content-Type`, `Content-Length`, `ETag`,
   `Last-Modified`, `DAV`, `Allow`, `Location`, `Lock-Token`, `Content-Range` and `Accept-Ranges`.
 - **Bodies stream** in both directions without the 4 MiB API limit. The provider bounds requests by its own quota and
-  size limits.
+  size limits. While a body is open, the Gateway checks the credential, the member's policy and the provider's route
+  again every second, and ends the transfer when any of them no longer holds. It repeats a check that gets no answer
+  for up to 4.5 seconds. A provider must store nothing from an upload that ends early. Identity records one use of
+  the credential for each request, and a refusal if it ends the transfer. A Gateway carries at most 16 requests of one
+  WebDAV credential at a time and 64 in all; more get `503`.
 - **Locks** are answered so desktop clients mount read-write (`DAV: 1, 2`). A provider may answer them without
   excluding other writers, and must say so. Files does.
 

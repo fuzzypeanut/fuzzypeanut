@@ -49,7 +49,8 @@ cookies and caller-supplied identity headers.
 
 For an active HTTP/SSE response, the gateway repeats authoritative checks
 on a one-second schedule and stops forwarding while a check is pending.
-Checks time out after two seconds. An unsent queue slot is bounded and
+A check without an answer within two seconds is repeated until 4.5 seconds after the
+last confirmed one; a refusal ends the stream at once. An unsent queue slot is bounded and
 expired chunks are discarded. Closing the stream stops future releases
 through that path. Bytes already handed to the transport can still arrive,
 and bytes already delivered cannot be recalled. This component currently

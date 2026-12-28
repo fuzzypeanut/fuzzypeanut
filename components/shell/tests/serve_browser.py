@@ -101,6 +101,35 @@ def configure_browser(folder, origin):
     return trust
 
 
+def export_adapter(target, environment):
+    """Write one OIDC adapter's runtime files and adapter.env for a Pod that mounts them at /run/fp."""
+    target.mkdir(parents=True, mode=0o700)
+    def export(source):
+        source = Path(source)
+        content = source.read_text()
+        if source.name == "oidc-profiles.json":
+            catalog = json.loads(content)
+            for endpoint in catalog["endpoints"].values():
+                if "caFile" in endpoint:
+                    endpoint["caFile"] = export(endpoint["caFile"])
+            catalog["credentials"] = {name:export(path) for name, path in catalog["credentials"].items()}
+            content = json.dumps(catalog)
+        (target/source.name).write_text(content.replace("/fixture/ca.crt","/run/fp/ca.crt"))
+        return f"/run/fp/{source.name}"
+    for name in ("tls.crt","tls.key"):
+        export(Path("/run/fp")/name)
+    lines = []
+    for name, value in environment.items():
+        if name.startswith("FP_TEST_") or not name.startswith("FP_"):
+            continue
+        if name.endswith("_FILE"):
+            value = export(value)
+        elif name == "FP_IDENTITY_ORIGIN":
+            value = value.replace("localhost","fp-client")
+        lines.append(f"{name}={value}\n")
+    (target/"adapter.env").write_text("".join(lines))
+
+
 def run_browser(folder, stack, login, password, seed, recovery, actor, local_provider, ctx):
     test_provider_activation = os.environ.get("FP_TEST_PROVIDER_ACTIVATION") == "1"
     provider_actions = ("platform.authentication.providers.configure","platform.authentication.providers.activate")
@@ -171,9 +200,15 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         print("PASS OIDC catalog rejected unapproved and insecure endpoints, unknown credential references and inline secrets",flush=True)
     subprocess.run([wrapper,"migrate"], check=True,
         env=dict(oidc_env, FP_DATABASE_URL_FILE=database("oidc_wrapper","first","migration")))
-    oidc = stack.enter_context(subprocess.Popen([wrapper], env=dict(oidc_env,
-        FP_DATABASE_URL_FILE=database("oidc_wrapper","first","runtime"))))
-    stack.callback(oidc.terminate)
+    # With the Gateway on Restricted K3s the provider cases run the adapters there too (run-k3s-admin.sh).
+    adapters_k3s = os.environ.get("FP_TEST_ADMIN_K3S") == "1" and os.environ.get("FP_TEST_PROVIDER_POLICY") == "1"
+    def run_adapter(name, environment):
+        if adapters_k3s:
+            export_adapter(Path("/fixture-ready/k3s-oidc")/name, environment)
+            return
+        process = stack.enter_context(subprocess.Popen([wrapper], env=environment))
+        stack.callback(process.terminate)
+    run_adapter("primary", dict(oidc_env, FP_DATABASE_URL_FILE=database("oidc_wrapper","first","runtime")))
     if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
         admin("identity","first","workload-key","admit","fixture","fixture-secondary",str(folder/"oidc-secondary.pub"))
         admin("identity","first","operator","fixture","add-provider","fixture-secondary",issuer,"fixture-secondary")
@@ -188,9 +223,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             secondary_env.pop(name, None)
         subprocess.run([wrapper,"migrate"], check=True,
             env=dict(secondary_env, FP_DATABASE_URL_FILE=database("oidc_secondary","first","migration")))
-        secondary_wrapper = stack.enter_context(subprocess.Popen([wrapper], env=dict(secondary_env,
-            FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime"))))
-        stack.callback(secondary_wrapper.terminate)
+        run_adapter("secondary", dict(secondary_env, FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime")))
     ordinary = None
     test_actions = os.environ.get("FP_TEST_CONTEXTUAL_ACTIONS") == "1"
     if (os.environ.get("FP_TEST_ADMIN_SHELL") == "1" or test_actions) and not (folder/"browser-bootstrap").exists():

@@ -172,7 +172,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/external:/ou
 docker run -d --name "$external_server" --network "${FP_PROJECT:-fuzzypeanut}_files-external" --network-alias household-s3 \
     --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m \
     -v "$work/external:/tls:ro" -v "$work/external-data:/data" --entrypoint sh \
-    versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5 -ec \
+    versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 -ec \
     'export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"
      exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data' >/dev/null
 jq -n --rawfile ca "$work/external/ca.crt" --rawfile access "$work/external/access" --rawfile secret "$work/external/secret" \

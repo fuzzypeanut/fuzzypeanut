@@ -64,6 +64,9 @@ pub(crate) struct Access {
     protocol: Protocol,
     /// Without a route, a valid credential yields only its organization, so the Gateway can resolve the route.
     route: Option<Route>,
+    /// The Gateway asks again for a transfer it already opened. Only a refusal is recorded, not another use.
+    #[serde(default)]
+    recheck: bool,
 }
 
 fn book(value: &str) -> bool {
@@ -236,7 +239,8 @@ pub(crate) async fn access(
     let Some(digest) = session_digest(&input.password) else {
         return unauthorized();
     };
-    if input.book.as_deref().is_some_and(|name| !book(name)) || input.route.as_ref().is_some_and(|route| !route.valid()) {
+    if input.book.as_deref().is_some_and(|name| !book(name)) || input.route.as_ref().is_some_and(|route| !route.valid())
+        || (input.recheck && input.route.is_none()) {
         return invalid();
     }
     let Some((issuer, key, key_id)) = &app.delegation else {
@@ -254,7 +258,15 @@ pub(crate) async fn access(
                    OR EXISTS (SELECT FROM organization_provider WHERE organization_id=d.organization AND provider_id=d.provider))
             FOR SHARE OF d").bind(input.id).bind(digest.as_slice()).bind(input.protocol.name())
             .bind(&input.book).fetch_optional(&mut *tx).await?;
-        if let Some((account,org,_)) = &row && input.route.is_some() { audit(&mut tx,input.id,*account,org,"use").await?; }
+        match &row {
+            Some((account,org,_)) if input.route.is_some() && !input.recheck => audit(&mut tx,input.id,*account,org,"use").await?,
+            None if input.recheck => {
+                sqlx::query("INSERT INTO device_credential_event (credential,account,organization,action)
+                    SELECT id,account,organization,'refuse' FROM device_credential WHERE id=$1 AND secret_digest=$2 AND protocol=$3")
+                    .bind(input.id).bind(digest.as_slice()).bind(input.protocol.name()).execute(&mut *tx).await?;
+            }
+            _ => {}
+        }
         tx.commit().await?;
         Ok(row)
     }.await;
