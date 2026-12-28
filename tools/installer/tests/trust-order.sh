@@ -3,7 +3,7 @@
 # update and the real release.py against a stand-in Registry, which refuses the trust transitions the real one
 # refuses and records which keys are active at each step. Its replacement-plan answers as the real one does, which
 # components/registry/tests/source_install.py checks: it plans an application whose publisher key was revoked, and
-# refuses one that does not run for another reason.
+# refuses one that does not run for another reason. An application without an approval is named as disabled or absent.
 # The installed release is signed with key A and also trusts B; the new one is signed with B, adds C and drops A.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -16,7 +16,7 @@ pass() { printf 'PASS %s\n' "$*"; }
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
 # shellcheck disable=SC1090
-source <(for name in update replacement_plan; do extract tools/installer/suite.sh "$name"; done
+source <(for name in update replacement_plan pinned_package; do extract tools/installer/suite.sh "$name"; done
     # trust_digest was the helper of the order this test refuses, so that it names the fault on that code as well.
     for name in release_py release_trust trust_digest; do extract tools/installer/release.sh "$name"; done)
 for name in update replacement_plan release_py; do
@@ -76,8 +76,17 @@ registry() {
           *) echo "$inspected" >&2; return 1 ;;
         esac ;;
       replacement-plan)
-        [[ "$planned" == runs ]] || { echo "$planned" >&2; return 1; }
         shift 4
+        if [[ "$planned" =~ ^(disabled|absent)$ ]]; then
+            # contacts has no approval; the others run.
+            printf '%s\n' "$@" | jq -Rnc --arg state "$planned" '[inputs] | (. - ["org.fuzzypeanut.contacts"]) as $running |
+                (. - $running) as $stopped | {generation: 1,
+                retire: [$running[] | {pluginId: ., version: "1.0.0", candidate: "old", withdrawn: false}],
+                disabled: [if $state == "disabled" then $stopped[] | {pluginId: ., version: "1.0.0", candidate: "old"} else empty end],
+                absent: (if $state == "absent" then $stopped else [] end)}'
+            return
+        fi
+        [[ "$planned" == runs ]] || { echo "$planned" >&2; return 1; }
         local withdrawn=true
         if active_key A; then withdrawn=false; fi
         printf '%s\n' "$@" | jq -Rnc --argjson withdrawn "$withdrawn" \
@@ -87,6 +96,7 @@ registry() {
 }
 replace_applications() {
     echo "replacing with $(active)" >>"$work/log"
+    jq -c '[(.retire | map(.pluginId)), (.disabled // [] | map(.pluginId)), .absent // []]' <<<"$1" >"$work/replaced"
     [[ -z "$interrupted" ]] || return 1
     echo 'replaced' >>"$work/log"
 }
@@ -160,13 +170,32 @@ planned=ACTIVATION_REQUIRED
 run
 expect 'an application that does not run for another reason is not replaced' 1 'rolled back'
 
+# PRD 0095 R-20: a disabled, uninstalled or never installed application does not stop the update.
+steps='trust A,B,C;replacing with A,B,C;replaced;trust B,C'
+for planned_state in disabled absent; do
+    installation "$both"
+    planned=$planned_state
+    run
+    expect "an update that changes the version of an application that is $planned_state succeeds" 0 "$steps"
+    stopped='[["org.fuzzypeanut.files"],["org.fuzzypeanut.contacts"],[]]'
+    [[ $planned_state == disabled ]] || stopped='[["org.fuzzypeanut.files"],[],["org.fuzzypeanut.contacts"]]'
+    [[ "$(cat "$work/replaced")" == "$stopped" ]] || { cat "$work/replaced" >&2; exit 1; }
+done
 installation "$both"
-unchanged=contacts inspected=EXECUTION_FENCE_INVALID planned=OPERATION_UNKNOWN
+unchanged=contacts inspected=EXECUTION_FENCE_INVALID planned=disabled
 run
-# The stand-in has one answer for every plan, so the update is stopped at the plan of the other application.
-grep -q 'Cannot safely replace these applications' "$work/out" && ! grep -q '^Error: contacts' "$work/out" ||
-    { cat "$work/out" >&2; exit 1; }
-pass 'a disabled application does not stop the check of the others'
+expect 'a disabled application with an unchanged version but another signed package gets the pinned package' 0 "$steps"
+grep -q '\],\["org.fuzzypeanut.contacts"\],' "$work/replaced"
+installation "$both"
+unchanged=contacts inspected=EXECUTION_FENCE_INVALID planned=disabled pinned=old
+run
+expect 'a disabled application that is the pinned package is left alone' 0 "$steps"
+[[ "$(cat "$work/replaced")" == '[["org.fuzzypeanut.files"],[],[]]' ]]
+installation "$both"
+rm "$state/workload-contacts"
+unchanged=contacts
+run
+expect 'an application that was never installed is left alone' 0 "$steps"
 
 for inspected_error in CATALOG_UNAVAILABLE 'no such container'; do
     installation "$both"

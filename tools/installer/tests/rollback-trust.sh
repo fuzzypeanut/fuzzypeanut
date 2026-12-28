@@ -28,11 +28,12 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
+functions='query_registry revoked_publishers named_publishers carry_revocations check_restored_trust rollback_update restore dump_database'
 # shellcheck disable=SC1090
-source <(for name in query_registry revoked_publishers carry_revocations rollback_update restore; do
+source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
 done)
-for name in query_registry revoked_publishers carry_revocations rollback_update restore; do
+for name in $functions; do
     declare -F "$name" >/dev/null || { echo "FAIL $name was not found in the installer" >&2; exit 1; }
 done
 
@@ -46,6 +47,7 @@ dc() { shift 3; docker exec -i "$database" "$@"; }  # exec -T postgres COMMAND..
 for name in check_backup record_cluster teardown reset_data import_images restore_objects restore_cluster secure_packages \
     secure_sources reconcile_applications require_images release_previous; do eval "$name() { :; }"; done
 database_up() { [[ -z "$unreadable" ]]; }
+platform_stop() { :; }
 eval "real_$(declare -f query_registry)"
 query_registry() { [[ -z "$unreadable" ]] && real_query_registry "$@"; }
 trust() { sql "SELECT string_agg(key||':'||(value->>'status'), ',' ORDER BY key) FROM registry_authority, jsonb_each(trust)"; }
@@ -61,7 +63,7 @@ docker() {
     if [[ "$*" == *installation.tar.gz* ]]; then echo 1.0.0 >"$home/tag"; else command docker "$@"; fi
 }
 
-entry() { printf '"%s": {"publisher": "%s", "namespace": "%s", "status": "%s", "public_key": "key-%s"}' "$1" "${3:-org.fuzzypeanut}" "${3:-org.fuzzypeanut}" "$2" "$1"; }
+entry() { printf '"%s": {"publisher": "%s", "namespace": "%s", "status": "%s", "public_key": "%s"}' "$1" "${3:-org.fuzzypeanut}" "${3:-org.fuzzypeanut}" "$2" "$(printf "$1%.0s" {1..42})A"; }
 backup_trust="{$(entry A active), $(entry B active), $(entry T active org.example)}"
 bundle() { # VERSION SIGNER REVOKED
     mkdir -p "$home/installers/$1" "$work/bundle/tools/installer"
@@ -142,3 +144,80 @@ grep -q 'rollback --ignore-revocations' "$work/out"
 run --ignore-revocations
 expect 'the operator can go back without them explicitly' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 grep -q 'Warning: publisher keys revoked since the update started are trusted again' "$work/out"
+
+# The newer release names A, nobody revoked it here, and the update failed before it revoked A itself.
+updated "$backup_trust" '' '["A"]'
+mv "$home/last-update" "$home/update-in-progress"
+run
+expect 'the rollback of a failed update to a release that names a trusted key as compromised says so' \
+    0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -q 'Warning: release 1.0.1 names this publisher key as compromised, but this installation still trusts it: A\. Revoke it in the Administrative Shell' "$work/out"
+
+# A power cut after the database is deleted and before the backup's files are back.
+updated "$dropped" '' '[]'
+eval "real_$(declare -f reset_data)"
+reset_data() { return 1; }
+run
+[[ $status != 0 && "$(cat "$home/tag")" == 1.0.1 && "$(cat "$home/revoked-publishers.json")" == '{}' ]]
+eval "$(declare -f real_reset_data | sed '1s/real_//')"
+# The database that starts in its place is empty; it becomes readable when the backup is loaded.
+eval "real_$(declare -f load_database)"
+load_database() { unreadable=''; real_load_database; }
+real_database_up=$(declare -f database_up)
+database_up() { :; }
+unreadable=1
+restored_trust=$(declare -f carry_revocations)
+eval "inner_$restored_trust"
+carry_revocations() { unreadable=''; inner_carry_revocations; }
+run
+expect 'an interrupted rollback without revocations, run again without a database, needs no option' \
+    0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+eval "$restored_trust"; eval "$real_database_up"
+eval "$(declare -f real_load_database | sed '1s/real_//')"
+unreadable=''
+
+# The rollback of a failed update keeps A revoked; after the next update A still counts as revoked for good.
+updated "$dropped" A '[]'
+mv "$home/last-update" "$home/update-in-progress"
+run
+[[ $status == 0 && "$(sql "SELECT operator||' '||subject FROM registry_journal WHERE action='publisher-revoke'")" == \
+    "suite.sh rollback 8 A org.fuzzypeanut org.fuzzypeanut $(jq -rn '"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="' | base64 -d | sha256sum | cut -d' ' -f1)" ]] ||
+    { cat "$work/out" >&2; sql 'TABLE registry_journal' >&2; exit 1; }
+echo 1.0.1 >"$home/tag"
+echo "1.0.0 1.0.1 $home/backup" >"$home/last-update"
+: >"$work/log"
+run
+expect 'a key kept revoked by a rollback is still refused by a rollback after the next update' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'Refused: the publisher key A, which signed 1.0.0, was revoked' "$work/out"
+
+# suite.sh restore of a backup that the operator names, with a real dump.
+restoring() { set +e; (set -e; restore "$home/backup" --replace-data "$@") >"$work/out" 2>&1; status=$?; set -e; }
+dumped() { # TRUST_NOW SHELL_KEYS: a backup with backup_trust, then the present trust
+    updated "$backup_trust" '' '[]'
+    dump_database | gzip >"$work/dump.gz"
+    updated "$1" "$2" '[]'
+    cp "$work/dump.gz" "$home/backup/postgres.sql.gz"
+}
+dumped "{$(entry A revoked), $(entry B active), $(entry T revoked org.example)}" 'A T'
+restoring
+expect 'restore of a backup that trusts keys revoked since is refused before anything stops' 1 '' 'A:revoked,B:active,T:revoked'
+grep -q 'Refused: this backup trusts a publisher key that was revoked since: A, T\..*--ignore-revocations.*Nothing was changed' "$work/out"
+restoring --ignore-revocations
+expect 'restore goes back to those keys with the explicit option' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -q 'Warning: a publisher key that was revoked after this backup is trusted again' "$work/out"
+dumped "$dropped" ''
+restoring
+expect 'restore trusts a key again that an update only dropped' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+[[ ! -s "$work/out" || "$(cat "$work/out")" == 'Restore complete.' ]]
+dumped "$dropped" A
+unreadable=1
+load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
+eval "$(declare -f database_up | sed '1s/database_up/quiet_database_up/')"
+calls=0
+database_up() { calls=$((calls + 1)); [[ -z "$unreadable" || -e "$work/loading" ]]; }
+reset_data() { touch "$work/loading"; }
+restoring
+rm -f "$work/loading"
+unreadable=''
+expect 'without a current database, as on a new host, restore goes on and warns' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -q 'Warning: there is no current database to compare the backup with' "$work/out"

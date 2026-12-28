@@ -458,7 +458,7 @@ async fn revoke_approval(db: &PgPool, org: &str, plugin: &str, expected: i64) ->
 }
 
 async fn uninstall(db: &PgPool, org: &str, plugin: &str, request: &str, target: &str,
-    expected: i64) -> Result<Value>
+    expected: i64, replacing: bool) -> Result<Value>
 {
     id(org)?;
     id(plugin)?;
@@ -467,8 +467,8 @@ async fn uninstall(db: &PgPool, org: &str, plugin: &str, request: &str, target: 
         return Err("INVALID_TARGET");
     }
     let outcome: String = sqlx::query_scalar(
-        "SELECT registry_uninstall_retained($1,$2,$3,$4,$5,session_user::text,NULL,NULL)")
-        .bind(org).bind(plugin).bind(request).bind(target).bind(expected)
+        "SELECT registry_uninstall_retained($1,$2,$3,$4,$5,session_user::text,NULL,NULL,$6)")
+        .bind(org).bind(plugin).bind(request).bind(target).bind(expected).bind(replacing)
         .fetch_one(db).await.map_err(unavailable)?;
     match outcome.as_str() {
         "cleanupPending" | "uninstalled" => Ok(json!({"state":outcome,"data":"retained"})),
@@ -618,10 +618,23 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             AND s.candidate=p.candidate AND s.architecture=p.architecture AND s.state='approved'
         WHERE p.organization=$1 AND NOT pg_is_in_recovery()")
         .bind(org).bind(target).bind(arch).fetch_all(db).await.map_err(unavailable)?;
-    let generation = current.first().ok_or("OPERATION_UNKNOWN")?.generation;
+    let generation: i64 = sqlx::query_scalar(
+        "SELECT generation FROM registry_organization WHERE organization=$1 AND NOT pg_is_in_recovery()")
+        .bind(org).fetch_optional(db).await.map_err(unavailable)?.ok_or("OPERATION_UNKNOWN")?;
+    if current.iter().any(|row| row.generation != generation) { return Err("STALE_GENERATION"); }
     let by_id: BTreeMap<_, _> = current.iter().map(|row| (row.plugin.as_str(), row)).collect();
+    // Nothing runs of a change without an approval. Disabled, it gets the new release (replace-disabled); uninstalled or
+    // never installed, there is nothing to replace.
+    let held = sqlx::query_as::<_, (String, Value, String)>("
+        SELECT d.plugin,c.manifest->'version',d.candidate FROM registry_disabled_plugins($1) d
+        JOIN registry_candidate c ON c.digest=d.candidate AND c.architecture=d.architecture ORDER BY d.plugin")
+        .bind(org).fetch_all(db).await.map_err(unavailable)?;
+    let (approved, stopped): (Vec<&str>, Vec<&str>) = changes.iter().copied().partition(|plugin| by_id.contains_key(plugin));
+    let disabled: Vec<_> = held.iter().filter(|(plugin, ..)| stopped.contains(&plugin.as_str()))
+        .map(|(plugin, version, candidate)| json!({"pluginId":plugin, "version":version, "candidate":candidate})).collect();
+    let absent: Vec<_> = stopped.iter().filter(|plugin| held.iter().all(|(name, ..)| name != *plugin)).collect();
     let mut retire = Vec::new();
-    for plugin in dependency::retirement_order(current.iter().map(|row| &row.manifest), changes)? {
+    for plugin in dependency::retirement_order(current.iter().map(|row| &row.manifest), &approved)? {
         let row = by_id.get(plugin).ok_or("OPERATION_UNKNOWN")?;
         let (Some(request), Some(fence)) = (&row.request, &row.fence) else {
             eprintln!("{plugin} has no eligible activation on {target} ({arch})");
@@ -634,7 +647,7 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             "requestId":request, "fence":fence, "grants":row.approval.grants, "withdrawn":row.withdrawn,
             "source":row.source, "manifestDigest":row.manifest_digest}));
     }
-    Ok(json!({"generation":generation, "retire":retire}))
+    Ok(json!({"generation":generation, "retire":retire, "disabled":disabled, "absent":absent}))
 }
 
 /// Check the staged candidate against the live approval before the first revocation.
@@ -654,6 +667,52 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
     version::check_sdks(&manifest)?;
     crate::source_install::check_replacement(&manifest, approval.0)?;
+    // The candidate cannot run without these. `missing` are those that are disabled or not installed now.
+    let requires: Vec<&str> = items(&manifest["dependencies"]).filter(|dependency| dependency["optional"] == false)
+        .filter_map(|dependency| dependency["id"].as_str()).collect();
+    let missing: Vec<String> = sqlx::query_scalar("
+        SELECT required FROM unnest($2::text[]) required WHERE NOT EXISTS (
+            SELECT FROM registry_approval p WHERE p.organization=$1 AND p.plugin=required)")
+        .bind(org).bind(&requires).fetch_all(db).await.map_err(unavailable)?;
+    Ok(json!({"candidate":digest, "requires":requires, "missing":missing}))
+}
+
+/// PRD 0095 R-20: enabling the disabled PLUGIN will start the staged candidate DIGEST instead of its last release. It
+/// approves nothing: an administrator still reviews and confirms the enablement in the Shell.
+async fn replace_disabled(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str) -> Result<Value> {
+    id(org)?;
+    id(plugin)?;
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    let (_, trust) = authority(&mut tx).await?;
+    lock_org(&mut tx, org).await?;
+    if sqlx::query_scalar::<_, i32>("SELECT 1 FROM registry_approval WHERE organization=$1 AND plugin=$2")
+        .bind(org).bind(plugin).fetch_optional(&mut *tx).await.map_err(unavailable)?.is_some()
+    {
+        return Err("DISABLE_REQUIRED");
+    }
+    let (request, prior, inputs) = sqlx::query_as::<_, (String, Value, Option<Value>)>("
+        SELECT d.request_id,c.manifest,i.snapshot->'inputs' FROM registry_disabled_plugins($1) d
+        JOIN registry_candidate c ON c.digest=d.candidate AND c.architecture=d.architecture
+        JOIN registry_intent i ON i.organization=$1 AND i.request_id=d.request_id WHERE d.plugin=$2 AND d.architecture=$3")
+        .bind(org).bind(plugin).bind(arch).fetch_optional(&mut *tx).await.map_err(unavailable)?
+        .ok_or("OPERATION_UNKNOWN")?;
+    let manifest: Value = sqlx::query_scalar(
+        "SELECT manifest FROM registry_candidate WHERE plugin=$1 AND digest=$2 AND architecture=$3")
+        .bind(plugin).bind(digest).bind(arch).fetch_optional(&mut *tx).await.map_err(unavailable)?
+        .ok_or("CANDIDATE_UNKNOWN")?;
+    if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
+    version::check_sdks(&manifest)?;
+    let release = |manifest: &Value| manifest["version"].as_str().and_then(|text| semver::Version::parse(text).ok())
+        .ok_or("INVALID_VERSION");
+    if release(&manifest)?.cmp_precedence(&release(&prior)?).is_lt() { return Err("INCOMPATIBLE_UPGRADE"); }
+    let inputs = crate::source_install::replacement_inputs(&manifest, &inputs.unwrap_or_default());
+    sqlx::query("INSERT INTO registry_disabled_replacement (organization,plugin,request_id,candidate,architecture,inputs)
+        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (organization,plugin) DO UPDATE SET request_id=excluded.request_id,
+            candidate=excluded.candidate,architecture=excluded.architecture,inputs=excluded.inputs")
+        .bind(org).bind(plugin).bind(request).bind(digest).bind(arch).bind(inputs)
+        .execute(&mut *tx).await.map_err(unavailable)?;
+    journal(&mut tx, "replace-disabled", &format!("{org}/{plugin}/{digest}")).await?;
+    tx.commit().await.map_err(unavailable)?;
     Ok(json!({"candidate":digest}))
 }
 
@@ -748,7 +807,10 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["intent", org, digest, arch, expected, request] => intent(&db, org, digest, arch, generation(expected)?, request).await,
         ["revoke-approval", org, plugin, expected] => revoke_approval(&db, org, plugin, generation(expected)?).await,
         ["uninstall-retain", org, plugin, request, target, expected] =>
-            uninstall(&db, org, plugin, request, target, generation(expected)?).await,
+            uninstall(&db, org, plugin, request, target, generation(expected)?, false).await,
+        // Of a provider that the same update installs again: a disabled consumer does not hold it (PRD 0095 R-20).
+        ["uninstall-retain", org, plugin, request, target, expected, "--replacing"] =>
+            uninstall(&db, org, plugin, request, target, generation(expected)?, true).await,
         ["purge", rest @ ..] => crate::purge::run(&db, rest).await,
         ["inspect-intent", org, request] => inspect(&db, org, request).await,
         ["prepare-execution", org, request, blobs] => execution_fence(&db, org, request, blobs).await,
@@ -770,12 +832,13 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
         ["check-replacement", org, plugin, digest, arch, expected] =>
             check_replacement(&db, org, plugin, digest, arch, generation(expected)?).await,
+        ["replace-disabled", org, plugin, digest, arch] => replace_disabled(&db, org, plugin, digest, arch).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|replace-disabled|generation"),
     }
 }
 

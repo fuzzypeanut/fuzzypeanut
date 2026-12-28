@@ -299,7 +299,7 @@ A backup is a consistent set taken while the installation runs:
 
 Backups contain credentials and are written with owner-only permissions. Keep them off shared folders and out of Git, and copy them to separate storage.
 
-`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
+`restore` **replaces** the installation's data, which is why it requires `--replace-data`. Before it stops or deletes anything, it checks that the backup is complete and passes its checksums, that it was made by the revision of this checkout, and that every image it needs is on this host. It also refuses a backup that would make a revoked publisher key trusted again ([docs/release-keys.md](docs/release-keys.md#rollback-and-revoked-keys)). If any check fails, the running installation and its data stay as they are. Restore on the machine that made the backup, or run `install` from the same commit first. The qualification workflow backs up a seeded installation, deletes it completely, restores it and checks that all seven applications mount and that the seeded contact, folder and file content are intact.
 
 ### Updating and rolling back
 
@@ -315,6 +315,16 @@ The steps:
 3. Stops every application and platform service, then takes a full backup under `FP_HOME/backups/before-update-REVISION-TIME`. Nothing can write between the backup and the update, so the backup holds everything saved before the update started.
 4. Migrates the platform databases and starts the new platform.
 5. Publishes each application whose signed release version changed to the local source and reinstalls it from there. It retires the running version with its data kept, and the deployment controller migrates the existing database and starts the new version. Applications whose release is unchanged restart on their existing version.
+
+#### Applications that do not run during an update
+
+| Application | What `update` does |
+| --- | --- |
+| Disabled in the Administrative Shell | Leaves it disabled and keeps its data. **Enable** then starts it at the new release, after you review its permissions. |
+| Requires an application that is disabled or uninstalled, for example Calendar without Contacts | Disables it as well, because the new release cannot start without the other one. Enable the required application first, then this one. This also happens if only the new release has that requirement, so an application that was running can stop; `update` names it. |
+| Uninstalled, or never installed | Skips it. After the update, **Available** offers the new release. |
+
+An application that is enabled but does not run for another reason, for example because its workload failed, still stops the update, which returns to the earlier revision.
 
 An installation made before applications were installed from the local source cannot be updated this way. That includes `FP_TARGET=helm` installations made before Helm moved to the local source, and the owner development workspace, whose application databases were created under earlier migrations. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the data.
 

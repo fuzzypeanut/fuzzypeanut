@@ -435,6 +435,37 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
     suite=$installer/tools/installer/suite.sh
 
+    # PRD 0095 R-20 (A-17): the administrator disabled Contacts, which Calendar requires. On Compose only, like the next
+    # step: the shared steps are the same. The statement is that of the Shell's Disable.
+    if [[ "$target" == compose ]]; then
+        bash "$suite" backup "$work/before-disabled"
+        organization=$(registry_sql 'SELECT organization FROM registry_organization')
+        [[ "$(registry_sql "SELECT outcome FROM registry_organization o, registry_withdraw_plugin(
+            o.organization, 'org.fuzzypeanut.contacts', o.generation, 'release-smoke', NULL)")" == SAVED ]]
+        FP_RELEASE_URL=$later_url bash "$suite" update 2>&1 | tee "$work/disabled.out"
+        grep -q "Updated to $later" "$work/disabled.out"
+        grep -q 'contacts stays disabled' "$work/disabled.out"
+        grep -q 'calendar is now disabled, because an application that it requires is' "$work/disabled.out"
+        runs_release "$later"
+        trusts_keys_of "$later_installer"
+        [[ "$(registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_eligible_activation")" == \
+            'org.fuzzypeanut.documents org.fuzzypeanut.files org.fuzzypeanut.mail org.fuzzypeanut.presentations org.fuzzypeanut.spreadsheets' ]] ||
+            { echo 'the update did not leave exactly Contacts and Calendar disabled' >&2; exit 1; }
+        # What the Shell offers to enable: the new release's packages, signed with the key that is trusted now.
+        [[ "$(registry_sql "SELECT string_agg(plugin||' '||digest||' '||(SELECT trust->(manifest->'integrity'->>'keyId')->>'status'
+                FROM registry_authority), ' ' ORDER BY plugin) FROM registry_native_release_candidates('$organization', 'enable')")" == \
+            "$(jq -r '[.activation[] | select(.application == ("calendar", "contacts"))] | sort_by(.application)[] |
+                "org.fuzzypeanut.\(.application) \(.digest) active"' "$FP_HOME/verified-plan/plan.json" | paste -sd' ')" ]] ||
+            { echo 'Contacts and Calendar cannot be enabled at the new release' >&2; exit 1; }
+        bash "$later_suite" rollback
+        runs_release "$version"
+        [[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.contacts'")" == 0 ]] ||
+            { echo 'the rollback enabled Contacts' >&2; exit 1; }
+        bash "$suite" restore "$work/before-disabled" --replace-data
+        healthy
+        pass "PRD 0095 A-17 ($target): with Contacts disabled, the update to $later succeeded, left Contacts and Calendar, which requires it, disabled, and offers both to be enabled at $later's packages; rollback left Contacts disabled"
+    fi
+
     # PRD 0095 R-18 (A-13): the key that signed the installed release is stolen, and an administrator revokes it. On
     # Compose only: the steps are shared, and A-50 runs the same queries on Helm. The statements are those of
     # registry_browser_change_trust, which the Shell calls (components/registry/tests/source_admin.py).
