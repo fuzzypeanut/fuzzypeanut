@@ -214,7 +214,7 @@ case "${1:-}" in
     docker run --rm --network "$network" --user 999:999 --entrypoint sh \
         -v "$FP_SECRETS_DIR/operator:/bootstrap:ro" \
         -v "$PWD/components/deploy/helm/fuzzypeanut/provision-db.sh:/etc/fp/provision-db.sh:ro" \
-        postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 -ec '
+        postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc -ec '
       export PGHOST=postgres PGSSLMODE=verify-full PGSSLROOTCERT=/bootstrap/ca.crt
       export PGUSER=postgres PGPASSWORD="$(cat /bootstrap/admin-password)"
       for service in identity fp_auth authorization audit registry; do
@@ -337,7 +337,7 @@ os.chown(p/"policy.json",int(sys.argv[2]),999)
     if [[ ! -f "$FP_SECRETS_DIR/app/client.pem" ]]; then
         docker save "$fixture" | docker run --rm -i --network none --user "$(id -u):$(id -g)" \
             -v "$FP_SECRETS_DIR/packages:/packages" --entrypoint tar \
-            postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
+            postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc \
             -xf - -C /packages --strip-components=2 --no-same-owner blobs/sha256
         configure_calendar package "$image"
         operator registry registry catalog trust 0 /bootstrap/calendar-trust.json

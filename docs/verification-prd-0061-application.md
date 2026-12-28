@@ -103,6 +103,42 @@ The last run in the table found a defect but cannot qualify the gate, because th
 Presentations service left two edits, each typed last by its member, unstored at the end. The Spreadsheets service still answered 503 at the end, and ten cells typed last were not stored within 60
 seconds. The server had acknowledged none of them. The gate needs a host without other work for about 15 minutes per target.
 
+## Presenter and audience windows
+
+PRD 0016 left open: signed-in presenter and audience windows, reconnect and session expiry through the Shell. Run on
+2026-12-28 on local AMD64 Compose with `FP_TEST_PHASES=presenter`, one fresh installation, and Presentations `579f24b`
+([Presentations #14](https://github.com/fuzzypeanut/presentations/pull/14)) in place of the pinned commit.
+Restricted K3s has not run.
+
+**Pass condition.** Both windows show the same slide, animation step and black screen. After the end of access both drop the
+presentation within five seconds of the change ([PRD 0002](../prds/Done/0002-identity-authorization-audit.md)), do not show it
+again, and cannot read or change it.
+
+| Case | Result |
+| --- | --- |
+| P1 Next, animation steps, back, a skipped slide, jump, black screen, end, and control from the audience window | Passed |
+| P2 Reload of either window, and an audience window closed and opened again | Passed. The same slide, step and black screen return. |
+| P3 Presentations unreachable for eight seconds, then its workload restarted | Passed. The show ran on. |
+| P4 Five network interruptions of 0.4 seconds | Passed |
+| P5 Network lost | Both windows closed after 1.6 s. The show was started again when the network was back. |
+| P6 Sign-out in another tab | Presenter 0.5 s, audience 0.6 s |
+| P7 Session expired | 1.0 s and 0.7 s |
+| P8 Sessions revoked by an administrator's authenticator reset | 0.3 s and less than 0.1 s |
+| P9 Application access withdrawn | 0.3 s and 0.8 s |
+| P10 Share withdrawn during a viewer's show | 0.3 s and 1.3 s |
+| P11 The audience window's address opened by another member, and for another organization | Passed. Neither received a message or could control the show. Another member sees the presentation only with a share. |
+
+In P6 to P10, reads and a write from the windows left open were refused. After P6 and P7 the member signed in again, restored
+the edit that had not reached the service, and started the show again. Expiry was set in Identity's database, because a
+session lasts longer than a test.
+
+The windows talk over a `BroadcastChannel` with a random name for each show. Browsers deliver it only within one origin and
+one browser profile. Messages name the presentation, slide and step and have no content.
+
+P3 failed once on an earlier installation without the reload fix: during the restart the presenter window went back to
+the editor, most likely because the Shell reloaded the page on the busy host. A reloaded presenter window now continues
+its show. The final run had no such reload, so P2 and the simulated test show this, not P3.
+
 ## Defects found and fixed
 
 | Defect | Fix |
@@ -116,6 +152,10 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 | A failed draft write was dropped, only the newest draft was offered, and Presentations deleted the draft when access ended (found in review). | The write is repeated, older drafts follow, and the draft stays |
 | Spreadsheets kept no drafts after edit access was withdrawn and returned. | Drafts continue |
 | The Shell reloaded the page without waiting for the draft of the last edit. | It waits for the editor to close, up to one second |
+| A Presentations audience window never asked the service again. It kept showing a presentation after its share was withdrawn, and did not show members' changes. | It checks its access and reads changes about every second |
+| After a reload of the presenter window the show was over there, and the audience window stayed on its last slide. | The show continues in both |
+| A reopened audience window did not take over a black screen, a black screen or link used in the audience window changed only that window, and one opened while the service was away stayed empty. | The presenter window decides for both, and the audience window waits for the service |
+| Going back during an animation left the object visible in that window. | The object is hidden again |
 | Local drafts never worked: nothing provisions `draftKey`. | Each editor's migration creates a key in its own database |
 | An editor opened during an outage stayed empty. | It keeps loading until the service is back |
 | Presentations and Spreadsheets refused or lost concurrent changes to different objects. In Presentations a late update could stop all further saves. | Merging and catch-up in the editors |
@@ -126,6 +166,11 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 - The load above.
 - Draft keys are in the application's own database, readable only by its runtime role. A provisioned `draftKey` still takes
   precedence.
+
+- Without the network, both presenter windows close even if the presentation is loaded. The Shell cannot confirm the
+  member's access then, and PRD 0002 requires it to fail closed. Interruptions of about half a second are bridged.
+- When the session ends, the show ends at once, without a grace period. After signing in again, the member starts it
+  again and opens the audience window from it.
 
 ## Remaining limits
 

@@ -37,6 +37,8 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 fail() { printf 'FAIL %s\n' "$*" | tee -a "$results" >&2; exit 1; }
 # shellcheck source=tools/installer/tests/browser.sh
 source tools/installer/tests/browser.sh
+# shellcheck source=tools/installer/tests/withhold.sh
+source tools/installer/tests/withhold.sh
 browser() {
     browser_run -e FP_APP_ORIGIN="https://fp-app.localhost:$app_port" -e FP_ADMIN_ORIGIN="https://fp-admin.localhost:$admin_port" \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
@@ -61,6 +63,9 @@ cleanup() {
     if [[ $status != 0 ]]; then
         # The node is removed below, so keep what explains the failure. The logs hold no credentials by design.
         { docker exec "$node" kubectl get pods -A -o wide
+          # Why PostgreSQL's container ended before, such as OOMKilled, and its last lines.
+          docker exec "$node" kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}'
+          docker exec "$node" kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30
           docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
               echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
         } >"$evidence/diagnostics.txt" 2>&1 || true
@@ -79,7 +84,7 @@ sql() {
 }
 now() { date +%s.%N; }
 
-bash "$suite" install
+run_withheld "$work/install.out" bash "$suite" install
 forward
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll

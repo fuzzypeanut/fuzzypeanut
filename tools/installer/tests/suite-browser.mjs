@@ -953,7 +953,20 @@ try {
       assert.equal(response.status(), 200, await response.text())
       return response.json()
     }
-    const servedIds = async () => ((await served()).actions ?? []).map(action => action.id).sort()
+    const files = 'org.fuzzypeanut.files'
+    const editorPoint = files + '.office-editors'
+    const editors = ['documents', 'presentations', 'spreadsheets'].map(name => `org.fuzzypeanut.${name}/open-editor`)
+    // Both hosts share this catalog. Withdrawing Calendar or Mail must leave the Files actions unchanged.
+    const contactIds = body => {
+      const actions = body.actions ?? []
+      const office = actions.filter(action => action.host === files && action.point === editorPoint)
+      assert.deepEqual(office.map(action => action.id).sort(), editors)
+      const contact = actions.filter(action => action.host === contacts && action.point === point)
+      assert.equal(contact.length + office.length, actions.length)
+      assert.deepEqual(Object.keys(body.points).sort(), contact.length ? [point, editorPoint] : [editorPoint])
+      return contact.map(action => action.id).sort()
+    }
+    const servedIds = async () => contactIds(await served())
     const workspace = `/apps/${encodeURIComponent(organization)}/`
 
     // The Administrative Shell, which disables and reinstalls the providers, and reads Audit.
@@ -968,6 +981,25 @@ try {
       const organizations = nav.getByRole('combobox', {name: 'Organization'})
       if (await organizations.count()) await organizations.selectOption(organization)
       await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
+
+      if (withdrawal) {
+        // Inspect the real confirmation, then cancel. Calendar requires Contacts. Mail only uses it optionally.
+        await shell.getByRole('button', {name: 'Disable Contacts', exact: true}).click()
+        const dialog = shell.getByRole('dialog', {name: 'Disable plugin'})
+        const affected = dialog.getByRole('list', {name: 'Affected plugins'})
+        await affected.getByText(calendar, {exact: true}).waitFor()
+        assert.equal(await affected.getByText(mail, {exact: true}).count(), 0)
+        await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+        await dialog.waitFor({state: 'hidden'})
+        pass('disabling Contacts warns about Calendar and omits optional Mail before confirmation')
+        await shell.getByRole('button', {name: 'Disable Files', exact: true}).click()
+        await affected.waitFor()
+        assert.deepEqual((await affected.locator('code').allTextContents()).sort(),
+          officeLibraries.map(([, id]) => id).sort())
+        await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+        await dialog.waitFor({state: 'hidden'})
+        pass('disabling Files names exactly the three required editors before confirmation')
+      }
 
       // The measured tab: Contacts with the contact open. A marker on window proves the page never reloads.
       // A workload the phase just started or removed can abort the contact list load (see mountApplication).
@@ -1113,7 +1145,7 @@ try {
           const response = await watched.request.get(origin + '/api/v1/registry/contributions',
             {headers: {Origin: origin, 'X-FP-Organization': organization}})
           assert.equal(response.status(), 200, await response.text())
-          assert.deepEqual(((await response.json()).actions ?? []).map(action => action.id), expected)
+          assert.deepEqual(contactIds(await response.json()), expected)
           const drawn = page.locator('.contact-actions button').filter({hasText: /^Compose email$/})
           if (expected.length) {
             await drawn.waitFor({state: 'attached'})
@@ -1142,11 +1174,10 @@ try {
       }
 
       const initial = await served()
-      assert.deepEqual(initial.actions.map(action => action.id).sort(), [meeting, compose])
+      assert.deepEqual(contactIds(initial), [meeting, compose])
       assert.deepEqual(initial.actions.find(action => action.id === meeting),
         {id: meeting, host: contacts, point, pointVersion: '1.0.0', provider: calendar, label: 'Create meeting',
           order: 100, handler: 'create-meeting', context: ['email', 'displayName']})
-      assert.deepEqual(Object.keys(initial.points), [point])
       assert.deepEqual(initial.points[point].fields.email, {maxLength: 254, format: 'email'})
       await menu(tab).click()
       assert.deepEqual(await labels(), ['Create meeting', 'Compose email'])
@@ -1272,15 +1303,15 @@ try {
         await withdraw('Calendar', 'Create meeting', [compose])
         await withdraw('Mail', 'Compose email', [])
   
-        // CA-1: with neither provider, Contacts draws no menu and the catalog serves no action.
+        // CA-1: with neither Contacts provider, only the Files actions remain.
         await menu(tab).waitFor({state: 'detached'})
         assert.equal(await anchor.locator('*').count(), 0, 'the Shell drew something without an action')
-        assert.deepEqual(await served().then(body => [body.actions, body.points]), [[], {}])
+        assert.deepEqual(await servedIds(), [])
         await tab.getByRole('button', {name: 'Edit contact', exact: true}).click()
         await tab.getByRole('button', {name: 'Cancel', exact: true}).click()
         await stillMounted()
         await tab.screenshot({path: '/evidence/actions-none.png'})
-        pass('without Calendar and Mail the contact view has no action menu and the catalog serves no action; Contacts '
+        pass('without Calendar and Mail the contact view has no action menu, all three Files actions remain and Contacts '
           + 'stayed mounted and usable')
 
         // Issue #115: Available plugins offers no second installation of a disabled application, and names the way back.

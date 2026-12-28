@@ -170,7 +170,7 @@
         selectDensity(localStorage.getItem('fp.density') ?? 'standard', false)
       } catch { /* Device defaults are optional. */ }
     })
-    if (!actor || !org || methods?.administration) return
+    if (!actor || !org || administration) return
     const controller = new AbortController()
     appearanceScope = controller
     personalLoading = true
@@ -221,6 +221,9 @@
   let code = $state('')
   let recovery = $state(false)
   let methods = $state<AuthenticationMethods>()
+  // The effects below read this and not `methods`. Opening Account fetches the sign-in choices again, and the new
+  // object would restart them: preferences would be read again, and a save under way would be lost.
+  const administration = $derived(methods?.administration === true)
   const signInProviders = $derived(methods?.providers ?? [])
   let providerRevision = $state(0)
 
@@ -237,7 +240,7 @@
     const org = organization
     const actor = session?.actorId
     policy = undefined
-    if (!org || !actor || methods?.administration) return
+    if (!org || !actor || administration) return
     return watchAppearance(org, value => {policy = value})
   })
 
@@ -489,7 +492,7 @@
     actionCatalog = noActions
     catalogOrganization = ''
     catalogStatus = 'loading'
-    if (!session || !selected || methods?.administration) return
+    if (!session || !selected || administration) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshApplications() {
@@ -522,7 +525,7 @@
     auditAllowed = false
     audit = undefined
     auditError = false
-    if (!org || !session || !methods?.administration) { auditVerified = ''; return }
+    if (!org || !session || !administration) { auditVerified = ''; return }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshAudit() {

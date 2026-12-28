@@ -83,8 +83,8 @@ case "$fp_source" in
 esac
 source_name=local
 [[ "$fp_source" == local ]] || source_name=official
-python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+python_image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 
 home=${FP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut}
 [[ "$home" == /* ]] || { echo 'FP_HOME must be an absolute path.' >&2; exit 2; }

@@ -37,9 +37,11 @@ owner_dev() {
         { cat "$root/output" >&2; echo "owner-dev.sh $1 failed" >&2; exit 1; }
 }
 python=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+controller=separate
+if grep -qE '^ +FP_WORKLOAD_CA_KEY_FILE:' components/deploy/owner-dev.compose.yaml; then controller=enrolls; fi
 # Only root or the service group can read the generated files.
 inputs() {
-    docker run --rm -i --network none -v "$FP_OWNER_DEV_SECRETS_DIR:/owner" "$python" python -B - "$1" <<'INPUTS'
+    docker run --rm -i --network none -v "$FP_OWNER_DEV_SECRETS_DIR:/owner" "$python" python -B - "$1" "$controller" <<'INPUTS'
 import json
 from pathlib import Path
 import sys
@@ -55,8 +57,9 @@ if sys.argv[1] == "previous":
 else:
     assert gateway["audit"]["key"] == gateway["sessionKey"]
     assert entries["owner-app"]["scopes"] == ["audit:own-diagnoses"]
-    # The controller's key is the one exception: owner-dev has never admitted it to Audit.
-    print(*sorted(set(entries) - {"owner-controller"}), sep="\n")
+    # The controller uses its Audit key only to admit the writer keys of workloads it enrolls. It enrolls none without
+    # the workload CA key, which owner-dev does not give it, so the key must then stay out of Audit's database.
+    print(*sorted(set(entries) - (set() if sys.argv[2] == "enrolls" else {"owner-controller"})), sep="\n")
 INPUTS
 }
 admitted() { sort -u "$FP_TEST_CALLS"; }
@@ -64,7 +67,7 @@ admitted() { sort -u "$FP_TEST_CALLS"; }
 owner_dev bootstrap
 inputs trusted >"$root/trusted"
 diff "$root/trusted" <(admitted) || { echo 'FAIL bootstrap: trusted and admitted Audit principals differ' >&2; exit 1; }
-echo 'PASS a new owner-dev installation admits every principal its Audit trust lists'
+echo 'PASS a new owner-dev installation admits exactly the Audit principals it uses'
 
 for path in start update; do
     inputs previous

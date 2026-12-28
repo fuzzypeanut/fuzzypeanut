@@ -48,6 +48,8 @@ fi
 
 # shellcheck source=tools/installer/tests/browser.sh
 source tools/installer/tests/browser.sh
+# shellcheck source=tools/installer/tests/withhold.sh
+source tools/installer/tests/withhold.sh
 host_ip=$browser_gateway
 issuer=https://idp.test:8446/realms/fuzzypeanut-test
 mkdir -m 0755 "$work/idp"
@@ -126,7 +128,7 @@ if [[ "$target" == compose ]]; then
     status=0
     FP_HOME=$work/refused FP_OIDC_ISSUER=$issuer/ bash "$suite" install >"$work/refused.out" 2>&1 || status=$?
     if [[ $status == 0 ]] || ! grep -q 'OIDC_ISSUER_MISMATCH' "$work/refused.out"; then
-        cat "$work/refused.out"
+        withhold <"$work/refused.out"
         exit 1
     fi
     [[ ! -e "$work/refused" && -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]
@@ -139,7 +141,7 @@ else
 fi
 
 started=$(date +%s)
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 measure "FP_IDENTITY=oidc install ($target): $(( $(date +%s) - started )) s"
 grep -q 'installed with all seven applications, signing in through' "$work/install.out"
 grep -qF "https://fp-admin.localhost:8444/api/v1/auth/oidc/callback" "$work/install.out"
@@ -222,7 +224,7 @@ if [[ "$target" == compose ]]; then
 fi
 
 # IDP-9: operator recovery of the first administrator.
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 invitation
 browser recover

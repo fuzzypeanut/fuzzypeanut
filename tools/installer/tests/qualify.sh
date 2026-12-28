@@ -82,7 +82,7 @@ database_work() {
 source tools/installer/tests/interrupt-install.sh
 started=$(date +%s)
 for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 measure "install from a clean host, including ${#interruptions[@]} interrupted runs: $(( $(date +%s) - started )) s"
 kill "$sampler"
 peak=$(sort -n "$work/memory" | tail -1)
@@ -199,6 +199,7 @@ bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
 pass 'rerunning install on a finished installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
+bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 bash "$suite" stop
 bash "$suite" start
@@ -231,7 +232,7 @@ browser verify
 pass 'restore from the backup recovered the account and data on an empty installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3).
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
@@ -338,7 +339,7 @@ if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
     probe='import socket; socket.create_connection(("1.1.1.1", 443), timeout=5)'
     ! docker run --rm "$python_image" python -c "$probe" 2>/dev/null || { echo 'a container reached the internet' >&2; exit 1; }
     since=$(date +%s)
-    bash "$suite" install | tee "$work/offline.out"
+    run_withheld "$work/offline.out" bash "$suite" install
     grep -q 'installed with all seven applications' "$work/offline.out"
     ! docker run --rm --network "${project}_sources" "$python_image" python -c "$probe" 2>/dev/null ||
         { echo 'the fetcher network reached the internet' >&2; exit 1; }
