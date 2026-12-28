@@ -181,7 +181,7 @@ mod tests {
             identity: peer(), authorization: peer(), registry_key: signer(), identity_key: signer(),
             workloads: BTreeMap::from([(text("workloadIdentity"), Arc::new(workload))]), dynamic: None,
             slots: Arc::new(Semaphore::new(64)),
-            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), pace: TEST, local_auth: None, local_provider_id: None,
+            streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
             federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: None, membership_key: None, account_administration_key: None, local_enrollment: false,
@@ -364,6 +364,25 @@ mod tests {
         world.withdrawn.store(true, Ordering::Release);
         assert_eq!(sending.await.unwrap().unwrap_err(), DENIED);
         assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (served, UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn one_member_cannot_hold_every_answer() {
+        let (_, app) = members(2).await;
+        let mut open = Vec::new();
+        for _ in 0..ANSWERS.account {
+            let response = proxy(State(app.clone()), request(&handle(0), Body::from("small"))).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            // Nobody reads it yet.
+            open.push(response);
+        }
+        assert_eq!((app.slots.available_permits(), app.answers.all.available_permits()), (64, ANSWERS.all - ANSWERS.account));
+        // Refused before the application gets the request.
+        assert_eq!(answer(&app, 0, Body::from("small")).await, (StatusCode::SERVICE_UNAVAILABLE, json!({"code":"OPERATION_NOT_DISPATCHED"})));
+        assert_eq!(answer(&app, 1, Body::from("small")).await.0, StatusCode::OK);
+        open.clear();
+        tokio::time::sleep(TICK).await;
+        assert_eq!(answer(&app, 0, Body::from("small")).await.0, StatusCode::OK);
     }
 
     #[tokio::test]

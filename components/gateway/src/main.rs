@@ -285,6 +285,7 @@ struct App {
     slots: Arc<Semaphore>,
     streams: Streams,
     uploads: Streams,
+    answers: Streams,
     pace: Pace,
     local_auth: Option<Peer>,
     local_provider_id: Option<String>,
@@ -398,7 +399,7 @@ impl App {
             registry_catalog_key, registry_uninstall_target:config.registry_uninstall_target,
             registry_package_admission:config.registry_package_admission, controller_input_key,
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
-            workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), pace: PACE })
+            workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), answers: Streams::new(ANSWERS), pace: PACE })
     }
 }
 
@@ -593,8 +594,8 @@ async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confi
     }
 }
 
-/// Open WebDAV requests, and uploads to applications that are large or slow, have their own slots, so slow clients leave
-/// those of the Shells and other requests free. One device, one account with several devices, and one organization with
+/// Open WebDAV requests, uploads that are large or slow, and answers of applications have their own slots, so slow
+/// clients leave those of the Shells and other requests free. One device, one account with several devices, and one organization with
 /// several accounts can each take only a part.
 struct Streams {
     limits: Limits,
@@ -621,6 +622,9 @@ const WEBDAV: Limits = Limits { all: 64, organization: 48, account: 32, device: 
 /// Each of them can hold REQUEST_LIMIT of memory for minutes. The memory limit of the container allows for that. Files
 /// sends two parts at a time from one page.
 const UPLOADS: Limits = Limits { all: 24, organization: 16, account: 6, device: 0 };
+
+/// Answers of applications that are open or awaited. A slow download holds one as long as the client takes data.
+const ANSWERS: Limits = Limits { all: 128, organization: 96, account: 32, device: 0 };
 
 impl Limits {
     fn of(&self, share: &Share) -> usize {
@@ -904,7 +908,8 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
     let mut upload = Upload::new(body, access.app.pace, REQUEST_LIMIT);
-    if !upload.small().await? {
+    let small = upload.small().await?;
+    if !small {
         // Until now anybody can have sent this. Only a member with access may go on, in slots of their own. This proof
         // is not used for the request.
         let (proof, _) = access.check(&binding).await?;
@@ -913,6 +918,10 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     }
     // The access that counts is that after the last byte.
     let (proof, mut confirmed) = access.check(&binding).await?;
+    // The answer's slot is taken before the application gets the request, so no answer is lost for want of one.
+    let answer = access.app.answers.open(None, account(&proof).ok_or(UNAVAILABLE)?, org)?;
+    if small { slots.clear(); }
+    slots.extend(answer);
     let (workload, _) = access.peer(&binding)?;
     let peer = &workload.peer;
     let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))

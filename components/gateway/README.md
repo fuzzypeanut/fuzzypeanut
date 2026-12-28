@@ -80,7 +80,9 @@ sends nothing for 30 seconds. A body that is larger than 256 KiB or takes longer
 than 250 ms first needs a session with access to the route. It then leaves
 the shared request slots for one of 24 upload slots, at most 6 for each account
 and 16 for each organization; more get `503`. These uploads are held in memory,
-so do not lower the container's memory limit of 256 MiB. Settings writes and
+so do not lower the container's memory limit of 256 MiB. Open answers,
+such as downloads, have slots too: 128, at most 32 for each account and 96 for each
+organization. Settings writes and
 package admission on the administration origin follow the same rules, and so do
 CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
 been checked. Contacts takes 200 KB for one contact with its photo.
