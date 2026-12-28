@@ -37,6 +37,8 @@ pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
 # shellcheck source=tools/installer/tests/browser.sh
 source "$harness/browser.sh"
+# shellcheck source=tools/installer/tests/withhold.sh
+source "$harness/withhold.sh"
 state=$work/browser
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
@@ -132,7 +134,7 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
         local variant=$1 expected=$2 status=0
         curl -fsSL "${url}install.sh" | FP_RELEASE_URL="$FP_TEST_REFUSALS$variant/" FP_HOME="$work/refused-$variant" \
             FP_INSTALLER_DIR="$work/refused-installer" bash >"$work/$variant.log" 2>&1 || status=$?
-        cat "$work/$variant.log"
+        withhold <"$work/$variant.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/$variant.log" || { echo "$variant was not refused" >&2; exit 1; }
         [[ ! -e "$work/refused-$variant/runtime" && ! -e "$work/refused-$variant/state/initialized" ]]
         cluster_untouched || { echo "$variant changed the cluster" >&2; exit 1; }
@@ -172,7 +174,8 @@ fi
 installer=$work/installer
 suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
-curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash 2>&1 | tee "$work/install.out"
+install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
+run_withheld "$work/install.out" install_line
 notice='development release, not for production'
 [[ "$url" != */stable/ ]] || notice='stable release'
 grep -q "^FuzzyPeanut .*: $notice\.$" "$work/install.out"
@@ -550,8 +553,8 @@ mkdir "$work/no-network"
 printf '#!/bin/sh\necho "curl $*" >>%q\nexit 7\n' "$work/curl.log" >"$work/no-network/curl"
 chmod 0755 "$work/no-network/curl"
 since=$(date +%s)
-PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" FP_INSTALLER_DIR="$work/installer-mirror" \
-    bash "$mirror/install.sh" 2>&1 | tee "$work/mirror.out"
+run_withheld "$work/mirror.out" env PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" \
+    FP_INSTALLER_DIR="$work/installer-mirror" bash "$mirror/install.sh"
 grep -q 'installed with all seven applications' "$work/mirror.out"
 [[ ! -s "$work/curl.log" ]] || { cat "$work/curl.log" >&2; exit 1; }
 no_pulls "$since"

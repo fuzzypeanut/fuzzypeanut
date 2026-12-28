@@ -1,6 +1,8 @@
 # Shared by the disposable Compose and Helm qualification drivers.
 # The caller supplies work, suite, FP_HOME and pass(), and on Compose
 # service_container() and database_work().
+# shellcheck source=tools/installer/tests/withhold.sh
+source "$(dirname "${BASH_SOURCE[0]}")/withhold.sh"
 interrupted=$work/interrupted.out
 interruptions=(postgres databases keys storage staging activation)
 declare -A interruption=([postgres]='PostgreSQL start' [databases]='database provisioning and migration'
@@ -44,11 +46,11 @@ interrupt_install() {
     pid=$!
     until stage_started "$1"; do
         if ! kill -0 "$pid" 2>/dev/null; then
-            cat "$interrupted"; echo "install exited before $name was seen in progress" >&2; exit 1
+            withhold <"$interrupted"; echo "install exited before $name was seen in progress" >&2; exit 1
         fi
         if stage_finished "$1"; then
             kill -KILL -- "-$pid" 2>/dev/null || true
-            cat "$interrupted"; echo "$name finished before it was seen in progress" >&2; exit 1
+            withhold <"$interrupted"; echo "$name finished before it was seen in progress" >&2; exit 1
         fi
         sleep 0.2
     done
@@ -56,12 +58,12 @@ interrupt_install() {
     kill -STOP -- "-$pid"
     if stage_finished "$1"; then
         kill -KILL -- "-$pid"
-        cat "$interrupted"; echo "$name finished before the kill" >&2; exit 1
+        withhold <"$interrupted"; echo "$name finished before the kill" >&2; exit 1
     fi
     kill -KILL -- "-$pid"
     wait "$pid" || status=$?
     if [[ $status != 137 ]]; then
-        cat "$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
+        withhold <"$interrupted"; echo "the install exited with status $status, not from SIGKILL" >&2; exit 1
     fi
     ! stage_finished "$1" || { echo "$name finished after the kill" >&2; exit 1; }
     if [[ "$1" == activation ]]; then

@@ -9,6 +9,7 @@
 # creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+source tools/installer/tests/provider-update.sh
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
@@ -92,7 +93,7 @@ for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 request=$(cat "$FP_HOME/state/request/spreadsheets")
 [[ -n "$request" ]]
 started=$(date +%s)
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 [[ "$(cat "$FP_HOME/state/request/spreadsheets")" == "$request" ]]
 pass "Helm resumed all ${#interruptions[@]} interrupted stages and reused the submitted Spreadsheets request"
 measure "Helm final resume after interrupted installs: $(( $(date +%s) - started )) s"
@@ -246,6 +247,7 @@ bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
 pass 'rerunning install on a finished Helm installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
+bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
@@ -343,13 +345,12 @@ old=$(git rev-parse --short=12 HEAD)
 git worktree add --detach "$work/newer" HEAD >/dev/null
 sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
     "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
-# Bump the provider alone. The updater must retain and restore its unchanged required consumer too.
+# Bump Contacts and Files together and restore their four unchanged consumers.
 manifest="$work/newer/compat/suite.json"
-jq '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) |=
-    (split(".") | .[-1] |= (tonumber + 1 | tostring) | join("."))' "$manifest" >"$work/suite.json"
+bump_providers "$manifest" >"$work/suite.json"
 cp "$work/suite.json" "$manifest"
 git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
-    commit -q -sam 'Qualification of a chart change and Contacts replacement with Calendar installed'
+    commit -q -sam 'Qualification of a chart change and Contacts and Files replacement with four consumers installed'
 new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
 marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
 [[ -z "$(marker)" ]]
@@ -365,7 +366,7 @@ grep -q 'Retired the affected applications and retained their data' "$work/inter
 kill -KILL -- "-$updater"
 wait "$updater" 2>/dev/null || true
 [[ -f "$FP_HOME/update-in-progress" ]]
-pass "killed update $old -> $new after Calendar and Contacts were retired"
+pass "killed update $old -> $new after providers and required consumers were retired"
 if bash "$work/newer/$suite" update >"$work/recovery.out" 2>&1; then cat "$work/recovery.out"; exit 1; fi
 cat "$work/recovery.out" | tee -a "$results"
 [[ $(cat "$FP_HOME/tag") == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
@@ -380,7 +381,7 @@ pass 'the next update rolled the interrupted update back to the earlier revision
 bash "$suite" status >/dev/null
 mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
 [[ -n "$mail_fence" ]]
-calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
+consumer_digests=$(consumer_packages)
 started=$(date +%s)
 bash "$work/newer/$suite" update | tee "$work/update.out"
 measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
@@ -391,10 +392,7 @@ browser signin
 browser apps
 bash "$work/newer/$suite" status >/dev/null
 [[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
-[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
-grep -q '^    contacts -> ' "$work/update.out"
-grep -q '^    calendar -> ' "$work/update.out"
-[[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]
+check_provider_update "$work/update.out" "$consumer_digests"
 browser replaced calendar
 browser verify
 pass "update to $new applied its chart and kept the account and data, and every application opens"
@@ -498,7 +496,7 @@ kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --repli
 selector="app.kubernetes.io/name in ($(IFS=,; echo "${recovery_services[*]}"))"
 for _ in $(seq 1 180); do [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]] && break; sleep 1; done
 [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]]
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=1 >/dev/null
 for service in "${recovery_services[@]}"; do
