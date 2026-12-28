@@ -155,7 +155,8 @@ def withdraw(plugin):
 
 
 registry = subprocess.Popen([REGISTRY, "serve-handoff"], env=dict(os.environ,
-    FP_DATABASE_URL_FILE=str(WORK / "runtime-url"), FP_REGISTRY_LISTEN="127.0.0.1:8447"))
+    FP_DATABASE_URL_FILE=str(WORK / "runtime-url"), FP_REGISTRY_LISTEN="127.0.0.1:8447",
+    FP_REGISTRY_PACKAGE_BLOBS=str(WORK)))
 client = ssl.create_default_context(cafile="/fixture/ca.crt")
 
 
@@ -307,8 +308,9 @@ try:
     assert [(item["operation"], item["previous"], item["actorId"]) for item in history[:1]] == [("select", None, ACTOR)]
     assert {item["operation"] for item in history} == {"test", "select", "reset"}
     events = sql("SELECT action,target FROM registry_audit_outbox WHERE organization=%s ORDER BY occurred_at", (ORG,))
-    assert events[:5] == [("fp.registry.provider.testfailed", MIRROR), ("fp.registry.provider.testpassed", MIRROR),
-                          ("fp.registry.provider.testpassed", MIRROR), ("fp.registry.provider.select", MIRROR),
+    pair = f"{CAPABILITY}:{MIRROR}"
+    assert events[:5] == [("fp.registry.provider.testfailed", pair), ("fp.registry.provider.testpassed", pair),
+                          ("fp.registry.provider.testpassed", pair), ("fp.registry.provider.select", pair),
                           ("fp.registry.provider.reset", CAPABILITY)], events
     assert len(events) == listing()["revision"]
     print("PASS every accepted change has one history entry and one Audit record, and refusals have none")
@@ -398,6 +400,154 @@ try:
     assert change("select", MIRROR, confirmed)[0] == 200
     assert bound() == MIRROR and optional() == {MIRROR: "1.2.0"}
     print("PASS an upgrade or rollback of the selected provider binds nothing until that release is tested and selected")
+
+    # The administrator sees before an upgrade which capabilities it interrupts.
+    newer = signed(provider(MIRROR, "1.4.0", "10.0.0", implements=CAPABILITY))
+    sql("INSERT INTO registry_admission VALUES (%s,%s,'amd64',%s) ON CONFLICT DO NOTHING", (ORG, newer, ACTOR))
+    body = json.dumps({"organization": ORG, "actor": ACTOR, "operation": "upgrade"}).encode()
+    status, upgrades = post("catalog/install", body, ADMIN, "provider-admin", "registry:catalog-admin", "catalog-install",
+                            hashlib.sha256(body).hexdigest())
+    assert status == 200, upgrades
+    assert {item["candidate"]: item["reselection"] for item in upgrades["packages"]}[newer] == [CAPABILITY], upgrades
+    print("PASS an upgrade of the selected provider names the capability that needs a new selection")
+
+    # An update of several packages is refused as a whole before any is retired.
+    def group(*staged, generation=None, error=None):
+        current, = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0]
+        catalog("check-replacement-selections", ORG, "amd64", current if generation is None else generation,
+                *(f"{plugin}={digest}" for plugin, digest in staged), error=error)
+
+    requiring = signed(consumer(False, "6.0.0"))
+    group((MIRROR, newer))
+    group((CONSUMER, requiring))
+    group((MIRROR, newer), (CONSUMER, requiring), error="PROVIDER_RESELECTION_REQUIRED")
+    # MIRROR's selected release offers 1.2.0. Only a required range counts, and only of a package that will run.
+    ahead = signed(consumer(False, "7.0.0", wanted=">=2.0.0 <3.0.0"))
+    group((CONSUMER, ahead), error="CONSUMER_INCOMPATIBLE")
+    group((MIRROR, confirmed), (CONSUMER, ahead), error="CONSUMER_INCOMPATIBLE")
+    group((CONSUMER, signed(consumer(True, "8.0.0", wanted=">=2.0.0 <3.0.0"))))
+    withdraw(CONSUMER)
+    activate(consumer(False, "5.0.0"))
+    group((MIRROR, newer), (CONSUMER, ""))
+    group((MIRROR, ""), error="PROVIDER_RESELECTION_REQUIRED")
+    group((MIRROR, newer), error="PROVIDER_RESELECTION_REQUIRED")
+    group((MIRROR, confirmed), (CONSUMER, requiring))
+    group((MIRROR, confirmed), generation=0, error="STALE_GENERATION")
+    group((CONSUMER, newer), error="CANDIDATE_UNKNOWN")
+    withdraw(CONSUMER)
+    activate(consumer(True, "3.0.0"))
+    print("PASS an update that would leave a requiring application without its selected provider is refused beforehand")
+
+    # A device protocol follows the selection. BOOKS is an application that owns its capability, as Contacts does. An
+    # application cannot declare its data, so another provider can be selected only while BOOKS holds none.
+    BOOKS, SHELF = "net.switch.books", "net.switch.shelf"
+
+    def device(name="cards"):
+        body = json.dumps({"organization": ORG, "name": name, "range": ">=1.0.0 <2.0.0"}).encode()
+        status, reply = post("capabilities/provider", body, ROUTE, "provider-route", "registry:resolve-capability",
+                             "capability", name)
+        return reply["pluginId"] if status == 200 else (status, reply["code"])
+
+    def cards(plugin, version="1.0.0", **limits):
+        manifest = json.loads(json.dumps(provider(plugin, "1.0.0", version, **limits)).replace(plugin + ".data", plugin + ".cards"))
+        if plugin == BOOKS:
+            manifest.update(category="application", frontend=copy.deepcopy(package(plugin)["frontend"]))
+            manifest.pop("providerDeclarations")
+        return manifest
+
+    def choose(operation, plugin=None, candidate=None, error=None, capability=BOOKS + ".cards"):
+        status, reply = administer({"operation": operation, "capability": capability, "requestId": str(uuid.uuid4()),
+            "revision": listing()["revision"], **({"pluginId": plugin, "candidate": candidate} if plugin else {})})
+        assert (status, reply.get("code")) == ((409, error) if error else (200, None)), reply
+
+    shelf, _ = activate(cards(SHELF, implements=BOOKS + ".cards"))
+    activate(cards(BOOKS))
+    assert device() == BOOKS
+    choose("test", SHELF, shelf)
+    choose("select", SHELF, shelf, error="STATEFUL_MIGRATION_REQUIRED")
+    withdraw(BOOKS)
+    assert device() == (404, "CAPABILITY_UNAVAILABLE")
+    choose("select", SHELF, shelf)
+    assert device() == SHELF
+    activate(cards(BOOKS))
+    assert device() == SHELF
+    # A selection for another capability with the same last word is not the protocol's: no application provides it.
+    absent, other = "net.absent.thing.cards", "net.switch.other"
+    unrelated, _ = activate(cards(other, implements=absent))
+    choose("test", other, unrelated, capability=absent)
+    choose("select", other, unrelated, capability=absent)
+    assert device() == SHELF
+    withdraw(SHELF)
+    activate(cards(SHELF, "2.0.0", implements=BOOKS + ".cards"))
+    assert device() == (404, "CAPABILITY_UNAVAILABLE")
+    choose("reset", error="STATEFUL_MIGRATION_REQUIRED")
+    withdraw(BOOKS)
+    choose("reset")
+    activate(cards(BOOKS))
+    assert device() == BOOKS
+    print("PASS a device protocol is served by the selected provider, and by nobody while that runs another release")
+
+    # The page says so while the Registry does not know the application that owns a device protocol's capability.
+    SYNC, LATER = "net.switch.sync", "net.switch.later"
+    protocol = LATER + ".carddav"
+
+    def unserved():
+        return {item["capability"]: item["devicesUnserved"] for item in listing()["capabilities"]}
+
+    sync, _ = activate(cards(SYNC, implements=protocol))
+    choose("test", SYNC, sync, capability=protocol)
+    assert not any(unserved().values())
+    choose("select", SYNC, sync, capability=protocol)
+    assert [capability for capability, missing in unserved().items() if missing] == [protocol]
+    assert device("carddav") == (404, "CAPABILITY_UNAVAILABLE")
+    owner = package(LATER)
+    owner["capabilities"]["provided"] = [{**base["capabilities"]["provided"][0], "id": protocol, "version": "1.0.0"}]
+    signed(owner)
+    assert not any(unserved().values()) and device("carddav") == SYNC
+    choose("reset", capability=protocol)
+    withdraw(SYNC)
+    print("PASS a selected provider of a device protocol is reported as not serving devices until the owner's package is known")
+
+    # Audit accepts 128 characters: a longer pair is two events.
+    long = "net.switch." + "m" * 60 + "." + "n" * 36
+    distant, _ = activate({**provider(long, "1.0.0", implements=CAPABILITY), "name": "Long"})
+    request = str(uuid.uuid4())
+    assert change("test", long, distant, request=request)[0] == 200
+    assert {row[0] for row in sql("SELECT target FROM registry_audit_outbox WHERE request_id=%s", (request,))} \
+        == {CAPABILITY, long}
+    withdraw(long)
+    print("PASS the Audit record of a test or selection names the capability and the plugin, also when they are long")
+
+    # The selected provider is upgraded to a stateful release: only a rollback or a completed purge helps.
+    withdraw(MIRROR)
+    _, plan = activate(provider(MIRROR, "1.2.0", "11.0.0", implements=CAPABILITY, **stateful))
+    sql("INSERT INTO registry_activation_history (organization,plugin,candidate,architecture,request_id) "
+        "VALUES (%s,%s,%s,'amd64',%s) ON CONFLICT DO NOTHING", (ORG, MIRROR, plan["candidate"], plan["requestId"]))
+    refused("STATEFUL_MIGRATION_REQUIRED", "reset")
+    withdraw(MIRROR)
+    assert activate(provider(MIRROR, "1.2.0", "6.0.0", implements=CAPABILITY))[0] == confirmed
+    assert bound() == MIRROR
+    assert change("reset")[0] == 200
+    assert bound() == OWNER
+    assert change("test", MIRROR, confirmed)[0] == 200
+    assert change("select", MIRROR, confirmed)[0] == 200
+    print("PASS a rollback to the selected release ends the refusal that a stateful upgrade caused")
+    withdraw(MIRROR)
+    _, plan = activate(provider(MIRROR, "1.2.0", "11.0.0", implements=CAPABILITY, **stateful))
+    sql("INSERT INTO registry_activation_history (organization,plugin,candidate,architecture,request_id) "
+        "VALUES (%s,%s,%s,'amd64',%s) ON CONFLICT DO NOTHING", (ORG, MIRROR, plan["candidate"], plan["requestId"]))
+    withdraw(MIRROR)
+    sql("INSERT INTO registry_uninstall (organization,request_id,plugin,target,generation,completed_at) "
+        "SELECT organization,'gone',%s,'compose',generation,clock_timestamp() FROM registry_organization "
+        "WHERE organization=%s", (MIRROR, ORG))
+    refused("STATEFUL_MIGRATION_REQUIRED", "reset")
+    sql("INSERT INTO registry_purge (organization,request_id,plugin,uninstall,plan,confirmation_hash,confirmed_at) "
+        "VALUES (%s,'purge',%s,'gone','{}','fixture',clock_timestamp())", (ORG, MIRROR))
+    refused("STATEFUL_MIGRATION_REQUIRED", "reset")
+    sql("UPDATE registry_purge SET completed_at=clock_timestamp() WHERE organization=%s AND request_id='purge'", (ORG,))
+    assert change("reset")[0] == 200
+    assert bound() == OWNER and optional() == {OWNER: "1.0.0"}
+    print("PASS a stateful release of the selected provider blocks a change after an uninstall, until its purge completes")
 finally:
     registry.terminate()
     registry.wait()

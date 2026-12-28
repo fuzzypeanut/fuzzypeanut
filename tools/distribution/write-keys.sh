@@ -6,8 +6,16 @@
 # (docs/release-keys.md); the signing key committed in OFFICIAL decides which one is used. The caller removes KEYS.
 #
 #   write-keys.sh OFFICIAL KEYS
+#   write-keys.sh --index-only KEYS   for the weekly re-signing, which gets no publisher secret (PRD 0095 R-10)
 set -euo pipefail
-[[ $# == 2 ]] || { sed -n '2,8p' "$0" >&2; exit 2; }
+[[ $# == 2 ]] || { sed -n '2,9p' "$0" >&2; exit 2; }
+if [[ "$1" == --index-only ]]; then
+    [[ -z "${PUBLISHER_KEY:-}${PUBLISHER_KEY_NEXT:-}" ]] || { echo 'The re-signing must not receive a publisher key.' >&2; exit 1; }
+    umask 077
+    install -d -m 700 "$2" "$2/index"
+    printf '%s\n' "${INDEX_KEY:?FP_RELEASE_INDEX_KEY is not set}" >"$2/index/index.key"
+    exit
+fi
 official=$(realpath "$1")
 umask 077
 install -d -m 700 "$2" "$2/publisher" "$2/index" "$2/secrets"

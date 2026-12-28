@@ -84,7 +84,17 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
     // between them would pair the new packages with the old generation, which every change based on it then fails.
     let Ok(mut snapshot) = db.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY").await
         else { return unavailable(); };
-    let Ok(initial) = bind_state(false).fetch_one(&mut *snapshot).await else { return unavailable(); };
+    let Ok(mut initial) = bind_state(false).fetch_one(&mut *snapshot).await else { return unavailable(); };
+    if let Some(packages) = initial["packages"].as_array_mut() {
+        let Ok(selections) = crate::catalog::provider_selections(&mut *snapshot,&command.organization).await else {
+            return unavailable();
+        };
+        for package in packages {
+            let unselected = json!(crate::catalog::reselection(&selections,package["pluginId"].as_str().unwrap_or_default(),
+                package["candidate"].as_str().unwrap_or_default()));
+            package["reselection"] = unselected;
+        }
+    }
     if snapshot.commit().await.is_err() { return unavailable(); }
     let Some(input) = command.change.as_ref() else { return result(initial); };
     if initial["accepted"]==true || initial["code"].is_string() { return result(initial); }

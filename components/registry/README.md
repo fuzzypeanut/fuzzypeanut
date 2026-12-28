@@ -59,7 +59,14 @@ durable request and reports `cleanupPending` until fenced runtimes have
 reported cleanup. Repeating the same request after interruption returns
 the recorded result. A conflicting request or reapproval while cleanup
 is pending is rejected. The operation retains service-owned data and
-records no authorization to purge it.
+records no authorization to purge it. A provider that another plugin
+requires cannot be uninstalled, even if that plugin is disabled. An
+installer that installs the provider again in the same update passes
+`--replacing`; the Shell cannot.
+
+`catalog replace-disabled ORG PLUGIN CANDIDATE ARCHITECTURE` makes a
+staged, trusted release that is not older the one that enabling the
+disabled PLUGIN starts. It approves nothing.
 
 #### Uninstall after moving between Compose and Kubernetes
 
@@ -92,7 +99,7 @@ Grant `platform.plugins.install` on the organization resource for the Shell's in
 
 For unattended execution, set `FP_REGISTRY_NATIVE_INSTALL_TARGET` to the deployment adapter, `compose` or `kubernetes`. Registry records that choice with new requests. Existing protected controller and activator credentials can then poll their respective target-scoped queues. Requests created before target selection remain available through the protected manual handoff.
 
-The release actions require separate organization grants `platform.plugins.upgrade`, `platform.plugins.rollback` and `platform.plugins.enable`. Upgrades require an admitted compatible signed release. Rollback requires the organization's activation history. Both operations use the protected operator's stateless release checks and the existing activation fence, which waits for predecessor cleanup. Re-enablement uses the last activated release after disablement, with a fresh permission review and installation fence.
+The release actions require separate organization grants `platform.plugins.upgrade`, `platform.plugins.rollback` and `platform.plugins.enable`. Upgrades require an admitted compatible signed release. Rollback requires the organization's activation history. Both operations use the protected operator's stateless release checks and the existing activation fence, which waits for predecessor cleanup. Re-enablement uses the last activated release after disablement, or the one that a platform update recorded for the disabled plugin (`catalog replace-disabled`), with a fresh permission review and installation fence.
 
 SDK admission compares each declared range with the SDK package release versions embedded at Registry build time from the corresponding npm, Cargo and Python package metadata. The SDK versions are independent of manifest schema, platform and mount API versions. An incompatible package fails with `SDK_INCOMPATIBLE` before staging or a new installation intent. Range agreement checks the declaration. Package build provenance and SDK conformance evidence remain separate obligations under the manifest contract.
 
@@ -127,4 +134,5 @@ An administrator the operator granted `platform.providers.manage` on the organiz
 
 - **Selection.** `registry_provider_selection` holds at most one provider release per organization and capability. Another release of that provider binds nothing until it is tested and selected. `registry_bound_offers` applies it to optional bindings, installation plans and capability-addressed calls alike. The [manifest contract](../../contracts/plugin-manifest.md#implementing-another-packages-capability) lists the conditions.
 - **Consumers.** A change writes no consumer approval, intent or activation. A plugin that requires the capability is pinned to its provider when it is installed, so the change is refused with `PROVIDER_IN_USE` while such a plugin is approved.
-- **Evidence.** Each test, selection and reset writes a `registry_provider_event` row and an Audit event (`fp.registry.provider.testpassed|testfailed|select|reset`) in the administrator's organization. A failed test is an event too.
+- **Evidence.** Each test, selection and reset writes a `registry_provider_event` row and an Audit event (`fp.registry.provider.testpassed|testfailed|select|reset`) in the administrator's organization. A failed test is an event too. The Audit target of a test or selection is `CAPABILITY:PLUGIN`, and of a reset `CAPABILITY`. Audit accepts 128 characters, so a longer pair is recorded as two events with one request ID, one for each name.
+- **Suite updates.** `catalog check-replacement-selections ORG ARCH GENERATION PLUGIN=DIGEST...` checks all staged packages of an update together. An empty `DIGEST` is a plugin that the update switches off. It fails with `PROVIDER_RESELECTION_REQUIRED` when an application would require a capability whose provider was selected in another release, and with `CONSUMER_INCOMPATIBLE` when the selected release offers a version outside the application's range. The installer runs it before it retires anything.

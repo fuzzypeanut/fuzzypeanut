@@ -304,6 +304,8 @@ export interface InstallablePackage {
   publisher: string
   version: string
   activeVersion: string | null
+  /** Capabilities this plugin was selected for in another release, unavailable until this one is tested and selected. */
+  reselection?: string[]
   providers?: shell.ProviderReview[]
   architecture: 'amd64' | 'arm64'
   permissions: {id:string; optional:boolean; description:string | null}[]
@@ -383,6 +385,8 @@ export interface AvailablePlugin {
   /** The organization disabled this plugin: it keeps its data and can only be re-enabled, so no operation is offered. */
   disabled?: boolean
   operation?: 'install' | 'upgrade' | null
+  /** Capabilities that an upgrade makes unavailable until the new release is tested and selected. */
+  reselection?: string[]
 }
 /** A confirmed source installation and how far it got. */
 export interface SourceInstallation {

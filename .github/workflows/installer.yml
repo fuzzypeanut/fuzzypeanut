@@ -6,6 +6,12 @@ on:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
       - 'tools/distribution/release.sh'
+      # The release channels (PRD 0095).
+      - 'tools/distribution/assemble-suite.py'
+      - 'tools/distribution/release-image.py'
+      - 'tools/distribution/release-keys.py'
+      - 'tools/distribution/oci.sh'
+      - 'tools/distribution/tests/channels.py'
       # The pinned suite manifest of the applications built from their own repositories (PRD 0052 R-6).
       - 'compat/suite.json'
       - 'components/deploy/owner-dev-secrets.py'
@@ -27,7 +33,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,6 +59,19 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          # PRD 0095: each release channel refuses the other's suite, index and keys, and an AMD64 release another host.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /repo/tools/distribution/tests/channels.py
+          bash tools/installer/tests/release-channel.sh
+          # PRD 0095 R-17: update revokes a dropped publisher key only after it replaced what the key signed.
+          bash tools/installer/tests/trust-order.sh
+          # PRD 0095 R-19: a rollback does not trust a revoked publisher key again.
+          bash tools/installer/tests/rollback-trust.sh
+          # PRD 0095 R-20: an update neither fails on an application that is disabled or uninstalled nor enables it.
+          bash tools/installer/tests/disabled-update.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \

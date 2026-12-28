@@ -102,7 +102,12 @@ The Registry accepts a selection when all of these hold:
 - Both the current and the new provider declare `migration` as `configuration-only`. A stateful or undeclared provider is refused, because no tool moves its data yet.
 - No approved plugin requires the capability. An operator disables that plugin first, changes the provider, then enables it again.
 
-Returning to the owner's package (a reset) needs no connection test and no `organization` scope. The conditions on consumer versions, stored data and required consumers apply to it as well, for the owner's approved release. That release may have been upgraded while another provider was selected. If it now holds data or offers a version that a consumer does not accept, the reset is refused. An administrator then has two ways on: select another provider, or disable the owner's plugin, reset, and enable the plugin again after reviewing it.
+The stored-data condition looks at the release that each package last ran, not only at the selected one. If the selected package is upgraded to a stateful release, selecting that release, selecting another provider and a reset are all refused with `STATEFUL_MIGRATION_REQUIRED`. The new release never served the capability's address. It did run, though, and plugins and members can reach it at its own address, so it may hold data that a change would leave behind. The Registry cannot see whether it does. Uninstalling the package keeps its data and does not lift the refusal. Two things do:
+
+- Roll the package back to the selected release. The binding returns at once, and the provider can then be changed.
+- Uninstall the package and complete the purge of its retained data. Then select another provider or reset.
+
+Returning to the owner's package (a reset) needs no connection test and no `organization` scope. The conditions on consumer versions, stored data and required consumers apply to it as well, for the owner's approved release. That release may have been upgraded while another provider was selected. If it now holds data or offers a version that a consumer does not accept, the reset is refused. For the owner's package an administrator has two ways on: select another provider, or disable the owner's plugin, reset, and enable the plugin again after reviewing it.
 
 The Registry checks all conditions and stores the change in one transaction that holds the organization's catalog lock, so no consumer or release can be approved in between. A consumer approved later is not refused. It is matched whenever a binding is read, so an optional consumer with an unsuitable range gets no provider and shows as incompatible.
 

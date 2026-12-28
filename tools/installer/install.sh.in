@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FuzzyPeanut @FP_RELEASE_VERSION@ installer bootstrap (PRD 0040 R-14): development release, not for production.
+# FuzzyPeanut @FP_RELEASE_VERSION@ installer bootstrap (PRD 0040 R-14): @FP_RELEASE_NOTICE@.
 #
 #   curl -fsSL @FP_RELEASE_URL@install.sh | bash
 #   bash install.sh [SUITE_COMMAND ...]           default: install
@@ -16,6 +16,17 @@
 set -euo pipefail
 umask 077
 release=@FP_RELEASE_VERSION@
+echo "FuzzyPeanut $release: @FP_RELEASE_NOTICE@."
+# The platforms this release was built and signed for. Refused before anything is downloaded (PRD 0095 R-16).
+platforms=@FP_RELEASE_ARCHITECTURES@
+[[ "$platforms" != amd64 ]] || echo 'Linux AMD64 (x86-64) only; ARM64 is not supported yet.'
+machine=$(uname -m)
+case "$machine" in
+    x86_64 | amd64) machine=amd64 ;;
+    aarch64 | arm64) machine=arm64 ;;
+esac
+[[ ",$platforms," == *",$machine,"* ]] ||
+    { echo "Refused: this machine is $machine, which FuzzyPeanut $release does not support. Nothing was downloaded or changed." >&2; exit 1; }
 from=${FP_MIRROR:-${FP_RELEASE_URL:-@FP_RELEASE_URL@}}
 bundle=fuzzypeanut-installer.tar.gz
 tools=(openssl tar)
@@ -33,7 +44,6 @@ for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { echo "$tool is required." >&2; exit 2; }
 done
 [[ "$(openssl version)" =~ ^OpenSSL\ [3-9] ]] || { echo 'OpenSSL 3 or later is required to verify Ed25519 signatures.' >&2; exit 2; }
-echo "FuzzyPeanut $release: development release, not for production."
 target=${FP_INSTALLER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut-installer/$release}
 [[ "$target" == /* ]] || { echo 'FP_INSTALLER_DIR must be an absolute path.' >&2; exit 2; }
 work=$(mktemp -d)

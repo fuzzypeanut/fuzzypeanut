@@ -27,13 +27,13 @@
     PROVIDER_IN_USE: 'A plugin requires this capability from its current provider. Disable that plugin, change the provider, then enable the plugin again.',
     CONSUMER_INCOMPATIBLE: 'At least one plugin does not accept the version this provider offers.',
     SCOPE_UNSUPPORTED: 'This provider cannot be selected for a single organization.',
-    STATEFUL_MIGRATION_REQUIRED: 'The current or the new provider holds data, or does not say whether it does. Changing it needs a data migration, which this page cannot do.',
+    STATEFUL_MIGRATION_REQUIRED: 'The current or the new provider holds data, or does not say whether it does. This page moves no data. If the selected provider now runs a release that holds data, roll it back to the selected release, or uninstall it and purge its data. Then change the provider.',
     TEST_REQUIRED: 'Test the connection to this provider first. A test counts for one hour.',
   }
   const wayOut = 'Disable that plugin, use the default provider, then review and enable the plugin again.'
   const resets: Record<string, string> = {
     CONSUMER_INCOMPATIBLE: `At least one plugin does not accept the version that the plugin owning this capability now offers. ${wayOut}`,
-    STATEFUL_MIGRATION_REQUIRED: `The selected provider or the plugin owning this capability holds data, or does not say whether it does. If it is the owning plugin, there is a way on. ${wayOut}`,
+    STATEFUL_MIGRATION_REQUIRED: `The selected provider or the plugin owning this capability holds data, or does not say whether it does. If it is the owning plugin: ${wayOut} If it is the selected provider: roll it back to the selected release, or uninstall it and purge its data. Then use the default provider.`,
   }
   const failures: Record<string, string> = {
     ROUTE_UNAVAILABLE: 'The platform has no active route to it',
@@ -146,6 +146,9 @@
           {#if capability.providers.some(provider => provider.pluginId === capability.selected)}
             The selected provider <code>{capability.selected}</code> now runs another release, so the capability is unavailable. Test the connection to this release and select it, or use another provider.
           {:else}The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}{/if}</p>
+      {#if capability.devicesUnserved}
+        <Status>Connected devices, such as phones, cannot sync through this provider yet. The platform does not have the package of the application that owns this capability. Devices are served once that package has been fetched from a source.</Status>
+      {/if}
       <Table caption={`Providers of ${capability.capability}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
         rows={capability.providers}>
         {#snippet row(provider)}
