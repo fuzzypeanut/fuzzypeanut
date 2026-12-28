@@ -24,7 +24,7 @@ capability. That provider then serves the protocol, and the application that own
 the paths below, and members need access to its route. An application cannot declare that it holds no data, so such a
 selection is possible only while the application has never run or after its data was purged. The Registry must know the
 application's signed package, which it does once the package was fetched for an installation. Otherwise the selected
-provider does not serve the protocol.
+provider does not serve the protocol, and the Capability providers page says so.
 
 ## Served paths
 

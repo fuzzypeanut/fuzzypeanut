@@ -26,6 +26,7 @@ export type CapabilityProviderAdministration = {
     selected: string | null
     providers: CapabilityProvider[]
     consumers: CapabilityConsumer[]
+    devicesUnserved?: boolean
   })[]
   history: CapabilityProviderChange[]
 }

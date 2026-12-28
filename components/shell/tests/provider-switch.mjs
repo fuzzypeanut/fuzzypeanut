@@ -109,6 +109,22 @@ try {
   assert.deepEqual(await consumerState(), before)
   console.log('PASS the approved switch reached another package at the same address with the consumer release and activation unchanged')
 
+  // The Registry reports this only for a device protocol (provider_admin.py), so the reply is completed here.
+  const unserved = section.getByRole('status').filter({hasText:'Connected devices, such as phones, cannot sync through this provider yet.'})
+  assert.equal(await unserved.count(), 0)
+  const providerList = origin + '/api/v1/admin/capability-providers'
+  await page.route(providerList, async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.capabilities.find(item => item.capability === capability).devicesUnserved = true
+    await route.fulfill({response, json:body})
+  })
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await unserved.getByText('Devices are served once that package has been fetched from a source.').waitFor()
+  await page.unroute(providerList)
+  console.log('PASS the page says when connected devices are not served by the selected provider')
+
   // Both upgrade dialogs say what an upgrade of the selected provider interrupts. Only the two lists are fixed answers
   // here; provider_admin.py checks that the Registry reports the capabilities.
   const release = {pluginId:mirror, name:'Fixture mirror', publisher:'org.fuzzypeanut', version:'9.0.0', reselection:[capability]}

@@ -442,10 +442,10 @@ try:
     # application cannot declare its data, so another provider can be selected only while BOOKS holds none.
     BOOKS, SHELF = "net.switch.books", "net.switch.shelf"
 
-    def device():
-        body = json.dumps({"organization": ORG, "name": "cards", "range": ">=1.0.0 <2.0.0"}).encode()
+    def device(name="cards"):
+        body = json.dumps({"organization": ORG, "name": name, "range": ">=1.0.0 <2.0.0"}).encode()
         status, reply = post("capabilities/provider", body, ROUTE, "provider-route", "registry:resolve-capability",
-                             "capability", "cards")
+                             "capability", name)
         return reply["pluginId"] if status == 200 else (status, reply["code"])
 
     def cards(plugin, version="1.0.0", **limits):
@@ -486,6 +486,27 @@ try:
     activate(cards(BOOKS))
     assert device() == BOOKS
     print("PASS a device protocol is served by the selected provider, and by nobody while that runs another release")
+
+    # The page says so while the Registry does not know the application that owns a device protocol's capability.
+    SYNC, LATER = "net.switch.sync", "net.switch.later"
+    protocol = LATER + ".carddav"
+
+    def unserved():
+        return {item["capability"]: item["devicesUnserved"] for item in listing()["capabilities"]}
+
+    sync, _ = activate(cards(SYNC, implements=protocol))
+    choose("test", SYNC, sync, capability=protocol)
+    assert not any(unserved().values())
+    choose("select", SYNC, sync, capability=protocol)
+    assert [capability for capability, missing in unserved().items() if missing] == [protocol]
+    assert device("carddav") == (404, "CAPABILITY_UNAVAILABLE")
+    owner = package(LATER)
+    owner["capabilities"]["provided"] = [{**base["capabilities"]["provided"][0], "id": protocol, "version": "1.0.0"}]
+    signed(owner)
+    assert not any(unserved().values()) and device("carddav") == SYNC
+    choose("reset", capability=protocol)
+    withdraw(SYNC)
+    print("PASS a selected provider of a device protocol is reported as not serving devices until the owner's package is known")
 
     # Audit accepts 128 characters: a longer pair is two events.
     long = "net.switch." + "m" * 60 + "." + "n" * 36
