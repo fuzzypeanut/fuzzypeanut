@@ -3121,10 +3121,37 @@ try {
     assert.equal((await (await read('org-household')).json()).preferences.appearance,nextMode)
     assert.deepEqual(await (await read('org-work')).json(),otherBefore)
     const expanded = page.getByRole('checkbox',{name:'Expand workspace navigation'})
+    // Opening Account asks for the sign-in choices again. Their answer must not drop a save that is under way.
+    const choices = origin + '/api/v1/auth/methods'
+    let answer
+    const asked = new Promise(resolve => { answer = resolve })
+    // Both routes stay until the end: Playwright releases every waiting request when the last route is gone.
+    const hold = async route => { await asked; await route.continue() }
+    await page.route(choices, hold)
+    await page.getByRole('button', {name:'Account'}).click()
+    let dropped
+    const lose = async route => {
+      if (dropped) return route.continue()
+      dropped = route.request()
+      assert.equal((await route.fetch()).status(),200)
+      const answered = page.waitForResponse(choices)
+      answer()
+      await (await answered).finished()
+      await page.waitForTimeout(200)
+      // The page has already dropped the request if it gave the save up.
+      await route.abort().catch(() => {})
+    }
+    await page.route(path, lose)
     const changed = page.waitForResponse(r => r.url()===path && r.request().method()==='PUT')
     await expanded.uncheck()
-    assert.equal((await changed).status(),200)
+    const repeated = await changed
+    assert.equal(repeated.status(),200)
+    assert.equal(repeated.request().headers()['idempotency-key'],dropped.headers()['idempotency-key'])
+    assert.equal(await expanded.isChecked(),false)
+    await page.unroute(path, lose)
+    await page.unroute(choices, hold)
     console.log('PASS personal settings survive a lost response once and reject unauthorized, stale or altered writes')
+    console.log('PASS a save under way survives new sign-in choices')
     const device = await browser.newContext({ignoreHTTPSErrors:true})
     await device.addCookies((await page.context().cookies()).filter(cookie => cookie.name === '__Host-fp_session'))
     const other = await device.newPage()
