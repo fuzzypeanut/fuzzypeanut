@@ -44,7 +44,7 @@ browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$state:/state" -v "$evidence:/evidence" \
         -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # On Helm the Shells are ClusterIP Services, reached through suite.sh forward, which follows only the Pods that exist
 # when it starts, so it restarts whenever they may have changed. Compose publishes the Shells itself.
