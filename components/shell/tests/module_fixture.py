@@ -41,7 +41,15 @@ def prepare(folder, admin, registry_url):
 export async function mount(container, context) {
   sessionStorage.setItem('fixture.context', JSON.stringify({keys: Object.keys(context).sort(), user: context.user}));
   const label = document.createElement('p');
-  const response = await context.request("/summary");
+  // A service that is busy answers 503 for a moment. Only a refusal, or the failure below, may end this mount.
+  let response;
+  while (!response) {
+    try { response = await context.request("/summary"); }
+    catch (error) {
+      if (!(error.status >= 500) || context.signal?.aborted) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
   if (response.status !== "fixture-ready") throw new Error("Application API unavailable");
   label.textContent = 'Signed fixture module in ' + context.organization;
   const toolbar = document.createElement('div');

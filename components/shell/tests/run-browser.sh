@@ -12,6 +12,7 @@ headless=${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:prd0004}
 shell_image="${FP_TEST_SHELL_IMAGE:-fuzzypeanut-shell:prd0004}"
 service="$project-authorities"
 dex="$project-dex"
+browser="$project-browser"
 k3s=
 oidc="${FP_TEST_OIDC_IMAGE:-fuzzypeanut-oidc-wrapper:retention}"
 # FP_TEST_COMPOSE_OVERRIDE: an extra Compose file, such as explicit subnets on a host whose address pools are exhausted.
@@ -21,7 +22,7 @@ cleanup() {
         docker rm -fv "$k3s" >/dev/null 2>&1 || true
         docker network rm "$k3s" >/dev/null 2>&1 || true
     fi
-    docker rm -f "$service" "$dex" >/dev/null 2>&1 || true
+    docker rm -f "$service" "$dex" "$browser" >/dev/null 2>&1 || true
     compose down --volumes >/dev/null 2>&1 || true
     docker run --rm --network none -v "$root:/fixture" --entrypoint sh "$postgres" -ec 'find /fixture -mindepth 1 -delete'
     rmdir "$root"
@@ -125,10 +126,12 @@ if [[ "${FP_TEST_SOURCE_INSTALL:-0}" == 1 ]]; then
     browser_options=(--entrypoint node -v "$PWD/components/shell/tests/source-install.mjs:/fixture-test/source-install.mjs:ro")
     browser_command=(/fixture-test/source-install.mjs)
 fi
-docker run --rm --pull never --network "$browser_network" "${browser_options[@]}" \
-    -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PROVIDER_MIGRATION -e FP_TEST_FEDERATED_ENROLLMENT -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_CONTEXTUAL_ACTIONS -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_SERVER_SETTINGS -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_SOURCE_TRUST -e FP_TEST_PROVIDER_SWITCH -e FP_TEST_SOURCE_INSTALL -v "$root/ready:/fixture-ready" "$headless" "${browser_command[@]}" || { docker logs "$service"; docker logs "$dex"; exit 1; }
+# A page request can wait forever. No mode needs more than half of this time.
+timeout -k 10 "${FP_TEST_BROWSER_SECONDS:-300}" docker run --rm --name "$browser" --pull never --network "$browser_network" "${browser_options[@]}" \
+    -e FP_TEST_PUBLIC_STYLING -e FP_TEST_APPEARANCE -e FP_TEST_ADMIN_SHELL -e FP_TEST_ACCOUNT_ADMIN -e FP_TEST_ENROLLMENT -e FP_TEST_BOOTSTRAP_ENROLLMENT -e FP_TEST_APPLICATION_ACCESS -e FP_TEST_CHANGE_PASSWORD -e FP_TEST_PROTECTED_ROLES -e FP_TEST_PROVIDER_POLICY -e FP_TEST_PROVIDER_ACTIVATION -e FP_TEST_OIDC_PROFILE_CATALOG -e FP_TEST_PROVIDER_LINK -e FP_TEST_PROVIDER_MIGRATION -e FP_TEST_FEDERATED_ENROLLMENT -e FP_TEST_PLUGIN_DISABLE -e FP_TEST_PLUGIN_CONFIGURATION -e FP_TEST_PLUGIN_ADMISSION -e FP_TEST_PLUGIN_UNINSTALL -e FP_TEST_REMOVE_PASSKEYS -e FP_TEST_INDIVIDUAL_PASSKEY -e FP_TEST_ROTATE_RECOVERY -e FP_TEST_APP_NAVIGATION -e FP_TEST_CONTEXTUAL_ACTIONS -e FP_TEST_OPTIONAL_BINDINGS -e FP_TEST_GROUP_REMOVAL -e FP_TEST_GROUP_MEMBERSHIP -e FP_TEST_SERVER_SETTINGS -e FP_TEST_ORGANIZATION_PROFILE -e FP_TEST_ORGANIZATION_MEMBERS -e FP_TEST_ORGANIZATION_ADD -e FP_TEST_SOURCE_TRUST -e FP_TEST_PROVIDER_SWITCH -e FP_TEST_SOURCE_INSTALL -v "$root/ready:/fixture-ready" "$headless" "${browser_command[@]}" ||
+    { echo "The browser tests ended with status $? (124 or 137: out of time)" >&2; docker logs "$service"; docker logs "$dex"; exit 1; }
 docker run --rm --network none --user 999:999 -v "$root/ready:/ready" --entrypoint touch "$postgres" /ready/done
-docker wait "$service" | grep -x 0
+timeout 60 docker wait "$service" | grep -x 0 || { echo "The services did not end well" >&2; docker logs "$service"; exit 1; }
 docker logs "$service"
 if [[ "${FP_TEST_CONTEXTUAL_ACTIONS:-0}" == 1 ]]; then
     # PRD 0042 CA-5: no action value reached a service log (the fixture's values all carry this marker).
