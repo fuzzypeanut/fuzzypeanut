@@ -903,7 +903,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let refusal = refusal(&parts);
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
-    let mut upload = Upload::new(body, access.app.pace);
+    let mut upload = Upload::new(body, access.app.pace, REQUEST_LIMIT);
     if !upload.small().await? {
         // Until now anybody can have sent this. Only a member with access may go on, in slots of their own. This proof
         // is not used for the request.
@@ -916,7 +916,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let (workload, _) = access.peer(&binding)?;
     let peer = &workload.peer;
     let mut upstream = peer.client.request(access.method.clone(), peer.url(&access.path, parts.uri.query()))
-        .bearer_auth(proof).body(upload.into_body());
+        .bearer_auth(proof).body(upload.into_data());
     for name in [header::ACCEPT, header::CONTENT_TYPE, header::RANGE, header::IF_NONE_MATCH, header::IF_MATCH,
         header::HeaderName::from_static("idempotency-key")] {
         let mut values = parts.headers.get_all(&name).iter();
@@ -1081,7 +1081,9 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
         .fallback(proxy).with_state(Arc::new(app));
-    axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections)).serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+    let mut server = axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections));
+    connection::limit(server.http_builder());
+    server.serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
 #[tokio::main]

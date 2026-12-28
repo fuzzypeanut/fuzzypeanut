@@ -1,4 +1,5 @@
 pub(crate) mod settings;
+use crate::upload::Upload;
 use super::{App, CHECK_TIMEOUT, DENIED, INVALID, REQUEST_LIMIT, Result, UNAVAILABLE, session, unique_header};
 use axum::{body::{Body, to_bytes}, extract::{Request, State}, http::{StatusCode, header},
     response::{IntoResponse, Response}};
@@ -1380,6 +1381,30 @@ fn provider_route<'a, T>(federation: &std::collections::BTreeMap<String, T>, pat
     Ok((route, Some(id)))
 }
 
+/// Reads the body of an administrator's request. One that is large or slow needs a current session of a member of the
+/// organization, and has a slot for uploads until the request ends. What the member may do is checked after that.
+pub(crate) async fn member_body(app: &App, handle: &str, organization: &str, body: Body, limit: usize)
+    -> Result<(Vec<u8>, Vec<tokio::sync::OwnedSemaphorePermit>)>
+{
+    let mut upload = Upload::new(body, app.pace, limit).uncounted();
+    let mut slots = Vec::new();
+    let read = async {
+        if !upload.small().await? {
+            let member = timeout(CHECK_TIMEOUT, lookup(app, handle, Some(organization))).await.map_err(|_| UNAVAILABLE)??
+                .ok_or(DENIED)?;
+            let account = member["actorId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).ok_or(UNAVAILABLE)?;
+            slots = app.uploads.open(None, account, organization)?;
+            upload.rest().await?;
+        }
+        Ok(())
+    }.await;
+    match read {
+        Err(StatusCode::PAYLOAD_TOO_LARGE) => Err(INVALID),
+        Err(error) => Err(error),
+        Ok(()) => Ok((upload.into_data(), slots)),
+    }
+}
+
 pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Result<Response> {
     if !app.administration_only { return Err(StatusCode::NOT_FOUND); }
     let (parts, body) = request.into_parts();
@@ -1485,13 +1510,12 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
     let release = if available || route == APPLICATION_ACTIONS { None } else { release_operation(action) };
     let peer_timeout = if action==ADMIT_PLUGIN || release.is_some() || available { std::time::Duration::from_secs(30) }
         else if discovery || test_sign_in || matches!(route, PROVIDERS | CAPABILITY_PROVIDERS) { std::time::Duration::from_secs(8) } else { CHECK_TIMEOUT };
+    let limit = if discovery || test_sign_in { 0 } else if action==ADMIT_PLUGIN { 256*1024 } else if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
+    let (input, _slots) = if writing { member_body(&app, &handle, organization, body, limit).await? } else { Default::default() };
     timeout(peer_timeout, async {
         let mutation = if discovery || test_sign_in {
-            if !to_bytes(body, 0).await.map_err(|_| INVALID)?.is_empty() { return Err(INVALID); }
             None
         } else if action==ADMIT_PLUGIN {
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,256*1024)).await.map_err(|_| INVALID)?
-                .map_err(|_| INVALID)?;
             Some(json!(std::str::from_utf8(&input).map_err(|_| INVALID)?))
         } else if writing {
             let revision = unique_header(&parts.headers, "if-match")
@@ -1500,8 +1524,6 @@ pub async fn admin_policy(State(app): State<Arc<App>>, request: Request) -> Resu
                 .and_then(|value| value.parse::<i64>().ok()).ok_or(INVALID)?;
             let request_id = unique_header(&parts.headers, "idempotency-key")
                 .and_then(|value| Uuid::parse_str(value).ok()).ok_or(INVALID)?;
-            let limit = if available { 80*1024 } else if release.is_some() { 72*1024 } else if action==MANAGE_PROVIDER_POLICY || server_policy { 24*1024 } else if action==PURGE_PLUGIN { 3072 } else if action==MANAGE_SOURCES { 2048 } else { 1024 };
-            let input = timeout(CHECK_TIMEOUT,to_bytes(body,limit)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
             if matches!(action,STAGE_PROVIDER | ACTIVATE_PROVIDER) {
                 if !input.is_empty() { return Err(INVALID); }
                 let operation = if action==STAGE_PROVIDER { "stage-oidc-provider" } else { "activate-oidc-provider" };

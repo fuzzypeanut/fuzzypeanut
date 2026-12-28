@@ -6,6 +6,7 @@
 use axum::Extension;
 use axum_server::accept::Accept;
 use futures_util::task::AtomicWaker;
+use hyper_util::{rt::{TokioExecutor, TokioTimer}, server::conn::auto::Builder};
 use socket2::SockRef;
 use std::{
     future::{Ready, ready},
@@ -21,6 +22,11 @@ use tower_layer::Layer;
 /// How much the kernel keeps for a client beyond what it can send at once. Data on its way does not count, so this does
 /// not limit the speed of a distant client. It is the only bound for HTTP/2, whose connection other responses share.
 const UNSENT_LIMIT: u32 = 128 * 1024;
+
+/// Without a timer, hyper waits for the head of a request without end and lets it grow to 400 KiB.
+pub(crate) fn limit(builder: &mut Builder<TokioExecutor>) {
+    builder.http1().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(60)).max_buf_size(64 * 1024);
+}
 
 #[derive(Default)]
 struct State {

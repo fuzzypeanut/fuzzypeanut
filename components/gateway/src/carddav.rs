@@ -503,7 +503,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             "requestId":uuid::Uuid::new_v4().to_string()}))).into_response());
     }
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let bytes = to_bytes(body, 4096).await.map_err(|_| INVALID)?;
+    let bytes = timeout(CHECK_TIMEOUT, to_bytes(body, 4096)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
     let dav = Dav::from_protocol(input.get("protocol"))?;
     if !dav.enabled(&app) { return Err(StatusCode::NOT_FOUND) }
@@ -552,7 +552,7 @@ pub(crate) async fn manage(State(app): State<Arc<App>>, request: Request) -> Res
         return Err(DENIED);
     }
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let bytes = to_bytes(body, 2048).await.map_err(|_| INVALID)?;
+    let bytes = timeout(CHECK_TIMEOUT, to_bytes(body, 2048)).await.map_err(|_| INVALID)?.map_err(|_| INVALID)?;
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct BodyInput {

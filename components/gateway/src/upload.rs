@@ -1,6 +1,6 @@
-//! Request bodies of the application API. An application gets a body only after the Gateway has all of it, because the
-//! proof that comes with it lives for seconds and is made after the last byte. So a slow upload holds memory for minutes.
-use super::{IDLE_LIMIT, INVALID, REQUEST_LIMIT, Result};
+//! Request bodies that the Gateway keeps until it has all of them. The proof that goes with one lives for seconds and is
+//! made after the last byte. So a slow upload holds memory for minutes.
+use super::{IDLE_LIMIT, INVALID, Result};
 use axum::{body::{Body, BodyDataStream, HttpBody}, http::StatusCode};
 use futures_util::StreamExt;
 use std::time::Duration;
@@ -9,6 +9,8 @@ use tokio::time::{Instant, timeout_at};
 /// What a client can send before the Gateway asks who it is. Anything larger or slower needs access first, and then has
 /// one of the slots for uploads, which are limited for each member.
 const UNKNOWN_SIZE: usize = 256 * 1024;
+/// The same for a request that has no slot at that time, so that their number is not limited.
+pub(crate) const UNCOUNTED_SIZE: usize = 16 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pace {
@@ -20,10 +22,13 @@ pub(crate) struct Pace {
     total: Duration,
 }
 
-pub(crate) const PACE: Pace = Pace { unknown: Duration::from_secs(1), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
+pub(crate) const PACE: Pace = Pace { unknown: Duration::from_millis(250), idle: IDLE_LIMIT, total: Duration::from_secs(300) };
 
 pub(crate) struct Upload {
     pace: Pace,
+    limit: usize,
+    /// What arrives before the Gateway asks.
+    unknown: usize,
     stream: BodyDataStream,
     /// What the client announced, as far as it is allowed.
     size: usize,
@@ -32,15 +37,20 @@ pub(crate) struct Upload {
 }
 
 impl Upload {
-    pub(crate) fn new(body: Body, pace: Pace) -> Self {
-        let size = body.size_hint().lower().min(REQUEST_LIMIT as u64) as usize;
-        Self { pace, stream: body.into_data_stream(), size, data: Vec::new(), started: Instant::now() }
+    pub(crate) fn new(body: Body, pace: Pace, limit: usize) -> Self {
+        let size = body.size_hint().lower().min(limit as u64) as usize;
+        Self { pace, limit, unknown: UNKNOWN_SIZE, stream: body.into_data_stream(), size, data: Vec::new(), started: Instant::now() }
+    }
+
+    /// For a request without a slot.
+    pub(crate) fn uncounted(self) -> Self {
+        Self { unknown: UNCOUNTED_SIZE, ..self }
     }
 
     /// Takes the next part of the body. `false`: that was the end.
     async fn part(&mut self, until: Instant) -> Result<bool> {
         match timeout_at(until, self.stream.next()).await.map_err(|_| StatusCode::REQUEST_TIMEOUT)? {
-            Some(Ok(part)) if self.data.len() + part.len() > REQUEST_LIMIT => Err(StatusCode::PAYLOAD_TOO_LARGE),
+            Some(Ok(part)) if self.data.len() + part.len() > self.limit => Err(StatusCode::PAYLOAD_TOO_LARGE),
             Some(Ok(part)) => {
                 self.data.extend_from_slice(&part);
                 Ok(true)
@@ -52,7 +62,7 @@ impl Upload {
 
     /// Reads a body that is small and arrives at once, like almost every request. `false`: there is more to come.
     pub(crate) async fn small(&mut self) -> Result<bool> {
-        while self.data.len() <= UNKNOWN_SIZE {
+        while self.data.len() <= self.unknown {
             match self.part(self.started + self.pace.unknown).await {
                 Ok(true) => {}
                 Ok(false) => return Ok(true),
@@ -70,8 +80,8 @@ impl Upload {
         Ok(())
     }
 
-    pub(crate) fn into_body(self) -> reqwest::Body {
-        self.data.into()
+    pub(crate) fn into_data(self) -> Vec<u8> {
+        self.data
     }
 }
 
@@ -109,7 +119,7 @@ mod tests {
     }
 
     async fn services(world: Arc<World>) -> SocketAddr {
-        let (delegating, checking, serving) = (world.clone(), world.clone(), world);
+        let (delegating, looking, checking, serving) = (world.clone(), world.clone(), world.clone(), world);
         let router = Router::new()
             .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
             .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
@@ -119,6 +129,12 @@ mod tests {
                 let claims = json!({"sub":account.to_string(),"number":number});
                 Ok::<_, StatusCode>(Json(json!({"proof":format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))})))
             }))
+            .route("/internal/v1/identity/sessions/lookup", post(move |Json(input): Json<Value>| async move {
+                let account = looking.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
+                account.map(|account| Json(json!({"actorId":account.to_string()}))).ok_or(StatusCode::UNAUTHORIZED)
+            }))
+            // No application here has settings that a member may change.
+            .route("/internal/v1/registry/applications", post(|| async { Json(json!({"routes":[]})) }))
             .route("/api/v1/authorization/check", post(move || async move {
                 Json(json!({"decision":if checking.withdrawn.load(Ordering::Acquire) { "deny" } else { "allow" }}))
             }))
@@ -151,7 +167,7 @@ mod tests {
             slots: Arc::new(Semaphore::new(64)),
             streams: Streams::new(WEBDAV), uploads: Streams::new(UPLOADS), pace: TEST, local_auth: None, local_provider_id: None,
             federation: BTreeMap::new(), federated_account_linking: false, federated_account_migration: false,
-            federated_account_unlinking: false, provider_administration: false, audit: None, session_key: None,
+            federated_account_unlinking: false, provider_administration: false, audit: None, session_key: Some(signer()),
             session_revocation_key: None, membership_key: None, account_administration_key: None, local_enrollment: false,
             account_role_administration: false, authentication_policy_administration: false, registry_catalog_key: None,
             registry_uninstall_target: None, registry_package_admission: false, controller_input_key: None }
@@ -258,6 +274,44 @@ mod tests {
             assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
         }
         assert_eq!((world.served.load(Ordering::Acquire), app.slots.available_permits(), app.uploads.all.available_permits()), (0, 64, UPLOADS.all));
+    }
+
+    #[tokio::test]
+    async fn a_large_or_slow_request_to_the_administration_needs_access_first() {
+        let (world, _) = members(1).await;
+        let mut app = app(world).await;
+        app.administration_only = true;
+        let app = Arc::new(app);
+        let settings = |seed: u8, body: Body| {
+            let request = Request::builder().method("PUT").uri("/api/v1/admin/application-settings/organization/org.example.files")
+                .header("host", "fuzzypeanut.example").header("origin", ORIGIN).header("content-type", "application/json")
+                .header("x-fp-organization", "one").header("cookie", format!("__Host-fp_session={}", handle(seed))).body(body).unwrap();
+            crate::browser::settings::manage(State(app.clone()),
+                axum::extract::Path(("organization".into(), "org.example.files".into())), request)
+        };
+        let admission = |seed: u8, body: Body| {
+            let app = app.clone();
+            async move { crate::browser::member_body(&app, &handle(seed), "one", body, 256 * 1024).await }
+        };
+        for body in [|| parts(1000, 1, TICK, false), || parts(1, 200 * 1024, Duration::ZERO, true)] {
+            let start = Instant::now();
+            assert_eq!(admission(99, body()).await.unwrap_err(), DENIED);
+            assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
+        }
+        for body in [|| parts(1000, 1, TICK, false), || parts(1, PART, Duration::ZERO, true)] {
+            let start = Instant::now();
+            // Without a session, and with one that may not change settings.
+            assert_eq!(settings(99, body()).await.status(), StatusCode::UNAUTHORIZED);
+            assert_eq!(settings(0, body()).await.status(), DENIED);
+            assert!(start.elapsed() < TEST.idle, "{:?}", start.elapsed());
+        }
+        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all));
+        // A member's slow request arrives, and holds a slot for uploads until it ends.
+        let (data, slots) = admission(0, parts(20, 1000, TICK, false)).await.unwrap();
+        assert_eq!((data.len(), app.uploads.all.available_permits()), (20_000, UPLOADS.all - 1));
+        drop(slots);
+        assert_eq!(admission(0, parts(1, 256 * 1024 + 1, Duration::ZERO, false)).await.unwrap_err(), INVALID);
+        assert!(admission(99, Body::from("small")).await.unwrap().1.is_empty());
     }
 
     #[tokio::test]
