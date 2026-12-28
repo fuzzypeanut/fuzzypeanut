@@ -21,12 +21,13 @@
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
 #       deployment replaces the whole site, so every one needs both (PRD 0095 R-6). Without a stable release the site
 #       holds dev alone. Needs no key.
-#   promote DESTINATION CANDIDATE DIGEST VERSION DEVELOPMENT STABLE OUT
-#       Make the stable release VERSION from DESTINATION's development release CANDIDATE (0.1.0-dev.N), whose suite.json
-#       has DIGEST, without rebuilding anything (PRD 0095 R-8): verify the candidate against DEVELOPMENT, refuse one older
-#       than 30 days, scan its images again (FP_TRIVY_IMAGE), then sign the same images, frontends and installer files
-#       with the keys of the release description STABLE and stage them as stage does. `publish` then publishes OUT.
-#       Everything that can be refused is, before a key is read; only the version check needs the new packages.
+#   promote DESTINATION RECORD DEVELOPMENT STABLE OUT
+#       Make a stable release from a development release of DESTINATION without rebuilding anything (PRD 0095 R-8).
+#       RECORD, docs/releases/X.Y.Z.json, names both, and every gate must have passed in it (release-gates.py). Verify the
+#       candidate against DEVELOPMENT, refuse one older than 30 days, scan its images again (FP_TRIVY_IMAGE), then sign
+#       the same images, frontends and installer files with the keys of the release description STABLE and stage them as
+#       stage does. `publish` then publishes OUT. These checks come before a key is read; with FP_CHECK_ONLY=1 the
+#       command ends after them. Only the comparison with the last stable release needs the new packages.
 #   last-stable DESTINATION STABLE OUT
 #       Write the suite.json of DESTINATION's last stable release to OUT/suite.json, for FP_STABLE_SUITE below, after
 #       verifying source:stable as pages does. Before the first stable release it writes none. Needs no key.
@@ -571,19 +572,20 @@ last_stable() {
 }
 
 promote() {
-    [[ $# == 7 ]] || fail 'Usage: release.sh promote DESTINATION CANDIDATE DIGEST VERSION DEVELOPMENT STABLE OUT'
-    local candidate=$2 candidate_digest=$3 development name amd64 version index tag revision
+    [[ $# == 5 ]] || fail 'Usage: release.sh promote DESTINATION RECORD DEVELOPMENT STABLE OUT'
+    local record candidate candidate_digest development name amd64 version index tag revision
     local -a receipts=() last=()
     local -A tags=()
-    suite_version=$4 development=$(realpath "$5") official=$(realpath "$6")
-    [[ "$candidate" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[1-9][0-9]*$ && "$candidate_digest" =~ ^sha256:[a-f0-9]{64}$ ]] ||
-        fail 'Name the candidate, a published development release, and the digest of its suite.json'
-    [[ "$suite_version" =~ ^[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "$suite_version is not a stable version"
+    [[ -f "$2" ]] || fail "There is no gate record $2 (PRD 0095 R-14)"
+    record=$(realpath "$2") development=$(realpath "$3") official=$(realpath "$4")
+    mounts+=(-v "$record:$record:ro")
+    record=$(py tools/distribution/release-gates.py "$record") || fail 'The gate record does not allow this promotion'
+    read -r candidate candidate_digest suite_version <<<"$record"
     [[ "$release_arches" == amd64 ]] || fail 'A stable release supports only AMD64 (#246): set FP_RELEASE_ARCHITECTURES=amd64'
     [[ "$(jq -er .channel "$development") $(jq -er .channel "$official")" == 'development stable' ]] ||
         fail 'Name the development release description, then the stable one'
     : "${FP_TRIVY_IMAGE:?Provide a reviewed digest-pinned Trivy scanner image}"
-    published_trees "$1" "$7"
+    published_trees "$1" "$5"
     [[ ! -e "$out/site" && ! -e "$out/candidate" ]] || fail "$out already holds a release"
 
     # Everything up to load_keys only reads and checks. A refusal there has read no key and pushed nothing to DESTINATION.
@@ -632,6 +634,10 @@ promote() {
         }
     done 3<"$out/images.txt"
     rm "$out/scan.tar"
+    if [[ "${FP_CHECK_ONLY:-0}" == 1 ]]; then
+        say "$candidate can become $suite_version. Nothing was signed."
+        return 0
+    fi
 
     load_keys stable
     say 'Signing the seven packages with the stable publisher key'

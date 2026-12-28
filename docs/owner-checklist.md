@@ -119,6 +119,66 @@ Before you start:
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
+## One-time GitHub setup for stable releases (PRD 0095)
+
+Only after a development release has been published with the steps above. Run them in `bash` as `trollboy`; an agent must not. The notes above about the account, one directory and one run of the key step apply here too.
+
+- [ ] Create the two environments, both restricted to `main`. `stable` signs releases and needs your review. `stable-index` signs only the weekly index and has no reviewer.
+
+  ```bash
+  id=$(gh api users/trollboy --jq .id)
+  for name in stable stable-index; do
+    jq -n --argjson id "$id" --arg name "$name" '{can_admins_bypass:false,
+      reviewers:(if $name == "stable" then [{type:"User",id:$id}] else [] end),
+      deployment_branch_policy:{protected_branches:false,custom_branch_policies:true}}' \
+      | gh api -X PUT "repos/fuzzypeanut/fuzzypeanut/environments/$name" --input -
+    gh api -X POST "repos/fuzzypeanut/fuzzypeanut/environments/$name/deployment-branch-policies" -f name=main -f type=branch
+  done
+  ```
+
+- [ ] Generate two new keys, never the development ones, in a new worktree. The index key goes into both environments, so it is held in a shell variable for a moment; it never reaches the disk.
+
+  ```bash
+  git fetch origin && git worktree add -b stable-keys ../stable-keys origin/main && cd ../stable-keys
+  store() { gh secret set "$1" --env "$2" --repo fuzzypeanut/fuzzypeanut || echo "$1 was NOT stored in $2. Fix the cause, then run this whole step again." >&2; }
+  key=$(openssl genpkey -algorithm ED25519)
+  openssl pkey -pubout -out stable-publisher.pub <<<"$key"
+  store FP_STABLE_PUBLISHER_KEY stable <<<"$key"
+  key=$(openssl genpkey -algorithm ED25519)
+  openssl pkey -pubout -out stable-index.pub <<<"$key"
+  store FP_STABLE_INDEX_KEY stable <<<"$key"
+  store FP_STABLE_INDEX_KEY stable-index <<<"$key"
+  unset key
+  for name in publisher index; do
+    printf '%s ' "$name"; openssl pkey -pubin -in "stable-$name.pub" -outform DER | tail -c 32 | sha256sum
+  done
+  ```
+
+- [ ] Commit the public halves, in one pull request. The second command makes the next development release trust the stable key, so that its installations can move to stable (R-11). An agent may do this step.
+
+  ```bash
+  keys() {
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo \
+      python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 python -B tools/distribution/release-keys.py "$@"
+  }
+  keys fill tools/installer/official-release-stable.json stable-publisher.pub stable-index.pub
+  keys add-publisher tools/installer/official-release.json stable-publisher.pub org.fuzzypeanut.stable-release-1
+  ```
+
+- [ ] Turn the stable workflow on:
+
+  ```bash
+  gh variable set FP_STABLE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
+  ```
+
+## Every stable release (PRD 0095)
+
+- [ ] Choose the candidate: a published development release, at most 30 days old. For 1.0.0 it must be one made after the stable public key was committed.
+- [ ] Merge `docs/releases/X.Y.Z.json` ([format](releases/README.md)) with every gate passed on that candidate. You enter G-9 yourself: it is your approval for production.
+- [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
+- [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
+- [ ] Before the next development release, raise the base versions and ranges ([how](../tools/distribution/README.md)). Until then its publication is refused.
+
 ## External identity provider (PRD 0041)
 
 CI qualifies an installation without fp_auth against a test-only Keycloak. These need a real provider:

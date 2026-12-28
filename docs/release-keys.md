@@ -7,7 +7,16 @@ How the owner rotates or revokes the official release keys of [PRD 0040](../prds
 | Publisher | `FP_RELEASE_PUBLISHER_KEY` or `FP_RELEASE_PUBLISHER_KEY_NEXT` | The seven packages, `suite.json`, the installer bundle and `install.sh` | Publisher trust for `org.fuzzypeanut`, one entry per key ID, in the Registry |
 | Index | `FP_RELEASE_INDEX_KEY` | The source index | The official source's index key fingerprint |
 
-The public parts are committed in `tools/installer/official-release.json`. `publisher` is the key releases are signed with, and `overlapPublishers` lists further keys that installations trust during a rotation. Releases carry that file in their installer, so a release changes what installations trust only when they install or update to it.
+Stable releases have two keys of their own ([PRD 0095](../prds/Todo/0095-stable-releases.md) R-10), committed in `tools/installer/official-release-stable.json`:
+
+| Key | Secret | Environment |
+| --- | --- | --- |
+| Stable publisher | `FP_STABLE_PUBLISHER_KEY` or `FP_STABLE_PUBLISHER_KEY_NEXT` | `stable`, with the owner as required reviewer |
+| Stable index | `FP_STABLE_INDEX_KEY` | `stable`, and `stable-index` for the weekly re-signing, which has no reviewer. Replace it in both |
+
+The procedures below are written for the development keys. For the stable ones use these names, the stable file, and key IDs `org.fuzzypeanut.stable-release-N` and `org.fuzzypeanut.stable-index-N`. A merge does not publish a stable release: each step takes effect with the next promotion.
+
+The public parts of the development keys are committed in `tools/installer/official-release.json`. `publisher` is the key releases are signed with, and `overlapPublishers` lists further keys that installations trust during a rotation. Releases carry that file in their installer, so a release changes what installations trust only when they install or update to it.
 
 Rules:
 

@@ -34,21 +34,33 @@ tree=$work/candidate/site
 suite_digest=sha256:$(sha256sum "$tree/suite.json" | cut -d' ' -f1)
 
 n=0
-promote() { # DIGEST VERSION, with FP_RELEASE_KEYS
+mkdir "$work/records"
+promote() { # DIGEST VERSION [JQ-FILTER for the gate record], with FP_RELEASE_KEYS
     n=$((n + 1))
-    FP_PLAIN_HTTP=1 bash tools/distribution/release.sh promote "$destination" "$candidate" "$1" "$2" "$development" \
+    # A test record. The real ones are docs/releases/X.Y.Z.json, and only the owner enters G-9 there.
+    jq -n --arg candidate "$candidate" --arg digest "$1" --arg version "$2" '
+        {outcome: "passed", candidate: $digest, evidence: ["https://example.org/dry-run"]} as $passed |
+        {schemaVersion: 1, version: $version, candidate: {version: $candidate, digest: $digest},
+         gates: ([range(1; 9) | {key: "G-\(.)", value: $passed}] | from_entries |
+             .["G-9"] = $passed + {outcome: "approved", by: "dry-run", date: "2026-01-01"})}' |
+        jq "${3:-.}" >"$work/records/$2.json"
+    FP_PLAIN_HTTP=1 bash tools/distribution/release.sh promote "$destination" "$work/records/$2.json" "$development" \
         "$work/official.json" "$work/out$n" >"$work/log" 2>&1
 }
 # The keys do not exist here, so a refusal with MESSAGE came before a key was read.
-refused() { # MESSAGE WHAT DIGEST VERSION
+refused() { # MESSAGE WHAT DIGEST VERSION [JQ-FILTER]
     local status=0
-    FP_RELEASE_KEYS=$work/no-keys promote "$3" "$4" || status=$?
+    FP_RELEASE_KEYS=$work/no-keys promote "$3" "$4" "${5:-.}" || status=$?
     [[ $status != 0 ]] && grep -qF -- "$1" "$work/log" || { tail -40 "$work/log" >&2; echo "FAIL $2: expected '$1'" >&2; exit 1; }
     [[ -z "$(digest source stable 2>/dev/null || true)" || -n "${published:-}" ]] || { echo "FAIL $2 published something" >&2; exit 1; }
     rm -rf "$work/out$n"
 }
 refused 'does not have the digest' 'another suite.json' "sha256:$(printf '%064d' 0)" 1.0.0
-refused 'is not a stable version' 'a development version' "$suite_digest" 1.0.0-dev.1
+refused 'must be named after its stable version' 'a development version' "$suite_digest" 1.0.0-dev.1
+refused 'G-4 is open, not passed' 'an open gate' "$suite_digest" 1.0.0 '.gates["G-4"].outcome = "open"'
+refused 'missing gates: G-9' 'a record without the approval' "$suite_digest" 1.0.0 'del(.gates["G-9"])'
+refused 'the evidence of G-2 is for another candidate' 'evidence for another candidate' "$suite_digest" 1.0.0 \
+    ".gates[\"G-2\"].candidate = \"sha256:$(printf '%064d' 0)\""
 # A scanner that finds one seeded high vulnerability.
 mkdir "$work/scanner"
 cat >"$work/scanner/Dockerfile" <<DOCKER
@@ -71,7 +83,14 @@ aged() { # JQ-FILTER MESSAGE
 }
 aged ".source.generatedAt = \"$(date -u -d '-31 days' +%Y-%m-%dT%H:%M:%SZ)\"" 'at most 30 days old'
 aged '.source.serial += 1' 'its age is unknown'
-pass 'another suite.json, a development version, a seeded high vulnerability, a candidate of 31 days and a re-signed one are refused before a key is read'
+pass 'an incomplete gate record, another suite.json, a development version, a seeded high vulnerability, a candidate of 31 days and a re-signed one are refused before a key is read'
+
+# What the workflow runs before the owner is asked: every check, no key, nothing signed.
+FP_CHECK_ONLY=1 FP_RELEASE_KEYS=$work/no-keys promote "$suite_digest" 1.0.0 || { tail -60 "$work/log" >&2; exit 1; }
+grep -q 'Nothing was signed' "$work/log"
+[[ ! -e "$work/out$n/site" ]]
+rm -rf "$work/out$n"
+pass 'the check alone needs no key and signs nothing'
 
 export FP_RELEASE_KEYS=$work/keys
 promote "$suite_digest" 1.0.0 || { tail -60 "$work/log" >&2; exit 1; }

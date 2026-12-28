@@ -1,0 +1,65 @@
+# A signed release installed on fresh AMD64 hosts, on Compose and on Restricted K3s (FP_TARGET=helm), by its own
+# install.sh, before Pages serves it. The run's artifact `release-tree` is served from a local HTTPS copy, and every image
+# blob is fetched anonymously from GHCR by digest. Only the test harness and the browser test come from a checkout.
+# release.yml calls it for a development release, stable.yml for a stable one before it is published.
+name: Release smoke
+on:
+  workflow_call:
+    inputs:
+      tree:
+        description: dev or stable, the directory of the Pages site that will hold the release
+        required: true
+        type: string
+permissions: {}
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+        target: [compose, helm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/installer/tests
+            components/shell
+      - name: Prepare this ephemeral runner like a fresh Docker host
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-tree
+          path: ${{ runner.temp }}/www/${{ inputs.tree }}
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Serve the verified release tree
+        run: |
+          ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/www")
+          echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
+      - name: Install the release with its own installer; no network after installation, and a mirror
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_RELEASE_URL: https://localhost:9443/${{ inputs.tree }}/
+          FP_TARGET: ${{ matrix.target }}
+          FP_TEST_SERVERS: fp-pages
+        run: bash tools/installer/tests/release-smoke.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-smoke-evidence-${{ matrix.runner }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14

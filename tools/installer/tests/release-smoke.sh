@@ -173,7 +173,9 @@ installer=$work/installer
 suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
 curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash 2>&1 | tee "$work/install.out"
-grep -q 'development release, not for production' "$work/install.out"
+notice='development release, not for production'
+[[ "$url" != */stable/ ]] || notice='stable release'
+grep -q "^FuzzyPeanut .*: $notice\.$" "$work/install.out"
 grep -q 'Linux AMD64 (x86-64) only; ARM64 is not supported yet' "$work/install.out"
 grep -q 'installed with all seven applications' "$work/install.out"
 version=$(cat "$installer/tools/installer/RELEASE")

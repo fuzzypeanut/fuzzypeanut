@@ -19,6 +19,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/release.yml'
+      - '.github/workflows/release-smoke.yml'
+      - '.github/workflows/stable.yml'
+      - '.github/workflows/pages.yml'
       - 'LICENSE'
       - 'NOTICE'
       - 'tools/distribution/**'
@@ -568,16 +571,13 @@ jobs:
             echo 'Key material found' >&2
             exit 1
           fi
-      # Development releases live below /dev/ of the Pages site and stable ones below /stable/ (PRD 0095 R-4). A
-      # deployment replaces the whole site, so it holds both published trees, each verified again (R-6).
-      - name: Assemble the Pages site from the published trees
-        run: |
-          bash tools/distribution/release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json \
-            tools/installer/official-release-stable.json "$RUNNER_TEMP/site"
-          diff -r "$RUNNER_TEMP/release/site" "$RUNNER_TEMP/site/pages/dev"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+      # release-smoke installs this tree, and it waits here for the owner's steps after the first publish.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          path: ${{ runner.temp }}/site/pages
+          name: release-tree
+          path: ${{ runner.temp }}/release/site
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove the release keys and credentials
         if: always()
         run: |
@@ -614,127 +614,28 @@ jobs:
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
         run: bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
-      # Development releases live below /dev/ of the Pages site and stable ones below /stable/ (PRD 0095 R-4). A
-      # deployment replaces the whole site, so it holds both published trees, each verified again (R-6).
-      - name: Assemble the Pages site from the published trees
-        run: |
-          bash tools/distribution/release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json \
-            tools/installer/official-release-stable.json "$RUNNER_TEMP/site"
-          diff -r "$RUNNER_TEMP/release/site" "$RUNNER_TEMP/site/pages/dev"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
-        with:
-          path: ${{ runner.temp }}/site/pages
       - name: Remove the release keys and credentials
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/keys"
           rm -rf "$RUNNER_TEMP/docker-config"
 
-  # main and manual runs (PRD 0040 A-8, A-11, A-14, A-15): the just-published release installed on fresh AMD64
-  # hosts, on Compose and on Restricted K3s (FP_TARGET=helm), by its own install.sh, before Pages serves it.
-  # The verified tree (the Pages artifact) is served from a local HTTPS copy, and every image blob is fetched
-  # anonymously from GHCR. Only the test harness and the browser test come from a checkout. Pages deploys only if both
-  # targets pass.
+  # main and manual runs (PRD 0040 A-8, A-11, A-14, A-15): the just-published release installed on fresh AMD64 hosts.
+  # Pages deploys only if both targets pass.
   release-smoke:
     needs: publish
     if: needs.publish.result == 'success'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
-        target: [compose, helm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            tools/installer/tests
-            components/shell
-      - name: Prepare this ephemeral runner like a fresh Docker host
-        run: |
-          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
-            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
-              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
-            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
-            sudo systemctl restart docker
-          fi
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: github-pages
-          path: ${{ runner.temp }}/pages
-      - name: Build the browser test image
-        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
-      - name: Serve the verified release tree
-        run: |
-          mkdir -p "$RUNNER_TEMP/www"
-          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/www"
-          ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/www")
-          echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
-      - name: Install the release with its own installer; no network after installation, and a mirror
-        env:
-          FP_HOME: ${{ runner.temp }}/fuzzypeanut
-          FP_EVIDENCE: ${{ runner.temp }}/evidence
-          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
-          FP_RELEASE_URL: https://localhost:9443/dev/
-          FP_TARGET: ${{ matrix.target }}
-          FP_TEST_SERVERS: fp-pages
-        run: bash tools/installer/tests/release-smoke.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: release-smoke-evidence-${{ matrix.runner }}-${{ matrix.target }}
-          path: ${{ runner.temp }}/evidence
-          retention-days: 14
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tree: dev
 
   pages:
     needs: [publish, resign, release-smoke]
     if: always() && ((needs.publish.result == 'success' && needs.release-smoke.result == 'success') || needs.resign.result == 'success')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    # deploy-pages authenticates to Pages with an OIDC token, so this job needs id-token as well as pages.
     permissions:
+      contents: read
       pages: write
       id-token: write
-    steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: github-pages
-          path: ${{ runner.temp }}/pages
-      # The served tree must be the verified one, byte for byte, with status 200 and no redirect (A-5).
-      - name: Verify the served source tree
-        env:
-          URL: https://fuzzypeanut.github.io/fuzzypeanut/
-        run: |
-          mkdir "$RUNNER_TEMP/site"
-          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
-          files=()
-          for tree in dev stable; do
-            [[ $tree == dev || -d "$RUNNER_TEMP/site/$tree" ]] || continue
-            mkdir -p "$RUNNER_TEMP/served/$tree"
-            for file in index.json suite.json suite.sig install.sh install.sh.sig fuzzypeanut-installer.tar.gz fuzzypeanut-installer.tar.gz.sig; do
-              files+=("$tree/$file")
-            done
-          done
-          for attempt in $(seq 1 20); do
-            pending=0
-            for file in "${files[@]}"; do
-              status=$(curl --proto '=https' --max-redirs 0 -sS -o "$RUNNER_TEMP/served/$file" -w '%{http_code}' "$URL$file?attempt=$attempt" || true)
-              [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/served/$file" "$RUNNER_TEMP/site/$file" || pending=1
-            done
-            [[ $pending == 0 ]] && break
-            sleep 30
-          done
-          [[ $pending == 0 ]] || { echo 'Pages does not serve the verified release' >&2; exit 1; }
-          for index in "$RUNNER_TEMP"/site/*/index.json; do
-            jq -r '"Serving \(.source.name), serial \(.source.serial), expires \(.source.expiresAt)"' "$index" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+    uses: ./.github/workflows/pages.yml

@@ -89,7 +89,9 @@ throwaway local registries:
 - `release.sh promote` makes a stable release from a published development release without building anything (PRD 0095
   R-8). It verifies the candidate, refuses one older than 30 days, scans its images again, and signs the same images,
   frontends and installer files with the stable keys. `promote.py` changes only the version, key ID and signature of
-  each package, and only the release description and version in the installer. `tests/promote.sh` runs it with test keys.
+  each package, and only the release description and version in the installer. `docs/releases/X.Y.Z.json` names the
+  candidate and the outcome of every gate; `release-gates.py` refuses an incomplete one. `tests/promote.sh` runs it all
+  with test keys, and `.github/workflows/stable.yml` with the stable ones.
 
 `release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
 placeholders until the owner's keys exist; a publish refuses them. The fifth column of `images.tsv` is each image's

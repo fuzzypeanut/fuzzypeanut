@@ -1,0 +1,207 @@
+# Stable releases (PRD 0095 R-8 to R-10, R-14, R-15). Run by hand on main, with the version. It promotes the
+# development release that docs/releases/VERSION.json names, without building anything:
+#
+#   check    every check of the promotion, with no key and no environment: the gate record, the candidate, a fresh scan
+#   sign     in the `stable` environment, after the owner's review: the same checks again, then the stable signatures
+#   smoke    the signed release installed on fresh hosts. Its images are public already, being the candidate's
+#   publish  the release that passed, to GHCR. No secret, so a failed push can be run again with the same files
+#   pages    the whole site, with both channels
+#
+# The weekly run signs the published stable index again in the `stable-index` environment. That one has no reviewer and
+# holds only the index key, which cannot sign a package (R-10).
+#
+# Nothing runs until the owner has set the variable FP_STABLE_ENABLED to true, after the setup on docs/owner-checklist.md.
+name: Stable release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The stable version, for example 1.0.0. docs/releases/VERSION.json must be on main.
+        required: true
+        type: string
+  schedule:
+    - cron: '53 6 * * 1'
+# One at a time: a re-signing during a promotion could move source:stable back.
+concurrency:
+  group: stable
+  cancel-in-progress: false
+permissions: {}
+env:
+  FP_RELEASE_ARCHITECTURES: amd64  # #246
+  FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
+  REGISTRY_IMAGE: registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.FP_STABLE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # The candidate's revision must be part of main, so the whole history is needed.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the gate record and the candidate (A-6)
+        env:
+          VERSION: ${{ inputs.version }}
+          FP_CHECK_ONLY: '1'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          bash tools/distribution/release.sh promote ghcr.io/fuzzypeanut "docs/releases/$VERSION.json" \
+            tools/installer/official-release.json tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
+
+  sign:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: stable
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Start the staging registry
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          mkdir "$RUNNER_TEMP/staging"
+          docker run -d --name fp-staging --user "$(id -u):$(id -g)" -p 127.0.0.1:5000:5000 \
+            -v "$RUNNER_TEMP/staging:/var/lib/registry" "$REGISTRY_IMAGE"
+      # Each key exists only as a mode-0600 file under RUNNER_TEMP while this job runs.
+      - name: Write the stable keys
+        env:
+          PUBLISHER_KEY: ${{ secrets.FP_STABLE_PUBLISHER_KEY }}
+          PUBLISHER_KEY_NEXT: ${{ secrets.FP_STABLE_PUBLISHER_KEY_NEXT }}
+          INDEX_KEY: ${{ secrets.FP_STABLE_INDEX_KEY }}
+        run: bash tools/distribution/write-keys.sh tools/installer/official-release-stable.json "$RUNNER_TEMP/keys"
+      - name: Promote the candidate
+        env:
+          VERSION: ${{ inputs.version }}
+          FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+        run: |
+          bash tools/distribution/release.sh promote ghcr.io/fuzzypeanut "docs/releases/$VERSION.json" \
+            tools/installer/official-release.json tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
+      - name: No key material in the release output
+        run: |
+          docker stop fp-staging >/dev/null
+          rm -rf "$RUNNER_TEMP/release/layouts"
+          if grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$RUNNER_TEMP"/keys/*/*.key) "$RUNNER_TEMP/release" "$RUNNER_TEMP/staging"; then
+            echo 'Key material found' >&2
+            exit 1
+          fi
+          tar -cf "$RUNNER_TEMP/stable-release.tar" -C "$RUNNER_TEMP" release staging
+      - name: Remove the stable keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-tree
+          path: ${{ runner.temp }}/release/site
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stable-release
+          path: ${{ runner.temp }}/stable-release.tar
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  smoke:
+    needs: sign
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tree: stable
+
+  publish:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: stable-release
+          path: ${{ runner.temp }}
+      - name: Start the staging registry with the signed release
+        run: |
+          tar -xf "$RUNNER_TEMP/stable-release.tar" -C "$RUNNER_TEMP"
+          docker run -d --name fp-staging --user "$(id -u):$(id -g)" -p 127.0.0.1:5000:5000 \
+            -v "$RUNNER_TEMP/staging:/var/lib/registry" "$REGISTRY_IMAGE"
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:5000/v2/ >/dev/null
+      # A private, file-based Docker client configuration holds the GHCR credential.
+      - name: Sign in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
+          printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publish to GHCR
+        run: bash tools/distribution/release.sh publish "$RUNNER_TEMP/release" ghcr.io/fuzzypeanut
+      - name: Remove the credential
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/docker-config"
+
+  # Weekly: a new serial and expiry for the published stable index (R-5), without a rebuild and without a review.
+  resign:
+    if: github.event_name == 'schedule' && vars.FP_STABLE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: stable-index
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      signed: ${{ steps.stable.outputs.exists }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Look for a stable release
+        id: stable
+        run: |
+          bash tools/distribution/release.sh last-stable ghcr.io/fuzzypeanut tools/installer/official-release-stable.json \
+            "$RUNNER_TEMP/last-stable"
+          [[ ! -f "$RUNNER_TEMP/last-stable/suite.json" ]] || echo 'exists=true' >>"$GITHUB_OUTPUT"
+      - name: Write the index key
+        if: steps.stable.outputs.exists == 'true'
+        env:
+          INDEX_KEY: ${{ secrets.FP_STABLE_INDEX_KEY }}
+        run: bash tools/distribution/write-keys.sh --index-only "$RUNNER_TEMP/keys"
+      - name: Sign in to GHCR
+        if: steps.stable.outputs.exists == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
+          printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # The serial of a stable index is the time in UTC seconds (R-5), never the run number.
+      - name: Re-sign the published stable index
+        if: steps.stable.outputs.exists == 'true'
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+        run: |
+          bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$(date -u +%s)" \
+            tools/installer/official-release-stable.json "$RUNNER_TEMP/release"
+      - name: Remove the index key and the credential
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/docker-config"
+
+  pages:
+    needs: [publish, resign]
+    if: always() && (needs.publish.result == 'success' || needs.resign.outputs.signed == 'true')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
