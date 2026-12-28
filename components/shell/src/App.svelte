@@ -790,17 +790,20 @@
     error = ''
     notice = ''
     enrollment = false
+    let reloading = false
     try {
       await localSession.logout()
-      if (loaded.size) { window.location.reload(); return }
+      // The session has ended. Closing the application, which may store a last draft, only delays the reload.
+      reloading = loaded.size > 0
       session = undefined
       organizations = []
       organizationLabels = {}
       singleOrganization = false
       organization = ''
       view = methods?.administration ? 'overview' : 'workspace'
+      if (reloading) reloadPage()
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
-    finally { busy = false }
+    finally { busy = reloading }
   }
 </script>
 
