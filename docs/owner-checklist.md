@@ -41,11 +41,12 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 ## Owner acceptances and approvals
 
+- [ ] *Release.* Decide on VersityGW 1.12.0: approve publishing our own image built from its source (recommended), or grant a time-limited exception for six advisories and nine GPL-2.0 base packages. [Review and options](licenses/versitygw.md#decision-for-the-owner).
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
-- [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
+- [ ] Confirm or replace the provisional data-ownership answer: each editor keeps its content and grants, and Files stores references. [PRD 0043](../prds/Done/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.

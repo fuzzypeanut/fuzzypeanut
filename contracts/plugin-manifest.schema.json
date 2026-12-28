@@ -872,6 +872,9 @@
       "capability": {
         "$ref": "#/$defs/id"
       },
+      "implements": {
+        "$ref": "#/$defs/id"
+      },
       "contractRange": {
         "$ref": "#/$defs/range"
       },

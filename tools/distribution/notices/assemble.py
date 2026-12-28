@@ -3,10 +3,11 @@
 Usage: python3 -I assemble.py --artifact NAME --policy about.toml INPUT OUTPUT
 
 INPUT holds what notices.sh collected. For a Rust binary: cargo-about.json, cargo-tree.txt, the Rust standard
-library notice and the musl package copyright. For a frontend bundle: npm-modules.json (the packages rendered into
-the bundle) and npm-licenses.json (license-checker-rseidelsohn output for exactly those packages).
+library notice and the musl package copyright. For a frontend bundle: npm-modules.json (vite-modules.mjs: the packages
+in the bundle with their license texts and the notices in their sources).
 OUTPUT receives LICENSE, NOTICE, THIRD-PARTY-NOTICES.txt, the toolchain notices and components.cdx.json, a
-CycloneDX inventory of the same third-party components for the image SBOM.
+CycloneDX inventory of the same third-party components for the image SBOM. For a frontend it also receives
+FRONTEND-NOTICES.txt, the notices of the module alone, which module-notices.py puts inside a signed package's module.
 The script fails, and writes nothing, when a component's license is undeclared or outside the policy, when a
 component has no license file, or when the notice graph differs from the compiled graph.
 """
@@ -129,14 +130,13 @@ def rust(inputs, policy, errors):
     return components, texts, mpl, toolchain
 
 
-def standard_text(inputs, declared, manifest, accepted):
+def standard_text(inputs, declared, author, accepted):
     """The SPDX standard text of the accepted option of a package that ships no license file, with its author."""
     options = [o.strip("() ") for o in re.split(r"\s+OR\s+", declared)]
     chosen = next((o for o in options if o in accepted), None)
     source = inputs / "spdx" / f"{chosen}.json"
     if chosen is None or not source.is_file():
         return None
-    author = manifest.get("author")
     author = author.get("name") if isinstance(author, dict) else author
     return (f"The package ships no license file. It declares {declared} in package.json"
             + (f"; its author is {author}" if author else "") + f". The SPDX standard text of {chosen} follows.\n\n"
@@ -144,23 +144,12 @@ def standard_text(inputs, declared, manifest, accepted):
 
 
 def npm(inputs, policy, errors):
-    modules = json.loads((inputs / "npm-modules.json").read_text())
-    checked = json.loads((inputs / "npm-licenses.json").read_text())
-    components, grouped, notices, seen = [], {}, [], set()
-    for module in modules:
-        name, version = module["name"], module["version"]
+    components, grouped, comments = [], {}, []
+    for module in json.loads((inputs / "npm-modules.json").read_text()):
+        name, version, declared, text = module["name"], module["version"], module.get("license"), module["text"]
         key = f"{name}@{version}"
-        if key in seen:
-            continue
-        seen.add(key)
-        manifest = json.loads((Path(module["path"]) / "package.json").read_text())
-        declared = manifest.get("license")
         if isinstance(declared, dict):
             declared = declared.get("type")
-        found = checked.get(key, {})
-        if not declared:
-            guess = found.get("licenses")
-            declared = guess if isinstance(guess, str) and not guess.endswith("*") and guess != "UNKNOWN" else None
         if not declared:
             errors.append(f"npm package {key} declares no license")
             continue
@@ -172,11 +161,9 @@ def npm(inputs, policy, errors):
         if not approved:
             errors.append(f"npm package {key} is licensed {declared}, which is outside the approved policy")
             continue
-        license_file = found.get("licenseFile")
-        if license_file and not Path(license_file).name.lower().startswith("readme"):
-            text = Path(license_file).read_text(errors="replace")
-        else:
-            text = standard_text(inputs, declared, manifest, policy["accepted"])
+        if not text:
+            author = json.loads((Path(module["path"]) / "package.json").read_text()).get("author")
+            text = standard_text(inputs, declared, author, policy["accepted"])
             if text is None:
                 errors.append(f"npm package {key} ({declared}) ships no license file")
                 continue
@@ -187,11 +174,11 @@ def npm(inputs, policy, errors):
         grouped.setdefault(text.strip(), (set(), []))
         grouped[text.strip()][0].add(declared)
         grouped[text.strip()][1].append(f"{name} {version}")
-        for notice in notice_files(module["path"]):
-            notices.append(section(f"NOTICE of {name} {version} ({notice.name})", [f"{name} {version}"],
-                                   notice.read_text(errors="replace")))
+        if module["comments"]:
+            comments.append(section(f"Notices in the source of {name} {version}", [f"{name} {version}"],
+                                    "\n\n".join(module["comments"])))
     texts = [section(" / ".join(sorted(names)), sorted(users), text) for text, (names, users) in grouped.items()]
-    return components, texts + notices
+    return components, texts + comments
 
 
 def main():
@@ -203,13 +190,13 @@ def main():
     args = parser.parse_args()
     policy = tomllib.loads(args.policy.read_text())
     policy["accepted"] = set(policy["accepted"])
-    errors, components, texts, mpl, toolchain = [], [], [], [], ""
+    errors, components, texts, mpl, toolchain, module = [], [], [], [], "", None
     if (args.inputs / "cargo-about.json").exists():
         c, t, m, toolchain = rust(args.inputs, policy, errors)
         components, texts, mpl = components + c, texts + t, mpl + m
     if (args.inputs / "npm-modules.json").exists():
-        c, t = npm(args.inputs, policy, errors)
-        components, texts = components + c, texts + t
+        module, module_texts = npm(args.inputs, policy, errors)
+        components, texts = components + module, texts + module_texts
     if errors:
         print(f"Notice bundle for {args.artifact} refused:", *errors, sep="\n  ", file=sys.stderr)
         sys.exit(1)
@@ -220,19 +207,29 @@ def main():
     if toolchain:
         shutil.copyfile(args.inputs / "rust-COPYRIGHT-library.html", out / "rust-std-COPYRIGHT.html")
         shutil.copyfile(args.inputs / "musl-copyright.txt", out / "musl-copyright.txt")
-    listing = "\n".join(f"  {c['name']} {c['version']}  {c['licenses'][0]['expression']}"
-                        + (f"  ({c['description']})" if "description" in c else "") for c in components)
+    def listed(items):
+        return f"Components ({len(items)})\n\n" + "\n".join(
+            f"  {c['name']} {c['version']}  {c['licenses'][0]['expression']}"
+            + (f"  ({c['description']})" if "description" in c else "") for c in items)
+
     head = (f"Third-party software in the FuzzyPeanut {args.artifact} artifact\n\n"
             "FuzzyPeanut is licensed under the Apache License 2.0 (LICENSE, NOTICE). This artifact contains the\n"
             "third-party components below, each under its own license. Their license texts and notices follow.\n"
             "Generated by tools/distribution/notices.sh from the locked dependency graph of the build.\n"
             "A component offered under several licenses is used under the approved option among them.\n\n"
-            + toolchain + f"\nComponents ({len(components)})\n\n{listing}\n\n")
+            + toolchain + f"\n{listed(components)}\n\n")
     if mpl:
         head += ("Mozilla Public License 2.0 components\n\n"
                  "These components are used unmodified under MPL-2.0. Their source code is available at:\n"
                  + "\n".join(mpl) + "\n\n")
     (out / "THIRD-PARTY-NOTICES.txt").write_text(head + "License texts and notices\n\n" + "".join(texts))
+    if module is not None:
+        (out / "FRONTEND-NOTICES.txt").write_text(
+            f"FuzzyPeanut {args.artifact} frontend module\n\n{Path('/NOTICE').read_text().strip()}\n\n"
+            "This module contains the third-party components below, each under its own license. A component offered\n"
+            f"under several licenses is used under the approved option among them.\n\n{listed(module)}\n\n"
+            "License texts and notices\n\n" + section("FuzzyPeanut (Apache-2.0)", [f"FuzzyPeanut {args.artifact}"],
+                                                       Path("/LICENSE").read_text()) + "".join(module_texts))
     (out / "components.cdx.json").write_text(json.dumps(
         {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1, "components": components}, indent=1) + "\n")
     print(f"{args.artifact}: {len(components)} components, notice bundle written")

@@ -1,21 +1,41 @@
 package	version	license	scope
+Jinja2	3.1.6	BSD License	test-only
+MarkupSafe	3.0.4	BSD-3-Clause	test-only
 PyYAML	6.0.3	MIT	test-only
+PyYAML	6.0.5	MIT	test-only
+Pygments	2.21.1	BSD-2-Clause	test-only
+arrow	1.4.0	Apache Software License	test-only
 attrs	25.4.0	MIT	test-only
+binaryornot	0.6.0	MIT	test-only
 cbor2	6.3.0	MIT	test-only
+certifi	2026.11.20	MPL-2.0	test-only
 cffi	2.1.1	MIT-0	test-only
+charset-normalizer	3.5.3	MIT	test-only
+click	8.5.1	BSD-3-Clause	test-only
+cookiecutter	2.6.0	BSD	test-only
 cryptography	51.0.0	Apache-2.0 OR BSD-3-Clause	test-only
 grpcio	1.78.0	Apache-2.0	test-only
+idna	3.22	BSD-3-Clause	test-only
 jsonschema	4.25.1	MIT	test-only
 jsonschema-specifications	2025.9.1	MIT	test-only
+markdown-it-py	4.4.0	MIT License	test-only
+mdurl	0.1.2	MIT License	test-only
 opentelemetry-proto	1.39.1	Apache-2.0	test-only
 pika	1.3.2	BSD-3-Clause	test-only
 protobuf	6.33.5	3-Clause BSD License	test-only
 psycopg	3.3.3	LGPL-3.0-only	test-only
 psycopg-binary	3.3.3	LGPL-3.0-only	test-only
 pycparser	3.12	BSD-3-Clause	test-only
+python-dateutil	4.0.0	BSD-3-Clause	test-only
+python-slugify	10.0.1	MIT	test-only
 redis	6.4.0	MIT	test-only
 referencing	0.37.0	MIT	test-only
+requests	2.34.2	Apache-2.0	test-only
 rfc3339-validator	0.1.4	MIT license	test-only
+rich	15.0.0	MIT	test-only
 rpds-py	0.28.0	MIT	test-only
 six	1.17.0	MIT	test-only
+text-unidecode	1.3	Artistic License	test-only
 typing-extensions	4.15.0	PSF-2.0	test-only
+tzdata	2026.6	Apache-2.0	test-only
+urllib3	2.8.1	MIT	test-only

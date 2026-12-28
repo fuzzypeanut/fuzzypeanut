@@ -4,7 +4,7 @@ All original FuzzyPeanut software and documentation is licensed under [Apache-2.
 
 | File | Contents |
 | --- | --- |
-| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in all 16 Rust components, marked `shipped` (compiled into a binary) or `build-only` |
+| [rust-crates.tsv](rust-crates.tsv) | Every third-party crate in all 17 Rust components, marked `shipped` (compiled into a binary) or `build-only` |
 | [javascript.tsv](javascript.tsv) | Every npm package in all frontend lock files, marked `runtime` (may be bundled) or `dev-only` |
 | [python.tsv](python.tsv) | Pinned Python test and conformance tooling. Nothing in Python is shipped. |
 | [summary.generated.md](summary.generated.md) | License counts and the entries that need review |
@@ -45,6 +45,7 @@ Regenerate with `bash docs/licenses/generate.sh` after changing any lock file. T
 | Component | License | Disposition |
 | --- | --- | --- |
 | `psycopg`, `psycopg-binary` | LGPL-3.0-only | Test harnesses only. Never installed in a shipped image. |
+| `text-unidecode` (dependency of cookiecutter) | Artistic-1.0 or GPL | Only in the developer CLI's comparison test. Never installed in a shipped image. |
 | Redis 8.6.8 (operator alternative overlay only) | RSALv2 / SSPLv1 / AGPLv3 (tri-licensed) | Resolved on 2026-12-08: no longer bundled. Valkey (BSD-3-Clause) is the default cache. Operators who choose Redis accept its terms. |
 | Playwright image, cross-compilation image, GreenMail, CNCF Distribution 3.0.0 (`registry@sha256:6c5666b8…`, the OCI registry in the source-fetching tests) | Apache-2.0 | Test and development tooling only. Not distributed. |
 
@@ -67,13 +68,13 @@ Third-party plugins are outside this policy and choose their own licenses.
 | --- | --- |
 | First-party service images | `scratch` images containing one statically linked Rust binary and, for frontends, compiled JavaScript bundles. The binaries contain the shipped crates above, the Rust standard library (MIT OR Apache-2.0), musl libc (MIT) and Mozilla root certificates through `webpki-roots` (CDLA-Permissive-2.0). |
 | Frontend artifacts | Bundled runtime npm packages (see `javascript.tsv`). Presentations bundles seven Fontsource font families under the SIL Open Font License 1.1, which allows bundling with software as long as the fonts are not sold on their own. |
-| Infrastructure images, pulled by digest and not rebuilt | PostgreSQL 18.7 (PostgreSQL License), RabbitMQ 4.4.1 (MPL-2.0), Valkey 9.2.1 (BSD-3-Clause), OpenTelemetry Collector 0.156.0 (Apache-2.0), VersityGW (Apache-2.0, development object storage). Their Debian base layers carry their own distribution licenses. |
+| Infrastructure images, pulled by digest and not rebuilt | PostgreSQL 18.7 (PostgreSQL License), RabbitMQ 4.4.1 (MPL-2.0), Valkey 9.2.1 (BSD-3-Clause), OpenTelemetry Collector 0.156.0 (Apache-2.0), VersityGW 1.12.0 (Apache-2.0, bundled object storage; [review](versitygw.md)). Their Debian base layers carry their own distribution licenses. |
 
 Container SBOMs (SPDX) for qualified images are kept with the verification evidence (`docs/evidence/**/*.spdx.json.gz`). A release must produce an SBOM and a notice bundle for each published image.
 
 ## Notice bundles in images
 
-Every distribution image built by `tools/distribution/build-image.sh` carries its notice bundle in `/usr/share/licenses/fuzzypeanut/<image>/`: `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` with every third-party license text, the Rust standard library and musl notices for a Rust binary, and `components.cdx.json`, which the image SBOM includes. Application images also cover their signed frontend module. `tools/distribution/notices.sh` generates the bundle from the locked dependency graph of the build: cargo-about for crates, the real Vite builds for bundled npm packages and fonts. The build fails on a license outside this policy, an undeclared license or a missing license text. [PRD 0040](../../prds/Todo/0040-official-container-distribution.md#increment-1-notice-bundles-and-sbom-coverage) describes the method.
+Every distribution image built by `tools/distribution/build-image.sh` carries its notice bundle in `/usr/share/licenses/fuzzypeanut/<image>/`: `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` with every third-party license text, the Rust standard library and musl notices for a Rust binary, and `components.cdx.json`, which the image SBOM includes. Application images also cover their signed frontend module. A signed package serves that module as one file, so a release also puts the module's own notices (`FRONTEND-NOTICES.txt` in the bundle) inside it as a closing comment, and refuses a module without them. `tools/distribution/notices.sh` generates the bundle from the locked dependency graph of the build: cargo-about for crates, the real Vite builds for bundled npm packages and fonts. The build fails on a license outside this policy, an undeclared license or a missing license text. [PRD 0040](../../prds/Todo/0040-official-container-distribution.md#increment-1-notice-bundles-and-sbom-coverage) describes the method.
 
 The approved licenses and the per-crate exceptions above are also recorded, machine-readably, in [`tools/distribution/notices/about.toml`](../../tools/distribution/notices/about.toml). Change both together.
 

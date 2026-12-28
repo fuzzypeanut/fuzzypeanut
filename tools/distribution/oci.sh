@@ -2,6 +2,11 @@
 # Shared by the suite release builder and the independent plugin candidate builder.
 distribution=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
+# The same words in every image, so that a qualified digest can be promoted without a rebuild (PRD 0095 R-7). The channel
+# is in the signed metadata instead. release-image.py requires exactly this text.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+image_notice='for production only when a signed stable release names its digest'
+
 # Verify the archive in isolation, with only that image and the inspector mounted.
 describe_image() {
     local archive=$1
@@ -12,8 +17,18 @@ describe_image() {
         python -I /describe_image.py /image.tar "$@"
 }
 
+# attach or check: the notices of a frontend MODULE inside the module, from its image's notice bundle.
+module_notices() {
+    local command=$1 notices module
+    notices=$(realpath "$2") module=$(realpath "$3")
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$distribution/module-notices.py:/module-notices.py:ro" \
+        -v "$notices:/notices.tar:ro" -v "$module:/main.js$([[ "$command" == attach ]] || echo :ro)" \
+        python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+        python -I /module-notices.py "$command" /notices.tar /main.js
+}
+
 # The caller selects the source, prepares WORK/notices and sets SOURCE_DATE_EPOCH.
-# Build the same labelled development image, attestations and notice sidecar on both paths.
+# Build the same neutrally labelled image, attestations and notice sidecar on both paths.
 build_oci() {
     local work=$1 arch=$2 image=$3 context=$4 dockerfile=$5 source_url=$6 source_revision=$7
     shift 7
@@ -26,7 +41,6 @@ build_oci() {
     ' "$dockerfile" >"$work/Dockerfile"
     # The bundle is added to the final stage as files; the runtime image gains no tooling.
     printf '\nCOPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/%s/\n' "$image" >>"$work/Dockerfile"
-    # Every image says what it is (PRD 0040 R-7): no image of this repository is a production release.
     docker buildx build --platform "linux/$arch" --provenance=mode=max --sbom=true \
         --label "org.opencontainers.image.source=$source_url" \
         --label "org.opencontainers.image.revision=$source_revision" \

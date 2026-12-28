@@ -4,7 +4,6 @@
   "license": "Apache-2.0",
   "description": "Build-time license tooling for notice bundles; never shipped.",
   "dependencies": {
-    "license-checker-rseidelsohn": "4.4.2",
     "spdx-license-list": "6.12.0"
   }
 }

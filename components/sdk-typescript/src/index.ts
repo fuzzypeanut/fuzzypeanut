@@ -6,7 +6,7 @@ export function encodeEventEnvelope(envelope: EventEnvelope): string {
 export interface Session { actorId: string; expiresAt: string; displayName?: string }
 export interface LocalCredentials { login: string; password: string; code: string }
 
-export {ApiError, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
+export {ApiError, capabilityPath, isCanonicalApiPath, OUTCOME_UNKNOWN, PAGE_LIMIT, pageLimit, pages, request, type OperationOptions, type Page} from './transport.js'
 import {ApiError} from './transport.js'
 import * as shell from './shell.js'
 import * as appearance from './appearance.js'
@@ -142,6 +142,56 @@ export interface MountContext {
   request: <T>(relativePath: string, options?: RequestInit) => Promise<T>
 }
 export interface MountHandle { unmount(): void | Promise<void> }
+/** Reserved optional bindings in contracts/ai/v1.md. No inference API is implied. */
+export const aiCapabilities = Object.freeze([
+  'fp.ai.text-generation', 'fp.ai.conversation', 'fp.ai.structured-output', 'fp.ai.embeddings',
+  'fp.ai.reranking', 'fp.ai.classification', 'fp.ai.translation', 'fp.ai.vision',
+  'fp.ai.document-understanding', 'fp.ai.ocr', 'fp.ai.speech-recognition',
+  'fp.ai.speech-synthesis', 'fp.ai.image-generation', 'fp.ai.tool-calling'
+] as const)
+export type AiCapability = typeof aiCapabilities[number]
+
+/** Register a contribution for the exact capability versions verified by the host.
+ * Release the contribution when its signal aborts. This never authorizes an operation. */
+export function registerWorkWithAI(
+  context: Pick<MountContext, 'signal' | 'subscribeOptionalCapabilities'>,
+  required: Readonly<Partial<Record<AiCapability, string>>>,
+  show: (label: 'Work with AI', signal: AbortSignal) => void
+): () => void {
+  const entries = Object.entries(required)
+  if (!context.subscribeOptionalCapabilities || context.signal.aborted || !entries.length ||
+      entries.some(([key, version]) => !aiCapabilities.includes(key as AiCapability) ||
+        typeof version !== 'string' || !version.trim())) return () => {}
+
+  let active: AbortController | undefined
+  let closed = false
+  function withdraw() {
+    const previous = active
+    active = undefined
+    previous?.abort()
+  }
+  const unsubscribe = context.subscribeOptionalCapabilities(bindings => {
+    if (closed || context.signal.aborted) return
+    if (!entries.every(([name, version]) => Object.hasOwn(bindings, name) && bindings[name] === version)) {
+      withdraw()
+    } else if (!active) {
+      active = new AbortController()
+      try { show('Work with AI', active.signal) }
+      catch (error) { withdraw(); throw error }
+    }
+  })
+  function dispose() {
+    if (closed) return
+    closed = true
+    context.signal.removeEventListener('abort', dispose)
+    withdraw()
+    unsubscribe()
+  }
+  if (context.signal.aborted) dispose()
+  else context.signal.addEventListener('abort', dispose, {once: true})
+  return dispose
+}
+
 export interface ApplicationModule {
   mount(container: HTMLElement, context: MountContext): Promise<MountHandle>
 }
@@ -203,12 +253,16 @@ export async function exportAudit(organization: string, filter: AuditFilter = {}
   return {blob: await response.blob(), nextSequence}
 }
 
+/** Missing or conflicting reports cannot establish effective availability. */
+export function capabilityAvailability(name: string, effective: readonly CapabilityStatus[]) {
+  const reports = effective.filter(item => item.capability === name)
+  const first = reports[0]?.availability
+  return reports.every(item => item.availability === first) ? first : undefined
+}
+
 /** Apply effective availability supplied by the platform authority to optional contributions. */
 export function allowsOptionalContribution(required: readonly string[], effective: readonly CapabilityStatus[]) {
-  return required.every(name => {
-    const reports = effective.filter(item => item.capability === name)
-    return reports.length > 0 && reports.every(item => item.availability === 'available')
-  })
+  return required.every(name => capabilityAvailability(name, effective) === 'available')
 }
 
 export interface OrganizationMembers {removableMembers: string[]; revision: number}
@@ -229,10 +283,7 @@ export interface ManagedAccount extends AccountStatus {
   administratorEligible?: boolean
 }
 export type AuthenticationPolicy = shell.ReadOrganizationAuthenticationPolicyResponse
-export interface PluginAdministrationCatalog {
-  generation: number
-  plugins: {pluginId:string; name?:string; publisher?:string; candidate:string; architecture:string}[]
-}
+export type PluginAdministrationCatalog = shell.ReadPluginAdministrationCatalogResponse
 
 export interface RetainedUninstallCatalog {
   generation: number
@@ -240,6 +291,8 @@ export interface RetainedUninstallCatalog {
     pluginId: string
     state: 'disabled' | 'cleanupPending' | 'uninstalled'
     request: {requestId: string; generation: number} | null
+    /** Plugins that require this one and must be uninstalled first. */
+    dependents?: {pluginId: string; name?: string}[]
   }[]
 }
 
@@ -250,6 +303,7 @@ export interface InstallablePackage {
   publisher: string
   version: string
   activeVersion: string | null
+  providers?: shell.ProviderReview[]
   architecture: 'amd64' | 'arm64'
   permissions: {id:string; optional:boolean; description:string | null}[]
   frontend: boolean
@@ -401,7 +455,16 @@ const release = {
   enable: [shell.readPluginReenableCatalog, shell.requestPluginReenable],
 } as const
 
+export type CapabilityProviderCommand = {operation: 'test' | 'select'; capability: string; pluginId: string; candidate: string} |
+  {operation: 'reset'; capability: string}
+
 export const administration = {
+  capabilityProviders: (organization: string, signal?: AbortSignal): Promise<shell.CapabilityProviderAdministration> =>
+    shell.readCapabilityProviders({organization}, {signal}),
+  /** Test, select or reset the provider of a capability. Reuse the request ID to retry an unconfirmed change. */
+  changeCapabilityProvider: (organization: string, change: CapabilityProviderCommand, revision: number,
+    requestId: string, signal?: AbortSignal) =>
+    shell.changeCapabilityProvider({organization, ifMatch: etag(revision), idempotencyKey: requestId, body: change}, {signal}),
   sources: (organization: string, signal?: AbortSignal): Promise<SourceAdministration> =>
     shell.readSourceAdministration({organization}, {signal}) as Promise<SourceAdministration>,
   addSource: (organization: string, source: NewSource, revision: number, requestId: string, signal?: AbortSignal) =>

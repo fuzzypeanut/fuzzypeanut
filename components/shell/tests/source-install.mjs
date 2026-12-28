@@ -72,6 +72,7 @@ try {
   await provider.getByText('Provider contracts').click()
   await provider.getByText('Contract range >=1.0.0 <2.0.0').waitFor()
   await provider.getByText(/Configuration .*configuration\.schema\.json .*sha256:[a-f0-9]{64}/).waitFor()
+  const signedReview = await provider.textContent()
   await page.keyboard.press('Escape')
   console.log('PASS signed provider review lists the contract, features, limitations, targets, scopes and migration')
 
@@ -165,5 +166,15 @@ try {
   const upgrading = progress.getByRole('row').filter({hasText:'1.1.0'})
   await upgrading.getByText('Waiting for deployment and readiness').waitFor({timeout:90_000})
   console.log('PASS the upgrade was confirmed once and continued to approval and intent for 1.1.0')
+  await harness('source-prepare-provider')
+  await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
+  await page.getByLabel('Signed plugin manifest').setInputFiles('/fixture-ready/provider-manifest.json')
+  await page.getByRole('button', {name:'Verify and admit package'}).click()
+  await page.getByText('Admitted Search 1.0.0.', {exact:true}).waitFor()
+  await page.getByRole('button', {name:'Install Search 1.0.0', exact:true}).click()
+  await provider.getByText('Provider contracts').click()
+  assert.equal(await provider.textContent(), signedReview)
+  await page.keyboard.press('Escape')
+  console.log('PASS the admitted Search release displays the same provider limitations and contracts as its source')
   assert.deepEqual(errors, [])
 } finally { await browser.close() }
