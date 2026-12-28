@@ -117,11 +117,16 @@ impl Target {
 }
 
 // Fetch declarations and check the exact GET permission, without reading any application's values.
-pub(crate) async fn list(State(app): State<Arc<App>>, Path(level): Path<String>, request: Request) -> Result<Response> {
-    available(Scope::new(app, level, None, &request)?, None).await
+pub(crate) async fn list(State(app): State<Arc<App>>, Path(level): Path<String>, request: Request) -> Response {
+    let scope = Scope::new(app, level, None, &request);
+    coded(match scope { Ok(scope) => available(scope, None).await, Err(status) => Err(status) })
 }
 
-pub(crate) async fn diagnostic_apps(State(app): State<Arc<App>>, Path(member): Path<String>, request: Request) -> Result<Response> {
+pub(crate) async fn diagnostic_apps(State(app): State<Arc<App>>, Path(member): Path<String>, request: Request) -> Response {
+    coded(diagnostic_list(app, member, request).await)
+}
+
+async fn diagnostic_list(app: Arc<App>, member: String, request: Request) -> Result<Response> {
     let scope = Scope::diagnosis(app, &member, &request)?;
     // An open report rechecks just its own permission. Reject duplicate or
     // unrelated filters instead of silently widening the check.
@@ -131,7 +136,7 @@ pub(crate) async fn diagnostic_apps(State(app): State<Arc<App>>, Path(member): P
 }
 
 async fn available(scope: Scope, plugin: Option<&str>) -> Result<Response> {
-    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let _slot = scope.app.slot()?;
     let routes = scope.routes().await?.into_iter().filter(|r| plugin.is_none_or(|id| id == r.plugin_id));
     let checks = futures_util::stream::iter(routes).map(|route| {
         let scope = &scope;
@@ -155,6 +160,15 @@ async fn available(scope: Scope, plugin: Option<&str>) -> Result<Response> {
     }
     let applications: Vec<_> = applications.into_iter().map(|(id,label)|json!({"id":id,"label":label})).collect();
     Ok(reply(StatusCode::OK, json!({"applications":applications,"unavailable":unavailable})))
+}
+
+/// A read that could not be completed says so in its body too. The log names the service that failed.
+fn coded(result: Result<Response>) -> Response {
+    match result {
+        Ok(response) => response,
+        Err(UNAVAILABLE) => reply(UNAVAILABLE, json!({"code":"SETTINGS_UNAVAILABLE"})),
+        Err(status) => status.into_response(),
+    }
 }
 
 fn reply(status: StatusCode, body: Value) -> Response {
@@ -424,7 +438,7 @@ pub(crate) struct Cursor { before:Option<i64> }
 pub(crate) async fn history(State(app):State<Arc<App>>, axum::extract::Query(page):axum::extract::Query<Cursor>,
     request:Request) -> Result<Response> {
     if page.before.is_some_and(|n| !(1..=9_007_199_254_740_991).contains(&n)) { return Err(INVALID); }
-    let _slot = app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let _slot = app.slot()?;
     let handle = session(request.headers()).ok_or(StatusCode::UNAUTHORIZED)?;
     let org = unique_header(request.headers(),"x-fp-organization").filter(|s| identifier(s)).ok_or(INVALID)?;
     let (audit,signer) = app.audit.as_ref().ok_or(UNAVAILABLE)?;
@@ -441,11 +455,15 @@ pub(crate) async fn history(State(app):State<Arc<App>>, axum::extract::Query(pag
 }
 
 pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin)): Path<(String,String)>,
-    request: Request) -> Result<Response>
+    request: Request) -> Response
 {
+    coded(diagnosis(app, member, plugin, request).await)
+}
+
+async fn diagnosis(app: Arc<App>, member: String, plugin: String, request: Request) -> Result<Response> {
     let scope = Scope::diagnosis(app, &member, &request)?;
     if request.uri().query().is_some() { return Err(INVALID); }
-    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let _slot = scope.app.slot()?;
     let (_, target, proof) = scope.open(&plugin).await?;
     let (workload, _) = target.access.peer(&target.binding)?;
     let peer = &workload.peer;
@@ -500,14 +518,18 @@ fn test_answer(field: &Value, body: &Value) -> bool {
 // An application's own read-only check for one member (0066, administrator
 // diagnosis). It needs everything a diagnosis needs, including the receipt.
 pub(crate) async fn test(State(app): State<Arc<App>>, Path((member, plugin, setting)): Path<(String,String,String)>,
-    request: Request) -> Result<Response>
+    request: Request) -> Response
 {
+    coded(run_test(app, member, plugin, setting, request).await)
+}
+
+async fn run_test(app: Arc<App>, member: String, plugin: String, setting: String, request: Request) -> Result<Response> {
     let scope = Scope::diagnosis(app, &member, &request)?;
     if request.uri().query().is_some() || !identifier(&plugin) || !identifier(&setting) { return Err(INVALID); }
     if unique_header(request.headers(), "content-type")
         .is_none_or(|t| !t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json"))
     { return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE); }
-    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let _slot = scope.app.slot()?;
     let bytes = timeout(std::time::Duration::from_secs(10), to_bytes(request.into_body(), TEST_LIMIT))
         .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
@@ -546,7 +568,7 @@ fn managed_response(write: bool, result: std::result::Result<Response, ForwardFa
         // the workspace origin. A PUT elsewhere follows the proxy's mutation
         // outcome contract without returning any upstream error or snapshot.
         Err(failure) if !write || (!failure.dispatched && failure.status == StatusCode::NOT_FOUND) =>
-            failure.status.into_response(),
+            coded(Err(failure.status)),
         Err(failure) => {
             let mut response = failure.response(true);
             response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
@@ -560,7 +582,7 @@ async fn manage_request(app: Arc<App>, level: String, plugin: String, request: R
 {
     let scope = Scope::new(app, level, None, &request)?;
     if !identifier(&plugin) { return Err(INVALID.into()); }
-    let _slot = scope.app.slots.try_acquire().map_err(|_| UNAVAILABLE)?;
+    let _slot = scope.app.slot()?;
     let write = request.method() == Method::PUT;
     let input = if write {
         if unique_header(request.headers(),"content-type")
@@ -650,6 +672,10 @@ mod tests {
             assert_eq!(response.status(), status);
             assert!(to_bytes(response.into_body(), 1024).await.unwrap().is_empty());
         }
+        let response = managed_response(false, Err(UNAVAILABLE.into()));
+        assert_eq!(response.status(), UNAVAILABLE);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"code":"SETTINGS_UNAVAILABLE"}));
     }
 
     #[test]

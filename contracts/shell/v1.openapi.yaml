@@ -2588,7 +2588,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable}
+        '503':
+          description: Service unavailable. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-diagnosis/{member}/{plugin}:
     get:
       operationId: readApplicationDiagnosis
@@ -2617,7 +2621,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid diagnostic response}
+        '503':
+          description: Service unavailable or invalid diagnostic response. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-diagnosis/{member}/{plugin}/{setting}:
     post:
       operationId: runApplicationTest
@@ -2643,7 +2651,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied or no such test}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid answer}
+        '503':
+          description: Service unavailable or invalid answer. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-settings/{level}:
     get:
       operationId: listManagedApplications
@@ -2662,7 +2674,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable}
+        '503':
+          description: Service unavailable. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
   /api/v1/admin/application-settings/{level}/{plugin}:
     parameters:
       - {in: header, name: X-FP-Organization, required: true, schema: {type: string}}
@@ -2682,7 +2698,11 @@ paths:
         '401': {description: Sign-in required}
         '403': {description: Access denied}
         '404': {description: Administrative origin required}
-        '503': {description: Service unavailable or invalid reply}
+        '503':
+          description: Service unavailable or invalid reply. The Gateway's log names the service that failed
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string, enum: [SETTINGS_UNAVAILABLE]}}}
     put:
       operationId: writeManagedSettings
       description: >-

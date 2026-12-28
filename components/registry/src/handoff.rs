@@ -1,4 +1,4 @@
-use crate::catalog::{connect, id};
+use crate::catalog::{connect_serving, id};
 use axum::{Json, Router, extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header}, response::{IntoResponse, Response}, routing::post};
 use axum_server::tls_rustls::RustlsConfig;
@@ -400,7 +400,8 @@ async fn database_drop(State(db): State<PgPool>, Path(target): Path<String>, hea
 
 pub async fn serve() -> Result<(), &'static str> {
     rustls::crypto::ring::default_provider().install_default().map_err(|_| "TLS_UNAVAILABLE")?;
-    let db = connect().await?;
+    let db = connect_serving().await?;
+    tokio::spawn(crate::routing::keep_planned(db.clone()));
     if let Some(delivery) = crate::audit::Delivery::from_env()? {
         tokio::spawn(delivery.run(db.clone()));
     }

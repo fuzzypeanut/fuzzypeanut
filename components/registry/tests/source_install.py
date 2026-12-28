@@ -207,6 +207,10 @@ def change(operation, item, **fields):
 def review(item):
     def ready():
         status, summary = call(change("review", item))
+        # The answer to the first request leaves before its queue row is on disk. While that commit takes longer than
+        # the Registry's 1.5-second lock limit, a repeated review answers 503: ask again.
+        if (status, summary) == (503, {"code": "CATALOG_UNAVAILABLE"}):
+            return None
         assert status in (200, 409), summary
         return (status, summary) if status == 409 or summary["state"] == "ready" else None
     return until(ready, f"review of {item.manifest['id']} {item.version}")
@@ -304,6 +308,14 @@ try:
     # Only the admitted administrative key, for this exact command and request kind.
     assert call(kind="source-admin")[0] == 403
     assert call(organization="org-admin") == (403, {"code": "ACCESS_DENIED"}), "admitted only in its organization"
+    # Every connection of the serving pool plans the reads a Shell waits for before a request needs one. The last of
+    # them stays visible as the connection's latest query.
+    def planned():
+        with connect(s.urls["runtime"]) as db:
+            return db.execute("""SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND state='idle'
+                AND query LIKE 'SELECT s.declarations FROM registry_browser_settings%'""").fetchone()[0] == 4
+    until(planned, "the plans of all four serving connections", timeout=60)
+    print("PASS the serving reads are planned on all four database connections before a request needs them")
     # The Available view lists only what the fetcher verified: nothing before the first refresh.
     view = listed()
     mine, plugins = ours(view)

@@ -68,6 +68,13 @@ through that path. Bytes already handed to the transport can still arrive,
 and bytes already delivered cannot be recalled. This component currently
 rejects WebSocket upgrades and caps buffered request bodies at 4 MiB.
 
+When a check cannot be completed, the client gets the status 503 without
+the reason. The gateway's log has one line that names the service, its path
+and the time: `Gateway upstream registry/internal/v1/registry/applications
+answered 503 after 1802 ms`. It never contains an answer's body, a proof or a
+header. Reads of settings on the Administration origin also carry
+`{"code": "SETTINGS_UNAVAILABLE"}`.
+
 Closing an upstream request also cannot roll back an operation the application
 already accepted. Application services enforce current resource authorization
 at their own transaction and subscription boundaries.
