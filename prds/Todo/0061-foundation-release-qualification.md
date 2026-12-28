@@ -56,6 +56,11 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a power loss of the host.
 - **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors.
 
+### Follow-ups after 1.0
+
+- **A lost runtime password without a backup (Compose).** There is no tested repair. A command should set a new password for a plugin and write it to the workloads of every organization that installed it, without running migrations. `provision` does not do this: it migrates first, and organizations with different versions would lock each other out ([current advice](../../components/deployment-controller/README.md)).
+- **Applications without a container health check.** The Contacts container has none, so on Compose `suite.sh health` counts it as running as soon as it has started, even if it exits a moment later.
+
 ## Gates moved here from closed PRDs (2026-12-13)
 
 These were left open when their PRDs moved to Done. Each is a release gate, not implementation of the original PRD.
