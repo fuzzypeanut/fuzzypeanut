@@ -33,7 +33,7 @@ try {
   }
   const connect = async () => {
     const response = await send('POST', '/import-source', {operation: 'connect', url: source, username: 'source-user', password})
-    return [response.status(), (await response.json()).code]
+    return [response.status(), (await response.json().catch(() => ({}))).code]
   }
   const saved = async () => JSON.parse(await readFile('/state/import-book', 'utf8').catch(() => 'null'))
   const contacts = async book => {
