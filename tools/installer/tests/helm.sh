@@ -431,9 +431,10 @@ forward
 browser signin
 browser enable contacts
 for app in contacts calendar; do
-    package=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/$app.json")
-    [[ "$(registry_sql "SELECT candidate FROM registry_active WHERE organization='household' AND plugin='org.fuzzypeanut.$app'")" == "$package" ]] ||
-        { echo "$app does not run the package of $new" >&2; exit 1; }
+    package=$(jq -er .version.version "$FP_HOME/runtime/operator/source-entries/$app.json")
+    [[ "$(registry_sql "SELECT c.manifest->>'version' FROM registry_active a JOIN registry_candidate c ON c.digest=a.candidate AND c.architecture=a.architecture
+        WHERE a.organization='household' AND a.plugin='org.fuzzypeanut.$app'")" == "$package" ]] ||
+        { echo "$app does not run $package, the version of $new" >&2; exit 1; }
 done
 [[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/contacts.json")" != "$earlier_contacts" ]]
 workloads_running 'after enabling Contacts at the new release'
