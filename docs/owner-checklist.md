@@ -48,6 +48,7 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 - [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
 - [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md).
 - [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
+- [ ] *Release.* Decide on the open high and critical findings of the PostgreSQL, Python and ORAS images. Recommended: accept them until fixed images exist, at most until 2027-03-31, and until then approve only trusted plugins. [Findings and options](infrastructure-findings.md#decision-for-the-owner).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## One-time GitHub setup for PRD 0040

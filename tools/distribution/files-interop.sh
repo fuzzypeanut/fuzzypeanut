@@ -15,7 +15,7 @@ umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 project=fp-mx-qual
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 browser_image=${FP_TEST_BROWSER_IMAGE:-fuzzypeanut-shell-browser:controlled-0004}
 export FP_QUAL_TAG=${FP_MX_QUAL_TAG:-$(git rev-parse --short HEAD)}
 # Select the same native OCI platform in the CLI and the running Registry.
