@@ -36,6 +36,8 @@ pub(crate) struct Job {
 #[derive(Debug, PartialEq)]
 pub(crate) enum State {
     Absent,
+    /// Compose: a container that was created but never started.
+    Created,
     Running,
     Succeeded,
     Failed,
@@ -150,11 +152,7 @@ pub(crate) async fn state(adapter: &Adapter, job: &Job) -> Result<State> {
             if !status.is_success() || container["Config"]["Labels"][LABEL] != job.owner.as_str() {
                 return Err("ADAPTER_WORKLOAD_MISMATCH");
             }
-            Ok(match container["State"]["Status"].as_str() {
-                Some("exited" | "dead") if container["State"]["ExitCode"] == 0 => State::Succeeded,
-                Some("exited" | "dead") => State::Failed,
-                _ => State::Running,
-            })
+            Ok(container_state(&container))
         }
         Target::Kubernetes { .. } => {
             let path = format!(
@@ -175,6 +173,15 @@ pub(crate) async fn state(adapter: &Adapter, job: &Job) -> Result<State> {
                 _ => State::Running,
             })
         }
+    }
+}
+
+fn container_state(container: &Value) -> State {
+    match container["State"]["Status"].as_str() {
+        Some("created") => State::Created,
+        Some("exited" | "dead") if container["State"]["ExitCode"] == 0 => State::Succeeded,
+        Some("exited" | "dead") => State::Failed,
+        _ => State::Running,
     }
 }
 
@@ -319,6 +326,8 @@ pub(crate) async fn wait(adapter: &Adapter, job: &Job) -> Result<bool> {
             State::Succeeded => return Ok(true),
             State::Failed => return Ok(false),
             State::Absent => return Err(MIGRATION_FAILED),
+            // The next pass removes the container and starts the migration afresh.
+            State::Created => return Err("ADAPTER_START_FAILED"),
             State::Running if started.elapsed() > LIMIT => {
                 if let Target::Compose = adapter.target {
                     adapter
@@ -340,30 +349,7 @@ pub(crate) async fn wait(adapter: &Adapter, job: &Job) -> Result<bool> {
                 }
                 return Ok(false);
             }
-            State::Running => {
-                if let Target::Compose = adapter.target {
-                    // A container created by a pass that stopped before starting it.
-                    let (_, container) = adapter
-                        .call(
-                            Method::GET,
-                            &format!("/containers/{}/json", job.name),
-                            &[],
-                            None,
-                        )
-                        .await?;
-                    if container["State"]["Status"] == "created" {
-                        adapter
-                            .call(
-                                Method::POST,
-                                &format!("/containers/{}/start", job.name),
-                                &[],
-                                None,
-                            )
-                            .await?;
-                    }
-                }
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
+            State::Running => tokio::time::sleep(Duration::from_secs(1)).await,
         }
     }
 }
@@ -425,6 +411,17 @@ mod tests {
                 index: None,
             },
         }
+    }
+
+    #[test]
+    fn a_container_that_never_started_is_not_a_running_migration() {
+        let state = |status: &str, code: i32| {
+            container_state(&json!({"State":{"Status":status,"ExitCode":code}}))
+        };
+        assert_eq!(state("created", 0), State::Created);
+        assert_eq!(state("running", 0), State::Running);
+        assert_eq!(state("exited", 0), State::Succeeded);
+        assert_eq!(state("exited", 3), State::Failed);
     }
 
     #[test]
