@@ -30,6 +30,8 @@ check 2 ADAPTER_UNAVAILABLE 0 3
 check 1 ADAPTER_CREATE_FAILED 0 2
 check 1 ADAPTER_START_FAILED 0 2
 check 9 ADAPTER_UNAVAILABLE 1 5
+check 9 ADAPTER_WORKLOAD_DELETING 0 10
+check 20 ADAPTER_WORKLOAD_DELETING 1 15
 check 9 HANDOFF_DENIED 1 1
 check 9 ADAPTER_WORKLOAD_MISMATCH 1 1
 source <(sed -n '/^observe_running() {$/,/^}$/p' tools/installer/kubernetes.sh)

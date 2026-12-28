@@ -413,6 +413,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | Build killed or very slow | Lower `FP_CARGO_JOBS`, then rerun `install`; it resumes. |
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
 | `start`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run the `start` command that the message names, and do not repeat the restore or rollback. After a rollback it is the earlier version's own installer. |
+| `Still being set up, so not running yet` | Nothing to do. The controller goes on with the set-up; `health` shows when it is done. |
 | `Waiting for input, so not running` | The plugin asks for something that `start` cannot supply, so the command succeeds without it. `INPUT_REQUIRED`: a secret is missing or can no longer be opened. Uninstall the plugin in the Administrative Shell, keep its data, and install it again with every requested secret. `EGRESS_BINDING_REQUIRED`: add an operator network profile with the name that the plugin requests. |
 | `these applications could not be set up` (exit status 75) | `DATABASE_PROVISIONING_FAILED` or `MIGRATION_FAILED`: the controller tries again by itself, and its log has the reason. Uninstall the plugin in the Administrative Shell if it keeps failing. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |

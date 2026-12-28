@@ -554,6 +554,10 @@ impl Adapter {
                 }
                 (status, live) = self.call(Method::GET, &resource, &[], None).await?;
             }
+            if being_deleted(&live) {
+                // An earlier pass removed it. It still looks complete until its Pods are gone.
+                return Err("ADAPTER_WORKLOAD_DELETING");
+            }
             // The API server omits empty deny rule lists on serialization.
             if item["kind"] == "NetworkPolicy" {
                 for field in ["ingress", "egress"] {
@@ -709,6 +713,11 @@ fn platform_egress(workload: &Workload, platform: &str) -> Value {
             {"to":[service("postgres")],"ports":[{"protocol":"TCP","port":5432}]},
             {"to":[service("authorization"),service("audit")],"ports":[{"protocol":"TCP","port":8443}]}
         ]}})
+}
+
+/// Whether the API server is only waiting for a Kubernetes object's dependents before it removes the object.
+fn being_deleted(object: &Value) -> bool {
+    !object["metadata"]["deletionTimestamp"].is_null()
 }
 
 fn safe_runtime_shape(workload: &Value, connected: bool) -> bool {
@@ -1023,6 +1032,13 @@ mod tests {
         }
         assert!(!never_started(&container("another", "created"), "ours"));
         assert!(!never_started(&json!({"State":{"Status":"created"}}), "ours"));
+    }
+
+    #[test]
+    fn an_object_that_is_being_deleted_is_not_taken_for_the_workload() {
+        assert!(!super::being_deleted(&json!({"metadata":{"name":"fp-a"}})));
+        assert!(super::being_deleted(&json!({"metadata":{"name":"fp-a","deletionTimestamp":"2026-01-01T00:00:00Z",
+            "finalizers":["foregroundDeletion"]},"status":{"readyReplicas":1}})));
     }
 
     #[test]

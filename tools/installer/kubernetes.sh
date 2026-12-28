@@ -552,8 +552,8 @@ node_reference() {
 observe_running() {
     local attempt
     for attempt in 1 2 3; do
-        # Without an answer from the Registry the controller removes the workload, which can take effect after the next
-        # pass has found it. A workload that is gone is brought back; one that exists and is not ready is a failure.
+        # Without an answer from the Registry the controller removes the workload. A workload that is gone is brought
+        # back; one that exists and is not ready is a failure.
         if workload_ready "$1" "${@:4}"; then
             if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null; then return 0; fi
         elif kubectl -n "$workloads" get "deployment/$1" >/dev/null 2>&1; then

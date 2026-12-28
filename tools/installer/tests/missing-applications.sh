@@ -107,6 +107,11 @@ ends 'an application that waits for input' 0 <<'OUT'
 Waiting for input, so not running: mail (INPUT_REQUIRED). start does not change that; see INSTALL.md, Troubleshooting.
 Rolled back to 1.0.0.
 OUT
+echo '2 RUNNING' >"$work/codes"
+ends 'an application that is still being set up' 0 <<'OUT'
+Still being set up, so not running yet: mail.
+Rolled back to 1.0.0.
+OUT
 touch "$work/missing-1" "$work/missing-3"
 printf '2 EGRESS_BINDING_REQUIRED\n3 DATABASE_PROVISIONING_FAILED/INPUT_REQUIRED\n' >"$work/codes"
 ends 'one of each' 75 <<'OUT'

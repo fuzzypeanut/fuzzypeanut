@@ -854,10 +854,13 @@ source_applications() {
 # moment, and a busy Docker Engine or Kubernetes API can take longer than the controller waits. Only these answers are
 # tried again, so that start and restore do not leave an application stopped.
 reconcile_connected() {
-    local request=$1 fence=$2 attempt answer
-    for attempt in 1 2 3 4 5; do
+    local request=$1 fence=$2 attempt answer limit=5
+    for (( attempt = 1; ; attempt++ )); do
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
-        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED) && $attempt != 5 ]] || break
+        # Kubernetes gives the Pods of a removed workload 30 seconds to end.
+        [[ "$answer" != *ADAPTER_WORKLOAD_DELETING* ]] || limit=15
+        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED|WORKLOAD_DELETING) ]] &&
+            (( attempt < limit )) || break
         sleep 3
     done
     printf '%s\n' "$answer" >&2
@@ -925,19 +928,22 @@ ensure_applications() {
 }
 
 # Sorts missing applications, as missing_applications lists them, into the names in stopped, waiting (for a secret or a
-# network profile) and broken (their database could not be set up). The last two carry the Registry's code. start
-# changes nothing for them; the controller tries the set-up again by itself. A revision without that record has none.
+# network profile), broken (their database could not be set up) and unfinished (their set-up goes on). waiting and
+# broken carry the Registry's code. start changes nothing for the last three; the controller works on their set-up by
+# itself. A revision without that record has none.
 sort_missing() {
     local request fence plugin code codes
-    stopped='' waiting='' broken=''
+    stopped='' waiting='' broken='' unfinished=''
     [[ -n "$1" ]] || return 0
-    codes=$(query_registry "SELECT request_id||' '||string_agg(DISTINCT code,'/') FROM registry_provisioning
-        WHERE state='failed' GROUP BY request_id" 2>/dev/null) || codes=''
+    codes=$(query_registry "SELECT i.request_id||' '||coalesce(string_agg(DISTINCT p.code,'/'),'RUNNING') FROM registry_intent i
+        LEFT JOIN registry_provisioning p ON p.organization=i.organization AND p.request_id=i.request_id AND p.state='failed'
+        WHERE NOT registry_provisioning_complete(i.organization,i.request_id,i.snapshot) GROUP BY i.request_id" 2>/dev/null) || codes=''
     while read -r request fence plugin; do
         code=$(awk -v request="$request" '$1 == request {print $2}' <<<"$codes")
         plugin=${plugin#org.fuzzypeanut.}
         case $code in
           '') stopped+=${stopped:+, }$plugin ;;
+          RUNNING) unfinished+=${unfinished:+, }$plugin ;;
           *FAILED*) broken+="${broken:+, }$plugin ($code)" ;;
           *) waiting+="${waiting:+, }$plugin ($code)" ;;
         esac
@@ -945,10 +951,11 @@ sort_missing() {
 }
 
 # Ends start, restore and rollback, whose own work is done by now: prints DONE and REST if every installed application
-# runs or waits for input. Otherwise the line names those that do not run, with the command START, and the status is 75,
-# which no failed step of a restore uses. A rollback that ran an earlier revision's start thereby knows that it is back.
+# runs, is still being set up or waits for input. Otherwise the line names those that do not run, with the command
+# START, and the status is 75, which no failed step of a restore uses. A rollback that ran an earlier revision's start
+# thereby knows that it is back.
 finish() {
-    local missing errors reason='' start=${3:-bash tools/installer/suite.sh start} stopped waiting broken
+    local missing errors reason='' start=${3:-bash tools/installer/suite.sh start} stopped waiting broken unfinished
     errors=$(mktemp)
     if ! missing=$(missing_applications 2>"$errors"); then
         if grep -q USAGE "$errors"; then
@@ -965,6 +972,7 @@ finish() {
     fi
     rm -f "$errors"
     sort_missing "$missing"
+    [[ -z "$unfinished" ]] || echo "Still being set up, so not running yet: $unfinished." >&2
     [[ -z "$waiting" ]] || echo "Waiting for input, so not running: $waiting. start does not change that; see INSTALL.md, Troubleshooting." >&2
     [[ -z "$stopped" ]] || reason=" these applications are not running: $stopped. To start them: $start"
     if [[ -n "$broken" ]]; then
@@ -2000,10 +2008,11 @@ case "${1:-}" in
     echo 'Identity, Authorization and sign-in are ready.'
     missing=$(missing_applications) || fail 'The installed applications could not be listed.'
     sort_missing "$missing"
+    [[ -z "$unfinished" ]] || echo "Still being set up, so not running yet: $unfinished." >&2
     [[ -z "$waiting$broken" ]] || echo "Not set up: $waiting${waiting:+${broken:+, }}$broken. start does not change that; see INSTALL.md, Troubleshooting." >&2
     [[ -z "$stopped" ]] || fail "Installed but not running: $stopped. To start them: bash tools/installer/suite.sh start"
     [[ -z "$broken" ]] || fail "Installed but not running: $broken."
-    if [[ -z "$waiting" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
+    if [[ -z "$waiting$unfinished" ]]; then echo 'Every installed application is running.'; else echo 'Every other installed application is running.'; fi
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
