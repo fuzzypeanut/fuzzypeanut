@@ -33,7 +33,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -51,6 +51,7 @@ jobs:
           bash tools/installer/tests/withhold-test.sh
           bash tools/installer/tests/withhold-error-test.sh
           bash tools/installer/tests/reconcile-retry.sh
+          bash tools/installer/tests/missing-applications.sh
           bash tools/installer/tests/contacts-migration.sh
           bash tools/installer/tests/egress-profiles.sh
           bash tools/distribution/check-namespace.sh
@@ -70,6 +71,14 @@ jobs:
             python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /repo/tools/distribution/tests/channels.py
           bash tools/installer/tests/release-channel.sh
+          # PRD 0095 R-17: update revokes a dropped publisher key only after it replaced what the key signed.
+          bash tools/installer/tests/trust-order.sh
+          # PRD 0095 R-19: a rollback does not trust a revoked publisher key again.
+          bash tools/installer/tests/rollback-trust.sh
+          # PRD 0095 R-20: an update neither fails on an application that is disabled or uninstalled nor enables it.
+          bash tools/installer/tests/disabled-update.sh
+          # The installer waits for the sign-in services too, and health names a service that is not ready.
+          bash tools/installer/tests/sign-in-ready.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \

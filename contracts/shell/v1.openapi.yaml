@@ -1214,6 +1214,16 @@ paths:
                         # A signed service declares `audit: true` (PRD 0031 Q2); the review says the release writes to the
                         # organization audit log.
                         audit: {type: boolean}
+                        newInputs:
+                          type: array
+                          description: Only for enabling a plugin whose release an update replaced. What the new release declares beyond the earlier approval, with the operator's binding.
+                          items:
+                            type: object
+                            required: [kind, name, binding]
+                            properties:
+                              kind: {enum: [egress, secret]}
+                              name: {type: string}
+                              binding: {type: string}
                   installations:
                     type: array
                     items:
@@ -1248,6 +1258,11 @@ paths:
                 architecture: {enum: [amd64, arm64]}
                 grants: {type: array, uniqueItems: true, items: {type: string}}
                 frontend: {type: boolean}
+                approvedInputs:
+                  type: array
+                  description: Only for enabling. Exactly the newInputs of the reviewed package, each as KIND:NAME. Otherwise the change is refused with INPUTS_UNAPPROVED.
+                  uniqueItems: true
+                  items: {type: string, pattern: '^(egress|secret):.+$'}
       responses: &plugin_release_change_responses
         '200':
           description: Fenced installation request accepted

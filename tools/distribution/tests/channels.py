@@ -33,12 +33,13 @@ def load(name):
 
 
 class Assembly(unittest.TestCase):
-    def assemble(self, *options, **changes):
+    def assemble(self, *options, after=None, packages=None, **changes):
         inputs = {"version": "0.1.0-dev.7", "installer": {"fuzzypeanut-installer.tar.gz": DIGEST, "install.sh": DIGEST},
                   "platforms": {"amd64": {
                       "infrastructure": {"postgres": f"docker.io/library/postgres@{DIGEST}",
                                          "object-storage": f"docker.io/versity/versitygw@{DIGEST}"},
                       "packages": {app: {"version": "1.0.0", "digest": DIGEST} for app in DEPENDENCIES}}}}
+        inputs["platforms"]["amd64"]["packages"].update(packages or {})
         inputs = {key: value for key, value in {**inputs, **changes}.items() if value is not None}
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -46,6 +47,9 @@ class Assembly(unittest.TestCase):
             for image in IMAGES:
                 (work / "amd64" / f"{image}.revision").write_text("c" * 40)
             (work / "inputs.json").write_text(json.dumps(inputs))
+            if after is not None:
+                (work / "after.json").write_text(json.dumps(after))
+                options += ("--after", str(work / "after.json"))
             module = load("assemble-suite")
             with (mock.patch.object(module, "describe", lambda *_: DIGEST),
                   mock.patch.object(sys, "argv", ["assemble-suite.py", *options, str(work / "inputs.json"), directory]),
@@ -80,6 +84,30 @@ class Assembly(unittest.TestCase):
             with self.subTest(change=change):
                 self.refused("--amd64-only", **{**stable, **change})
         self.refused(**stable)  # both architectures
+
+    def test_a_release_is_newer_than_the_last_stable_one_and_changes_no_published_version(self):
+        """PRD 0095 A-2. The last stable release is 0.1.0 here, because an AMD64-only development release is 0.x (#246)."""
+        def packages(version, digest=DIGEST, **others):
+            return {app: {"version": others.get(app, version), "digest": digest} for app in DEPENDENCIES}
+        other = "sha256:" + "b" * 64
+        candidate = {"version": "0.1.0-dev.7", "digest": DIGEST}
+        last = {**self.assemble("--amd64-only", channel="stable", version="1.0.0", candidate=candidate), "version": "0.1.0"}
+        development = {"version": "0.1.1-dev.8", "packages": packages("1.0.1-dev.8", other)}
+        self.assemble("--amd64-only", after=last, **development)
+        for change in ({"version": "0.1.0-dev.8"}, {"version": "0.0.9-dev.8"},
+                       {"packages": packages("1.0.1-dev.8", other, mail="1.0.0-dev.8")}):
+            with self.subTest(change=change):
+                self.refused("--amd64-only", after=last, **{**development, **change})
+        # The next stable release keeps an application that did not change, and only that.
+        stable = {"channel": "stable", "version": "1.0.1", "candidate": candidate}
+        last["version"] = "1.0.0"
+        self.assemble("--amd64-only", after=last, **stable)
+        self.assemble("--amd64-only", after=last, packages={"mail": {"version": "1.0.1", "digest": other}}, **stable)
+        self.refused("--amd64-only", after=last, packages={"mail": {"version": "1.0.0", "digest": other}}, **stable)
+        self.refused("--amd64-only", after=last, packages={"mail": {"version": "1.00.0", "digest": other}}, **stable)
+        self.refused("--amd64-only", after=last, packages={"mail": {"version": "0.9.0", "digest": DIGEST}}, **stable)
+        self.refused("--amd64-only", after=last, **{**stable, "version": "1.0.0"})
+        self.refused("--amd64-only", after={**last, "channel": "development"}, **stable)
 
 
 class Labels(unittest.TestCase):
@@ -179,6 +207,19 @@ class Keys(unittest.TestCase):
         self.write("both", {**filled["stable"], "overlapPublishers": [filled["development"]["publisher"]]})
         self.assertIn("is not a stable key", self.run_keys("trust", "both").stderr)
 
+    def test_a_revoked_key_is_named_and_not_committed_again(self):
+        def keys(command, *arguments):
+            return subprocess.run([sys.executable, "-B", TOOLS / "release-keys.py", command,
+                                   self.work / "development.json", *arguments], capture_output=True, text=True)
+        first, second = "org.fuzzypeanut.release-1", "org.fuzzypeanut.release-2"
+        self.assertEqual(keys("add-publisher", self.work / "stable-publisher.key", second).returncode, 0)
+        self.assertIn("is the signing key", keys("revoke-publisher", first).stderr)
+        self.assertEqual(keys("sign-with", second).returncode, 0)
+        self.assertEqual(keys("revoke-publisher", first).returncode, 0)
+        document = json.loads((self.work / "development.json").read_text())
+        self.assertEqual((document["revokedPublishers"], document["overlapPublishers"]), ([first], []))
+        self.assertIn("revokedPublishers", keys("add-publisher", self.work / "development-publisher.key", first).stderr)
+
 
 class Address(unittest.TestCase):
     def test_development_is_served_below_dev(self):
@@ -186,8 +227,10 @@ class Address(unittest.TestCase):
         self.assertEqual(official["channel"], "development")
         self.assertEqual(official["source"]["url"], "https://fuzzypeanut.github.io/fuzzypeanut/dev/")
         workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
-        self.assertIn(f"URL: {official['source']['url']}\n", workflow)
-        self.assertEqual(workflow.count('"$RUNNER_TEMP/pages/dev"'), 2)
+        # The pages job checks each served tree below the root of the site; publish and resign compare their own /dev/.
+        self.assertIn(f"URL: {official['source']['url'].removesuffix('dev/')}\n", workflow)
+        self.assertIn("for tree in dev stable; do\n", workflow)
+        self.assertEqual(workflow.count('"$RUNNER_TEMP/site/pages/dev"'), 2)
 
 
 if __name__ == "__main__":

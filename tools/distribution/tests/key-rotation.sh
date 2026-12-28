@@ -86,7 +86,8 @@ keytool index-key "$work/index-2.json" "$i2" org.fuzzypeanut.index-2
 cp "$official" "$work/revoke-a.json"
 keytool add-publisher "$work/revoke-a.json" "$b" "$second"
 keytool sign-with "$work/revoke-a.json" "$second"
-keytool remove-publisher "$work/revoke-a.json" "$first"
+keytool revoke-publisher "$work/revoke-a.json" "$first"
+[[ "$(jq -c .revokedPublishers "$work/revoke-a.json")" == "[\"$first\"]" ]]
 
 # The publish job's keys at each step, written by write-keys.sh from the environment's secrets: A in
 # FP_RELEASE_PUBLISHER_KEY and B waiting in FP_RELEASE_PUBLISHER_KEY_NEXT; the committed signing key picks one.

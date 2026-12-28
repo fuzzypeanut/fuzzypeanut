@@ -507,6 +507,11 @@ export type ReadPluginInstallationCatalogResponse = {
     })[]
     frontend: boolean
     audit: boolean
+    newInputs?: ({
+      kind: 'egress' | 'secret'
+      name: string
+      binding: string
+    })[]
   })[]
   installations: ({
     pluginId: string
@@ -522,6 +527,7 @@ export type InstallAdmittedPluginRequest = {
   architecture: 'amd64' | 'arm64'
   grants: string[]
   frontend: boolean
+  approvedInputs?: string[]
 }
 
 export type InstallAdmittedPluginResponse = {
@@ -547,6 +553,11 @@ export type ReadPluginUpgradeCatalogResponse = {
     })[]
     frontend: boolean
     audit: boolean
+    newInputs?: ({
+      kind: 'egress' | 'secret'
+      name: string
+      binding: string
+    })[]
   })[]
   installations: ({
     pluginId: string
@@ -562,6 +573,7 @@ export type RequestPluginUpgradeRequest = {
   architecture: 'amd64' | 'arm64'
   grants: string[]
   frontend: boolean
+  approvedInputs?: string[]
 }
 
 export type RequestPluginUpgradeResponse = {
@@ -587,6 +599,11 @@ export type ReadPluginRollbackCatalogResponse = {
     })[]
     frontend: boolean
     audit: boolean
+    newInputs?: ({
+      kind: 'egress' | 'secret'
+      name: string
+      binding: string
+    })[]
   })[]
   installations: ({
     pluginId: string
@@ -602,6 +619,7 @@ export type RequestPluginRollbackRequest = {
   architecture: 'amd64' | 'arm64'
   grants: string[]
   frontend: boolean
+  approvedInputs?: string[]
 }
 
 export type RequestPluginRollbackResponse = {
@@ -627,6 +645,11 @@ export type ReadPluginReenableCatalogResponse = {
     })[]
     frontend: boolean
     audit: boolean
+    newInputs?: ({
+      kind: 'egress' | 'secret'
+      name: string
+      binding: string
+    })[]
   })[]
   installations: ({
     pluginId: string
@@ -642,6 +665,7 @@ export type RequestPluginReenableRequest = {
   architecture: 'amd64' | 'arm64'
   grants: string[]
   frontend: boolean
+  approvedInputs?: string[]
 }
 
 export type RequestPluginReenableResponse = {

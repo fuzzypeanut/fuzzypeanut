@@ -1,5 +1,5 @@
 pub(crate) mod application;
-mod enroll;
+pub(crate) mod enroll;
 mod image_load;
 mod runtime_observation;
 
@@ -797,6 +797,9 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
         let enrollment = if connected { enroll::Enrollment::from_env()? } else { None };
         let result = execute(&adapter, &fence, &owner, connected, enrollment.as_ref()).await;
         let result = match result {
+            // The Registry confirmed the fence in this pass, but the settings on Compose lack a database URL that can be
+            // restored, or cannot be parsed. Cleanup would delete them with everything an operator added.
+            Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
             Err(error) => {
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if error == "HANDOFF_DENIED" => {
@@ -867,8 +870,13 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         if !workload_identity(identity) {
                             return Err("INVALID_WORKLOAD_IDENTITY");
                         }
+                        let root = credential_root();
+                        let root = std::path::Path::new(&root);
+                        if snapshot.provisioning.get(&service).is_some_and(|plan| plan["database"] == true) {
+                            crate::provision::restore_database_url(root, identity, &snapshot.plugin)?;
+                        }
                         // A bundle that exists, whoever wrote it, is used as it is.
-                        enrollment.compose(std::path::Path::new(&credential_root()), identity, &name,
+                        enrollment.compose(root, identity, &name,
                             fence.organization, &snapshot.plugin, audit).await?;
                     }
                     let mut profile = ConnectedWorkload::new(&adapter.target, identity, port, inputs, audit,
