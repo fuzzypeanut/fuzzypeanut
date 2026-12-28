@@ -63,7 +63,7 @@ Each merge to `main` produces one signed, verifiable development release, includ
 
 ## Owner actions (manual)
 
-An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040).
+An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040), with notes to read before the first one.
 
 1. **Create the `release` environment, restricted to `main`, with yourself as required reviewer.**
 
@@ -84,7 +84,8 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
      secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
      openssl genpkey -algorithm ED25519 \
        | tee >(openssl pkey -pubout -out "release-$name.pub") \
-       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+       echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
    done
    sleep 1
    for name in publisher index; do     # print each public key's fingerprint

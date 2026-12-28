@@ -295,10 +295,10 @@ Sharing a calendar, folder, document, workbook, deck or mailbox happens inside t
 bash tools/installer/suite.sh start     # platform services, then every installed application
 bash tools/installer/suite.sh stop      # applications, then platform services; data is kept
 bash tools/installer/suite.sh status    # platform services and each application workload
-bash tools/installer/suite.sh health    # both Shells over TLS, every installed application, certificate expiry
+bash tools/installer/suite.sh health    # both Shells over TLS, sign-in, every installed application, certificate expiry
 ```
 
-Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
+Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` fails if Identity, Authorization or a sign-in service does not answer within 15 seconds, and names it. It also fails and names each installed application that is not running; `start` starts it again. One that an administrator disabled or uninstalled does not count. `health` warns when any certificate expires within 14 days.
 
 ## 10. Backup and restoration
 

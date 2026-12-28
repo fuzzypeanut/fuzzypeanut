@@ -624,13 +624,13 @@ start_platform() {
     platform_ready
 }
 
-# A restarted Identity or Authorization accepts connections before it can serve. Wait until both answer
-# /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
-# The check runs in Python with the CA file as its first argument and the service names after it.
+# A restarted service accepts connections before it can serve. Wait until Identity, Authorization and both sign-in
+# services answer /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
+# The check runs in Python with the CA file, the seconds to wait and the service names as its arguments.
 ready_check='
 import ssl, sys, time, urllib.request
 context = ssl.create_default_context(cafile=sys.argv[1])
-pending, deadline = sys.argv[2:], time.monotonic() + 180
+pending, deadline = sys.argv[3:], time.monotonic() + int(sys.argv[2])
 while pending and time.monotonic() < deadline:
     for name in list(pending):
         try:
@@ -640,10 +640,11 @@ while pending and time.monotonic() < deadline:
             pass
     if pending: time.sleep(2)
 sys.exit(("not ready: " + " ".join(pending)) if pending else 0)'
+# platform_ready [SECONDS]: how long to wait, 180 by default.
 platform_ready() {
     docker run --rm --network "${project}_postgres" -v "$FP_SECRETS_DIR/operator/ca.crt:/ca.crt:ro" "$python_image" \
-        python -B -c "$ready_check" /ca.crt identity authorization >&2 ||
-        fail 'Identity or Authorization did not become ready. See suite.sh status.'
+        python -B -c "$ready_check" /ca.crt "${1:-180}" identity authorization "${auth_services[@]}" >&2 ||
+        fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 
 approve_inputs() {
@@ -1934,6 +1935,9 @@ case "${1:-}" in
     ;;
   health)
     check_shells
+    # The Shells answer without asking the services behind them.
+    platform_ready 15
+    echo 'Identity, Authorization and sign-in are ready.'
     stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
     [[ -z "$stopped" ]] ||
         fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"

@@ -55,6 +55,16 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.md#owner-actions-manual). Run them in `bash` as `trollboy`; an agent must not.
 
+Before you start:
+
+- **Account.** `gh` acts as its active account, whatever Git uses. Run `gh auth switch --user trollboy` first, and check it with `gh api user --jq .login`. With another account these commands fail with 404 or 403.
+- **One directory.** Generate the keys and commit their public halves in the same new worktree, because the second step reads the two `.pub` files there. In your checkout: `git fetch origin && git worktree add -b release-keys ../release-keys origin/main && cd ../release-keys`. Commit only `tools/installer/official-release.json`, with `git commit -s`.
+- **Generate the keys once.** A second run replaces both secrets, and the public halves must then be committed again.
+- **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
+- **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
+- **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
+- **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
+
 - [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
 
   ```bash
@@ -74,7 +84,8 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
     secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
     openssl genpkey -algorithm ED25519 \
       | tee >(openssl pkey -pubout -out "release-$name.pub") \
-      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+      echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
   done
   sleep 1
   for name in publisher index; do
