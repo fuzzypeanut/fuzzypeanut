@@ -246,15 +246,20 @@ class Address(unittest.TestCase):
                 if not block.lstrip().startswith("#")}
         jobs |= {block.split("\n  ")[1].split(":")[0]: block for block in stable.split("\njobs:\n")[1].split("\n\n  ")
                  if block.startswith("#")}
-        self.assertEqual(set(jobs), {"check", "sign", "smoke", "publish", "resign", "pages"})
+        self.assertEqual(set(jobs), {"check", "sign", "smoke", "publish", "resign", "revoke", "pages"})
         for name, block in jobs.items():
-            environment = {"sign": "stable", "resign": "stable-index"}.get(name)
+            environment = {"sign": "stable", "resign": "stable-index", "revoke": "stable"}.get(name)
             self.assertEqual("environment:" in block, environment is not None, name)
             self.assertEqual("secrets.FP_STABLE_INDEX_KEY" in block, environment is not None, name)
             self.assertEqual("secrets.FP_STABLE_PUBLISHER_KEY" in block, name == "sign", name)
             if environment:
                 self.assertIn(f"    environment: {environment}\n", block)
         self.assertNotIn("packages: write", jobs["sign"])
+        # R-13: a revocation is final. Only a run by hand on main that gives a reason makes one, and it promotes nothing.
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.revoke != '' && github.ref == 'refs/heads/main' &&",
+                      jobs["revoke"])
+        self.assertIn("inputs.revoke == ''", jobs["check"])
+        self.assertIn("write-keys.sh --index-only", jobs["revoke"])
 
 
 if __name__ == "__main__":
