@@ -735,6 +735,7 @@ directory() {
     configure directory "$FP_ORGANIZATION" members contacts calendar mail files documents spreadsheets presentations
     platform_restart identity authorization
     platform_ready
+    ensure_applications
     mark directory
 }
 
@@ -766,6 +767,46 @@ reconcile_connected() {
     return 1
 }
 
+# Lists "REQUEST FENCE PLUGIN" of every installed application that should run and does not. The Registry names the
+# installations whose fence may still run, and the handoff refuses one that was disabled or uninstalled since. One
+# that is still starting gets the time to become ready. The controller must not read the list from standard input.
+missing_applications() {
+    local installs request fence plugin handoff
+    installs=$(registry native-installs "$FP_ORGANIZATION" "$fp_target") || return
+    installs=$(jq -er '.installations | map("\(.requestId) \(.fence) \(.pluginId)") | join("\n")' <<<"$installs") || return
+    while read -r request fence plugin <&3; do
+        [[ -n "$request" ]] || continue
+        workload_ready "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" 2>/dev/null && continue
+        if handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 </dev/null); then
+            # A plugin without a service has no workload.
+            jq -e '.workloads.api' <<<"$handoff" >/dev/null || continue
+        elif [[ "$handoff" == *HANDOFF_DENIED* ]]; then continue
+        fi
+        printf '%s %s %s\n' "$request" "$fence" "$plugin"
+    done 3<<<"$installs"
+}
+application_names() { cut -d ' ' -f 3 | sed 's/^org\.fuzzypeanut\.//' | paste -sd, - | sed 's/,/, /g'; }
+
+# The controller removes a workload when the Registry does not confirm it, also when the Registry is only away for a
+# moment. Before install or update reports success, start again what is missing.
+ensure_applications() {
+    local missing request fence plugin attempt
+    for attempt in 1 2 3; do
+        missing=$(missing_applications) || fail 'The installed applications could not be listed. Run the same command again.'
+        [[ -n "$missing" ]] || return 0
+        while read -r request fence plugin <&3; do
+            say "Starting $plugin again: its workload is missing"
+            reconcile_connected "$request" "$fence" &&
+                observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" || true
+        done 3<<<"$missing"
+    done
+    missing=$(missing_applications) || fail 'The installed applications could not be listed. Run the same command again.'
+    [[ -z "$missing" ]] || {
+        platform_logs registry controller
+        fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
+    }
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -786,14 +827,14 @@ reconcile_applications() {
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
         fi
     done
-    while read -r request fence plugin; do
+    while read -r request fence plugin <&3; do
         [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
         fi
-    done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
+    done 3< <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
     for entry in "${started[@]}"; do
         read -r request fence plugin approved <<<"$entry"
@@ -1308,13 +1349,16 @@ check_shells() {
     done
 }
 
-# Waits until HOST, a running application workload, reports healthy.
+# Waits until HOST, a running application workload, reports healthy. One that is missing or stopped cannot.
 workload_ready() {
-    local attempt
+    local attempt workload
     for attempt in $(seq 1 60); do
-        [[ $(docker inspect "$1" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
-            return 0
-        sleep 2
+        workload=$(docker inspect "$1" --format '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}') || return 1
+        case $workload in
+          running|'running healthy') return 0 ;;
+          running*|created|restarting*) sleep 2 ;;
+          *) return 1 ;;
+        esac
     done
     return 1
 }
@@ -1407,6 +1451,10 @@ case "${1:-}" in
     ;;
   health)
     check_shells
+    stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
+    [[ -z "$stopped" ]] ||
+        fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"
+    echo 'Every installed application is running.'
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
