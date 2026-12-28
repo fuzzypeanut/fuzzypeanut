@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
+  import {dependencyError} from './dependency-error'
   import {administration, ApiError, type ApplicationActions, type AvailablePlugin, type AvailablePlugins,
     type InstallReview} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
@@ -57,7 +58,7 @@
     STALE_GENERATION: 'The catalog changed meanwhile. Review the plugin again.',
     REVIEW_REQUIRED: 'Review the plugin again.',
   }
-  const explain = (code?: string | null) => (code && codes[code]) || (code ? `Refused (${code}).` : 'Refused.')
+  const explain = (code?: string | null) => dependencyError(code) || (code && codes[code]) || (code ? `Refused (${code}).` : 'Refused.')
   const busyStates = new Set(['queued', 'fetching', 'installing', 'pending', 'submitted', 'running'])
   let progressing = $derived(!!view && (view.requests.some(request => busyStates.has(request.state))
     || view.sources.some(source => source.refresh && ['queued', 'refreshing'].includes(source.refresh.state))))

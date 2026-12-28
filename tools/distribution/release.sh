@@ -37,6 +37,8 @@ trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
 mounts=(-v "$repo:$repo:ro")
 # shellcheck source=tools/installer/components.sh
 source tools/installer/components.sh
+# shellcheck source=tools/distribution/oci.sh
+source tools/distribution/oci.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -180,6 +182,8 @@ stage() {
     done
     for app in "${apps[@]}"; do
         [[ -s "$artifacts/amd64/$app.main.js" ]] || fail "$app: missing AMD64 frontend"
+        module_notices check "$artifacts/amd64/$app.notices.tar" "$artifacts/amd64/$app.main.js" ||
+            fail "$app: the frontend does not carry its license notices"
         if (( ${#architectures[@]} > 1 )); then
             cmp -s "$artifacts/amd64/$app.main.js" "$artifacts/arm64/$app.main.js" ||
                 fail "$app: the AMD64 and ARM64 frontend builds differ"

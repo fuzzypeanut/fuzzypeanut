@@ -212,6 +212,29 @@ try {
       }
     } finally { await ordinary.close() }
     await showNavigation(page)
+    // The fixture has one plugin. Add dependents to the real answers; the Registry source suite checks the real ones.
+    const reader = {pluginId:'org.example.reader',name:'Reader'}
+    let approvedAnswer = json => json, retainedAnswer = json => json
+    const answerWith = (url,change) => page.route(url, async route => {
+      if (route.request().method()!=='GET') return route.fallback()
+      const response = await route.fetch()
+      await route.fulfill({response,json:change(await response.json())})
+    })
+    await answerWith(path,json => approvedAnswer(json))
+    await answerWith(path+'/uninstall',json => retainedAnswer(json))
+    const withDependents = (field,dependents,rows=[]) => json => ({...json,plugins:[...rows,
+      ...json.plugins.map(plugin => plugin.pluginId===pluginId ? {...plugin,[field]:dependents} : plugin)]})
+    // The next read is held until `release`, and then fails.
+    const failNextRead = async url => {
+      let release
+      const held = new Promise(resolve => { release = resolve })
+      await page.route(url, async route => {
+        assert.equal(route.request().method(),'GET')
+        await held
+        await route.fulfill({status:503})
+      }, {times:1})
+      return release
+    }
     await nav.getByRole('button',{name:'Manage plugins'}).click()
     if (process.env.FP_TEST_PLUGIN_ADMISSION === '1') {
       const admissionPath = path+'/admission'
@@ -241,7 +264,35 @@ try {
     }
     const disable = page.getByRole('button',{name:'Disable Calendar',exact:true})
     const dialog = page.getByRole('dialog',{name:'Disable plugin'})
+    const disabledDependents = dialog.getByRole('list',{name:'Disabled dependent plugins'})
+    const confirmDisable = dialog.getByRole('button',{name:'Confirm plugin disablement'})
+    // The page has loaded without a dependent. The dialog must show the one that exists when it opens.
+    await disable.waitFor()
+    approvedAnswer = withDependents('disabledDependents',[reader])
+    const releaseApproved = await failNextRead(path)
     await disable.click()
+    // One status element stays in the dialog and changes its text, so that a screen reader announces each result.
+    const checkOf = (dialog,text) => dialog.getByRole('status').filter({hasText:text})
+    const status = await checkOf(dialog,'Checking which plugins require Calendar…').elementHandle()
+    assert.equal(await confirmDisable.count(),0)
+    releaseApproved()
+    await dialog.getByRole('alert').filter({hasText:'The plugins that require Calendar could not be loaded.'}).waitFor()
+    assert.equal(await confirmDisable.count(),0)
+    await dialog.getByRole('button',{name:'Try again'}).press('Enter')
+    await confirmDisable.waitFor()
+    assert.deepEqual(await status.evaluate(element => [element.isConnected,element.textContent,document.activeElement===element]),
+      [true,'1 plugin requires Calendar.',true])
+    assert.equal(await dialog.getByRole('alert').count(),0)
+    assert.equal(await dialog.getByRole('list',{name:'Affected plugins'}).count(), 0)
+    assert.equal(await disabledDependents.innerText(),'Reader org.example.reader')
+    await dialog.getByRole('button',{name:'Close',exact:true}).click()
+    approvedAnswer = json => json
+    await disable.click()
+    await confirmDisable.waitFor()
+    assert.equal(await disabledDependents.count(),0)
+    assert.equal(await status.textContent(),'No plugin requires Calendar.')
+    console.log('PASS the disable dialog announces loading, failure and result, and keeps the focus after a retry')
+    console.log('PASS the disable dialog loads the disabled dependents when it opens, also after a failure and without a page reload')
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
     await disable.click()
@@ -281,13 +332,44 @@ try {
       assert.equal((await context.request.get(uninstallPath,{headers:{'X-FP-Organization':'org-work'}})).status(),403)
       const uninstall = page.getByRole('button',{name:`Uninstall ${pluginId}`,exact:true})
       const confirm = page.getByRole('dialog',{name:'Uninstall plugin and keep its data'})
-      await uninstall.click()
+      await uninstall.waitFor()
       assert.ok(lostDisabledRead)
       assert.equal(disableRequests,1)
       console.log('PASS recovered the disabled plugin list after a lost response without repeating disablement')
+      const first = confirm.getByRole('list',{name:'Plugins to uninstall first'})
+      const confirmUninstall = confirm.getByRole('button',{name:'Confirm uninstall'})
+      const close = confirm.getByRole('button',{name:'Close',exact:true})
+      const releaseRetained = await failNextRead(uninstallPath)
+      await uninstall.click()
+      const uninstallStatus = await checkOf(confirm,`Checking which plugins require ${pluginId}…`).elementHandle()
+      assert.equal(await confirmUninstall.count(),0)
+      releaseRetained()
+      await confirm.getByRole('alert').filter({hasText:`The plugins that require ${pluginId} could not be loaded.`}).waitFor()
+      assert.equal(await confirmUninstall.count(),0)
+      await confirm.getByRole('button',{name:'Try again'}).press('Enter')
+      await confirmUninstall.waitFor()
+      assert.deepEqual(await uninstallStatus.evaluate(element => [element.isConnected,element.textContent,document.activeElement===element]),
+        [true,`No plugin requires ${pluginId}.`,true])
+      await close.click()
+      // The page stays open while the dependent is disabled, waits for cleanup and is uninstalled.
+      for (const [rows,state] of [[[],'still enabled'],[[{...reader,state:'disabled',request:null}],'disabled'],
+          [[{...reader,state:'cleanupPending',request:null}],'cleanup pending, use Check cleanup']]) {
+        retainedAnswer = withDependents('dependents',[reader],rows)
+        await uninstall.click()
+        await first.waitFor()
+        assert.equal(await first.innerText(),'Reader org.example.reader: '+state)
+        assert.equal(await uninstallStatus.textContent(),`1 plugin requires ${pluginId}.`)
+        assert.equal(await confirmUninstall.count(),0)
+        await close.click()
+      }
+      retainedAnswer = json => json
+      console.log('PASS the uninstall dialog loads the plugins to uninstall first with their state, and offers no confirmation until they are gone')
+      await uninstall.click()
+      await confirm.getByRole('button',{name:'Confirm uninstall'}).waitFor()
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()
+      await confirmUninstall.waitFor()
       // Lose only the acknowledgement. The real Registry must already have accepted the command.
       await page.route(uninstallPath, async route => {
         assert.equal(route.request().method(),'PUT')
@@ -346,9 +428,12 @@ try {
       await page.getByText('Disabled plugins could not be loaded.',{exact:true}).waitFor()
       assert.equal(await lifecycleState(page), 'catalog-unavailable')
       await page.getByRole('button',{name:'Reload disabled plugins'}).click()
+      const approvedAgain = page.waitForRequest(request=>request.method()==='GET' && request.url()===path)
       await page.getByRole('button',{name:`Check uninstall for ${pluginId}`}).click()
       assert.equal(await page.getByText('Disabled plugins could not be loaded.',{exact:true}).count(),0)
       await page.getByText(`Uninstalled ${pluginId}. Its data was retained.`,{exact:true}).waitFor()
+      await approvedAgain
+      console.log('PASS a completed uninstall loads the approved plugins again')
       const completed = await context.request.put(uninstallPath,{headers:originalHeaders,data:{pluginId}})
       assert.deepEqual(await completed.json(),{state:'uninstalled',data:'retained'})
       const trace = history()
