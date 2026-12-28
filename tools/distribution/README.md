@@ -97,3 +97,6 @@ Contacts, Files, Mail and Calendar are built from their own repositories (PRD 00
 `components/` directory, and package it with the repository's own `package.py`. The image's
 `org.opencontainers.image.source` and `revision` labels name that repository and commit, and `describe_image.py`
 checks them. A release never builds a contributor's `FP_COMPONENT_DIR_<APP>` checkout.
+
+The version there is the application's only version. Every new commit needs the next free one:
+`check-pin-versions.sh` fails when main already pins that version at another commit.
