@@ -32,6 +32,22 @@ Every binary release is blocked until each published artifact carries its own no
 
 Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
+### Acceptance by item (AMD64, 2026-12-28)
+
+Hosted jobs are those of the `Complete-suite installer`, `Small-host installer qualification` and `Release` workflows. All of them passed at `416319b`.
+
+| Item | Evidence | Still open |
+| --- | --- | --- |
+| Accessibility | Shell: forced colors, reduced motion and five widths in `shell-browser` | Automated checks of the applications. Manual screen-reader review (owner). |
+| Native ARM64 | None claimed | All of it, after 1.0 |
+| Deployment resources | The suite installs, runs, backs up and restores with Docker capped at 4 GiB (`install-4gib`). [Six members in each of three editors](../../docs/verification-prd-0061-application.md#sustained-office-collaboration) and [three replicas](../../docs/verification-prd-0061-platform.md) are measured. | Office figures with the merged editors |
+| Failure and recovery | Loss of each service replica and of PostgreSQL (`helm-replicas`); daemon restart, backup, removal, restore and administrator recovery (`clean-install`, `helm`); update and rollback (`upgrade`, `release-install`) | None on AMD64 |
+| Revocation downstream | Gateway routes, sessions, device credentials, open transfers and delegated proofs on every replica within five seconds (`helm-replicas`). An open Shell page loses a disabled application's actions within five seconds without a reload (`clean-install`, `helm`). The services keep no shared cache and no broker subscription, so there is none to revoke; adding one reopens this item. | None on AMD64 |
+| Workload credentials | The older fixtures projected these credentials themselves. The installer does not: the controller issues each workload's certificate and readiness key from the installation's workload CA, binds them to its execution, and replaces them on restart, update and rollback (PRD 0031 increment 3; `clean-install`, `helm`, `release-install`). | None on AMD64 |
+| Vulnerabilities | Every first-party image is scanned and refused with a high or critical finding (`Release`) | Disposition of infrastructure images; [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
+| Notices | See N-1 to N-5 above | The published copies, at the first real release |
+| Production approval | | Owner |
+
 ### Who clears what remains
 
 - **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
