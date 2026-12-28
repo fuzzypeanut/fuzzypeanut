@@ -86,6 +86,7 @@ jobs:
           FP_TEST_BROWSER_CGROUP_PARENT: system.slice
           FP_MEMORY_CGROUP: fpsmall.slice
           FP_CARGO_JOBS: '1'
+          FP_WITHHOLD_SECONDS: '7200'  # One installation takes longer here than on a full runner.
         run: bash tools/installer/tests/qualify.sh
       - name: Collect diagnostics
         if: failure()

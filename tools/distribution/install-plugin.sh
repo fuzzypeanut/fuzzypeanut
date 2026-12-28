@@ -77,11 +77,12 @@ docker run --rm --network none -v "$work/release/site:/site:ro" -v "$FP_HOME/run
 cp "$work/release/install.json" "$state/install.json"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$state/enrollment-invitation"
 
-# The controller can attach a workload network during any browser request.
-# Use the pinned installer's isolated Chromium network for both phases.
+# The controller can attach a workload network during any browser request, so both phases use the installer tests' isolated
+# Chromium network. It comes from these tools: they keep secrets out of what the pinned platform's own test prints.
+# shellcheck disable=SC2034 # read by browser.sh
 browser_image=fp-ci-browser:local
-# shellcheck source=/dev/null
-source "$platform/tools/installer/tests/browser.sh"
+# shellcheck source=tools/installer/tests/browser.sh
+source "$tools/../installer/tests/browser.sh"
 browser() {
     browser_run \
         -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
