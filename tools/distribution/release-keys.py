@@ -17,6 +17,10 @@ Registry keeps every key it ever trusted under its ID and can only mark it revok
   select OFFICIAL KEY KEY                    print which of the two publisher secrets (FP_RELEASE_PUBLISHER_KEY and
                                              FP_RELEASE_PUBLISHER_KEY_NEXT; empty when unset) is the signing key
 
+Every command refuses a file whose channel, notice, source name and key IDs do not belong
+together (PRD 0095 R-4, R-10): stable key IDs begin with org.fuzzypeanut.stable-, and no development release is signed
+with such a key. The IDs are labels; what keeps the channels apart is that each has its own keys.
+
 A key file is a PEM private key (the release secrets) or a PEM public key (`release-*.pub`). Only public parts are
 printed or written, never key material.
 """
@@ -31,6 +35,10 @@ import sys
 # RFC 8410 SubjectPublicKeyInfo of an Ed25519 key, without the 32 key bytes.
 PREFIX = bytes.fromhex("302a300506032b6570032100")
 KEY_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+# Each channel's notice and source name. suite.json, install.sh and the signed index carry them.
+CHANNELS = {"development": ("development release, not for production", "fuzzypeanut-development-not-for-production"),
+            "stable": ("stable release", "fuzzypeanut-stable")}
+STABLE_KEY_ID = "org.fuzzypeanut.stable-"
 
 
 def raw_public(path):
@@ -70,7 +78,19 @@ def publishers(document):
     return [document["publisher"], *document["overlapPublishers"]]
 
 
+def validate_channel(document):
+    channel, source = document.get("channel"), document["source"]
+    if channel not in CHANNELS or (document.get("notice"), source["name"]) != CHANNELS[channel]:
+        raise SystemExit("official-release.json: the notice and source name do not belong to its channel")
+    # The last development release also trusts, but never signs with, the stable key (PRD 0095 R-11).
+    checked = [document["publisher"], *(document["overlapPublishers"] if channel == "stable" else [])]
+    for key_id in (*(publisher["keyId"] for publisher in checked), source["indexKeyId"]):
+        if key_id.startswith(STABLE_KEY_ID) != (channel == "stable"):
+            raise SystemExit(f"official-release.json: {key_id} is not a {channel} key")
+
+
 def validate(document):
+    validate_channel(document)
     seen = set()
     for publisher in publishers(document):
         raw = decoded(publisher["publicKey"])
