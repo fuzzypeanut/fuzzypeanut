@@ -243,6 +243,9 @@ preflight() {
         fail 'Docker Engine 28 or later is required.'
     [[ "$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" =~ ^linux/(amd64|arm64)$ ]] ||
         fail 'This installer supports Linux AMD64 and ARM64 hosts.'
+    # A release runs only where it was built for; this is known from the signed bundle before anything is changed.
+    [[ "$fp_source" == local || ",$(cat "$installer/ARCHITECTURES")," == *",$(architecture),"* ]] ||
+        fail 'Refused: Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'
     docker info --format '{{json .DriverStatus}}' | grep -q 'io.containerd.snapshotter' ||
         fail "Docker must use the containerd image store, which keeps image digests for signing. See INSTALL.md, Prerequisites."
 }
