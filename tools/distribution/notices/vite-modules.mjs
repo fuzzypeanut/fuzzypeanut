@@ -4,8 +4,9 @@
 // that records every module rendered into an output chunk. Stylesheets count even though their JavaScript is empty,
 // because their content (for example a bundled font) is in the bundle.
 // Some packages ship a pre-built bundle that already contains their dependencies (for example exceljs or jszip).
-// A rendered package none of whose runtime dependencies is rendered is treated as one, and the runtime dependency
-// closure that package-lock.json records for it is listed too, marked as embedded in it.
+// A rendered package whose own modules import none of its runtime dependencies is treated as one, and the runtime
+// dependency closure that package-lock.json records for it is listed too, marked as embedded in it. That a dependency
+// is rendered says nothing: the application may import it itself, as Spreadsheets does with a dependency of exceljs.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,15 +14,25 @@ import { pathToFileURL } from 'node:url';
 const [output, ...configs] = process.argv.slice(2);
 if (!output || configs.length === 0) throw new Error('Usage: vite-modules.mjs OUTPUT_JSON CONFIG...');
 const vite = await import(pathToFileURL(path.resolve('node_modules/vite/dist/node/index.js')).href);
-const rendered = new Set(); // package directories relative to the component, as package-lock.json names them
+// Package directories relative to the component, as package-lock.json names them, each with the packages it imports.
+const rendered = new Map();
 
-function record(id) {
+function packageOf(id) {
   const file = id.replace(/^\0/, '').split('?')[0];
   const at = file.lastIndexOf('/node_modules/');
-  if (at < 0) return; // first-party source
+  if (at < 0) return null; // first-party source
   const parts = file.slice(at + '/node_modules/'.length).split('/');
   const root = file.slice(0, at) + '/node_modules/' + parts.slice(0, parts[0].startsWith('@') ? 2 : 1).join('/');
-  rendered.add(path.relative(process.cwd(), root));
+  return path.relative(process.cwd(), root);
+}
+
+function record(id, module) {
+  const location = packageOf(id);
+  if (!location) return;
+  if (!rendered.has(location)) rendered.set(location, new Set());
+  for (const imported of [...(module?.importedIds ?? []), ...(module?.dynamicallyImportedIds ?? [])]) {
+    rendered.get(location).add(packageOf(imported));
+  }
 }
 
 const collector = {
@@ -30,7 +41,7 @@ const collector = {
     for (const chunk of Object.values(bundle)) {
       if (chunk.type !== 'chunk') continue;
       for (const [id, module] of Object.entries(chunk.modules)) {
-        if (module.renderedLength > 0 || /\.css($|\?)/.test(id)) record(id);
+        if (module.renderedLength > 0 || /\.css($|\?)/.test(id)) record(id, this.getModuleInfo(id));
       }
     }
   },
@@ -50,12 +61,13 @@ function resolve(from, name) {
   }
 }
 const runtime = (location) => Object.keys({ ...lock[location]?.dependencies, ...lock[location]?.optionalDependencies })
-  .map((name) => resolve(location, name)).filter(Boolean);
+  // A package limited to an operating system or processor is a native Node addon, which no bundle contains.
+  .map((name) => resolve(location, name)).filter((found) => found && !lock[found].cpu && !lock[found].os);
 
-const listed = new Map([...rendered].map((location) => [location, null]));
-for (const location of rendered) {
+const listed = new Map([...rendered.keys()].map((location) => [location, null]));
+for (const [location, imported] of rendered) {
   const dependencies = runtime(location);
-  if (dependencies.length === 0 || dependencies.some((d) => rendered.has(d))) continue;
+  if (dependencies.length === 0 || dependencies.some((d) => imported.has(d))) continue;
   const queue = [...dependencies];
   while (queue.length) {
     const next = queue.shift();
