@@ -93,9 +93,18 @@ rm -rf "$work/out$n"
 pass 'the check alone needs no key and signs nothing'
 
 export FP_RELEASE_KEYS=$work/keys
-promote "$suite_digest" 1.0.0 || { tail -60 "$work/log" >&2; exit 1; }
+# This docker refuses every command that makes an image, so a promotion that builds something fails.
+mkdir "$work/bin"
+cat >"$work/bin/docker" <<SH
+#!/usr/bin/env bash
+case "\${1:-}" in build|buildx|builder|commit|compose|import|load) echo "docker \$1 during a promotion" >&2; touch "$work/built"; exit 1 ;; esac
+[[ "\${1:-} \${2:-}" != 'image build' ]] || { echo 'docker image build during a promotion' >&2; touch "$work/built"; exit 1; }
+exec "$(command -v docker)" "\$@"
+SH
+chmod +x "$work/bin/docker"
+PATH="$work/bin:$PATH" promote "$suite_digest" 1.0.0 || { tail -60 "$work/log" >&2; exit 1; }
 cat "$work/log"
-if grep -qiE 'docker build|buildx|build-image|build-frontend|vite|cargo' "$work/log"; then echo 'FAIL the promotion built something' >&2; exit 1; fi
+[[ ! -e "$work/built" ]] || { echo 'FAIL the promotion built something' >&2; exit 1; }
 mv "$work/out$n" "$work/release"
 site=$work/release/site
 FP_PLAIN_HTTP=1 bash tools/distribution/release.sh publish "$work/release" "$destination"
