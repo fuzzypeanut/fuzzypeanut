@@ -1,22 +1,26 @@
 use semver::Version;
 use std::cmp::Ordering;
 
+/// A prerelease is accepted only by a range that names one (PRD 0095 R-3): then every prerelease between the bounds is,
+/// except those of an excluded stable upper bound: `<2.0.0` refuses 2.0.0-dev.1.
 pub fn matches(range: &str, selected: &Version) -> Result<bool, &'static str> {
     let parts: Vec<_> = range.split(' ').collect();
     if parts.is_empty() || parts.len() > 8 {
         return Err("INVALID_VERSION_RANGE");
     }
     let mut allowed = true;
-    let mut prerelease_named = selected.pre.is_empty();
+    let prerelease = !selected.pre.is_empty();
+    let mut prerelease_named = false;
     for part in parts {
         let (operator, version) = [">=", "<=", ">", "<", "="].into_iter()
             .find_map(|prefix| part.strip_prefix(prefix).map(|tail| (prefix, tail)))
             .unwrap_or(("=", part));
         let expected = Version::parse(version).map_err(|_| "INVALID_VERSION_RANGE")?;
-        if !expected.pre.is_empty()
+        prerelease_named |= !expected.pre.is_empty();
+        if prerelease && operator == "<" && expected.pre.is_empty()
             && (expected.major, expected.minor, expected.patch) == (selected.major, selected.minor, selected.patch)
         {
-            prerelease_named = true;
+            allowed = false;
         }
         let ordering = selected.cmp_precedence(&expected);
         allowed &= match operator {
@@ -27,7 +31,7 @@ pub fn matches(range: &str, selected: &Version) -> Result<bool, &'static str> {
             _ => ordering == Ordering::Equal,
         };
     }
-    Ok(allowed && prerelease_named)
+    Ok(allowed && (!prerelease || prerelease_named))
 }
 
 /// Check the manifest against the SDK releases shipped with this Registry.

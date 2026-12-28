@@ -3,7 +3,7 @@
 # for the source tree (PRD 0040 owner action 7). A package that is still private, or that the release did not publish,
 # is named with a link to its settings, and the check fails. Reads only; needs curl, jq and awk.
 #
-#   check-public.sh N      N is the number of the Release run: 0.1.0-dev.N is its suite version
+#   check-public.sh N      N is the number of the Release run, the last part of its suite version BASE-dev.N
 set -euo pipefail
 [[ $# == 1 && "$1" =~ ^[1-9][0-9]*$ ]] || { sed -n '2,6p' "$0" >&2; exit 2; }
 organization=fuzzypeanut

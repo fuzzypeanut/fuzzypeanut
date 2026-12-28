@@ -1,5 +1,11 @@
 # Release records
 
+## Notes for plugin authors
+
+**First release after 1.0.0.** A version range that names a prerelease, such as `>=1.0.0-dev.1 <2.0.0`, now accepts every prerelease between its bounds, for example `1.0.1-dev.1`. Before, it accepted only prereleases of the version it names. If you want stable versions only, name none: `>=1.0.0 <2.0.0`. An older Registry still applies the old rule, so update the platform before its applications; `suite.sh update` does it in this order.
+
+## The record of a release
+
 `X.Y.Z.json` allows the promotion of one tested development release to the stable release `X.Y.Z` ([PRD 0095](../../prds/Todo/0095-stable-releases.md) R-14, R-15). The [stable workflow](../../.github/workflows/stable.yml) refuses to start without it. `tools/distribution/release-gates.py docs/releases/X.Y.Z.json` checks it.
 
 ```json

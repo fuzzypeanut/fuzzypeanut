@@ -230,7 +230,7 @@ jobs:
           FP_PLAIN_HTTP: '1'
           FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
         run: |
-          bash tools/distribution/tests/promote.sh localhost:5001/fuzzypeanut "0.1.0-dev.$GITHUB_RUN_NUMBER" \
+          bash tools/distribution/tests/promote.sh localhost:5001/fuzzypeanut "$(jq -r .version "$RUNNER_TEMP/release/site/suite.json")" \
             "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/promotion"
           rm -rf "$RUNNER_TEMP"/promotion/*/layouts
       - name: Verify each released file with the documented openssl command
@@ -289,7 +289,8 @@ jobs:
           grep -q 'suite.sh install | update' "$RUNNER_TEMP/install.log"
           # The bundle carries the official-release.json the release was signed against, its version, and itself.
           cmp "$RUNNER_TEMP/installer/tools/installer/official-release.json" "$RUNNER_TEMP/official.json"
-          [[ "$(cat "$RUNNER_TEMP/installer/tools/installer/RELEASE")" == "0.1.0-dev.$GITHUB_RUN_NUMBER" ]]
+          base=$(awk '$1 == "registry" { print $5 }' tools/distribution/images.tsv)
+          [[ "$(cat "$RUNNER_TEMP/installer/tools/installer/RELEASE")" == "$base-dev.$GITHUB_RUN_NUMBER" ]]
           cmp "$RUNNER_TEMP/installer/fuzzypeanut-installer.tar.gz" "$RUNNER_TEMP/release/site/fuzzypeanut-installer.tar.gz"
           set +e
           FP_RELEASE_URL=https://localhost:9443/tampered/ FP_INSTALLER_DIR="$RUNNER_TEMP/tampered-installer" \
@@ -328,7 +329,7 @@ jobs:
           FP_RELEASE_KEYS=$FP_RELEASE_KEYS/later bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official-later.json" "$RUNNER_TEMP/later"
           rm -rf "$RUNNER_TEMP/later/layouts"
           bash tools/distribution/release.sh publish "$RUNNER_TEMP/later" localhost:5001/fuzzypeanut
-          [[ "$(jq -r .version "$RUNNER_TEMP/later/site/suite.json")" == "0.1.0-dev.$later" ]]
+          [[ "$(jq -r .version "$RUNNER_TEMP/later/site/suite.json")" == "$(awk '$1 == "registry" { print $5 }' tools/distribution/images.tsv)-dev.$later" ]]
           fixtures=$RUNNER_TEMP/release-fixtures/www
           mkdir -p "$fixtures"
           for variant in update update-tampered update-other-installer; do cp -r "$RUNNER_TEMP/later/site" "$fixtures/$variant"; done

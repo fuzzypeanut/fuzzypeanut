@@ -69,7 +69,14 @@ class Assembly(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(suite, "amd64", "stable")
         self.refused("--amd64-only", version="1.0.0")
-        self.refused("--amd64-only", version="1.0.0-dev.1")
+        self.refused("--amd64-only", version="1.0.1-dev.1", installer=None)
+        resolve(self.assemble("--amd64-only", version="1.0.1-dev.1"), "amd64", "development")
+
+    def test_the_suite_shares_the_version_of_the_platform_images(self):
+        """PRD 0095 R-2, R-3: release.sh takes the suite's version from the Registry's row in images.tsv."""
+        rows = [line.split() for line in (TOOLS / "images.tsv").read_text().splitlines() if line.strip() and line[0] != "#"]
+        self.assertEqual(len({row[4] for row in rows if row[0] not in DEPENDENCIES}), 1)
+        self.assertIn('suite_version=$(base_version registry)-dev.$n', (TOOLS / "release.sh").read_text())
 
     def test_stable(self):
         stable = {"channel": "stable", "version": "1.0.0", "candidate": {"version": "0.1.0-dev.7", "digest": DIGEST}}
@@ -86,21 +93,20 @@ class Assembly(unittest.TestCase):
         self.refused(**stable)  # both architectures
 
     def test_a_release_is_newer_than_the_last_stable_one_and_changes_no_published_version(self):
-        """PRD 0095 A-2. The last stable release is 0.1.0 here, because an AMD64-only development release is 0.x (#246)."""
+        """PRD 0095 A-2."""
         def packages(version, digest=DIGEST, **others):
             return {app: {"version": others.get(app, version), "digest": digest} for app in DEPENDENCIES}
         other = "sha256:" + "b" * 64
         candidate = {"version": "0.1.0-dev.7", "digest": DIGEST}
-        last = {**self.assemble("--amd64-only", channel="stable", version="1.0.0", candidate=candidate), "version": "0.1.0"}
-        development = {"version": "0.1.1-dev.8", "packages": packages("1.0.1-dev.8", other)}
+        last = {**self.assemble("--amd64-only", channel="stable", version="1.0.0", candidate=candidate)}
+        development = {"version": "1.0.1-dev.8", "packages": packages("1.0.1-dev.8", other)}
         self.assemble("--amd64-only", after=last, **development)
-        for change in ({"version": "0.1.0-dev.8"}, {"version": "0.0.9-dev.8"},
+        for change in ({"version": "1.0.0-dev.8"}, {"version": "0.1.0-dev.8"},
                        {"packages": packages("1.0.1-dev.8", other, mail="1.0.0-dev.8")}):
             with self.subTest(change=change):
                 self.refused("--amd64-only", after=last, **{**development, **change})
         # The next stable release keeps an application that did not change, and only that.
         stable = {"channel": "stable", "version": "1.0.1", "candidate": candidate}
-        last["version"] = "1.0.0"
         self.assemble("--amd64-only", after=last, **stable)
         self.assemble("--amd64-only", after=last, packages={"mail": {"version": "1.0.1", "digest": other}}, **stable)
         self.refused("--amd64-only", after=last, packages={"mail": {"version": "1.0.0", "digest": other}}, **stable)
