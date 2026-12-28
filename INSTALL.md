@@ -300,6 +300,10 @@ bash tools/installer/suite.sh status    # platform services and each application
 bash tools/installer/suite.sh health    # TLS-verified checks of both Shells and certificate expiry
 ```
 
+Docker keeps the last 30 MB of the log of each platform service: three files of 10 MB. The installed applications use the settings of your Docker daemon, which keeps the whole log by default. To limit them too, set `log-opts` in the daemon's configuration. On Kubernetes, the kubelet rotates the logs.
+
+If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
+
 Platform services restart automatically with the Docker daemon. After a Docker or host restart, run `start` to reconcile the application workloads. `health` warns when any certificate expires within 14 days.
 
 ## 10. Backup and restoration

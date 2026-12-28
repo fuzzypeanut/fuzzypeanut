@@ -59,7 +59,7 @@
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
-  import {confirmedWrite, unconfirmed} from './confirmed-write'
+  import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import {importApplication} from './application-module'
   import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
@@ -83,6 +83,8 @@
   const organizationAppearance = $derived(policy ?? {branding:null,allowOverrides:false})
   let appearanceRevision = $state<number | null>(null)
   let appearanceStatus = $state('')
+  // An earlier save may be stored, so a conflict need not come from another device.
+  let appearanceOpen = false
   let appearanceWrites = Promise.resolve()
   let appearanceScope: AbortController | undefined
   let personalLoading = $state(false)
@@ -103,21 +105,24 @@
       if (signal.aborted || appearanceRevision === null) return
       const command = {organization:org, idempotencyKey:crypto.randomUUID(), body:{revision:appearanceRevision, preferences}}
       try {
-        const result = await confirmedWrite(() => appearance.writePersonalAppearance(command, {signal}), signal, true)
+        const result = await confirmedWrite(() => appearance.writePersonalAppearance(command, {signal}), signal, {unanswered:true})
         if (signal.aborted) return
         appearanceRevision = result.revision
         appearanceStatus = ''
+        appearanceOpen = false
       } catch (failure) {
         if (signal.aborted) return
-        if (failure instanceof ApiError && failure.status === 409) {
-          appearanceRevision = null
+        const status = failure instanceof ApiError || failure instanceof UnconfirmedWrite ? failure.status : undefined
+        appearanceOpen ||= failure instanceof UnconfirmedWrite
+        if (status === 409 || status === 403) appearanceRevision = null
+        if (appearanceOpen) {
+          appearanceStatus = 'Could not confirm that your appearance was saved. Reload to check.'
+        } else if (status === 409) {
           appearanceStatus = 'Appearance changed on another device. Reload to use the saved preferences.'
-        } else if (failure instanceof ApiError && failure.status === 403) {
-          appearanceRevision = null
+        } else if (status === 403) {
           appearanceStatus = 'Your permissions or appearance policy changed. Reload to review your settings.'
         } else {
-          appearanceStatus = unconfirmed(failure) ? 'Could not confirm that your appearance was saved. Reload to check.'
-            : 'Appearance could not be saved to your account.'
+          appearanceStatus = 'Appearance could not be saved to your account.'
         }
       }
     })
@@ -154,6 +159,7 @@
     const key = navigationPreferenceKey
     appearanceScope = undefined
     appearanceRevision = null
+    appearanceOpen = false
     appearanceStatus = ''
     personalLoading = false
     selectedTheme = 'default'

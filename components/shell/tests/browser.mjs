@@ -2081,6 +2081,35 @@ try {
     await memberOverrides.check()
     await saveWorkspace()
     console.log('PASS a profile retry cannot overwrite an appearance change from a different tab')
+    // The change is stored, but its answer is a 503. The repeat is answered as if it had met the first commit still
+    // running, and the next one finds the stored answer: nobody else changed anything.
+    const answers = []
+    await page.route(target, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      answers.push((await route.request().allHeaders())['idempotency-key'])
+      if (answers.length === 1) assert.equal((await route.fetch()).status(), 200)
+      if (answers.length < 3) return route.fulfill({status:answers.length === 1 ? 503 : 409})
+      const stored = await route.fetch()
+      assert.equal(stored.status(), 200)
+      await route.fulfill({response:stored})
+    })
+    await memberOverrides.uncheck()
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    assert.equal(answers.length, 3)
+    assert.equal(new Set(answers).size, 1)
+    await page.unroute(target)
+    // The first answer is open and the next one refuses: the page must not say that the change was not saved.
+    const refused = [503, 403]
+    await page.route(target, route => route.request().method() === 'PUT' ? route.fulfill({status:refused.shift()}) : route.fallback())
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Save again to check the result.').waitFor()
+    assert.deepEqual(refused, [])
+    await page.unroute(target)
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    console.log('PASS an unconfirmed workspace appearance finds its own stored change and is never reported as failed or changed by others')
     assert.equal(await orgPage.count(), 0)
     const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
     assert.deepEqual(await membership(), {...own, multipleOrganizations:false})

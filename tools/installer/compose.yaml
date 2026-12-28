@@ -88,6 +88,7 @@ services:
     restart: unless-stopped
     entrypoint: [sh, -ec, 'export ROOT_ACCESS_KEY="$$(cat /tls/access)" ROOT_SECRET_KEY="$$(cat /tls/secret)"; exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data']
     volumes: ["${FP_SECRETS_DIR}/storage:/tls:ro", "storage-data:/data"]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     networks:
       storage: {aliases: [storage]}
 networks:

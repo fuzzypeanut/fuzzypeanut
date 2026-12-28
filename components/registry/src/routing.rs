@@ -118,6 +118,9 @@ pub(crate) async fn keep_planned(db: PgPool) {
     }
 }
 
+/// PostgreSQL ends each of the five reads after 2.5 seconds itself. Only a server that vanished takes longer.
+const PLAN_TIMEOUT: Duration = Duration::from_secs(15);
+
 async fn plan(db: &PgPool) -> Result<(), sqlx::Error> {
     use crate::catalog::SERVING_CONNECTIONS;
     if db.size() < SERVING_CONNECTIONS {
@@ -128,13 +131,25 @@ async fn plan(db: &PgPool) -> Result<(), sqlx::Error> {
     // It hands out the connection that has been idle longest, so this reaches each of them.
     for _ in 0..SERVING_CONNECTIONS {
         let mut connection = db.acquire().await?;
-        for read in [APPLICATIONS, OPTIONAL_ROUTES, ACTIONS] {
-            sqlx::query(read).bind("").bind("").bind("").bind("").bind(0_i64).execute(&mut *connection).await?;
+        match tokio::time::timeout(PLAN_TIMEOUT, plan_reads(&mut connection)).await {
+            Ok(planned) => planned?,
+            Err(_) => {
+                // Returned to the pool, it would keep its place until TCP gives up. Detached, it is closed at once.
+                drop(connection.detach());
+                return Err(sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "no answer to a serving read")));
+            }
         }
-        for read in [ROUTE, SETTINGS] {
-            sqlx::query(read).bind("").bind("").bind("").bind("").bind("").bind("").bind(0_i64)
-                .execute(&mut *connection).await?;
-        }
+    }
+    Ok(())
+}
+
+async fn plan_reads(connection: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    for read in [APPLICATIONS, OPTIONAL_ROUTES, ACTIONS] {
+        sqlx::query(read).bind("").bind("").bind("").bind("").bind(0_i64).execute(&mut *connection).await?;
+    }
+    for read in [ROUTE, SETTINGS] {
+        sqlx::query(read).bind("").bind("").bind("").bind("").bind("").bind("").bind(0_i64)
+            .execute(&mut *connection).await?;
     }
     Ok(())
 }

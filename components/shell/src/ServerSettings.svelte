@@ -2,7 +2,7 @@
   import ThemeFields from './ThemeFields.svelte'
   import {appearance, ApiError} from '../../sdk-typescript/src/index'
   import InheritancePreview from './InheritancePreview.svelte'
-  import {confirmedWrite} from './confirmed-write'
+  import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -16,7 +16,7 @@
   let error = $state('')
   let notice = $state('')
   let lifecycle: AbortController
-  let attempt: {body: string; revision: number; id: string} | undefined
+  let attempt: {body: string; revision: number; id: string; open?: boolean} | undefined
 
   function display(result: appearance.ServerAppearance) {
     current = result
@@ -26,7 +26,7 @@
   }
 
   function denied(failure: unknown) {
-    return failure instanceof ApiError && (failure.status === 401 || failure.status === 403)
+    return (failure instanceof ApiError || failure instanceof UnconfirmedWrite) && (failure.status === 401 || failure.status === 403)
   }
 
   async function load(org: string, signal: AbortSignal) {
@@ -69,18 +69,22 @@
     busy = true
     try {
       const command = {organization: org, body, ifMatch: '"' + attempt.revision + '"', idempotencyKey: attempt.id}
-      const result = await confirmedWrite(() => appearance.updateServerAppearance(command, {signal}), signal)
+      const result = await confirmedWrite(() => appearance.updateServerAppearance(command, {signal}), signal,
+        {open: attempt.open})
       if (signal.aborted) return
       display(result)
       notice = clear ? 'Server theme cleared.' : 'Server theme saved.'
     } catch (failure) {
       if (signal.aborted) return
+      const open = failure instanceof UnconfirmedWrite
+      if (open) attempt.open = true
       if (denied(failure)) {
         current = null
-        error = 'You need permission to manage server settings.'
-      } else if (failure instanceof ApiError && failure.status === 409) {
+        error = (open ? 'Could not confirm the change. ' : '') + 'You need permission to manage server settings.'
+      } else if ((open || failure instanceof ApiError) && failure.status === 409) {
         await load(org, signal)
-        if (!signal.aborted && current) error = 'Another administrator changed the theme. Review the latest settings before saving.'
+        if (!signal.aborted && current) error = open ? 'Could not confirm the change. Review the latest settings before saving.'
+          : 'Another administrator changed the theme. Review the latest settings before saving.'
       } else error = 'Could not confirm the change. Retry to check the result.'
     } finally { if (!signal.aborted) busy = false }
   }

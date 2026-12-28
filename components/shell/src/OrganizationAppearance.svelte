@@ -7,7 +7,7 @@
   import ThemeFields from './ThemeFields.svelte'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
-  import {confirmedWrite, unconfirmed} from './confirmed-write'
+  import {confirmedWrite, UnconfirmedWrite} from './confirmed-write'
   let {organization, label, revision = $bindable(), onsaved}: {
     organization:string; label:string; revision:number | null; onsaved:(previous:number, next:number)=>void
   } = $props()
@@ -21,7 +21,7 @@
   let notice = $state('')
   let busy = $state(false)
   let lifecycle: AbortController
-  let attempt: {body:string; revision:number; id:string} | undefined
+  let attempt: {body:string; revision:number; id:string; open?:boolean} | undefined
   const path = '/api/v1/admin/organization-appearance'
 
   async function load(org: string, signal: AbortSignal) {
@@ -83,7 +83,7 @@
     try {
       const command = {method:'PUT', headers:{'X-FP-Organization':org,
         'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal}
-      const result = await confirmedWrite(() => request<{revision:number}>(path, command), signal)
+      const result = await confirmedWrite(() => request<{revision:number}>(path, command), signal, {open:attempt.open})
       if (signal.aborted) return
       onsaved(attempt.revision, result.revision)
       revision = result.revision
@@ -91,12 +91,17 @@
       notice = label+' appearance saved.'
     } catch (failure) {
       if (signal.aborted) return
-      if (failure instanceof ApiError && failure.status === 409) {
+      const open = failure instanceof UnconfirmedWrite
+      if ((open || failure instanceof ApiError) && failure.status === 409) {
         attempt = undefined
         await load(org,signal)
-        if (!signal.aborted) error = `The ${subject} changed. Review the current appearance before saving.`
-      } else error = unconfirmed(failure) ? 'Could not confirm the change. Save again to check the result.'
-        : `The ${subject} appearance could not be saved.`
+        if (!signal.aborted) error = open ? 'Could not confirm the change. Review the current appearance before saving.'
+          : `The ${subject} changed. Review the current appearance before saving.`
+      } else {
+        if (open && attempt) attempt.open = true
+        error = open ? 'Could not confirm the change. Save again to check the result.'
+          : `The ${subject} appearance could not be saved.`
+      }
     } finally { if (!signal.aborted) busy = false }
   }
 </script>
