@@ -584,6 +584,26 @@ with tempfile.TemporaryDirectory() as tmp:
         assert catalog("inspect-intent", "org-cap", "cap")["bindings"][capability]["candidate"] == candidate
         print("PASS a signed replacement requesting a new mandatory grant is refused before withdrawal")
 
+        # PRD 0055: a release that declares an input its predecessor did not needs that exact input approved.
+        listed = copy.deepcopy(manifest)
+        listed["version"] = "13.1.0"
+        listed["services"][0]["egressProfiles"] = [*listed["services"][0].get("egressProfiles", []), "new-profile"]
+        listed_digest = signed_candidate("new-input", listed)
+        field = lambda name: {value for service in manifest["services"] for value in service.get(name, [])}
+        approval.write_text(json.dumps({"grants": [item["id"] for item in manifest["permissions"]["requests"]], "frontend": True,
+            "inputs": {"egress": {name: name for name in field("egressProfiles")},
+                       "secrets": {name: "generated" if name in field("generatedSecrets") else "operator"
+                                   for name in field("secretRefs")}}}))
+        assert catalog("approve", "org-inputs", candidate, "amd64", 0, approval)["generation"] == 1
+        preflight = ("check-replacement", "org-inputs", manifest["id"], listed_digest, "amd64", 1)
+        named = f"{manifest['id']}:egress:new-profile\nINPUTS_UNAPPROVED"
+        catalog(*preflight, error=named)
+        catalog(*preflight, '["egress:other-profile"]', error=named)
+        catalog(*preflight, "not JSON", error="INVALID_REQUEST")
+        assert catalog(*preflight, '["egress:new-profile"]')["candidate"] == listed_digest
+        assert catalog("generation", "org-inputs")["generation"] == 1
+        print("PASS a signed replacement declaring a new input is refused without its exact approval")
+
         optional_consumer = copy.deepcopy(consumer)
         optional_consumer["version"] = "1.0.1"
         optional_consumer["capabilities"]["consumed"][0]["optional"] = True
@@ -624,6 +644,37 @@ with tempfile.TemporaryDirectory() as tmp:
         assert discovered()["bindings"] == []
         with connect(url) as db:
             db.execute("DELETE FROM registry_active WHERE organization=%s AND plugin=%s", (org,manifest["id"]))
+        # A compatible signed implementation can replace the old one only after
+        # approval and activation. The optional consumer stays at the same fence.
+        compatible = copy.deepcopy(manifest)
+        compatible["version"] = "1.7.1"
+        compatible["category"] = "infrastructure-provider"
+        del compatible["registrations"]["navigation"]
+        declaration = json.loads((FIXTURES / "provider-declaration.json").read_text())
+        compatible["providerDeclarations"] = [declaration]
+        bind(compatible)
+        new_image = stage_json({"mediaType": oci_type, "schemaVersion": 2, "config": config,
+                                "layers": [stage(b"replacement provider layer")]})
+        new_index = stage_json({"mediaType": "application/vnd.oci.image.index.v1+json", "schemaVersion": 2,
+                                "manifests": [{"mediaType": oci_type, **new_image,
+                                               "platform": {"os": "linux", "architecture": "amd64"}}]})
+        for service in compatible["services"]:
+            service["image"]["digest"] = new_index["digest"]
+        compatible_digest = signed_candidate("compatible-provider", compatible)
+        assert discovered()["bindings"] == []
+        revision, _ = prepare_optional("compatible-provider", compatible, compatible_digest, revision)
+        assert discovered()["bindings"] == []
+        fixture_activate("compatible-provider", compatible, compatible_digest)
+        switched = discovered()["bindings"]
+        assert len(switched) == 1 and switched[0]["candidate"] == compatible_digest
+        assert switched[0]["consumerCandidate"] == optional_digest
+        replacement = catalog("inspect-intent", org, "compatible-provider")
+        assert replacement["workloads"]["api"].endswith("@" + new_image["digest"])
+        revision = catalog("revoke-approval", org, compatible["id"], revision)["generation"]
+        assert discovered()["bindings"] == []
+        with connect(url) as db:
+            db.execute("DELETE FROM registry_active WHERE organization=%s AND plugin=%s", (org,compatible["id"]))
+        print("PASS compatible signed provider release changes binding only after approval and activation without rebuilding consumer")
         changed = copy.deepcopy(manifest)
         changed["version"] = "2.0.0"
         changed["capabilities"]["provided"][0]["version"] = "99.0.0"

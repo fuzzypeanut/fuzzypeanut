@@ -12,7 +12,7 @@ pullPolicy: Never
 # loads each into the node under exactly that reference. Unset: <imagePrefix><name>:<tag>.
 platformImages: {}
 images:
-  postgres: docker.io/library/postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  postgres: docker.io/library/postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
   # Bundled S3-compatible object storage for Files (VersityGW, Apache-2.0).
   storage: docker.io/versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
 
@@ -58,6 +58,12 @@ filesExternalStorage:
   enabled: false
   privateCidrs: []
   privatePorts: [443, 9000]
+# suite.sh contacts-migration-access on: Contacts may import from the origins an operator approved with suite.sh
+# contacts-migration (PRD 0055), over public HTTPS and on the ports of each pinned address, for example
+# [{cidr: 192.168.1.20/32, ports: [443]}]. suite.sh sets both.
+contactsMigration:
+  enabled: false
+  pinned: []
 
 # Installation from configured sources (PRD 0031). enabled runs the fetcher, which verifies signed packages from the
 # sources an administrator configured and writes them into the package store. suite.sh enables it with a local

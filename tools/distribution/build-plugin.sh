@@ -45,11 +45,12 @@ export SOURCE_DATE_EPOCH
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$revision")
 bash "$distribution/notices.sh" --standalone "$tree" "$image" "$arch" "$work/notices" "$@"
 build_oci "$work" "$arch" "$image" "$tree" "$tree/Dockerfile" "https://github.com/$repository" "$revision" \
-    --label "org.opencontainers.image.description=$repository: development release, not for production" \
+    --label "org.opencontainers.image.description=$repository: $image_notice" \
     --label "org.opencontainers.image.licenses=$license" --tag "ghcr.io/$repository:git-$revision"
 if [[ $# -gt 0 ]]; then
     docker buildx build --platform "linux/$arch" --file "$tree/Web.Dockerfile" --output "type=local,dest=$work/web" "$tree"
     [[ -s "$work/web/dist/main.js" && ! -L "$work/web/dist/main.js" ]] || { echo 'Expected a native main.js' >&2; exit 1; }
+    module_notices attach "$work/$image.notices.tar" "$work/web/dist/main.js"
     mv "$work/web/dist/main.js" "$output/$image.main.js"
 fi
 printf '%s\n' "$revision" >"$work/$image.revision"

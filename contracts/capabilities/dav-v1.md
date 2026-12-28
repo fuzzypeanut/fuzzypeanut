@@ -48,8 +48,11 @@ the public namespace `/dav/<protocol>/`.
   size limits. While a body is open, the Gateway checks the credential, the member's policy and the provider's route
   again every second, and ends the transfer when any of them no longer holds. It repeats a check that gets no answer
   for up to 4.5 seconds. A provider must store nothing from an upload that ends early. Identity records one use of
-  the credential for each request, and a refusal if it ends the transfer. A Gateway carries at most 16 requests of one
-  WebDAV credential at a time and 64 in all; more get `503`.
+  the credential for each request, and a refusal if a withdrawn credential, policy or route ends the transfer. The
+  transfer does not wait for a record of a policy or route refusal, so that one is missing if Identity does not answer.
+- **Slots.** A Gateway carries at most 16 WebDAV requests of one credential at a time, 32 of one account, 48 of one
+  organization and 64 in all; more get `503`. An upload whose device sends nothing for 30 seconds ends with `408`, and a
+  download whose device takes nothing for 30 seconds is closed.
 - **Locks** are answered so desktop clients mount read-write (`DAV: 1, 2`). A provider may answer them without
   excluding other writers, and must say so. Files does.
 

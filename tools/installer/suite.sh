@@ -4,7 +4,8 @@
 #   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
-#            | files-external-storage FILE
+#            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
+#            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
 #
 # Configuration (environment, all optional):
@@ -26,6 +27,9 @@
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_FILES_EXTERNAL_STORAGE=1   let Files reach the external storage an operator approves with files-external-storage
 #                                 (default: no outbound storage traffic; INSTALL.md, "External storage for Files")
+#   FP_CONTACTS_MIGRATION=1       let Contacts reach the import sources an operator approves with contacts-migration
+#                                 (default: none). Read at the first install only; afterwards contacts-migration-access
+#                                 changes it (INSTALL.md, "Direct imports into Contacts")
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
 #                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
@@ -47,8 +51,8 @@
 #   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
 #   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
-#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET and FP_FILES_EXTERNAL_SUBNET give the egress
-#                    networks their subnets
+#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET and
+#                    FP_CONTACTS_MIGRATION_SUBNET give the egress networks their subnets
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
@@ -79,8 +83,8 @@ case "$fp_source" in
 esac
 source_name=local
 [[ "$fp_source" == local ]] || source_name=official
-python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+python_image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 
 home=${FP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut}
 [[ "$home" == /* ]] || { echo 'FP_HOME must be an absolute path.' >&2; exit 2; }
@@ -91,8 +95,11 @@ project=${FP_PROJECT:-fuzzypeanut}
 # The installation's settings are fixed by its first run; later commands read them back.
 # PRD 0041: the identity provider is chosen once, at installation, and never switched in place.
 requested_identity=${FP_IDENTITY:-}
+requested_migration=${FP_CONTACTS_MIGRATION:-}
 settings="$home/settings"
 if [[ -f "$settings" ]]; then
+    # Settings saved before this one existed mean off, whatever the environment says.
+    FP_CONTACTS_MIGRATION=0
     # shellcheck disable=SC1090
     source "$settings"
 else
@@ -114,6 +121,11 @@ FP_IDENTITY=${FP_IDENTITY:-fp_auth}
 [[ -z "$requested_identity" || "$requested_identity" == "$FP_IDENTITY" ]] || { echo "This installation uses \
 FP_IDENTITY=$FP_IDENTITY; the identity provider cannot be switched in place (INSTALL.md, \"Using an external identity \
 provider\"). Nothing was changed." >&2; exit 2; }
+FP_CONTACTS_MIGRATION=${FP_CONTACTS_MIGRATION:-0}
+[[ "$FP_CONTACTS_MIGRATION" =~ ^[01]$ ]] || { echo 'FP_CONTACTS_MIGRATION must be 0 or 1.' >&2; exit 2; }
+[[ -z "$requested_migration" || "$requested_migration" == "$FP_CONTACTS_MIGRATION" ]] || { echo "This installation uses \
+FP_CONTACTS_MIGRATION=$FP_CONTACTS_MIGRATION. Change it with suite.sh contacts-migration-access on|off. Nothing was \
+changed." >&2; exit 2; }
 [[ "$FP_TARGET" =~ ^(compose|helm)$ ]] || { echo 'FP_TARGET must be compose or helm.' >&2; exit 2; }
 [[ "$FP_ORGANIZATION" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo 'FP_ORGANIZATION must be a lowercase identifier.' >&2; exit 2; }
 for value in "$FP_APP_HOST" "$FP_ADMIN_HOST"; do
@@ -188,6 +200,54 @@ configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
 }
+# Saves FP_CONTACTS_MIGRATION=VALUE in the installation's settings, replacing or adding that one line.
+save_contacts_migration() {
+    { sed '/^FP_CONTACTS_MIGRATION=/d' "$settings" && printf 'FP_CONTACTS_MIGRATION=%q\n' "$1"; } >"$settings.partial"
+    chmod --reference="$settings" "$settings.partial"
+    mv "$settings.partial" "$settings"
+    FP_CONTACTS_MIGRATION=$1
+}
+# Compose: the network of Contacts' contacts-migration egress profile, internal unless the operator allowed imports.
+# A network of the other kind is replaced. Contacts' container is removed with it, because the controller refuses a
+# kept container whose networks differ from the approved ones; reconciling creates it again.
+contacts_migration_network() {
+    local name="${project}_contacts-migration" internal=true host='' other options=()
+    if [[ "$FP_CONTACTS_MIGRATION" == 1 ]]; then internal=false; else options=(--internal); fi
+    [[ "$(docker network inspect "$name" --format '{{.Internal}}' 2>/dev/null)" != "$internal" ]] || return 0
+    [[ ! -f "$state/workload-contacts" ]] || host=$(sed -n 2p "$state/workload-contacts")
+    if docker network inspect "$name" >/dev/null 2>&1; then
+        other=$(docker network inspect "$name" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vx "$host" | grep . || true)
+        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it first."
+        stop_workload contacts
+    fi
+    # Also after an interruption between the two: the container may still name the earlier network.
+    if [[ -n "$host" ]] && docker inspect "$host" --format '{{json .NetworkSettings.Networks}}' 2>/dev/null |
+        jq -e --arg name "$name" 'has($name)' >/dev/null; then
+        docker rm -f "$host" >/dev/null
+    fi
+    if docker network inspect "$name" >/dev/null 2>&1; then docker network rm "$name" >/dev/null; fi
+    [[ -z "${FP_CONTACTS_MIGRATION_SUBNET:-}" ]] || options+=(--subnet "$FP_CONTACTS_MIGRATION_SUBNET")
+    docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "$name" >/dev/null
+}
+# Whether the installation Contacts runs has both import inputs approved, as the controller sees it.
+contacts_migration_approved() {
+    local fence request handoff
+    { read -r fence; read -r _; read -r request; } <"$state/workload-contacts"
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence") ||
+        fail 'The platform did not answer. Nothing was changed.'
+    jq -e '
+        .inputs.egress["contacts-migration"] == "contacts-migration" and
+        .inputs.secrets["contacts-migration-oauth"] == "operator"' <<<"$handoff" >/dev/null
+}
+# Starts Contacts again with its current inputs and network.
+start_contacts() {
+    local fence host request
+    { read -r fence; read -r host; read -r request; } <"$state/workload-contacts"
+    sync_inputs
+    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail 'Contacts did not restart. See suite.sh status.'
+    workload_ready "$host" || fail 'Contacts did not become ready. See suite.sh status.'
+}
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
         "$python_image" python -B /certificates.py "$@"
@@ -232,6 +292,36 @@ secure_packages() {
 # The engine's architecture, as the Registry names it (amd64 or arm64).
 architecture() { docker version --format '{{.Server.Arch}}'; }
 workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
+
+# What an installation's tag, or an installer's RELEASE, says it is: a development or stable release, or a build of a
+# source revision.
+release_kind() {
+    if [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]; then echo development
+    elif [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo stable
+    else echo source; fi
+}
+# Fails when FP_HOME holds an installation, finished or not, that is not of this release installer's channel (PRD 0095
+# R-4). Moving one to the other channel needs both publisher keys (R-11).
+refuse_other_channel() {
+    local tag own found
+    [[ -f "$home/tag" ]] || return 0
+    tag=$(cat "$home/tag")
+    own=$(release_kind "$(cat "$installer/RELEASE")")
+    found=$(release_kind "$tag")
+    [[ "$found" != "$own" ]] || return 0
+    [[ "$found" != source ]] ||
+        fail "Refused: this installation was built from source revision $tag, and this installer handles only $own releases. Nothing was changed."
+    fail "Refused: this installation runs the $found release $tag, and this installer handles only $own releases. Nothing was changed."
+}
+# What a release installer knows from its signed bundle, checked on both targets before anything is written.
+release_preflight() {
+    local engine
+    engine=$(architecture 2>/dev/null) ||
+        fail 'Docker Engine is required, and this account must be able to use it. See INSTALL.md, Prerequisites. Nothing was changed.'
+    [[ ",$(cat "$installer/ARCHITECTURES")," == *",$engine,"* ]] ||
+        fail 'Refused: Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'
+    [[ "$1" != install ]] || refuse_other_channel
+}
 
 preflight() {
     command -v docker >/dev/null || fail 'Docker Engine is required. See INSTALL.md, Prerequisites.'
@@ -520,6 +610,7 @@ start_platform() {
         [[ "$name" == files-external && -n "${FP_FILES_EXTERNAL_SUBNET:-}" ]] && options+=(--subnet "$FP_FILES_EXTERNAL_SUBNET")
         docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
     done
+    contacts_migration_network
     # An installation made by an earlier release receives the Identity scopes this release grants.
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
@@ -559,7 +650,8 @@ approve_inputs() {
     configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_calendar" --format '{{.Id}}')" \
-        "$(docker network inspect "${project}_files-external" --format '{{.Id}}')"
+        "$(docker network inspect "${project}_files-external" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_contacts-migration" --format '{{.Id}}')"
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
@@ -653,10 +745,11 @@ configure_source() {
 }
 
 # The operator's inputs of APP, before the controller provisions it: Files' object-storage credential, the one
-# operator-supplied secret of the defaults, and on Kubernetes each egress profile's destination document, which the
+# operator-supplied secret of the defaults, Contacts' import clients (none until contacts-migration; a release that does
+# not declare them ignores them), and on Kubernetes each egress profile's destination document, which the
 # Compose controller delivers itself.
 operator_inputs() {
-    [[ "$1" == files || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
+    [[ "$1" =~ ^(files|contacts)$ || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
     configure inputs "$1" "$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$1" | tr -d '\r')" "$(id -u)"
     sync_inputs
 }
@@ -1050,6 +1143,7 @@ restore() {
          ! tar tzf /installation.tar.gz verified-plan >/dev/null 2>&1 || rm -rf /home/verified-plan
          tar xzpf /installation.tar.gz --same-owner -C /home'
 
+    FP_CONTACTS_MIGRATION=0
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
@@ -1101,12 +1195,37 @@ replacement_plan() {
     printf '%s\n' "$plan"
 }
 
+# Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
+approved_inputs=()
+parse_update() {
+    while (($#)); do
+        [[ "$1" == --approve-input && "${2:-}" =~ ^[a-z0-9]+([.-][a-z0-9]+)*:(egress|secret):[a-z0-9]+(-[a-z0-9]+)*$ ]] ||
+            fail 'Usage: suite.sh update [--approve-input PLUGIN:egress|secret:NAME ...]. Nothing was changed.'
+        [[ " ${approved_inputs[*]} " != *" $2 "* ]] || fail "$2 is approved twice. Nothing was changed."
+        approved_inputs+=("$2")
+        shift 2
+    done
+}
+# The KIND:NAME of each approved input of PLUGIN, one on each line.
+inputs_of() {
+    local input
+    for input in "${approved_inputs[@]}"; do
+        [[ "${input%%:*}" != "$1" ]] || printf '%s\n' "${input#*:}"
+    done
+}
+# An update never approves an input by itself. NEEDED is what to approve; update prints it after rolling back.
+refuse_inputs() {
+    if (($#)); then printf '%s\n' "$@"; fi >"$home/.unapproved-inputs"
+    fail 'The approved inputs are not exactly those the new releases declare for the first time. No applications have been retired.'
+}
+
 # Stateful releases cannot be upgraded in place. Stage the whole affected group
 # before withdrawing anything, retire consumers first, then install in suite order.
 replace_applications() {
     local plan=$1 plugin app previous original request fence generation version fetch status attempt retirement outcome
+    local input accepted unapproved=
     local -A staged=() approved=()
-    local -a retiring=()
+    local -a retiring=() needed=()
     generation=$(jq -er '.generation' <<<"$plan")
     while read -r plugin previous original <&3; do
         app=${plugin#org.fuzzypeanut.}
@@ -1127,13 +1246,31 @@ replace_applications() {
             fail "$app $version was not fetched in time."
         [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
             fail "$app: the signed package changed without a new version."
-        registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation" >/dev/null ||
-            fail "$app $version cannot be installed with the existing approval. No applications have been retired."
+        # Inputs this release newly declares are named on standard error unless the operator approved exactly those.
+        accepted=$(inputs_of "$plugin")
+        if ! outcome=$(registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation" \
+            "$(jq -Rnc '[inputs | select(. != "")]' <<<"$accepted")" 2>&1 >/dev/null); then
+            grep -q INPUTS_UNAPPROVED <<<"$outcome" || {
+                printf '%s\n' "$outcome" >&2
+                fail "$app $version cannot be installed with the existing approval. No applications have been retired."
+            }
+            unapproved=1
+            accepted=$(sed -n "s/^${plugin//./\\.}:\(\(egress\|secret\):[a-z0-9-]*\)\r\{0,1\}$/\1/p" <<<"$outcome")
+        fi
+        while read -r input; do
+            [[ -z "$input" ]] || needed+=("$plugin:$input")
+        done <<<"$accepted"
         operator_inputs "$app"
         prepare_image "$app"
     done 3< <(jq -r '.retire[] | "\(.pluginId) \(.version) \(.candidate)"' <<<"$plan")
     (( ${#retiring[@]} == $(jq -er '.retire | length' <<<"$plan") && ${#retiring[@]} > 0 )) ||
         fail 'Incomplete application replacement plan.'
+    for input in "${approved_inputs[@]}"; do
+        app=${input%%:*}
+        app=${app#org.fuzzypeanut.}
+        [[ -n "${staged[$app]:-}" ]] || unapproved=1
+    done
+    [[ -z "$unapproved" ]] || refuse_inputs "${needed[@]}"
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")
@@ -1179,6 +1316,7 @@ update() {
         rollback_update
         fail 'Rolled back the interrupted update. Run update again.'
     fi
+    rm -f "$home/.unapproved-inputs"
     old=$(cat "$home/tag")
     new=$(installer_revision)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
@@ -1268,7 +1406,11 @@ update() {
         fi
         secure_sources
         configure_source
-        if (( ${#changed[@]} )); then replace_applications "$replacements"; fi
+        if (( ${#changed[@]} )); then
+            replace_applications "$replacements"
+        elif (( ${#approved_inputs[@]} )); then
+            refuse_inputs
+        fi
         rm -f "$state/directory"
         directory
     )
@@ -1278,10 +1420,30 @@ update() {
         echo 'The update failed; stopping it and restoring the installation from before it.' >&2
         quiesce
         rollback_update
-        fail "Update to $new failed and was rolled back to $old. Nothing was lost."
+        echo "Error: Update to $new failed and was rolled back to $old. Nothing was lost." >&2
+        unapproved_notice "$new"
+        exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
     echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
+}
+
+# After a refusal of the approved inputs: what to review, and the command that approves it. The command names this
+# installer, because an installer from before --approve-input drops the option when it hands over to this one.
+unapproved_notice() {
+    local input command="bash $checkout/$installer/suite.sh update"
+    [[ -f "$home/.unapproved-inputs" ]] || return 0
+    if [[ -s "$home/.unapproved-inputs" ]]; then
+        printf '\nRelease %s declares these inputs for the first time. INSTALL.md says what each one allows:\n\n' "$1" >&2
+        while read -r input; do
+            printf '  %s\n' "$input" >&2
+            command+=" --approve-input $input"
+        done <"$home/.unapproved-inputs"
+        printf '\nAn update never approves them by itself. To approve exactly these and update, run:\n\n  %s\n' "$command" >&2
+    else
+        printf '\nRelease %s declares no new input. To update, run:\n\n  %s\n' "$1" "$command" >&2
+    fi
+    rm -f "$home/.unapproved-inputs"
 }
 
 # Return to the installation from before the last (or an unfinished) update. Data changed since that update is lost.
@@ -1395,7 +1557,8 @@ remove_installation() {
     if [[ "${1:-}" == --delete-data ]]; then
         [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
         dc down --volumes --remove-orphans >/dev/null
-        docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" >/dev/null 2>&1 || true
+        docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" \
+            "${project}_contacts-migration" >/dev/null 2>&1 || true
         docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
             'rm -rf "/parent/$1"' sh "$(basename "$home")"
         echo 'Removed the installation and deleted all of its data.'
@@ -1409,6 +1572,7 @@ forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP
 
 # FP_TARGET=helm replaces the Compose steps above with their Kubernetes equivalents; every stage below is shared.
 # mirror copies a release and touches no runtime, so it needs no cluster.
+if [[ "$fp_source" == release && "${1:-}" =~ ^(install|restore|mirror)$ ]]; then release_preflight "$1"; fi
 if [[ "$FP_TARGET" == helm && "${1:-}" != mirror ]]; then
     # shellcheck source=tools/installer/kubernetes.sh
     source "$installer/kubernetes.sh"
@@ -1428,9 +1592,10 @@ case "${1:-}" in
     [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
-            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" \
+            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
             "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
@@ -1534,6 +1699,54 @@ case "${1:-}" in
     workload_ready "$host" || fail 'Files did not become ready. See suite.sh status.'
     echo 'Files restarted with the approved external storage.'
     ;;
+  contacts-migration)
+    # Approve the sources Contacts may import from and their OAuth clients (INSTALL.md, "Direct imports into Contacts"),
+    # replacing any earlier ones, then restart Contacts so it loads them.
+    [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
+    [[ -f "${2:-}" ]] || fail 'Usage: suite.sh contacts-migration FILE'
+    follow_workloads
+    contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
+    scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.contacts | tr -d '\r')
+    pinned=$(docker run --rm -i --network none -e FP_TARGET -e FP_ORGANIZATION -e FP_APP_HOST -e FP_APP_PORT \
+        -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" \
+        python -B /configure.py contacts-migration "$scope" "$(id -u)" <"$2")
+    if [[ "$fp_target" == kubernetes ]]; then
+        # The chart reads the pinned addresses from state on every later release.
+        printf '%s\n' "$pinned" >"$state/contacts-migration-egress.json.partial"
+        mv "$state/contacts-migration-egress.json.partial" "$state/contacts-migration-egress.json"
+        release true
+    fi
+    stop_workload contacts
+    start_contacts
+    echo 'Contacts restarted with the approved import sources.'
+    [[ "$FP_CONTACTS_MIGRATION" == 1 ]] ||
+        echo 'Contacts cannot reach them yet. To allow it, run: bash tools/installer/suite.sh contacts-migration-access on'
+    ;;
+  contacts-migration-access)
+    # Allow or end Contacts' network access to the approved import sources, and save the choice for every later start,
+    # update and release. Safe to repeat, also after an interruption.
+    [[ "${2:-}" =~ ^(on|off)$ ]] || fail 'Usage: suite.sh contacts-migration-access on|off'
+    [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
+    [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
+    follow_workloads
+    contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
+    save_contacts_migration "$([[ "$2" == on ]] && echo 1 || echo 0)"
+    if [[ "$fp_target" == kubernetes ]]; then
+        release true
+        # A new Pod, so that a connection opened before does not outlive the policy.
+        stop_workload contacts
+    else
+        contacts_migration_network
+        approve_inputs
+        refresh_controller
+    fi
+    start_contacts
+    if [[ "$2" == on ]]; then
+        echo 'Contacts may reach the import sources approved with suite.sh contacts-migration FILE.'
+    else
+        echo 'Contacts can no longer reach any import source. The approved sources stay on file.'
+    fi
+    ;;
   sync-sources)
     # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the
     # Administrative Shell. Compose reads that directory directly; Kubernetes reads a copy in the cluster.
@@ -1554,7 +1767,11 @@ case "${1:-}" in
     release_mirror "$@"
     ;;
   forward) forward ;;
-  update) if [[ "$fp_source" == release ]]; then release_update; else update; fi ;;
+  update)
+    shift
+    parse_update "$@"
+    if [[ "$fp_source" == release ]]; then release_update; else update; fi
+    ;;
   rollback) rollback_update ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;
@@ -1626,5 +1843,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,6p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac

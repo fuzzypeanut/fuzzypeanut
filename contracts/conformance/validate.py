@@ -157,14 +157,16 @@ def main():
     provider["category"] = "infrastructure-provider"
     provider["providerDeclarations"] = [read("fixtures/provider-declaration.json")]
     manifest.validate(provider)
+    manifest.validate(mutate(provider, [["add", "/providerDeclarations/0/implements", "org.example.files.store"]]))
     for invalid in (
+        mutate(provider, [["add", "/providerDeclarations/0/implements", "not a capability"]]),
         mutate(provider, [["remove", "/providerDeclarations"]]),
         mutate(provider, [["replace", "/providerDeclarations/0/migration", "stateful"]]),
         mutate(provider, [["replace", "/category", "application"]]),
     ):
         if manifest.is_valid(invalid):
             raise ValueError("Expected provider declaration rejection")
-    print("PASS infrastructure-provider declaration and three structural rejections")
+    print("PASS infrastructure-provider declaration and four structural rejections")
 
     ai_tool = copy.deepcopy(examples["application"])
     ai_tool["registrations"]["aiTools"] = [read("fixtures/ai-tool-declaration.json")]

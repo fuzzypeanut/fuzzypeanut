@@ -6,6 +6,12 @@ on:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
       - 'tools/distribution/release.sh'
+      # The release channels (PRD 0095).
+      - 'tools/distribution/assemble-suite.py'
+      - 'tools/distribution/release-image.py'
+      - 'tools/distribution/release-keys.py'
+      - 'tools/distribution/oci.sh'
+      - 'tools/distribution/tests/channels.py'
       # The pinned suite manifest of the applications built from their own repositories (PRD 0052 R-6).
       - 'compat/suite.json'
       - 'components/deploy/owner-dev-secrets.py'
@@ -42,8 +48,11 @@ jobs:
           bash tools/installer/test-settings-policy.sh
           bash components/deploy/tests/owner-dev-audit.sh
           bash tools/installer/tests/packager-inputs.sh
+          bash tools/installer/tests/withhold-test.sh
           bash tools/installer/tests/reconcile-retry.sh
           bash tools/installer/tests/missing-applications.sh
+          bash tools/installer/tests/contacts-migration.sh
+          bash tools/installer/tests/egress-profiles.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
@@ -52,8 +61,15 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-plan.py
+          # PRD 0095: each release channel refuses the other's suite, index and keys, and an AMD64 release another host.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
+            python -B /repo/tools/distribution/tests/channels.py
+          bash tools/installer/tests/release-channel.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
@@ -62,13 +78,13 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-publish.py
           # PRD 0041 IDP-3: the external identity provider preflight.
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
-            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
             python -B /installer/test-identity.py
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 -e HOME=/tmp \
@@ -141,7 +157,8 @@ jobs:
           # PRD 0041: the OIDC adapter image the FP_IDENTITY=oidc jobs install.
           FP_IDENTITY=oidc bash tools/installer/suite.sh build-images
           echo "MEASURE suite images built in $(( $(date +%s) - started )) s"
-      # PRD 0052 R-6 checks the provenance of all seven applications and the native provider.
+      # PRD 0052 R-6: All seven applications are built from their own repositories at the commits the
+      # pinned suite manifest names, not from components/.
       - name: Check the moved applications were built from their pinned commits
         run: |
           set -o pipefail
@@ -251,11 +268,16 @@ jobs:
     # Install the previous revision (the pull request's base, or main's previous commit when dispatched) and seed data,
     # then qualify a failed update, an interrupted update, the update, refused rollback and restore, and rollback.
     # It builds both revisions itself, without the images job or a cache: the earlier installation must keep serving
-    # while update builds the new images.
+    # while update builds the new images. The second entry upgrades this checkout to Contacts and Files release bumps
+    # with unchanged consumers (PRD 0043), which a pull request's base revision rarely exercises.
+    name: upgrade (${{ matrix.runner }}${{ matrix.providers && ', providers' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+        include:  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+          - runner: ubuntu-24.04
+          - runner: ubuntu-24.04
+            providers: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     steps:
@@ -282,7 +304,7 @@ jobs:
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
           FP_CARGO_JOBS: '4'
           FP_CI_RECLAIM_BUILD_CACHE: '1'
-          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^1' }}
+          BASE: ${{ matrix.providers && 'providers' || github.event.pull_request.base.sha || 'HEAD^1' }}
         run: bash tools/installer/tests/upgrade.sh "$BASE"
       - name: Collect diagnostics
         if: failure()
@@ -296,7 +318,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: upgrade-evidence-${{ matrix.runner }}
+          name: upgrade-evidence-${{ matrix.runner }}${{ matrix.providers && '-providers' || '' }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
   helm:

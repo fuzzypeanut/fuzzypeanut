@@ -24,7 +24,9 @@ def encoded(data):
 
 def prepare(folder, admin, registry_url):
     plugin = "org.fuzzypeanut.calendar"
-    test_optional = os.environ.get("FP_TEST_OPTIONAL_BINDINGS") == "1"
+    # PRD 0054. The same consumer with its optional capability, plus a second package that claims to implement it.
+    test_switch = os.environ.get("FP_TEST_PROVIDER_SWITCH") == "1"
+    test_optional = os.environ.get("FP_TEST_OPTIONAL_BINDINGS") == "1" or test_switch
     test_navigation = os.environ.get("FP_TEST_APP_NAVIGATION") == "1"
     test_actions = os.environ.get("FP_TEST_CONTEXTUAL_ACTIONS") == "1"
     org = "org-household"
@@ -39,7 +41,15 @@ def prepare(folder, admin, registry_url):
 export async function mount(container, context) {
   sessionStorage.setItem('fixture.context', JSON.stringify({keys: Object.keys(context).sort(), user: context.user}));
   const label = document.createElement('p');
-  const response = await context.request("/summary");
+  // A service that is busy answers 503 for a moment. Only a refusal, or the failure below, may end this mount.
+  let response;
+  while (!response) {
+    try { response = await context.request("/summary"); }
+    catch (error) {
+      if (!(error.status >= 500) || context.signal?.aborted) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
   if (response.status !== "fixture-ready") throw new Error("Application API unavailable");
   label.textContent = 'Signed fixture module in ' + context.organization;
   const toolbar = document.createElement('div');
@@ -250,6 +260,8 @@ export async function mount(container, context) {
             grants.append(plugin + ".write")
         if test_configuration and plugin_id == plugin:
             grants.append(configuration_permission)
+        if test_switch:
+            grants = [request["id"] for request in package["permissions"]["requests"]]
         approval.write_text(json.dumps({"grants":grants,"frontend":frontend}))
         candidate = catalog("stage",description,blobs,"amd64")["candidate"]
         catalog("approve",org,candidate,"amd64",generation,approval)
@@ -570,10 +582,14 @@ export async function mount(container, context) {
                             revision, data = db.execute("SELECT revision,document FROM settings WHERE organization=?",(org,)).fetchone()
                         self.settings_response(200,{"revision":revision,"schema":configuration_schema,"values":json.loads(data)})
                     return
+                if test_switch and self.path == f"/api/v1/plugins/{plugin_id}/settings":
+                    self.settings_response(200, {"revision":0, "schema":configuration_schema,
+                                                 "values":{"limit":5, "credential":"secret:fixture-mirror"}})
+                    return
                 assert self.path == f"/api/v1/plugins/{plugin_id}/summary"
                 assert self.headers.get("Authorization", "").startswith("Bearer ")
                 assert self.headers.get("Cookie") is None
-                body = b'{"status":"fixture-ready"}'
+                body = json.dumps({"status":"fixture-ready", **({"provider":plugin_id} if test_switch else {})}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type","application/json")
                 self.send_header("Content-Length",str(len(body)))
@@ -627,13 +643,36 @@ export async function mount(container, context) {
             manifest["registrations"]["extensionPoints"] = [{"id":plugin+".event-actions","version":"1.0.0",
                 "contract":{"path":"/event-actions.schema.json","digest":point["digest"]}}]
         else:
-            provider["category"] = "shared-capability-service"
+            provider["category"] = "infrastructure-provider" if test_switch else "shared-capability-service"
             provider.pop("frontend")
+        if test_switch:
+            declaration = Path("/contracts/fixtures/provider-declaration.json").read_text()
+            provider["name"] = "Fixture events"
+            provider["providerDeclarations"] = [json.loads(declaration.replace(plugin, provider["id"]))]
+            bind(provider)
         provider_server, activate_provider = publish(provider, generation, test_navigation or test_actions, 8451)
         servers.append(provider_server)
         if not test_actions:
             # PRD 0042 activates its provider while the host is open (serve_browser.py, activate-provider).
             activate_provider()
+        generation += 1
+    if test_switch:
+        # A different package. It offers its own capability and claims to implement the first provider's.
+        mirror = json.loads(json.dumps(provider).replace(provider["id"], "org.fuzzypeanut.mirror"))
+        mirror["name"] = "Fixture mirror"
+        mirror["capabilities"]["provided"][0]["version"] = "1.1.0"
+        mirror["providerDeclarations"][0]["implements"] = "org.fuzzypeanut.provider.events"
+        mirror["providerDeclarations"][0]["unsupportedFeatures"] = ["org.fuzzypeanut.mirror.recurrence"]
+        contract = "/contracts/plugin-configuration/v1.openapi.yaml"
+        configure = "org.fuzzypeanut.mirror.configure"
+        mirror["registrations"]["routes"].append({**mirror["registrations"]["routes"][0], "id":"settings",
+            "prefix":"/api/v1/plugins/org.fuzzypeanut.mirror/settings", "permission":configure, "methods":["GET","PUT"],
+            "contract":{"path":contract, "digest":stage(Path(contract).read_bytes())["digest"]}})
+        mirror["permissions"]["definitions"].append({"id":configure, "description":"Configure the mirror"})
+        mirror["permissions"]["requests"].append({"id":configure, "optional":False})
+        mirror_server, activate_mirror = publish(mirror, generation, False, 8453)
+        servers.append(mirror_server)
+        activate_mirror()
         generation += 1
     if test_optional:
         manifest["capabilities"]["consumed"] = [

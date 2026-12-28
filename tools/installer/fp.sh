@@ -5,8 +5,8 @@ directory=$(cd "$(dirname "$0")" && pwd -P)
 case "${1:-}" in
   plan|prepare)
     if [[ "$1" == prepare ]]; then
-      [[ $# == 6 ]] || { echo "Usage: fp.sh prepare MANIFEST SIGNATURE TRUST_KEY ARCH DIRECTORY" >&2; exit 2; }
-      exec bash "$directory/plan.sh" "$2" "$3" "$4" "$5" --prepare "$6"
+      [[ $# == 6 || $# == 7 ]] || { echo "Usage: fp.sh prepare MANIFEST SIGNATURE TRUST_KEY ARCH DIRECTORY [development|stable]" >&2; exit 2; }
+      exec bash "$directory/plan.sh" "$2" "$3" "$4" "$5" ${7:+--channel "$7"} --prepare "$6"
     fi
     shift
     exec bash "$directory/plan.sh" "$@"
@@ -24,7 +24,7 @@ case "${1:-}" in
       --mount "type=bind,source=$state,target=/installation" \
       --mount "type=bind,source=$directory/initialize.py,target=/initialize.py,readonly" \
       --mount "type=bind,source=$checkout/components/deploy/owner-dev-secrets.py,target=/owner-dev-secrets.py,readonly" \
-      python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+      python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f \
       python -B /initialize.py "$(id -u)" "$(id -g)"
     ;;
   status|diagnostics)

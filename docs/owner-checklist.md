@@ -24,8 +24,8 @@ A client on another device needs an installation it can reach: install with `FP_
 - [ ] CalDAV with Apple Calendar. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 - [ ] CalDAV with DAVx5. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 - [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](https://github.com/fuzzypeanut/mail/blob/main/VERIFICATION.md).
-- [ ] Documents: open the exported DOCX files in Microsoft Word and record fidelity changes, with the Word version and platform. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md).
-- [ ] Spreadsheets: open the exported XLSX files in Microsoft Excel and record fidelity changes, with the Excel version and platform. [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md).
+- [ ] Documents: open the exported DOCX files in Microsoft Word and record fidelity changes, with the Word version and platform. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md).
+- [ ] Spreadsheets: open the exported XLSX files in Microsoft Excel and record fidelity changes, with the Excel version and platform. [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-4-presentations-office-interoperability.md).
 - [ ] WebDAV for Files with Windows Explorer, macOS Finder and GNOME Files at `https://<app host>/dav/webdav/`, with an application password from **Connected devices** in Files: mount, browse, upload a large file, edit a file (a new revision appears in Files), rename, move, delete (the item goes to the trash), and revocation (the next request fails). Record client version and platform. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) D-3; record in [Files verification](https://github.com/fuzzypeanut/files/blob/main/VERIFICATION.md#prd-0048-traceability-webdav-and-desktop-sync).
 - [ ] Files external storage with a real S3-compatible provider (for example Backblaze B2 or Wasabi): approve it with `suite.sh files-external-storage` on an installation made with `FP_FILES_EXTERNAL_STORAGE=1`, create an external folder, upload, download and preview a large file, add a revision, delete a file permanently (its objects leave the bucket), and delete the folder. Record the provider, region and Files version. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) E-18; record in [Files verification](https://github.com/fuzzypeanut/files/blob/main/VERIFICATION.md#prd-0048-increment-2-traceability-external-storage).
@@ -46,9 +46,10 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
-- [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
-- [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md).
+- [ ] Confirm or replace the provisional data-ownership answer: each editor keeps its content and grants, and Files stores references. [PRD 0043](../prds/Done/0043-office-editors-require-files.md).
+- [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
+- [ ] *Release.* Decide on the open high and critical findings of the PostgreSQL, Python and ORAS images. Recommended: accept them until fixed images exist, at most until 2027-03-31, and until then approve only trusted plugins. [Findings and options](infrastructure-findings.md#decision-for-the-owner).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## One-time GitHub setup for PRD 0040
@@ -97,7 +98,7 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys have merged; until then merges to `main` skip the release jobs:
+- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut

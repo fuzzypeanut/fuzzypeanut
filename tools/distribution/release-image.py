@@ -3,8 +3,8 @@
   [--amd64-only] merge NAME TAG SOURCE REVISION AMD64_ARCHIVE [ARM64_ARCHIVE] LAYOUT
       Combine the requested single-platform OCI archives of build-image.sh into one OCI image layout whose image index
       lists each platform with its BuildKit SBOM and provenance attestations, tagged TAG. Refuses an archive
-      without exactly one linux image for its architecture, without both attestations, or whose image is not
-      labelled as a development release from the expected repository and revision. Prints the multi-architecture index digest.
+      without exactly one linux image for its architecture, without both attestations, or whose image is not from the
+      expected repository and revision or lacks the neutral label of oci.sh (PRD 0095 R-7). Prints the multi-architecture index digest.
   reindex INDEX SERIAL DAYS
       Print INDEX unsigned, with a new serial, generatedAt now and expiresAt DAYS later (the weekly re-signing).
   revoked UNSIGNED PREVIOUS TRUST
@@ -23,7 +23,7 @@ import tarfile
 
 ARCHITECTURES = ("amd64", "arm64")
 INDEX = "application/vnd.oci.image.index.v1+json"
-NOTICE = "development release, not for production"
+NOTICE = "for production only when a signed stable release names its digest"  # image_notice in oci.sh
 NOTICES_TYPE = "application/vnd.fuzzypeanut.notices.v1+tar"
 TRIVY_TYPE = "application/vnd.fuzzypeanut.trivy.v1+json"
 PLATFORM = "org.fuzzypeanut.platform"
@@ -68,8 +68,8 @@ def platform_children(layout, archive, name, arch, repository, revision):
     if (labels.get("org.opencontainers.image.source") != repository or
             labels.get("org.opencontainers.image.revision") != revision):
         raise SystemExit(f"{name} {arch}: expected {repository} at {revision}")
-    if NOTICE not in labels.get("org.opencontainers.image.description", ""):
-        raise SystemExit(f"{name} {arch}: the image is not labelled as a {NOTICE}")
+    if not labels.get("org.opencontainers.image.description", "").endswith(f": {NOTICE}"):
+        raise SystemExit(f"{name} {arch}: the image is not labelled '{NOTICE}'")
     predicates = set()
     for child in children:
         annotations = child.get("annotations", {})

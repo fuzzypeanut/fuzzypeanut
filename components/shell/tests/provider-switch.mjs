@@ -1,0 +1,169 @@
+// PRD 0054. Capability provider administration in the administrative Shell, and the switch a consumer sees through a
+// workspace Gateway, against real Identity, Authorization, Registry and Audit (run-browser.sh with
+// FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1). The providers are synthetic workloads.
+import assert from 'node:assert/strict'
+import {createHmac} from 'node:crypto'
+import {access, readFile, rm, writeFile} from 'node:fs/promises'
+import {chromium} from 'playwright-core'
+
+const origin = 'https://localhost:8446'
+const workspace = 'https://localhost:8452'
+const capability = 'org.fuzzypeanut.provider.events'
+const native = 'org.fuzzypeanut.provider'
+const mirror = 'org.fuzzypeanut.mirror'
+const consumer = 'org.fuzzypeanut.calendar'
+const credentials = JSON.parse(await readFile('/fixture-ready/credentials.json', 'utf8'))
+function totp() {
+  const time = Buffer.alloc(8)
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const hmac = createHmac('sha1', Buffer.from(credentials.seed, 'hex')).update(time).digest()
+  return String((hmac.readUInt32BE(hmac.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+async function harness(command, answer) {
+  await writeFile(`/fixture-ready/${command}`, '')
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { await access(`/fixture-ready/${answer}`); break }
+    catch { await new Promise(resolve => setTimeout(resolve, 100)) }
+  }
+  const text = await readFile(`/fixture-ready/${answer}`, 'utf8')
+  await rm(`/fixture-ready/${answer}`)
+  return text
+}
+const consumerState = async () => JSON.parse(await harness('record-consumer', 'consumer.json'))
+
+const browser = await chromium.launch({args:['--no-sandbox']})
+try {
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:1280, height:900}})
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(origin)
+  if (Date.now() % 30_000 > 27_000) await new Promise(resolve => setTimeout(resolve, 3100))
+  await page.getByLabel('Sign-in name').fill(credentials.login)
+  await page.getByLabel('Password', {exact:true}).fill(credentials.password)
+  await page.getByLabel('Verification code').fill(totp())
+  const signedIn = page.waitForResponse(response => response.url().endsWith('/api/v1/auth/local/login'))
+  await page.getByRole('button', {name:'Sign in', exact:true}).click()
+  assert.equal((await signedIn).status(), 200)
+
+  const headers = {'X-FP-Organization':'org-household'}
+  const read = path => context.request.get(workspace + path, {headers})
+  const call = () => read(`/api/v1/capabilities/${capability}/v1/summary`)
+  const optional = async () => {
+    const reply = await read('/api/v1/registry/contributions')
+    assert.equal(reply.status(), 200)
+    return (await reply.json()).applications.find(application => application.pluginId === consumer).optionalCapabilities
+  }
+  const administer = (method, body, revision, organization = 'org-household') => page.evaluate(async request => {
+    const response = await fetch('/api/v1/admin/capability-providers', {method:request.method, headers:{
+      'X-FP-Organization':request.organization, ...(request.body ? {'If-Match':`"${request.revision}"`,
+        'Idempotency-Key':crypto.randomUUID(), 'Content-Type':'application/json'} : {})},
+      body:request.body && JSON.stringify(request.body)})
+    return {status:response.status, body:await response.json().catch(() => null)}
+  }, {method, body, revision, organization})
+
+  // Before the change the owning package serves the capability, and the consumer addresses only the capability.
+  const before = await consumerState()
+  assert.equal((await (await call()).json()).provider, native)
+  assert.deepEqual(await optional(), {[capability]:'1.0.0'})
+  assert.equal((await read(`/api/v1/capabilities/${capability}/v2/summary`)).status(), 403)
+  assert.equal((await context.request.get(`${origin}/api/v1/capabilities/${capability}/v1/summary`, {headers})).status(), 404)
+  console.log('PASS a capability address reaches the owning provider, and neither another major version nor the administrative origin serves it')
+
+  const nav = page.getByRole('navigation', {name:'Workspace'})
+  await nav.getByRole('combobox', {name:'Organization'}).selectOption('org-household')
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  const section = page.getByRole('region', {name:capability})
+  const providers = section.getByRole('table', {name:`Providers of ${capability}`})
+  const row = name => providers.getByRole('row').filter({hasText:name})
+  await row('Fixture events').getByText('(in use)').waitFor()
+  await row('Fixture mirror').getByText('org.fuzzypeanut.mirror.recurrence').waitFor()
+  await row('Fixture mirror').getByText('Not tested').waitFor()
+  await section.getByRole('row').filter({hasText:consumer}).getByRole('cell', {name:'Available', exact:true}).waitFor()
+  const use = section.getByRole('button', {name:'Use Fixture mirror'})
+  assert.equal(await use.isDisabled(), true)
+  const listed = (await administer('GET')).body
+  const candidate = listed.capabilities.find(item => item.capability === capability).providers
+    .find(provider => provider.pluginId === mirror).candidate
+  const change = {operation:'select', capability, pluginId:mirror, candidate}
+  const untested = await administer('PUT', change, listed.revision)
+  assert.deepEqual([untested.status, untested.body], [409, {code:'TEST_REQUIRED'}])
+  assert.equal((await administer('PUT', {...change, operation:'test', code:'WORKLOAD_UNAVAILABLE'}, listed.revision)).status, 400)
+  console.log('PASS providers show their signed limits, and an untested provider cannot be selected in the Shell or at the API')
+
+  await section.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
+  await page.getByRole('status').filter({hasText:'The connection test of Fixture mirror passed.'}).waitFor()
+  await use.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', {name:'Replace provider'})
+  await dialog.getByText('org.fuzzypeanut.mirror.recurrence').waitFor()
+  await dialog.getByRole('button', {name:'Confirm provider change'}).focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('status').filter({hasText:`Fixture mirror now provides ${capability}.`}).waitFor()
+  await row('Fixture mirror').getByText('(in use)').waitFor()
+  if (process.env.FP_TEST_SCREENSHOTS === '1') await page.screenshot({path:'/fixture-ready/capability-providers.png', fullPage:true})
+
+  // The same consumer release and activation now reach the other package at the same address.
+  assert.equal((await (await call()).json()).provider, mirror)
+  assert.deepEqual(await optional(), {[capability]:'1.1.0'})
+  assert.deepEqual(await consumerState(), before)
+  console.log('PASS the approved switch reached another package at the same address with the consumer release and activation unchanged')
+
+  // Native configuration: the workspace lists the provider's settings route, but not through the capability.
+  const applications = (await (await read('/api/v1/registry/contributions')).json()).applications
+  const settings = `/api/v1/plugins/${mirror}/settings`
+  assert.equal(applications.find(application => application.pluginId === mirror).configurationPath, settings)
+  assert.equal(applications.some(application => application.pluginId === native), false)
+  assert.equal((await (await read(settings)).json()).values.limit, 5)
+  assert.equal((await read(`/api/v1/capabilities/${capability}/v1/settings`)).status(), 403)
+  await row('Fixture mirror').getByText('Its settings are in the workspace').waitFor()
+  console.log('PASS the provider configuration route is listed in the workspace and is not reachable through the capability')
+
+  // A failed provider stays selected and the capability is unavailable: nothing falls back.
+  await harness('stop-mirror', 'mirror-stopped')
+  await section.getByRole('button', {name:'Test connection to Fixture mirror'}).click()
+  await page.getByRole('status').filter({hasText:'The connection test of Fixture mirror failed.'}).waitFor()
+  await row('Fixture mirror').getByText('It did not answer or could not prove its identity').waitFor()
+  assert.equal((await call()).status(), 503)
+  assert.deepEqual(await optional(), {})
+  console.log('PASS a stopped provider fails its test and leaves the capability unavailable without a fallback')
+
+  await section.getByRole('button', {name:'Use the default provider'}).click()
+  await page.getByRole('dialog', {name:'Use the default provider'}).getByRole('button', {name:'Confirm provider change'}).click()
+  await page.getByRole('status').filter({hasText:'uses its default provider again.'}).waitFor()
+  assert.equal((await (await call()).json()).provider, native)
+  assert.deepEqual(await consumerState(), before)
+  const history = page.getByRole('table', {name:'Recent provider changes'})
+  for (const [name, count] of [['Reset to default', 1], ['Selected', 1], ['Tested, failed', 1], ['Tested, passed', 1]]) {
+    assert.equal(await history.getByRole('rowheader', {name, exact:true}).count(), count, name)
+  }
+  console.log('PASS the reset returned the owning provider and every change is in the history')
+
+  await nav.getByRole('button', {name:'Audit', exact:true}).click()
+  const records = page.getByRole('table', {name:'Organization security events'})
+  for (const [action, target] of [['fp.registry.provider.testpassed', mirror], ['fp.registry.provider.select', mirror],
+    ['fp.registry.provider.testfailed', mirror], ['fp.registry.provider.reset', capability]]) {
+    let found = false
+    for (let attempt = 0; attempt < 20 && !found; attempt++) {
+      await page.getByLabel('Action', {exact:true}).fill(action)
+      await page.getByRole('button', {name:'Apply filters'}).click()
+      await page.waitForTimeout(500)
+      found = await records.getByRole('cell', {name:target, exact:true}).count() === 1
+      if (!found) {
+        await page.getByRole('button', {name:'Clear filters'}).click()
+        await page.waitForTimeout(500)
+      }
+    }
+    assert.ok(found, `Audit record ${action} ${target}`)
+  }
+  console.log('PASS each provider test, selection and reset is in the organization Audit ledger')
+
+  // org-work grants platform.providers.manage to no one.
+  await nav.getByRole('combobox', {name:'Organization'}).selectOption('org-work')
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await page.getByRole('alert').filter({hasText:'You do not have permission to manage capability providers.'}).waitFor()
+  assert.equal((await administer('GET', undefined, 0, 'org-work')).status, 403)
+  assert.equal((await administer('PUT', {operation:'reset', capability}, 0, 'org-work')).status, 403)
+  console.log('PASS an administrator without platform.providers.manage is refused in the Shell and at the API')
+  assert.deepEqual(errors, [])
+} finally { await browser.close() }

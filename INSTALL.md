@@ -7,7 +7,7 @@ One command installs the platform and all seven native applications: Contacts, D
 From a published development release, with no clone and no build ([section 3](#3-install)):
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 From source, building every image on this machine:
@@ -74,16 +74,16 @@ bash tools/installer/suite.sh install
 
 ### From a published development release
 
-Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes.
+Each merge to `main` publishes a signed development release, not for production: every image on GHCR by digest, the seven signed application packages, a signed source index and `suite.json`, and the release's own installer. Installing one needs Docker Engine with the containerd image store, `bash`, `curl`, `jq`, `tar`, `sha256sum` and OpenSSL 3, but no clone, no buildx and no build: nothing is compiled, and it takes minutes instead of tens of minutes. Releases support Linux AMD64 (x86-64) only; ARM64 is not supported yet, and `install.sh` refuses such a machine before it downloads anything.
 
 ```bash
-curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | bash
+curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | bash
 ```
 
 `install.sh` downloads the installer bundle, `fuzzypeanut-installer.tar.gz`, and verifies its signature with the FuzzyPeanut publisher key it carries. Nothing is unpacked or run unless the signature verifies. It then unpacks the bundle to `~/.local/share/fuzzypeanut-installer/<version>` (or `FP_INSTALLER_DIR`) and runs its `suite.sh install`. That installer installs its own release and no other:
 
-1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, or one that names another installer bundle than its own.
-2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. An expired index is refused.
+1. It downloads `suite.json` and `suite.sig` and verifies them with the publisher key. It refuses a `suite.json` of another version, one that names another installer bundle than its own, or one of another release channel.
+2. It downloads the source index. The release's own Registry image, pinned by `suite.json`, verifies it against the official index key fingerprint the installer carries, and checks that it offers the seven pinned versions. The installer also checks that the index is the development source's. An expired index is refused.
 3. It fetches every platform, infrastructure and application image by digest, checks every blob against its digest, and loads the images into Docker's image store. Nothing pulls them again later, so running, `start`, `stop`, `backup`, `restore` and `reissue-certificates` need neither GitHub Pages nor GHCR.
 4. It installs the seven applications from the release's tree, copied to `FP_HOME/runtime/sources/official` as the **official** local directory source. The platform fetches, verifies, provisions and activates each one, trusting the release publisher key for the `org.fuzzypeanut` namespace.
 
@@ -100,17 +100,17 @@ openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile install.sh.s
 | Variable | Meaning |
 | --- | --- |
 | `FP_MIRROR` | A mirror directory or an HTTPS copy of one; nothing else is contacted |
-| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/`) |
+| `FP_RELEASE_URL` | Where the release tree is served (default `https://fuzzypeanut.github.io/fuzzypeanut/dev/`) |
 | `FP_IMAGE_REGISTRY` | A registry holding the release's images under the same digests (default `ghcr.io/fuzzypeanut`); a loopback registry is reached over plain HTTP |
 | `FP_INSTALLER_DIR` | Where `install.sh` unpacks the installer |
 
-**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json` or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
+**Updating a release installation.** Run `update` with the installer you installed with. It checks the release the official source offers (or `FP_RELEASE_URL`, or a mirror of the newer release in `FP_MIRROR`) and verifies its `suite.json` with the publisher key. If it is newer, the installer downloads that release's bundle and checks it against the digest `suite.json` names. It unpacks the bundle beside itself, in `~/.local/share/fuzzypeanut-installer/<new version>` by default, and continues with it. The newer installer updates as described in [Updating and rolling back](#updating-and-rolling-back), downloading its release instead of building. An older release is refused as a downgrade, and a tampered `suite.json`, a release of another channel or a bundle that does not match is refused. Each refusal changes nothing. Use the new installer for later commands, including `rollback`, which returns to the earlier release with that release's own installer. The installation keeps a copy of every installer it ran in `FP_HOME/installers`, so rollback needs no network.
 
 ```bash
 bash ~/.local/share/fuzzypeanut-installer/<version>/tools/installer/suite.sh update
 ```
 
-**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
+**On Kubernetes.** `curl -fsSL https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh | FP_TARGET=helm bash` installs the same release on a single-node cluster ([section 14](#14-kubernetes-and-helm)), with the same verification. The installer loads every image it verified into the node's containerd under the digest reference `suite.json` or the source index names, and the chart runs exactly those references, so the kubelet pulls nothing; `FP_MIRROR` works the same way. Neither `git` nor buildx is needed. Use the same `update` and `rollback` commands as on Compose. Keep the verified release blobs in `FP_HOME/release` for offline rollback.
 
 ### From source
 
@@ -145,8 +145,9 @@ Settings are optional environment variables. They are recorded at the first `ins
 | `FP_BIND` | `127.0.0.1` | Listen address for both Shells |
 | `FP_MAIL_PUBLIC_HOSTS` | unset | Set to `1` to let Mail reach public IMAP and SMTP hosts. By default Mail has no outbound access. |
 | `FP_FILES_EXTERNAL_STORAGE` | unset | Set to `1` to let Files reach the external storage you approve with `files-external-storage` (section 8). By default Files reaches only the bundled storage. |
+| `FP_CONTACTS_MIGRATION` | unset | Set to `1` at the first install to let Contacts reach the import sources you approve with `contacts-migration` (section 8). Afterwards `contacts-migration-access on` or `off` changes it. |
 | `FP_CARGO_JOBS` | `2` | Parallel Rust compiler jobs |
-| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
+| `FP_COMPOSE_OVERRIDE`, `FP_MAIL_SUBNET`, `FP_CALENDAR_SUBNET`, `FP_FILES_EXTERNAL_SUBNET`, `FP_CONTACTS_MIGRATION_SUBNET` | unset | An extra Compose file and egress subnets, for hosts whose Docker address pools are exhausted |
 
 Keep `FP_HOME` private and out of shared folders and Git. The installer creates it with owner-only permissions. Only the enrollment invitation is ever printed.
 
@@ -269,6 +270,24 @@ Sharing a calendar, folder, document, workbook, deck or mailbox happens inside t
   ```
 
   `id` is up to 40 lower-case letters, digits and hyphens. Files always uses HTTPS. `ca` (PEM text) is optional: without it the provider must present a publicly trusted certificate, and with it only that certificate authority is trusted. `region` defaults to `us-east-1`, `prefix` to none. Use a bucket or prefix only for this installation: Files stores content there in its own format (not browsable as named files), and removes objects under the prefix that it no longer references. External folders have their own quota and no trash. The credential file stays in `FP_HOME/runtime` with owner-only permissions. Real providers are an owner check ([owner checklist](docs/owner-checklist.md)).
+- **Direct imports into Contacts.** Contacts can copy contacts straight from another CardDAV server, Google or Microsoft once two things are in place. Both need a Contacts release that declares the inputs `contacts-migration` and `contacts-migration-oauth`; earlier releases import files only, and the first command says so.
+
+  1. *Approve the sources.* Describe them in a JSON file and run `bash tools/installer/suite.sh contacts-migration FILE`. It checks the whole file before it changes anything, replaces the earlier list with its sign-in clients, and restarts Contacts.
+  2. *Allow the network access.* Run `bash tools/installer/suite.sh contacts-migration-access on`. Until then Contacts cannot reach any source. `off` closes it again and keeps the list. `FP_CONTACTS_MIGRATION=1` does the same at the first install; later, only this command changes it. No other application gains access.
+
+  ```json
+  {"destinations": [{"origin": "https://dav.example.org", "carddav": true},
+                    {"origin": "https://nas.example.org:8443", "carddav": true, "address": "192.168.1.20", "ca": "-----BEGIN CERTIFICATE-----\n..."},
+                    {"origin": "https://oauth2.googleapis.com"}, {"origin": "https://people.googleapis.com"},
+                    {"origin": "https://login.microsoftonline.com"}, {"origin": "https://graph.microsoft.com"}],
+   "redirectUri": "https://fp-app.localhost:8443/apps/household/org.fuzzypeanut.contacts",
+   "google": {"clientId": "...", "clientSecret": "..."},
+   "microsoft": {"clientId": "...", "clientSecret": "...", "tenant": "common"}}
+  ```
+
+  `origin` is `https://`, a host name and an optional port, without a path; there can be 32. `carddav` offers the server to users as a CardDAV source. `address` pins the origin to one address, which a server on your own network needs. `ca` (PEM text) is for a server without a publicly trusted certificate. Leave out `google` or `microsoft` if you do not use them; each needs its two origins listed as above. `redirectUri` is needed with either one: `https://`, your application host and port, `/apps/`, your organization and `/org.fuzzypeanut.contacts`. Register exactly this address with the provider; the command prints the expected one if yours differs.
+
+  On Compose, `contacts-migration-access on` gives Contacts a network with outbound access, and Contacts itself connects only to the listed origins. On Helm, the chart's `fp-egress-profile-contacts-migration` policy admits public IPv4 addresses on port 443 and each pinned `address` on its own port, so an origin on another port needs `address`. The sign-in clients stay in `FP_HOME/runtime` with owner-only permissions, apart from the list. Real providers have not been tried yet.
 
 ## 9. Start, stop, status and health
 
@@ -320,7 +339,18 @@ An installation made before applications were installed from the local source ca
 
 An installation made before the applications moved to the `org.fuzzypeanut` namespace ([PRD 0040](prds/Todo/0040-official-container-distribution.md) R-12) cannot be updated either. Its applications run as `org.example.*` plugins, and a plugin's database, permissions and grants belong to its ID, so they cannot be renamed in place. `update` refuses it and changes nothing. Back it up, remove it, install this release, and re-create the application data. The backup can still be restored with the earlier revision's installer.
 
+The steps never run two revisions at the same time. If you deploy the components yourself and replace them one by one, update Identity before the Gateways. An Identity from before the open-transfer check (migration `0027`) refuses that check as invalid, so a newer Gateway ends every WebDAV transfer about five seconds after it began. Shorter requests work, nothing of an interrupted upload is stored, and transfers work again once Identity is updated.
+
 If the build fails, nothing has changed. FuzzyPeanut is unavailable from step 3 until the update finishes. If any step after the backup fails, `update` stops everything again and restores the backup, so the installation returns to the earlier revision with all of its data. If an update is interrupted, for example by a power cut, the installation stays stopped and `start` refuses to run. Run `update` again: it restores the backup first, then asks you to rerun it.
+
+**New inputs need your approval.** A new release of an application can declare an input that its earlier release did not have: a network profile (`egress`) or a secret (`secret`). `update` never approves one by itself. It stops before it retires any application, restores the backup, and prints the new inputs with the command that approves exactly those:
+
+```bash
+bash tools/installer/suite.sh update --approve-input org.fuzzypeanut.contacts:egress:contacts-migration \
+    --approve-input org.fuzzypeanut.contacts:secret:contacts-migration-oauth
+```
+
+Approving an input lets the application receive it. These two arrive empty and give no network access until you use the commands in [section 8](#8-storage-and-mail). Run the command exactly as printed: it names the newer installer, because an installer from before this option does not pass it on. An approval that names an input the release does not newly declare is refused too.
 
 To return to the revision before the last update, run `bash tools/installer/suite.sh rollback`. It restores the pre-update backup, so changes made since the update are lost. The restore runs with the earlier revision's own installer and Compose files. From source, they are checked out temporarily from this Git checkout, so that revision must still be in it. From a release, the earlier release's installer is unpacked from the copy kept in `FP_HOME/installers`, beside the current installer, and you use it afterwards. Rollback checks the backup, that revision and its images before it stops anything. If a check fails, the updated installation keeps running unchanged. Keep the earlier images on the host until you no longer need to roll back; `docker image prune` would remove them.
 

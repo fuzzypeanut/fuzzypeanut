@@ -1,5 +1,6 @@
 mod carddav;
 mod browser;
+mod capability;
 mod sealed;
 
 use axum::{
@@ -459,10 +460,20 @@ struct Access {
     method: Method,
     path: String,
     handle: String,
+    /// Set when the request addressed a capability instead of its provider.
+    capability: Option<capability::Capability>,
 }
 
 impl Access {
+    /// The live binding of the path. For a capability it must still be the provider's offered route.
     async fn route(&self) -> Result<Value> {
+        let Some(capability) = &self.capability else { return self.resolve().await };
+        let bound = capability.resolve(&self.app, &self.org).await?;
+        let binding = self.resolve().await?;
+        if bound.serves(&binding) { Ok(binding) } else { Err(DENIED) }
+    }
+
+    async fn resolve(&self) -> Result<Value> {
         let hash: String = digest(&SHA256, self.path.as_bytes()).as_ref().iter()
             .map(|byte| format!("{byte:02x}")).collect();
         let proof = self.app.registry_key.proof("fp.registry", "registry:resolve-route",
@@ -515,14 +526,23 @@ impl Access {
     }
 
     async fn check_delegation(&self,binding:&Value,delegated:&str) -> Result<()> {
-        let (workload,principal) = self.peer(binding)?;
-        let identity = &self.app.identity;
         let authority = &self.app.authorization;
         let decision = json_reply(authority.client.post(authority.url("/api/v1/authorization/check", None))
             .bearer_auth(delegated).json(&self.route_check(binding)?)).await?;
         if decision["decision"] != "allow" {
             return Err(DENIED);
         }
+        self.ready(binding).await?;
+        if self.route().await? != *binding {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+
+    /// Whether the bound workload answers a new challenge with its own identity.
+    async fn ready(&self, binding: &Value) -> Result<()> {
+        let (workload,principal) = self.peer(binding)?;
+        let identity = &self.app.identity;
         let challenge = Uuid::new_v4().to_string();
         let readiness = json_reply(workload.peer.client.post(workload.peer.url("/.well-known/fp/readiness", None))
             .json(&json!({"challenge":challenge}))).await?;
@@ -531,10 +551,6 @@ impl Access {
             .bearer_auth(proof).json(&json!({"workload":principal,"challenge":challenge}))).await?;
         if ready["workload"] != principal || ready["challenge"] != challenge {
             return Err(UNAVAILABLE);
-        }
-
-        if self.route().await? != *binding {
-            return Err(DENIED);
         }
         Ok(())
     }
@@ -572,33 +588,54 @@ async fn recheck<F: Future<Output = Result<(String, Confirmation)>>>(last: Confi
     }
 }
 
-/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free, and
-/// one device cannot take them all.
+/// Open WebDAV requests have their own slots, so slow devices leave those of the Shells and other requests free. One
+/// device, one account with several devices, and one organization with several accounts can each take only a part.
 struct Streams {
     all: Arc<Semaphore>,
-    devices: Mutex<BTreeMap<Uuid, Weak<Semaphore>>>,
+    shares: Mutex<BTreeMap<Share, Weak<Semaphore>>>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Share {
+    Device(Uuid),
+    Account(Uuid),
+    Organization(String),
 }
 
 const STREAMS: usize = 64;
+const ORGANIZATION_STREAMS: usize = 48;
+const ACCOUNT_STREAMS: usize = 32;
 const DEVICE_STREAMS: usize = 16;
+
+impl Share {
+    fn limit(&self) -> usize {
+        match self {
+            Self::Device(_) => DEVICE_STREAMS,
+            Self::Account(_) => ACCOUNT_STREAMS,
+            Self::Organization(_) => ORGANIZATION_STREAMS,
+        }
+    }
+}
 
 impl Streams {
     fn new() -> Self {
-        Self { all: Arc::new(Semaphore::new(STREAMS)), devices: Mutex::new(BTreeMap::new()) }
+        Self { all: Arc::new(Semaphore::new(STREAMS)), shares: Mutex::new(BTreeMap::new()) }
     }
 
-    fn open(&self, device: Uuid) -> Result<Vec<OwnedSemaphorePermit>> {
-        let own = {
-            let mut devices = self.devices.lock().map_err(|_| UNAVAILABLE)?;
-            devices.retain(|_, slots| slots.strong_count() > 0);
-            devices.get(&device).and_then(Weak::upgrade).unwrap_or_else(|| {
-                let slots = Arc::new(Semaphore::new(DEVICE_STREAMS));
-                devices.insert(device, Arc::downgrade(&slots));
+    fn open(&self, device: Uuid, account: Uuid, organization: &str) -> Result<Vec<OwnedSemaphorePermit>> {
+        let mut shares = self.shares.lock().map_err(|_| UNAVAILABLE)?;
+        shares.retain(|_, slots| slots.strong_count() > 0);
+        let mut permits = Vec::with_capacity(4);
+        for share in [Share::Device(device), Share::Account(account), Share::Organization(organization.into())] {
+            let slots = shares.get(&share).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let slots = Arc::new(Semaphore::new(share.limit()));
+                shares.insert(share, Arc::downgrade(&slots));
                 slots
-            })
-        };
-        let own = own.try_acquire_owned().map_err(|_| UNAVAILABLE)?;
-        Ok(vec![own, self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?])
+            });
+            permits.push(slots.try_acquire_owned().map_err(|_| UNAVAILABLE)?);
+        }
+        permits.push(self.all.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?);
+        Ok(permits)
     }
 }
 
@@ -635,7 +672,8 @@ struct Transfer {
     _slots: Vec<OwnedSemaphorePermit>,
 }
 
-/// How long an authorized client may leave one chunk waiting before its transfer, and the slot it holds, end.
+/// How long an authorized client may leave one chunk waiting, or send nothing of an upload, before its transfer, and
+/// the slots it holds, end.
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
 
 /// Until when a transfer's authority was last confirmed. `None`: it ended.
@@ -782,7 +820,8 @@ impl ForwardFailure {
 async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Response, ForwardFailure> {
     let (parts, body) = request.into_parts();
     let path = parts.uri.path().to_owned();
-    if !canonical_path(&path) || !matches_request_origin(&parts, &app.public_origin)
+    let addressed = capability::Capability::parse(&path);
+    if !(addressed.is_some() || canonical_path(&path)) || !matches_request_origin(&parts, &app.public_origin)
         || !matches!(parts.method, Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE | Method::OPTIONS)
         || parts.headers.contains_key(header::UPGRADE)
     {
@@ -796,7 +835,16 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let slot = app.slots.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
-    let access = Access { app, org: org.into(), method: parts.method, path, handle };
+    let (path, capability) = match addressed {
+        Some((capability, suffix)) => {
+            let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;
+            let path = format!("{}{suffix}", bound.path);
+            if !canonical_path(&path) { return Err(INVALID.into()); }
+            (path, Some(capability))
+        }
+        None => (path, None),
+    };
+    let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
     let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
         .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?
@@ -913,6 +961,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/admin/plugins/purge", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/admission", axum::routing::post(browser::admin_policy))
         .route("/api/v1/admin/sources", axum::routing::get(browser::admin_policy).put(browser::admin_policy).delete(browser::admin_policy))
+        .route(browser::CAPABILITY_PROVIDERS, axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/publishers", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/available", axum::routing::get(browser::admin_policy).put(browser::admin_policy))
         .route("/api/v1/admin/plugins/available/upgrade", axum::routing::put(browser::admin_policy))
@@ -1106,18 +1155,23 @@ mod tests {
     }
 
     #[test]
-    fn one_device_cannot_take_every_stream() {
-        let (streams, slow, other) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
-        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow).unwrap()).collect();
-        assert_eq!(streams.open(slow).err(), Some(UNAVAILABLE));
-        assert!(streams.open(other).is_ok());
+    fn no_device_account_or_organization_can_take_every_stream() {
+        let (streams, slow, member) = (Streams::new(), Uuid::new_v4(), Uuid::new_v4());
+        let mut held: Vec<_> = (0..DEVICE_STREAMS).map(|_| streams.open(slow, member, "one").unwrap()).collect();
+        assert_eq!(streams.open(slow, member, "one").err(), Some(UNAVAILABLE));
         held.pop();
-        held.push(streams.open(slow).unwrap());
-        // All devices together stay within the total, and what they release is available again.
-        while let Ok(slots) = streams.open(Uuid::new_v4()) { held.push(slots); }
+        held.push(streams.open(slow, member, "one").unwrap());
+        // More devices of the same account.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), member, "one") { held.push(slots); }
+        assert_eq!(held.len(), ACCOUNT_STREAMS);
+        // More accounts of the same organization.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "one") { held.push(slots); }
+        assert_eq!(held.len(), ORGANIZATION_STREAMS);
+        // A refused request keeps no slot, and another organization is still served, within the total.
+        while let Ok(slots) = streams.open(Uuid::new_v4(), Uuid::new_v4(), "two") { held.push(slots); }
         assert_eq!(held.len(), STREAMS);
         held.clear();
         assert_eq!(streams.all.available_permits(), STREAMS);
-        assert!(streams.open(slow).is_ok());
+        assert!(streams.open(slow, member, "one").is_ok());
     }
 }

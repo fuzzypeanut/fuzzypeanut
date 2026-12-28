@@ -2,7 +2,7 @@
 # Serves DIRECTORY at https://localhost:9443/ (container fp-pages) with a certificate made for this run: the stand-in
 # for the release's GitHub Pages site in CI (release.yml). Prints the certificate's path, for CURL_CA_BUNDLE.
 set -euo pipefail
-python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+python_image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 www=$(realpath "${1:?Usage: serve-release.sh DIRECTORY}")
 tls=$(mktemp -d)
 chmod 0755 "$tls"
