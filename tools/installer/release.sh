@@ -531,10 +531,11 @@ release_unpack() {
 
 # suite.sh update on a release installation (R-8). Fetches suite.json and suite.sig of the release the tree offers
 # (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher keys this installer
-# carries and the installation has not revoked. An older release is refused, and the installed one is already up to date. If the offered release is this
-# installer's own, update installs it in place. Otherwise its installer bundle, which must have the digest the
-# verified suite.json names, is unpacked beside this installer in a directory named by its version, and that
-# installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
+# carries and the installation has not revoked. An older release is refused, and the installed one is already up to
+# date. If the offered release is this installer's own, update installs it in place. Otherwise its installer bundle,
+# which must have the digest the verified suite.json names, is unpacked beside this installer in a directory named by
+# its version, and that installer continues the update. Everything that can refuse is checked before anything is
+# unpacked or changed.
 release_update() {
     local installed offered work name target key verified status revoked
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
