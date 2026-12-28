@@ -1,6 +1,7 @@
 mod carddav;
 mod browser;
 mod capability;
+mod connection;
 mod sealed;
 
 use axum::{
@@ -10,7 +11,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use axum_server::tls_rustls::RustlsConfig;
+use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::stream;
 use reqwest::{Certificate, Client, Identity, Url, redirect::Policy};
@@ -688,6 +689,9 @@ enum Authority {
     Device(carddav::Admission),
     #[cfg(test)]
     Fixture(Arc<std::sync::atomic::AtomicBool>),
+    /// Reads the authority at once and answers after the current delay in milliseconds.
+    #[cfg(test)]
+    Slow(Arc<std::sync::atomic::AtomicBool>, Arc<std::sync::atomic::AtomicU64>),
 }
 
 impl Authority {
@@ -701,6 +705,14 @@ impl Authority {
             } else {
                 Err(DENIED)
             },
+            #[cfg(test)]
+            Self::Slow(valid, delay) => {
+                use std::sync::atomic::Ordering::AcqRel;
+                let started = Instant::now();
+                let answer = valid.load(std::sync::atomic::Ordering::Acquire);
+                tokio::time::sleep(Duration::from_millis(delay.fetch_or(0, AcqRel))).await;
+                if answer { Ok((String::new(), Confirmation::new(started))) } else { Err(DENIED) }
+            }
         }
     }
 }
@@ -711,7 +723,14 @@ struct Transfer {
     upstream: reqwest::Response,
     confirmed: Confirmation,
     buffered: Bytes,
+    /// Of the client's connection, when it carries nothing but this response.
+    refusal: Option<connection::Refusal>,
     _slots: Vec<OwnedSemaphorePermit>,
+}
+
+/// The refusal that a transfer may reset. An HTTP/2 connection carries other responses too.
+fn refusal(parts: &axum::http::request::Parts) -> Option<connection::Refusal> {
+    (parts.version < axum::http::Version::HTTP_2).then(|| parts.extensions.get().cloned()).flatten()
 }
 
 /// How long an authorized client may leave one chunk waiting, or send nothing of an upload, before its transfer, and
@@ -722,8 +741,20 @@ const IDLE_LIMIT: Duration = Duration::from_secs(30);
 type Confirmed = watch::Sender<Option<Instant>>;
 
 impl Transfer {
+    /// Drops what the client has not received. A client that has the whole answer may already use the connection for
+    /// its next request.
+    fn reset(&self, confirmed: &Confirmed) {
+        if let Some(refusal) = self.refusal.as_ref().filter(|_| !confirmed.is_closed()) { refusal.reset(); }
+    }
+
     async fn renew(&mut self, confirmed: &Confirmed) -> Result<()> {
-        self.confirmed = recheck(self.confirmed, || self.authority.check(&self.binding)).await?;
+        self.confirmed = match recheck(self.confirmed, || self.authority.check(&self.binding)).await {
+            Ok(next) => next,
+            Err(ended) => {
+                self.reset(confirmed);
+                return Err(ended);
+            }
+        };
         confirmed.send_replace(Some(self.confirmed.due));
         Ok(())
     }
@@ -755,7 +786,11 @@ impl Transfer {
                 biased;
                 _ = tokio::time::sleep_until(self.confirmed.due) => self.renew(confirmed).await?,
                 done = &mut client => return Ok(done),
-                _ = tokio::time::sleep_until(idle) => return Err(StatusCode::REQUEST_TIMEOUT),
+                _ = tokio::time::sleep_until(idle) => {
+                    // Nobody checks the authority after this, so the client must not go on reading.
+                    self.reset(confirmed);
+                    return Err(StatusCode::REQUEST_TIMEOUT);
+                }
             }
         }
     }
@@ -886,6 +921,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
         None => (path, None),
     };
+    let refusal = refusal(&parts);
     let access = Access { app, org: org.into(), method: parts.method, path, handle, capability };
     let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
     let request_body = timeout(Duration::from_secs(30), to_bytes(body, REQUEST_LIMIT))
@@ -928,7 +964,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
         }
     }
     let body = stream_body(Transfer { authority: Authority::Session(access), binding, upstream,
-        confirmed, buffered: Bytes::new(), _slots: vec![slot] });
+        confirmed, buffered: Bytes::new(), refusal, _slots: vec![slot] });
     response.body(body).map_err(|_| ForwardFailure::after_dispatch(UNAVAILABLE))
 }
 
@@ -1060,7 +1096,7 @@ async fn serve() -> Result<()> {
         .route("/api/v1/auth/local/passkeys/enroll", axum::routing::post(browser::local_auth))
         .route("/api/v1/auth/local/passkeys/enroll/finish", axum::routing::post(browser::local_auth))
         .fallback(proxy).with_state(Arc::new(app));
-    axum_server::bind_rustls(addr, tls).serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
+    axum_server::bind(addr).acceptor(RustlsAcceptor::new(tls).acceptor(connection::Connections)).serve(router.into_make_service()).await.map_err(|_| UNAVAILABLE)
 }
 
 #[tokio::main]
@@ -1142,7 +1178,7 @@ mod tests {
     fn transfer(valid: &Arc<AtomicBool>, slots: &Arc<Semaphore>) -> axum::body::BodyDataStream {
         let upstream = reqwest::Response::from(axum::http::Response::new(vec![7_u8; SIZE]));
         stream_body(Transfer { authority: Authority::Fixture(valid.clone()), binding: Value::Null, upstream,
-            confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(),
+            confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: None,
             _slots: vec![slots.clone().try_acquire_owned().unwrap()] }).into_data_stream()
     }
 
@@ -1194,6 +1230,124 @@ mod tests {
         // A check that never answers ends there too.
         let last = Confirmation::new(Instant::now() - (CONFIRMATION_LIMIT - Duration::from_millis(100)));
         assert_eq!(recheck(last, std::future::pending).await.err(), Some(UNAVAILABLE));
+    }
+
+    /// Serves one endless download on real sockets, to a client that takes 16 MiB at full speed, so that every queue
+    /// grows, and then 400 KiB each second. The client's own receive buffer is small: what is in there has arrived.
+    /// Returns how long after the withdrawal it still received data, how much, and how the connection ended.
+    async fn withdrawn_download(reset: bool) -> (Duration, usize, io::Result<usize>) {
+        use std::{io::{Read, Write}, sync::atomic::AtomicU64};
+        let (valid, delay) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU64::new(0)));
+        let authority = (valid.clone(), delay.clone());
+        let router = Router::new().fallback(move |request: Request| {
+            let (parts, _) = request.into_parts();
+            let (valid, delay) = authority.clone();
+            async move {
+                let endless = stream::repeat_with(|| Ok::<_, io::Error>(Bytes::from(vec![7_u8; 64 * 1024])));
+                let upstream = axum::http::Response::new(reqwest::Body::wrap_stream(endless)).into();
+                stream_body(Transfer { authority: Authority::Slow(valid, delay), binding: Value::Null, upstream,
+                    confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(),
+                    refusal: if reset { refusal(&parts) } else { None }, _slots: Vec::new() })
+            }
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        let withdraw = move || {
+            // The check that is in flight at the withdrawal has read the old authority, and answers late.
+            delay.store(1800, Ordering::Release);
+            std::thread::sleep(CHECK_INTERVAL + Duration::from_millis(100));
+            valid.store(false, Ordering::Release);
+            std::time::Instant::now()
+        };
+        tokio::task::spawn_blocking(move || {
+            let client = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+            client.set_recv_buffer_size(64 * 1024).unwrap();
+            client.connect(&address.into()).unwrap();
+            let mut client = std::net::TcpStream::from(client);
+            client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            client.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            let mut data = vec![0_u8; 16 * 1024];
+            for _ in 0..1024 { client.read_exact(&mut data).unwrap(); }
+            let withdrawing = std::thread::spawn(withdraw);
+            let mut arrivals = Vec::new();
+            let end = loop {
+                match client.read(&mut data) {
+                    Ok(0) => break Ok(0),
+                    Ok(size) => arrivals.push((std::time::Instant::now(), size)),
+                    Err(error) => break Err(error),
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            };
+            let withdrawn = withdrawing.join().unwrap();
+            let after: usize = arrivals.iter().filter(|(at, _)| *at > withdrawn).map(|(_, size)| size).sum();
+            (arrivals.last().unwrap().0.saturating_duration_since(withdrawn), after, end)
+        }).await.unwrap()
+    }
+
+    /// A download with a refusal that nobody has connected to a socket.
+    fn unconnected(upstream: reqwest::Body, valid: bool, delay: u64) -> (Body, connection::Refusal) {
+        let refusal = connection::Refusal::default();
+        let authority = Authority::Slow(Arc::new(AtomicBool::new(valid)), Arc::new(delay.into()));
+        (stream_body(Transfer { authority, binding: Value::Null, upstream: axum::http::Response::new(upstream).into(),
+            confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: Some(refusal.clone()),
+            _slots: Vec::new() }), refusal)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_is_reset_when_its_transfer_ends() {
+        let endless = stream::repeat_with(|| Ok::<_, io::Error>(Bytes::from_static(&[7; 1024])));
+        let (_body, refusal) = unconnected(reqwest::Body::wrap_stream(endless), true, 0);
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1)).await;
+        assert!(!refusal.is_reset());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(refusal.is_reset());
+    }
+
+    /// The client has the whole first answer and sends its second request while a check of the first is still running.
+    #[tokio::test]
+    async fn a_late_refusal_leaves_the_next_request_of_the_connection_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let router = Router::new().fallback(|request: Request| async move {
+            let (parts, _) = request.into_parts();
+            if parts.uri.path() == "/second" {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                return Body::from("answered");
+            }
+            // The check begins after 1 s and refuses after 1.8 s.
+            let transfer = Transfer { authority: Authority::Slow(Arc::new(AtomicBool::new(false)), Arc::new(800.into())),
+                binding: Value::Null, upstream: axum::http::Response::new("whole").into(),
+                confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: refusal(&parts), _slots: Vec::new() };
+            assert!(transfer.refusal.is_some());
+            let body = stream_body(transfer).into_data_stream();
+            // The end of the answer leaves after 1.3 s, like that of an answer that waited for its client.
+            Body::from_stream(stream::unfold((body, false), |(mut body, started)| async move {
+                if started { tokio::time::sleep(Duration::from_millis(1300)).await; }
+                body.next().await.map(|chunk| (chunk, (body, true)))
+            }))
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut received = Vec::new();
+        for (path, end) in [("/first", "0\r\n\r\n"), ("/second", "answered")] {
+            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+            received.clear();
+            while !received.ends_with(end.as_bytes()) {
+                assert!(client.read_buf(&mut received).await.unwrap() > 0, "{path}: {}", String::from_utf8_lossy(&received));
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_client_receives_nothing_that_was_queued_when_its_transfer_was_refused() {
+        let (last, size, end) = withdrawn_download(true).await;
+        println!("last byte {last:?} after the withdrawal, {size} bytes, then {end:?}");
+        assert_eq!(end.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+        assert!(last < Duration::from_secs(5), "{last:?}");
     }
 
     #[test]

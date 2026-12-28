@@ -453,7 +453,7 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
         let response = reply(&upstream, dav)?;
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
-            buffered: Bytes::new(), _slots: slots })).map_err(|_| UNAVAILABLE);
+            buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
     timeout(CHECK_TIMEOUT,async {
         let Some(Admitted { proof, workload, namespace, .. }) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
