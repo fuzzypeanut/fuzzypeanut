@@ -15,7 +15,22 @@ for expression in ("MIT", "(MPL-2.0 OR Apache-2.0)", "(MIT OR GPL-3.0-or-later)"
 for expression in ("GPL-3.0-only", "MIT AND GPL-2.0-only", "SEE LICENSE IN LICENSE", "", "BUSL-1.1", "SSPL-1.0",
                    "UNLICENSED", "MPL-2.0", "(MIT AND (ISC AND AGPL-3.0-only))"):
     assert not satisfies(expression, accepted), expression
-print("license expression policy: ok")'
+print("license expression policy: ok")
+import json, tempfile
+from pathlib import Path
+from assemble import npm
+with tempfile.TemporaryDirectory() as directory:
+    inputs = Path(directory)
+    (inputs / "spdx").mkdir()
+    (inputs / "spdx/MIT.json").write_text(json.dumps({"licenseText": "Standard text of MIT"}))
+    (inputs / "package.json").write_text("{}")
+    package = {"name": "a", "version": "1.0.0", "license": "MIT", "path": directory, "comments": [], "notice": "Attribution of a"}
+    for text, license in (("Text of a", "Text of a"), (None, "Standard text of MIT")):
+        (inputs / "npm-modules.json").write_text(json.dumps([{**package, "text": text}]))
+        errors = []
+        _, texts = npm(inputs, {"accepted": accepted}, errors)
+        assert not errors and f"{license}\n\nAttribution of a" in texts[0], texts
+print("a package'"'"'s NOTICE accompanies its license and never replaces it: ok")'
 docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" \
     node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --test /tools/notices.test.mjs
 # The Shell's build puts its notices in its script with the same code (components/shell/Dockerfile sees only the Shell).
