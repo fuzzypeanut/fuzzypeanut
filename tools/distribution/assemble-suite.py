@@ -42,7 +42,8 @@ def check_after(suite, stable):
         last = stable["platforms"]["amd64"]["packages"][app]
         if precedence(package["version"]) < precedence(last["version"]):
             raise ValueError(f"{app} {package['version']} is not above the last stable version {last['version']}")
-        if package["version"] == last["version"] and package["digest"] != last["digest"]:
+        # By precedence, not as text: 1.00.0 is 1.0.0 too.
+        if precedence(package["version"]) == precedence(last["version"]) and package["digest"] != last["digest"]:
             raise ValueError(f"{app} {package['version']} is published with another content; it needs a higher version")
 
 

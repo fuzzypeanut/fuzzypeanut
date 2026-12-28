@@ -104,6 +104,7 @@ class Assembly(unittest.TestCase):
         self.assemble("--amd64-only", after=last, **stable)
         self.assemble("--amd64-only", after=last, packages={"mail": {"version": "1.0.1", "digest": other}}, **stable)
         self.refused("--amd64-only", after=last, packages={"mail": {"version": "1.0.0", "digest": other}}, **stable)
+        self.refused("--amd64-only", after=last, packages={"mail": {"version": "1.00.0", "digest": other}}, **stable)
         self.refused("--amd64-only", after=last, packages={"mail": {"version": "0.9.0", "digest": DIGEST}}, **stable)
         self.refused("--amd64-only", after=last, **{**stable, "version": "1.0.0"})
         self.refused("--amd64-only", after={**last, "channel": "development"}, **stable)
