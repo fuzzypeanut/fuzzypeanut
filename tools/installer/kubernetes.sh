@@ -375,6 +375,13 @@ secure_sources() {
     stop_helper fp-sources
 }
 
+database_exists() {
+    local claims
+    claims=$(kubectl -n "$namespace" get persistentvolumeclaims -o name) || return 0
+    grep -qxF persistentvolumeclaim/data-postgres-0 <<<"$claims"
+}
+database_running() { [[ "$(ns get statefulset postgres -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" == [1-9]* ]]; }
+database_stop() { ns scale statefulset/postgres --replicas=0 >/dev/null; }
 database_up() {
     if helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1; then
         ns scale statefulset/postgres --replicas=1 >/dev/null
