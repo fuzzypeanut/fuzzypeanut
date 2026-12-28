@@ -381,7 +381,9 @@ export async function audit() {
     add(state.found)
     // Popups that open on focus add stops of their own, so only a longer row of known controls means a full circle.
     let circling = 0
-    for (let press = 0; press < start.controls * 3 + 80 && state.left && circling < 15; press++) {
+    // One press more after the last control: it can be a trap too. A single control only gets the focus back.
+    let more = start.controls > 1 ? 1 : 0
+    for (let press = 0; press < start.controls * 3 + 80 && (state.left || more-- > 0) && circling < 15; press++) {
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
