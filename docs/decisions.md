@@ -106,6 +106,11 @@ External storage for Files ([PRD 0048](https://github.com/fuzzypeanut/files/blob
 - Extracted repositories are authoritative. Stop mirroring new application/provider changes to internal directories; freeze and delete those copies. Update core integration through versioned contracts and standalone artifact pins. The complete-suite installer selects plugins using normal source admission and lifecycle, with verified fp-auth bootstrap retained where needed.
 - Prioritize PRD 0052 R-7 cleanup once standalone artifact installation and applicable qualification pass, including via the existing locally signed pre-beta source. Official publication, SDK publication, trust, security and production gates remain unchanged. This supersedes dual-write instructions, not Mail-specific implementation sequencing or existing feature freezes.
 
+## Approval of newly declared inputs on update (provisional, 2026-12-27)
+
+- **Provisional: the owner has not explicitly confirmed this.** When an application's new release declares an egress profile or secret that its approved release did not, `suite.sh update` stops, restores the installation and names the inputs. It continues only with `--approve-input` for exactly that set, and never approves an input by itself. The alternative, approving inputs that arrive empty automatically, would let a release widen its own access without the operator seeing it. The first case is direct imports into Contacts ([Contacts PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md)).
+- Known gap, not addressed here: `FP_FILES_EXTERNAL_STORAGE` can be set only at the first install. Unlike `contacts-migration-access`, Files has no command to allow external storage on an existing installation.
+
 ## Shell catalog refresh retry (owner-directed, 2026-12-18)
 
 While a module is mounted, the Shell retries a failed catalog or membership refresh exactly once when the failure is transport-level (the request rejected without a response, such as Chromium's `net::ERR_NETWORK_CHANGED` or a reset connection). The retry shares the original 1.8 s refresh signal, so an unconfirmed module stays mounted no longer than before. A timeout is not retried, because the budget is spent. Any HTTP response, including 401, 403, other 4xx and 5xx, a catalog that no longer serves the module at its digest, and a lost membership, reloads at once as before. Both refreshes fail closed with a reload, so both take the retry. The retry waits 500 ms first, inside the same budget, so it does not land in the same network change (run 50421533401). If the retry fails, or the budget ends during the wait, the Shell reloads as before. Cause and evidence: [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) deviations.
@@ -122,6 +127,18 @@ While a module is mounted, the Shell retries a failed catalog or membership refr
 - **Engine A** runs Postfix, Dovecot CE with Pigeonhole, and Rspamd as pinned, separately deployed containers. Mail generates their configuration from the settings in the interface. **Engine B** is the native Rust implementation of Mail PRDs 0072 to 0092. It replaces Engine A piece by piece behind the same interface, with Engine A as its test oracle. The external-provider client is unaffected and stays the default.
 - This amends the 2026-12-22 entry above in one respect: the three programs may now run in production as Engine A. Everything else in that entry stands, including the nine compatibility dispositions for the native implementation, the 0052 R-7, Mail 0062 to 0065 and 0066/0067 gates, and the rule that no implementation, dependency exception, production listener or release is approved by merging a PRD.
 - [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) records the design and the owner's decisions. Licence review of the three programs and their images is a gate.
+
+## Stable releases (owner-directed, 2026-12-28)
+
+The owner confirmed the recommended answers S-1 to S-9 of [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions):
+
+- Only the platform repository publishes the applications. This amends PRD 0052 R-5.
+- The suite and all seven applications start at 1.0.0, on AMD64 only. The SDKs stay at 0.x.
+- A stable release promotes the exact image digests that were tested. It has its own keys, and its own address beside the development one.
+- Sections A and B of the execution order and PRDs 0069 and 0071 come before 1.0.0. The rest of PRD 0053 comes after it.
+- Only the latest stable version gets fixes. The owner approves each production release.
+
+No key, environment, tag or publication follows from this entry. S-10 (revoked keys in a rollback) and S-11 (applications that the update disables) are still provisional.
 
 ## PRD order and numbers (proposed, 2026-12-22)
 

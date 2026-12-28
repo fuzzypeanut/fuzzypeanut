@@ -16,12 +16,12 @@ mod source_admin;
 mod source_install;
 mod staging;
 mod strict_json;
+mod validation;
 mod version;
 
 use semver::Version;
+use validation::{validate_manifest, validator};
 use std::{env, fs::File, io::Read, path::Path, process::ExitCode};
-
-const SCHEMA: &str = include_str!(env!("FP_MANIFEST_SCHEMA"));
 
 fn read_json(path: &str) -> Result<serde_json::Value, &'static str> {
     let mut bytes = Vec::new();
@@ -96,20 +96,6 @@ fn sign_index(path: &str, key: &str) -> Result<(), &'static str> {
 fn validate(validator: &jsonschema::Validator, path: &str) -> Result<serde_json::Value, &'static str> {
     let manifest = read_json(path)?;
     validate_manifest(validator,manifest)
-}
-
-fn validate_manifest(validator: &jsonschema::Validator, manifest: serde_json::Value) -> Result<serde_json::Value, &'static str> {
-    if !validator.is_valid(&manifest) {
-        return Err("INVALID_MANIFEST");
-    }
-    manifest::validate(&manifest)?;
-    Ok(manifest)
-}
-
-fn validator() -> Result<jsonschema::Validator, &'static str> {
-    let schema = serde_json::from_str(SCHEMA).map_err(|_| "SCHEMA_UNAVAILABLE")?;
-    jsonschema::draft202012::options().should_validate_formats(true)
-        .build(&schema).map_err(|_| "SCHEMA_UNAVAILABLE")
 }
 
 async fn run(args: &[String]) -> Result<(), &'static str> {
