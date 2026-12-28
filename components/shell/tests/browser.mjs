@@ -1762,10 +1762,14 @@ try {
       let crossed = false
       for (let i=0;i<50;i++) {
         const result = method === 'PUT' ? await update(change) : await context.request.get(local,{headers})
-        // The one write that is under way when the grant ends is refused with an unknown outcome. The next is denied.
-        if (!crossed && method === 'PUT' && result.status() === 403 &&
-            (await result.json()).code === 'OPERATION_OUTCOME_UNKNOWN') { crossed = true; continue }
-        if (result.status() === status) return result
+        if (result.status() === status) {
+          // The one write that is under way when the grant ends is refused with an unknown outcome.
+          if (!crossed && marker === 'revoke-managed-write' &&
+              (await result.json()).code === 'OPERATION_OUTCOME_UNKNOWN') { crossed = true; continue }
+          return result
+        }
+        if (marker === 'restore-managed-write') assert.deepEqual(await result.json(),{code:'OPERATION_DENIED'})
+        assert.ok(!crossed,'A write was answered with '+result.status()+' after the grant had ended')
         await page.waitForTimeout(100)
       }
       assert.fail('The settings route grant did not change')
