@@ -63,6 +63,9 @@ Before you start:
 - **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
 - **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
 - **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
+- **Do not approve a re-signing before the `release-smoke` jobs of the latest published release are green.** `publish` moves `source:dev` before the smoke test, and a re-signing deploys that tree to Pages without one. For the same reason, stay a required reviewer until the workflow prevents this.
+- **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`.
+- **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
 - **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
 
 - [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
