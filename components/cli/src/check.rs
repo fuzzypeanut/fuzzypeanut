@@ -3,10 +3,12 @@
 use crate::{manifest::items, strict_json, validation, version};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io, io::Read, path::Path};
+use std::{collections::BTreeMap, fs, io, io::Read, path::{Path, PathBuf}};
 
 const SDK_RELEASES: &str = include_str!(env!("FP_SDK_RELEASES"));
 const MAX_ERRORS: usize = 20;
+/// Only for the advice on whether a contract is JSON. Its digest is checked at any size.
+const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// What the templates write where packaging later fills in a digest.
 const UNFILLED: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -100,8 +102,24 @@ pub fn manifest(bytes: &[u8]) -> Result<Value, Vec<String>> {
     Ok(value)
 }
 
-fn regular(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+/// Finds a bound file below the plugin directory. `None` means that it does not exist. Every part of the path must be
+/// real: a linked file or parent directory could lead outside the plugin.
+fn locate(root: &Path, path: &str) -> Result<Option<PathBuf>, String> {
+    let mut file = root.to_owned();
+    let mut parts = path.trim_start_matches('/').split('/').peekable();
+    while let Some(part) = parts.next() {
+        file.push(part);
+        let last = parts.peek().is_none();
+        match fs::symlink_metadata(&file) {
+            Ok(metadata) if last && metadata.is_file() || !last && metadata.is_dir() => {}
+            Ok(metadata) if metadata.is_symlink() => return Err(format!("{} is a symbolic link", file.display())),
+            Ok(_) if last => return Err(format!("{} is not a regular file", file.display())),
+            Ok(_) => return Err(format!("{} is not a directory", file.display())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{} cannot be read: {error}", file.display())),
+        }
+    }
+    Ok(Some(file))
 }
 
 fn digest(path: &Path) -> io::Result<String> {
@@ -110,10 +128,10 @@ fn digest(path: &Path) -> io::Result<String> {
     Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
-/// At most one byte more than the Registry's limit, which its parser then refuses.
-fn read(path: &Path) -> io::Result<Vec<u8>> {
+/// At most one byte more than `limit`, so that the caller sees when a file is larger.
+fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(strict_json::MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    fs::File::open(path)?.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -130,21 +148,24 @@ fn contracts(value: &Value, root: &Path, report: &mut Report) {
         .collect();
     let mut unfilled = 0;
     for (path, expected) in bound {
-        let file = root.join(path.trim_start_matches('/'));
         if expected == UNFILLED {
             unfilled += 1;
         }
-        if !regular(&file) {
-            if assets.contains(&path) {
+        let file = match locate(root, path) {
+            Ok(Some(file)) => file,
+            Ok(None) if assets.contains(&path) => {
                 report.notes.push(format!("{path} is a build output and is not here yet, so it was not checked"));
-            } else {
-                report.refusals.push(format!(
-                    "ARTIFACT_MISMATCH: {path} is named in the manifest, but {} is not a regular file",
-                    file.display()
-                ));
+                continue;
             }
-            continue;
-        }
+            Ok(None) => {
+                report.refusals.push(format!("ARTIFACT_MISMATCH: {path} is named in the manifest, but does not exist"));
+                continue;
+            }
+            Err(reason) => {
+                report.refusals.push(format!("ARTIFACT_MISMATCH: {path} is named in the manifest, but {reason}"));
+                continue;
+            }
+        };
         match digest(&file) {
             Ok(actual) if expected == UNFILLED || actual == expected => {}
             Ok(actual) => report
@@ -153,7 +174,7 @@ fn contracts(value: &Value, root: &Path, report: &mut Report) {
             Err(error) => report.refusals.push(format!("ARTIFACT_MISMATCH: {path} cannot be read: {error}")),
         }
         if points.contains(&path) {
-            if !read(&file).is_ok_and(|bytes| validation::point_profile(&bytes).is_ok()) {
+            if !read(&file, strict_json::MAX_BYTES).is_ok_and(|bytes| validation::point_profile(&bytes).is_ok()) {
                 report.refusals.push(format!(
                     "CONTRACT_MISMATCH: {path} is outside the version 1 extension point profile: a JSON Schema for a \
                      flat object with additionalProperties false and 1 to 16 string properties, each with maxLength \
@@ -161,10 +182,13 @@ fn contracts(value: &Value, root: &Path, report: &mut Report) {
                 ));
             }
         } else if path.ends_with(".json")
-            && let Ok(bytes) = fs::read(&file)
-            && let Err(error) = strict_json::parse_strict(&bytes)
+            && let Ok(bytes) = read(&file, MAX_JSON_BYTES)
         {
-            report.warnings.push(format!("{path} is not valid JSON: {error}"));
+            if bytes.len() > MAX_JSON_BYTES {
+                report.warnings.push(format!("{path} is larger than 1 MiB, so its JSON was not checked"));
+            } else if let Err(error) = strict_json::parse_strict(&bytes) {
+                report.warnings.push(format!("{path} is not valid JSON: {error}"));
+            }
         }
     }
     let images = items(&value["services"]).filter(|service| service["image"]["digest"] == UNFILLED).count();
@@ -184,7 +208,7 @@ pub fn plugin(path: &Path) -> Report {
         report.refusals.push(format!("MANIFEST_UNAVAILABLE: {} is not a file", file.display()));
         return report;
     }
-    let bytes = match read(&file) {
+    let bytes = match read(&file, strict_json::MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(error) => {
             report.refusals.push(format!("MANIFEST_UNAVAILABLE: {} cannot be read: {error}", file.display()));

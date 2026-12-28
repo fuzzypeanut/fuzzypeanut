@@ -25,7 +25,7 @@ cd team-notes
 fp plugin validate
 ```
 
-The answers have the same names and defaults as in cookiecutter, and the result is the same. `fp plugin new` does not ask questions and does not run the template's hooks. It knows the hooks of the published templates and does their steps itself. If a template has other hooks, `fp` refuses it: use a newer `fp`, or cookiecutter.
+The answers have the same names and defaults as in cookiecutter, and the result is the same. `fp plugin new` does not ask questions and does not run the template's hooks. It knows the hooks of the published templates and does their steps itself. If a template has other hooks, or uses more of Jinja than the published templates do, `fp` refuses it: use a newer `fp`, or cookiecutter.
 
 ## Check a plugin
 
@@ -52,4 +52,4 @@ Accepted does not mean installable. The Registry also checks the signature, publ
 bash components/cli/tests/run.sh
 ```
 
-This compares the built binary with the Registry binary and with cookiecutter 2.6.0, using the template commits in `tests/templates.txt`. When a template's hooks change, update the digests and steps in `src/scaffold.rs` and the commit in `tests/templates.txt` together.
+This compares the built binary with the Registry binary and with cookiecutter 2.6.0, using the template commits in `tests/templates.txt`. When a template's hooks change, or it needs another tag or filter, update `src/scaffold.rs` and the commit in `tests/templates.txt` together.

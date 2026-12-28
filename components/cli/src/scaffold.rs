@@ -5,11 +5,12 @@ use crate::{check, strict_json, validation};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -33,8 +34,20 @@ const POST_HOOKS: [(&str, &[&str]); 2] = [
 ];
 /// cookiecutter's date extension, the one tag that is not standard Jinja. The templates use it for the license year.
 const YEAR_TAG: &str = "{% now 'utc', '%Y' %}";
-const MAX_FILES: usize = 2000;
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+// Bounds for a template that is not what it claims to be. The published ones stay far below all of them: about 90 files,
+// 64 KiB in the largest file that is copied, 30 KiB in the largest that is rendered, and 70 tags.
+const MAX_ENTRIES: usize = 2000;
+const MAX_PATH: usize = 200;
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_TREE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SOURCE: usize = 64 * 1024;
+const MAX_RENDERED: usize = 256 * 1024;
+const MAX_VALUE: usize = 16 * 1024;
+const MAX_TAG: usize = 256;
+const MAX_TAGS: usize = 1000;
+const FUEL: u64 = 100_000;
+const MAX_PATTERNS: usize = 50;
+const MAX_PATTERN: usize = 100;
 
 fn refuse<T>(reason: impl Into<String>) -> Result<T> {
     Err(vec![reason.into()])
@@ -60,27 +73,51 @@ fn read(path: &Path) -> Result<(Vec<u8>, bool)> {
     }
 }
 
-fn walk(root: &Path, prefix: &str, tree: &mut Tree) -> Result<()> {
+/// A directory of the template itself. A symbolic link could lead outside, so it is refused.
+fn directory(template: &Path, name: &str) -> Result<PathBuf> {
+    let path = template.join(name);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(path),
+        Ok(_) => unsupported(&format!("{} is not a real directory", path.display())),
+        Err(error) => refuse(format!("TEMPLATE_UNAVAILABLE: {}: {error}", path.display())),
+    }
+}
+
+/// What `walk` has seen: directories and files, and the bytes in the files.
+#[derive(Default)]
+struct Seen {
+    entries: usize,
+    bytes: usize,
+}
+
+fn walk(root: &Path, prefix: &str, tree: &mut Tree, seen: &mut Seen) -> Result<()> {
     let directory = root.join(prefix);
-    let entries = fs::read_dir(&directory).and_then(Iterator::collect::<std::io::Result<Vec<_>>>);
-    let Ok(entries) = entries else {
-        return refuse(format!("TEMPLATE_UNAVAILABLE: {} cannot be read", directory.display()));
-    };
-    for entry in entries {
+    let unreadable = || vec![format!("TEMPLATE_UNAVAILABLE: {} cannot be read", directory.display())];
+    for entry in fs::read_dir(&directory).map_err(|_| unreadable())? {
+        let entry = entry.map_err(|_| unreadable())?;
+        seen.entries += 1;
+        if seen.entries > MAX_ENTRIES {
+            return unsupported("it has too many files");
+        }
         let Some(name) = entry.file_name().to_str().map(|name| format!("{prefix}{name}")) else {
             return unsupported("a file name is not UTF-8");
         };
         if name.contains('{') {
             return unsupported(&format!("the file name {name} is a template"));
         }
+        if name.len() > MAX_PATH {
+            return unsupported("a file path is too long");
+        }
+        // This is the type of the entry itself, so a link to a directory is not one.
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            walk(root, &format!("{name}/"), tree)?;
+            walk(root, &format!("{name}/"), tree, seen)?;
         } else {
             let contents = read(&entry.path())?;
+            seen.bytes += contents.0.len();
+            if seen.bytes > MAX_TREE_BYTES {
+                return unsupported("it is too large");
+            }
             tree.insert(name, contents);
-        }
-        if tree.len() > MAX_FILES {
-            return unsupported("it has too many files");
         }
     }
     Ok(())
@@ -91,13 +128,21 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 /// Python's fnmatch for patterns whose only special character is `*`, which also matches `/`.
+/// Taking the first place where each part fits is enough, so there is no backtracking.
 fn matches(pattern: &str, path: &str) -> bool {
-    match pattern.split_once('*') {
-        None => pattern == path,
-        Some((head, rest)) => path.strip_prefix(head).is_some_and(|tail| {
-            (0..=tail.len()).filter(|&at| tail.is_char_boundary(at)).any(|at| matches(rest, &tail[at..]))
-        }),
-    }
+    let Some((head, rest)) = pattern.split_once('*') else {
+        return pattern == path;
+    };
+    let (middle, last) = rest.rsplit_once('*').unwrap_or(("", rest));
+    let Some(mut path) = path.strip_prefix(head).and_then(|path| path.strip_suffix(last)) else {
+        return false;
+    };
+    middle.split('*').all(|part| {
+        path.find(part).is_some_and(|at| {
+            path = &path[at + part.len()..];
+            true
+        })
+    })
 }
 
 fn year() -> Result<i64> {
@@ -114,8 +159,18 @@ fn year() -> Result<i64> {
     }
 }
 
+type Rendered<T> = std::result::Result<T, minijinja::Error>;
+
+/// A chain of filters can grow a value exponentially.
+fn bounded(value: String) -> Rendered<String> {
+    if value.len() <= MAX_VALUE {
+        return Ok(value);
+    }
+    Err(minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "a value is too long"))
+}
+
 /// Jinja2's filter: ASCII only, with the HTML characters escaped. MiniJinja's own leaves other characters as they are.
-fn tojson(value: &minijinja::Value) -> std::result::Result<minijinja::Value, minijinja::Error> {
+fn tojson(value: &minijinja::Value) -> Rendered<minijinja::Value> {
     let json = serde_json::to_string(value).map_err(|error| {
         minijinja::Error::new(minijinja::ErrorKind::BadSerialization, error.to_string())
     })?;
@@ -129,27 +184,109 @@ fn tojson(value: &minijinja::Value) -> std::result::Result<minijinja::Value, min
             }
         }
     }
-    Ok(minijinja::Value::from_safe_string(escaped))
+    bounded(escaped).map(minijinja::Value::from_safe_string)
+}
+
+/// Refuses every source outside the small part of Jinja that the published templates use: `if`, `else`, `endif` and
+/// short expressions of names, strings, comparisons, `~` and filters. That leaves no loops, macros, arithmetic, includes
+/// or deep nesting, which could hang or crash the renderer. Returns the number of tags.
+fn simple(source: &str) -> std::result::Result<usize, &'static str> {
+    if source.len() > MAX_SOURCE {
+        return Err("it is too long");
+    }
+    let (mut rest, mut tags) = (source, 0);
+    while let Some(at) = rest.find('{') {
+        let tag = &rest.as_bytes()[at..];
+        let close = match tag.get(1) {
+            Some(b'{') => b'}',
+            Some(b'%') => b'%',
+            Some(b'#') => return Err("it has a template comment"),
+            _ => {
+                rest = &rest[at + 1..];
+                continue;
+            }
+        };
+        tags += 1;
+        let (mut quote, mut end) = (None, None);
+        for (index, &byte) in tag.iter().enumerate().take(MAX_TAG).skip(2) {
+            match (quote, byte) {
+                (_, b'\\') => return Err("a tag has a backslash"),
+                (Some(open), _) if byte == open => quote = None,
+                (Some(_), _) => {}
+                (None, b'"' | b'\'') => quote = Some(byte),
+                (None, _) if byte == close => {
+                    end = Some(index);
+                    break;
+                }
+                (None, _) if byte.is_ascii_alphanumeric() || b" _.|~=!(),-".contains(&byte) => {}
+                _ => return Err("a tag uses an operator that this fp does not know"),
+            }
+        }
+        let Some(end) = end.filter(|end| tag.get(end + 1) == Some(&b'}')) else {
+            return Err("a tag is too long or not closed");
+        };
+        // Only ASCII ends a tag, so these are character boundaries.
+        let body = rest[at + 2..at + end].trim_matches(['-', ' ']);
+        if close == b'%' && !matches!(body.split(' ').next(), Some("if" | "else" | "endif")) {
+            return Err("it has a tag other than if, else and endif");
+        }
+        rest = &rest[at + end + 2..];
+    }
+    Ok(tags)
+}
+
+/// Output that stops the rendering when it is too long.
+struct Output(Vec<u8>);
+
+impl Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.len() + bytes.len() > MAX_RENDERED {
+            return Err(io::Error::other("the result is too long"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 struct Renderer {
     environment: minijinja::Environment<'static>,
     year: String,
+    /// Tags seen in the whole template.
+    tags: Cell<usize>,
 }
 
 impl Renderer {
     fn new() -> Result<Self> {
-        let mut environment = minijinja::Environment::new();
+        // Without MiniJinja's own functions and filters, of which some build large values.
+        let mut environment = minijinja::Environment::empty();
         environment.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         environment.set_keep_trailing_newline(true);
+        environment.set_fuel(Some(FUEL));
         environment.add_filter("tojson", tojson);
-        Ok(Self { environment, year: year()?.to_string() })
+        environment.add_filter("lower", |value: String| bounded(value.to_lowercase()));
+        environment.add_filter("replace", |value: String, from: String, to: String| bounded(value.replace(&from, &to)));
+        Ok(Self { environment, year: year()?.to_string(), tags: Cell::new(0) })
     }
 
     fn render(&self, name: &str, source: &str, answers: &BTreeMap<String, String>) -> Result<String> {
+        let source = source.replace(YEAR_TAG, &self.year);
+        let tags = simple(&source).or_else(|reason| unsupported(&format!("{name} cannot be rendered: {reason}")))?;
+        self.tags.set(self.tags.get() + tags);
+        if self.tags.get() > MAX_TAGS {
+            return unsupported("it has too many tags");
+        }
+        let mut output = Output(Vec::new());
         self.environment
-            .render_str(&source.replace(YEAR_TAG, &self.year), minijinja::context! { cookiecutter => answers })
-            .or_else(|error| unsupported(&format!("{name} does not render: {error}")))
+            .template_from_str(&source)
+            .and_then(|template| {
+                template.render_captured_to(minijinja::context! { cookiecutter => answers }, &mut output).map(|_| ())
+            })
+            .or_else(|error| unsupported(&format!("{name} does not render: {error}")))?;
+        String::from_utf8(output.0).or_else(|_| unsupported(&format!("{name} does not render to text")))
     }
 }
 
@@ -251,8 +388,10 @@ fn finish(tree: &mut Tree, answers: &BTreeMap<String, String>, provider_removes:
 }
 
 fn render(template: &Path, given: &[(&str, &str)]) -> Result<(Tree, BTreeMap<String, String>)> {
-    let pre = read(&template.join("hooks/pre_gen_project.py"))?.0;
-    let post = sha256(&read(&template.join("hooks/post_gen_project.py"))?.0);
+    let hooks = directory(template, "hooks")?;
+    let project = directory(template, PROJECT)?;
+    let pre = read(&hooks.join("pre_gen_project.py"))?.0;
+    let post = sha256(&read(&hooks.join("post_gen_project.py"))?.0);
     let removes = POST_HOOKS.iter().find(|(known, _)| *known == post).map(|(_, removes)| *removes);
     let (true, Some(removes)) = (sha256(&pre) == PRE_HOOK, removes) else {
         return unsupported("its hooks are not the ones this fp knows, and fp does not run template code");
@@ -266,13 +405,15 @@ fn render(template: &Path, given: &[(&str, &str)]) -> Result<(Tree, BTreeMap<Str
         return unsupported("cookiecutter.json asks questions this fp does not know");
     }
     let raw: Vec<&str> = questions[RAW].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if raw.iter().any(|pattern| pattern.contains(['?', '[', '{'])) {
+    if raw.len() > MAX_PATTERNS
+        || raw.iter().any(|pattern| pattern.len() > MAX_PATTERN || pattern.contains(['?', '[', '{']))
+    {
         return unsupported("cookiecutter.json has a copy pattern this fp does not know");
     }
     let renderer = Renderer::new()?;
     let answers = answers(&questions, given, &renderer)?;
     let mut tree = Tree::new();
-    walk(&template.join(PROJECT), "", &mut tree)?;
+    walk(&project, "", &mut tree, &mut Seen::default())?;
     for (path, (contents, _)) in &mut tree {
         if raw.iter().any(|pattern| matches(pattern, path)) {
             continue;
@@ -286,9 +427,9 @@ fn render(template: &Path, given: &[(&str, &str)]) -> Result<(Tree, BTreeMap<Str
     Ok((tree, answers))
 }
 
-fn write(tree: &Tree, directory: &Path) -> std::io::Result<()> {
+/// Fills `directory`, which `create` has just made.
+fn write(tree: &Tree, directory: &Path) -> io::Result<()> {
     let folder = |path: &Path| fs::DirBuilder::new().recursive(true).mode(0o755).create(path);
-    folder(directory)?;
     for (path, (contents, executable)) in tree {
         let path = directory.join(path);
         if let Some(parent) = path.parent() {
@@ -317,8 +458,9 @@ pub fn create(template: &Path, into: &Path, given: &[(&str, &str)]) -> Result<St
         return refuse(format!("DESTINATION_UNAVAILABLE: {} is not a directory", into.display()));
     }
     let partial = into.join(format!(".{slug}.fp-{}", std::process::id()));
-    if fs::symlink_metadata(&partial).is_ok() {
-        return refuse(format!("DESTINATION_EXISTS: remove {} first", partial.display()));
+    // Not recursive: that would accept a link or a directory that someone else put there.
+    if let Err(error) = fs::DirBuilder::new().mode(0o755).create(&partial) {
+        return refuse(format!("DESTINATION_UNAVAILABLE: {} cannot be created: {error}", partial.display()));
     }
     if let Err(error) = write(&tree, &partial).and_then(|()| fs::rename(&partial, &target)) {
         let _ = fs::remove_dir_all(&partial);
@@ -337,7 +479,35 @@ pub fn create(template: &Path, into: &Path, given: &[(&str, &str)]) -> Result<St
 
 #[cfg(test)]
 mod tests {
-    use super::matches;
+    use super::{MAX_SOURCE, Renderer, matches, simple};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn only_the_published_part_of_jinja_is_rendered() {
+        for source in ["${array[@]} {x} {", "{{ a.b | replace(' ', '-') }}", "{%- if a == \"}}\" -%}x{% else %}y{%- endif %}"] {
+            assert!(simple(source).is_ok(), "{source}");
+        }
+        for source in [
+            "{% for a in b %}{% endfor %}", "{% raw %}", "{%+ if 1 %}", "{% set a = 1 %}", "{# a #}", "${#array[@]}", "{{ 1+1 }}", "{{ 'a' * 9 }}",
+            "{{ [1] }}", "{{ '\\'' }}", "{{ a", "{{ a }", "{{ 'a }}", "{%", "{{",
+        ] {
+            assert!(simple(source).is_err(), "{source}");
+        }
+        assert!(simple(&"x".repeat(MAX_SOURCE + 1)).is_err());
+        assert!(simple(&format!("{{{{ {} }}}}", "a~".repeat(200))).is_err());
+    }
+
+    #[test]
+    fn growing_values_and_output_are_stopped() {
+        let renderer = Renderer::new().unwrap();
+        let answers = BTreeMap::from([("a".to_owned(), "x".repeat(10_000))]);
+        assert!(renderer.render("file", "{{ cookiecutter.a|lower }}", &answers).is_ok());
+        for source in ["{{ cookiecutter.a|replace('x','xxx') }}".to_owned(), format!("{{{{ '\"'{} }}}}", "|tojson".repeat(30)),
+            "{{ cookiecutter.a }}".repeat(100), "{{ '' }}".repeat(1100)]
+        {
+            assert!(renderer.render("file", &source, &answers).is_err(), "{source}");
+        }
+    }
 
     #[test]
     fn copy_patterns_match_like_fnmatch() {
@@ -348,6 +518,11 @@ mod tests {
             ("contracts/*.json", "contracts/README.md", false),
             ("tests/compat.sh", "tests/compat.sh", true),
             ("tests/compat.sh", "tests/compat.sh.bak", false),
+            ("a*b*c", "a-b-b-c", true),
+            ("a*b*c", "a-c-b", false),
+            ("a*a", "a", false),
+            ("*é*", "café", true),
+            ("**", "", true),
         ] {
             assert_eq!(matches(pattern, path), expected, "{pattern} {path}");
         }

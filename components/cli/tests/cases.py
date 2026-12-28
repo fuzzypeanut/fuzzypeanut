@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -91,12 +92,36 @@ def questions(root, change):
     path.write_text(json.dumps(value))
 
 
+def linked(directory):
+    outside = Path(tempfile.mkdtemp(dir=work)) / "outside"
+    shutil.move(directory, outside)
+    (outside / "secret.key").write_text("OUTSIDE")
+    directory.symlink_to(outside)
+
+
+def readme(text):
+    return lambda root, project: (project / "README.md").write_text(text)
+
+
 for label, change, code in (
     ("a changed post hook", lambda root, project: append(root / "hooks/post_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
     ("a changed pre hook", lambda root, project: append(root / "hooks/pre_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
     ("a missing hook", lambda root, project: (root / "hooks/pre_gen_project.py").unlink(), "TEMPLATE_UNAVAILABLE"),
     ("a symbolic link", lambda root, project: (project / "link").symlink_to("/etc/passwd"), "TEMPLATE_UNSUPPORTED"),
     ("a linked directory", lambda root, project: (project / "link").symlink_to("/etc"), "TEMPLATE_UNSUPPORTED"),
+    ("a linked project directory", lambda root, project: linked(project), "TEMPLATE_UNSUPPORTED"),
+    ("a linked hooks directory", lambda root, project: linked(root / "hooks"), "TEMPLATE_UNSUPPORTED"),
+    ("nested loops", readme("{% for a in range(9999) %}{% for b in range(9999) %}{% endfor %}{% endfor %}"), "TEMPLATE_UNSUPPORTED"),
+    ("a long operator chain", readme("{{ 1" + "~1" * 30000 + " }}"), "TEMPLATE_UNSUPPORTED"),
+    ("a long filter chain", readme("{{ 1" + "|lower" * 10000 + " }}"), "TEMPLATE_UNSUPPORTED"),
+    ("a deep expression", readme("{{ " + "(" * 30000 + "1" + ")" * 30000 + " }}"), "TEMPLATE_UNSUPPORTED"),
+    ("deep blocks", readme("{% if 1 %}" * 900 + "{% endif %}" * 900), "TEMPLATE_UNSUPPORTED"),
+    ("a macro", readme("{% macro f() %}{{ f() }}{% endmacro %}{{ f() }}"), "TEMPLATE_UNSUPPORTED"),
+    ("a value that grows", readme("{{ 'aa'" + "|replace('a','aaaaaa')" * 9 + " }}"), "TEMPLATE_UNSUPPORTED"),
+    ("a large source", readme("x" * 70000), "TEMPLATE_UNSUPPORTED"),
+    ("a large file", lambda root, project: (project / "compat/large").write_bytes(b"x" * 1100000), "TEMPLATE_UNSUPPORTED"),
+    ("too many files", lambda root, project: [(project / f"compat/{index}").touch() for index in range(2001)], "TEMPLATE_UNSUPPORTED"),
+    ("a long copy pattern", lambda root, project: questions(root, lambda value: value["_copy_without_render"].append("*a" * 60)), "TEMPLATE_UNSUPPORTED"),
     ("a new question", lambda root, project: questions(root, lambda value: value.update(colour="red")), "TEMPLATE_UNSUPPORTED"),
     ("an undefined variable", lambda root, project: append(project / "README.md", "{{ cookiecutter.missing }}"), "TEMPLATE_UNSUPPORTED"),
     ("another tag", lambda root, project: append(project / "README.md", "{% include '/etc/passwd' %}"), "TEMPLATE_UNSUPPORTED"),
@@ -115,6 +140,17 @@ for existing in ("directory", "file", "dangling link"):
     result = run(FP, "plugin", "new", "--template", TEMPLATES / "rust", "--into", into)
     assert result.returncode == 1 and "DESTINATION_EXISTS" in result.stderr, result
     assert [path.name for path in into.iterdir()] == ["hello-world"] and (existing != "directory" or not list(target.iterdir()))
+# A pattern with many stars is allowed, and must not take exponential time.
+starred = template(lambda root, project: (questions(root, lambda value: value["_copy_without_render"].insert(0, "*a" * 14 + "*b")),
+                                          (project / ("a" * 190)).touch()))
+into = Path(tempfile.mkdtemp(dir=work))
+assert run(FP, "plugin", "new", "--template", starred, "--into", into).returncode == 0
+# A link planted at the temporary name, which holds the process ID.
+into, outside = Path(tempfile.mkdtemp(dir=work)), Path(tempfile.mkdtemp(dir=work))
+result = subprocess.run([FP, "plugin", "new", "--template", TEMPLATES / "rust", "--into", into], capture_output=True, text=True,
+                        timeout=60, preexec_fn=lambda: os.symlink(outside, into / f".hello-world.fp-{os.getpid()}"))
+assert result.returncode == 1 and "DESTINATION_UNAVAILABLE" in result.stderr, result
+assert not list(outside.iterdir()) and [path.is_symlink() for path in into.iterdir()] == [True]
 readonly = Path(tempfile.mkdtemp(dir=work))
 readonly.chmod(0o555)
 for into in (readonly, work / "absent", "/fp"):
@@ -232,6 +268,20 @@ for label, value, alter in (
 ):
     result = validate(value, alter)
     assert result.returncode == 1 and "ARTIFACT_MISMATCH: /api.openapi.json" in result.stderr, (label, result)
+nested = change(base, ["registrations", "routes", 0, "contract", "path"], "/contracts/api.openapi.json")
+
+
+def linked_parent(project):
+    outside = Path(tempfile.mkdtemp(dir=work))
+    (outside / contract.name).write_text("OUTSIDE")
+    (project / "contracts").symlink_to(outside)
+
+
+result = validate(nested, linked_parent)
+assert result.returncode == 1 and "contracts is a symbolic link" in result.stderr, result
+assert hashlib.sha256(b"OUTSIDE").hexdigest() not in result.stderr
+result = validate(base, lambda project: (project / contract.name).write_text(" " * 1100000))
+assert result.returncode == 0 and "larger than 1 MiB" in result.stderr, result
 result = validate(base, lambda project: (project / contract.name).write_text("openapi: 3.1.0"))
 assert result.returncode == 0 and "warning: /api.openapi.json is not valid JSON" in result.stderr, result
 result = validate(change(base, ["settings"], None))
