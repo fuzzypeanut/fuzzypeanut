@@ -167,7 +167,8 @@ local history when a remote change overlaps earlier entries.
 Switching across all six native applications with this exact candidate is
 still outstanding. The disposable browser fixtures installed Presentations
 and exercised the application directory plus the return path to an existing
-deck. Presenter synchronization with session expiry, sustained enterprise
+deck. Presenter synchronization with session expiry on Restricted K3s ([Compose
+passed](verification-prd-0061-application.md#presenter-and-audience-windows)), sustained enterprise
 performance beyond the [PRD 0061 application
 gates](verification-prd-0061-application.md), accessibility, external PowerPoint and Impress fidelity, public
 redistribution, dependency advisories and production gates remain open.

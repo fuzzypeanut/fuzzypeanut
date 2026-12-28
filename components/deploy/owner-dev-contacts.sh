@@ -13,7 +13,7 @@ build_contacts() {
 
 install_contacts() {
     local org=owner-contacts request=owner-contacts-first actor image reference candidate generation
-    local postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    local postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     local contacts_image contacts_web_image
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && -f "$FP_SECRETS_DIR/calendar-complete" ]]
     [[ -f "$FP_SECRETS_DIR/app/client.pem" && ! -f "$FP_SECRETS_DIR/contacts-complete" ]]
@@ -51,7 +51,7 @@ install_contacts() {
 
 stage_contacts() {
     local contacts_image=$1 web_image=$2 image=$3 version=$4 artifact container
-    local postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    local postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     artifact=$(mktemp -d)
     container=$(docker create --network none "$web_image" /unused)
     docker cp "$container:/dist/main.js" "$artifact/main.js"

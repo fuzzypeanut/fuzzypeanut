@@ -32,8 +32,8 @@ release_channel=$(jq -er .channel "$official")
 release_notice=$(jq -er .notice "$official")
 official_registry=$(jq -er .registry "$official")
 image_registry=${FP_IMAGE_REGISTRY:-$official_registry}
-# ORAS 1.4.0, as in the release workflow (tools/distribution/release.sh): anonymous fetches by digest.
-oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+# ORAS 1.5.0, as in the release workflow (tools/distribution/release.sh): anonymous fetches by digest.
+oras_image=ghcr.io/oras-project/oras@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
 tree=${FP_MIRROR:-${FP_RELEASE_URL:-$(jq -er .source.url "$official")}}
 if [[ ! -d "$tree" && ! "$tree" =~ ^https://[^/?#]+/([^?#]*/)?$ ]]; then
     echo 'FP_MIRROR must be a directory or an https:// URL ending in /; so must FP_RELEASE_URL.' >&2

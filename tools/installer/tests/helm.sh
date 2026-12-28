@@ -93,7 +93,7 @@ for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 request=$(cat "$FP_HOME/state/request/spreadsheets")
 [[ -n "$request" ]]
 started=$(date +%s)
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 [[ "$(cat "$FP_HOME/state/request/spreadsheets")" == "$request" ]]
 pass "Helm resumed all ${#interruptions[@]} interrupted stages and reused the submitted Spreadsheets request"
 measure "Helm final resume after interrupted installs: $(( $(date +%s) - started )) s"
@@ -496,7 +496,7 @@ kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --repli
 selector="app.kubernetes.io/name in ($(IFS=,; echo "${recovery_services[*]}"))"
 for _ in $(seq 1 180); do [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]] && break; sleep 1; done
 [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]]
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=1 >/dev/null
 for service in "${recovery_services[@]}"; do

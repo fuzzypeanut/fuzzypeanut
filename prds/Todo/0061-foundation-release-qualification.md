@@ -14,7 +14,7 @@ PRDs 0001–0005, architecture and security contracts, verification records and 
 
 - Manual screen-reader verification is mandatory for release. Preserve keyboard, responsive widths, typography and zoom, theme, density, forced colors, reduced motion and broader accessibility requirements plus automated regressions.
 - Qualify native ARM64, complete deployment resource evidence, production failure and recovery, downstream Gateway/Shell/cache/subscription revocation, and the full production deployment and security gates on the applicable Compose and Helm targets.
-- Retain production vulnerability remediation and digest-scoped security obligations. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
+- Retain production vulnerability remediation and digest-scoped security obligations. The [register](../../docs/infrastructure-findings.md) lists the open findings of the infrastructure images by digest, and CI refuses unlisted ones; accepting any needs the owner. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
 
 ## Third-party notices and license bundles (owner direction, 2026-12-08)
 
@@ -65,7 +65,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
 - **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a restart of the K3s node.
-- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors.
+- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is merged but not pinned ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version on Restricted K3s too.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 

@@ -7,10 +7,12 @@
 //             browser each per application edit for FP_SUSTAIN_SECONDS, each loses its application route once, and
 //             the harness restarts the three workloads halfway. Every edit must reach every peer and storage
 //   reopen    the documents of the office phase open with their final content in a fresh browser
+//   presenter PRD 0016: signed-in presenter and audience windows stay in step through reloads and a workload restart, and
+//             both drop the presentation within five seconds when the session ends or access is withdrawn
 // Edits are typed in the editors. Latency runs from the last keystroke to the edit in a peer's page.
 import assert from 'node:assert/strict'
 import {createHmac, randomBytes, randomUUID} from 'node:crypto'
-import {access, readFile, writeFile} from 'node:fs/promises'
+import {access, readFile, rm, writeFile} from 'node:fs/promises'
 import {deflateSync} from 'node:zlib'
 import {chromium} from 'playwright-core'
 
@@ -906,4 +908,344 @@ async function reopen() {
   } finally { await browser.close() }
 }
 
-await {accounts: createAccounts, caldav, office, reopen}[phase]()
+// PRD 0002: the time from a committed revocation to its effect.
+const revocationLimit = 5000
+
+async function presenter() {
+  const browser = await chromium.launch({args: ['--no-sandbox', '--disable-dev-shm-usage']})
+  const everyone = await accounts()
+  const pageErrors = []
+  // The harness expires a member's sessions in Identity's database, or restarts the workload. It answers with the time before it acted.
+  const harness = async request => {
+    await rm('/state/presenter-answer', {force: true})
+    await writeFile('/state/presenter-request', request + '\n')
+    return eventually(async () => Number(/^(\d{13})\n$/.exec(await readFile('/state/presenter-answer', 'utf8'))[1]), 'the harness request ' + request, 120000)
+  }
+  const signIn = async (context, account) => {
+    await ok(await context.request.post(origin + '/api/v1/auth/local/login', {headers: {Origin: origin},
+      data: {login: account.login, password: account.password, code: await freshCode(account.key)}}), 'sign-in again')
+    await context.storageState({path: account.session})
+  }
+  const shape = (id, text, y) => ({id, x: 100, y, w: 400, h: 80, rotation: 0, opacity: 1, type: 'shape', shape: 'rect', fill: '#1a73e8',
+    stroke: {color: null, width: 1, dash: 'solid'}, text: {paragraphs: [{runs: [{text}]}], vAlign: 'top', insets: [8, 10, 8, 10], autofit: 'none',
+      wrap: true, defaults: {size: 18, color: '#ffffff', font: 'theme:body'}}})
+  /** One, Two (two animations), Skipped, Four and Five. Every slide and note has the word that must disappear. */
+  const deck = async (api, title) => {
+    const id = await created(api, 'presentations', title)
+    const read = name => api('GET', 'presentations', `/decks?id=${id}&part=${encodeURIComponent(name)}`)
+    const meta = await read('meta')
+    const source = {...await read('slide:' + meta.slideIds[0]), notes: 'Protected note', elements: [], animations: []}
+    const step = (name, elementId) => ({id: name, elementId, effect: 'fade', trigger: 'click', duration: 200, delay: 0})
+    const slides = [{id: 'one', elements: [shape('text-one', 'Protected one', 100)]},
+      {id: 'two', elements: [shape('text-two', 'Protected two', 100), shape('step-a', 'Protected A', 220), shape('step-b', 'Protected B', 340)],
+        transition: {type: 'fade', duration: 200}, animations: [step('a', 'step-a'), step('b', 'step-b')]},
+      {id: 'skipped', hidden: true, elements: [shape('text-skipped', 'Protected skipped', 100)]},
+      {id: 'four', elements: [shape('text-four', 'Protected four', 100)]},
+      {id: 'five', elements: [shape('text-five', 'Protected five', 100)]}].map(slide => ({...source, ...slide}))
+    const {revision} = await api('GET', 'presentations', '/decks?id=' + id)
+    await api('POST', 'presentations', '/decks', {operation: 'save', id, requestId: randomUUID(), slideCount: slides.length, parts: [
+      {key: 'slide:' + meta.slideIds[0], body: null}, {key: 'meta', body: {...meta, slideIds: slides.map(slide => slide.id)}},
+      ...slides.map(slide => ({key: 'slide:' + slide.id, body: slide}))]}, [200], {'If-Match': `"${revision}"`})
+    return id
+  }
+  const state = page => page.evaluate(() => {
+    const slide = document.querySelector('[data-testid=show-slide]')
+    const blank = document.querySelector('.fp-presentations .blank')
+    return {slide: slide?.dataset.slideId ?? null, blank: blank ? blank.classList.contains('white') ? 'white' : 'black' : null,
+      elements: [...slide?.querySelectorAll('[data-eid]') ?? []].filter(item => item.checkVisibility({visibilityProperty: true, opacityProperty: true}))
+        .map(item => item.dataset.eid).sort(), ended: !!document.querySelector('.fp-presentations .end')}
+  })
+  const at = (slide, elements = ['text-' + slide], other = {}) => ({slide, blank: null, elements, ended: false, ...other})
+  const both = (show, expected, what) => eventually(async () => {
+    for (const name of ['presenter', 'audience']) assert.deepEqual(await state(show[name]), expected, name)
+    return true
+  }, what, 5000)
+  const present = async page => {
+    await page.locator('[data-testid=app][data-ready=true]').waitFor({timeout: 60000})
+    await page.getByRole('button', {name: 'More presentation options'}).click()
+    await page.locator('.present-pop').getByText('Presenter view').click()
+    await page.locator('.show.presenter').waitFor()
+  }
+  /** Opens the audience window. After a reload the browser may use the one that is still open. */
+  const audience = async (page, open) => {
+    const popup = page.waitForEvent('popup', {timeout: open ? 3000 : 30000}).catch(() => null)
+    await page.getByTestId('open-audience').click()
+    const window = await popup ?? open
+    assert.ok(window, 'the audience window did not open')
+    await window.getByTestId('show-slide').waitFor({timeout: 60000})
+    return window
+  }
+  /** A member in a browser of their own, showing the presentation in two windows. */
+  const start = async (account, id) => {
+    const context = await newContext(browser, account)
+    context.on('page', page => page.on('pageerror', error => pageErrors.push(`${account.login}: ${error.message}`)))
+    // Records the synchronization messages of every window.
+    await context.addInitScript(() => {
+      window.messages = []
+      window.BroadcastChannel = class extends BroadcastChannel {
+        constructor(name) { super(name); this.addEventListener('message', event => window.messages.push(event.data)) }
+        postMessage(data) { window.messages.push({...data, sent: true}); super.postMessage(data) }
+      }
+    })
+    // An earlier run on this installation may have ended the session.
+    if (!(await context.request.get(origin + '/api/v1/session', {headers: {Origin: origin}})).ok()) await signIn(context, account)
+    const api = caller(context)
+    id ??= await deck(api, 'Presenter gate')
+    const page = await context.newPage()
+    await page.goto(appUrl('presentations', '/presentation/' + id))
+    await present(page)
+    const show = {id, api, context, account, presenter: page, audience: await audience(page),
+      next: () => page.getByTestId('presenter-next').click(), previous: () => page.getByTestId('presenter-prev').click(),
+      jump: (slide, options) => page.getByRole('button', {name: 'Go to slide ' + slide, exact: true}).click(options)}
+    await both(show, at('one'), 'both windows on the first slide')
+    return show
+  }
+  /** Both windows drop the presentation within the limit after `since` and do not show it again. */
+  const gone = async (show, since, what) => {
+    const hidden = page => page.evaluate(() => !document.querySelector('.fp-presentations [data-eid]') && !document.documentElement.outerHTML.includes('Protected'))
+      // The page is being replaced. Ask again.
+      .catch(() => false)
+    const times = await Promise.all(['presenter', 'audience'].map(async name => {
+      await eventually(() => hidden(show[name]), `${what}: the ${name} window without the presentation`, 30000)
+      return Date.now() - since
+    }))
+    measure(`${what}: presenter window ${times[0]} ms, audience window ${times[1]} ms`)
+    assert.ok(Math.max(...times) <= revocationLimit, `${what}: the presentation stayed for ${Math.max(...times)} ms`)
+    await sleep(3000)
+    for (const name of ['presenter', 'audience']) await eventually(() => hidden(show[name]), `${what}: the ${name} window stays without the presentation`, 5000)
+  }
+  /** What code in a window that was left open can still do with the member's browser. */
+  const refused = async show => {
+    // The harness's own route, not the platform, would refuse the write below.
+    await show.presenter.unroute('**/api/v1/plugins/org.fuzzypeanut.presentations/decks')
+    for (const name of ['presenter', 'audience']) {
+      const statuses = await show[name].evaluate(async ([organization, id, requestId]) => {
+        const call = (path, options = {}) => fetch('/api/v1/plugins/org.fuzzypeanut.presentations' + path, {...options,
+          headers: {'X-FP-Organization': organization, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID(), 'If-Match': '"2"'}}).then(answer => answer.status)
+        return [await call('/decks?id=' + id), await call(`/decks?id=${id}&part=slide%3Aone&at=2`),
+          await call('/decks', {method: 'POST', body: JSON.stringify({operation: 'save', id, requestId, title: 'Changed by a stale window', parts: []})})]
+      }, [organization, show.id, randomUUID()])
+      assert.ok(statuses.every(status => [401, 403, 404].includes(status)), `the ${name} window got ${statuses}`)
+    }
+  }
+  const title = show => show.api('GET', 'presentations', '/decks?id=' + show.id).then(item => item.title)
+  /** An edit that the service has not received when the session ends. */
+  const unsavedEdit = async show => {
+    await show.presenter.getByTestId('show-exit').click()
+    await eventually(() => show.audience.isClosed(), 'the end of the show closes the audience window')
+    await show.presenter.route('**/api/v1/plugins/org.fuzzypeanut.presentations/decks', route => route.request().method() === 'POST' ? route.abort() : route.continue())
+    const field = show.presenter.getByLabel('Presentation title')
+    await field.fill('Edited before the end')
+    await field.press('Enter')
+    await sleep(3000)
+    assert.equal(await title(show), 'Presenter gate')
+    await present(show.presenter)
+    show.audience = await audience(show.presenter)
+    await show.next()
+    await both(show, at('two'), 'the show with an unsaved edit')
+  }
+  /** The member signs in again, finds the unsaved edit and shows the presentation again. */
+  const again = async (show, edited) => {
+    await show.presenter.goto(appUrl('presentations', '/presentation/' + show.id))
+    if (edited) {
+      assert.equal(await title(show), 'Presenter gate', 'a stale window changed the presentation')
+      await show.presenter.getByRole('button', {name: 'Restore local draft'}).click({timeout: 60000})
+      await eventually(async () => await title(show) === 'Edited before the end', 'the unsaved edit in storage')
+    }
+    await present(show.presenter)
+    show.audience = await audience(show.presenter, show.audience.isClosed() ? undefined : show.audience)
+    await both(show, at('one'), 'the show after the session')
+    await show.next()
+    await both(show, at('two'), 'next after the session')
+  }
+
+  const [, owner, leaver, expiring, reset, withdrawn, viewer] = everyone
+  const cases = {
+    async 'P1 next, animation steps, back, jump, black screen and end'() {
+      const show = await start(owner)
+      await show.next(); await both(show, at('two'), 'next')
+      await show.next(); await both(show, at('two', ['step-a', 'text-two']), 'first animation step')
+      await show.next(); await both(show, at('two', ['step-a', 'step-b', 'text-two']), 'second animation step')
+      await show.previous(); await both(show, at('two', ['step-a', 'text-two']), 'a step back')
+      await show.next(); await show.next(); await both(show, at('four'), 'the skipped slide is passed')
+      await show.presenter.getByRole('button', {name: 'Black screen'}).click(); await both(show, at('four', undefined, {blank: 'black'}), 'black screen')
+      await show.presenter.getByRole('button', {name: 'Unblank'}).click(); await both(show, at('four'), 'unblank')
+      await show.audience.keyboard.press('ArrowLeft'); await both(show, at('two', ['step-a', 'step-b', 'text-two']), 'previous from the audience window')
+      await show.jump(5); await both(show, at('five'), 'jump')
+      await show.next(); await both(show, at('five', undefined, {ended: true}), 'end')
+    },
+    async 'P2 a reload of either window and a reopened audience window'() {
+      const show = await start(owner)
+      await show.next(); await show.next()
+      await show.presenter.getByRole('button', {name: 'Black screen'}).click()
+      const expected = at('two', ['step-a', 'text-two'], {blank: 'black'})
+      await both(show, expected, 'before the reload')
+      await show.audience.reload()
+      await show.audience.getByTestId('show-slide').waitFor({timeout: 60000}); await both(show, expected, 'after the audience window reloaded')
+      await show.audience.close()
+      show.audience = await audience(show.presenter); await both(show, expected, 'after the audience window was reopened')
+      await show.presenter.reload()
+      await show.presenter.locator('.show.presenter').waitFor({timeout: 60000}); await both(show, expected, 'after the presenter window reloaded')
+      await show.presenter.getByRole('button', {name: 'Unblank'}).click()
+      await show.next(); await both(show, at('two', ['step-a', 'step-b', 'text-two']), 'next')
+    },
+    async 'P3 the show runs on while the Presentations service is away, and through its restart'() {
+      const show = await start(owner)
+      const route = '**/api/v1/plugins/org.fuzzypeanut.presentations/**'
+      await show.context.route(route, request => request.abort('internetdisconnected'))
+      await show.next(); await both(show, at('two'), 'next while disconnected from the service')
+      await sleep(8000)
+      await show.next(); await both(show, at('two', ['step-a', 'text-two']), 'a step after eight seconds')
+      await show.context.unroute(route)
+      // On a busy host the Shell can miss its limit for confirming access meanwhile and reload a window. The show must then
+      // continue without the member starting it again.
+      const reloads = {presenter: 0, audience: 0}
+      for (const name of ['presenter', 'audience']) show[name].on('load', () => { reloads[name]++ })
+      const reach = (slide, expected, what) => eventually(async () => {
+        await show.jump(slide, {timeout: 2000})
+        return both(show, expected, what)
+      }, what, 60000)
+      const restarted = harness('restart')
+      for (const [slide, name] of [[5, 'five'], [4, 'four'], [1, 'one'], [5, 'five']]) { await reach(slide, at(name), 'jump during the restart'); await sleep(700) }
+      await restarted
+      await sleep(4000)
+      await reach(2, at('two'), 'jump after the restart')
+      measure(`page reloads by the Shell around the workload restart: ${JSON.stringify(reloads)}`)
+    },
+    async 'P4 a network interruption of 0.4 s does not stop the show'() {
+      const show = await start(owner)
+      for (let count = 0; count < 5; count++) {
+        await show.context.setOffline(true); await sleep(400); await show.context.setOffline(false)
+        await sleep(2300)
+      }
+      await show.next(); await both(show, at('two'), 'next after the interruptions')
+    },
+    async 'P5 without the network both windows close, and the show starts again when it is back'() {
+      const show = await start(owner)
+      const since = Date.now()
+      await show.context.setOffline(true)
+      await gone(show, since, 'network lost')
+      await show.context.setOffline(false)
+      await again(show, false)
+    },
+    async 'P6 sign-out in another tab'() {
+      const show = await start(leaver)
+      await unsavedEdit(show)
+      const tab = await show.context.newPage()
+      await tab.goto(origin)
+      const left = tab.waitForResponse(answer => answer.url().includes('/logout'))
+      await tab.getByRole('button', {name: 'Sign out', exact: true}).click()
+      assert.ok((await left).ok())
+      await gone(show, Date.now(), 'sign-out')
+      await refused(show)
+      await signIn(show.context, leaver)
+      await again(show, true)
+    },
+    async 'P7 session expiry'() {
+      const show = await start(expiring)
+      await unsavedEdit(show)
+      await gone(show, await harness('expire ' + expiring.id), 'session expiry')
+      await refused(show)
+      await signIn(show.context, expiring)
+      await again(show, true)
+    },
+    async 'P8 the administrator revokes the member\'s sessions with an authenticator reset'() {
+      const show = await start(reset)
+      const shell = await administrator(browser)
+      const [admin0] = everyone
+      const token = randomBytes(32).toString('base64url')
+      const code = await freshCode(admin0.key)
+      const answer = await shell.request.post(admin + '/api/v1/admin/accounts/authenticator-reset', {headers: {Origin: admin, 'Idempotency-Key': randomUUID()},
+        data: {login: admin0.login, password: admin0.password, code, accountId: reset.id, token}})
+      const since = Date.now()
+      await ok(answer, 'authenticator reset')
+      // The member gets new credentials whatever the checks find, so that the installation can be used again.
+      let failure
+      const enrollment = async (step, data) => ok(await show.context.request.post(`${admin}/api/v1/auth/local/enrollment/${step}`, {headers: {Origin: admin}, data}), 're-enrollment ' + step)
+      try {
+        await gone(show, since, 'session revocation')
+        await refused(show)
+      } catch (error) { failure = error }
+      const {seed, setupToken} = await enrollment('setup', {token})
+      Object.assign(reset, {key: seed, password: 'Foundation member ' + randomUUID()})
+      await enrollment('finish', {token, setupToken, login: reset.login, password: reset.password, code: totp(seed)})
+      await writeFile('/state/members.json', JSON.stringify(everyone.slice(1)), {mode: 0o600})
+      if (failure) throw failure
+      await signIn(show.context, reset)
+      await again(show, false)
+    },
+    async 'P9 the administrator withdraws the application'() {
+      const show = await start(withdrawn)
+      const shell = await administrator(browser)
+      await setMembership(shell, withdrawn.id, false)
+      try {
+        await gone(show, Date.now(), 'application access withdrawn')
+        await refused(show)
+      } finally { await setMembership(shell, withdrawn.id, true) }
+      await again(show, false)
+    },
+    async 'P10 the owner withdraws the share during a viewer\'s show'() {
+      const context = await newContext(browser, owner)
+      const id = await deck(caller(context), 'Presenter gate')
+      const grant = role => caller(context)('POST', 'presentations', '/decks', {operation: 'share', id, requestId: randomUUID(), grant: {recipient: viewer.id, role}}, [200])
+      await grant('viewer')
+      const show = await start(viewer, id)
+      await grant('revoked')
+      await gone(show, Date.now(), 'share withdrawn')
+      await refused(show)
+      await context.close()
+    },
+    async 'P11 another member and another organization receive nothing'() {
+      const show = await start(owner)
+      const grant = role => show.api('POST', 'presentations', '/decks', {operation: 'share', id: show.id, requestId: randomUUID(), grant: {recipient: viewer.id, role}}, [200])
+      const other = await newContext(browser, viewer)
+      const page = await other.newPage()
+      await page.addInitScript(() => {
+        window.received = []
+        window.BroadcastChannel = class extends BroadcastChannel { constructor(name) { super(name); this.addEventListener('message', event => window.received.push(event.data)) } }
+      })
+      // The complete address of the audience window, first without and then with access to the presentation.
+      await page.goto(show.audience.url())
+      await page.getByText('The presentation could not be opened.').waitFor({timeout: 60000})
+      await grant('viewer')
+      await page.reload()
+      await page.getByTestId('show-slide').waitFor({timeout: 60000})
+      await show.next(); await both(show, at('two'), 'next')
+      await page.keyboard.press('ArrowRight')
+      await sleep(1000)
+      assert.deepEqual(await state(page), at('one'), 'another member follows the show')
+      assert.deepEqual(await page.evaluate(() => window.received), [])
+      await both(show, at('two'), 'another member steers the show')
+      const messages = JSON.stringify([await show.presenter.evaluate(() => window.messages), await show.audience.evaluate(() => window.messages)])
+      assert.ok(messages.includes('"state"') && !/Protected|Presenter gate/.test(messages), 'the messages carry content')
+      const elsewhere = await show.context.newPage()
+      await elsewhere.goto(show.audience.url().replace(`/apps/${organization}/`, '/apps/elsewhere/'))
+      await sleep(5000)
+      assert.ok(!(await elsewhere.content()).includes('Protected'), 'another organization shows the presentation')
+      assert.deepEqual(await elsewhere.evaluate(() => window.messages), [])
+      await ok(await show.context.request.get(`${origin}/api/v1/plugins/org.fuzzypeanut.presentations/decks?id=${show.id}`,
+        {headers: {...headers, 'X-FP-Organization': 'elsewhere'}}), 'another organization', [401, 403, 404])
+      await grant('revoked')
+      await other.close()
+    },
+  }
+  const failures = []
+  const chosen = process.env.FP_PRESENTER_CASES?.split(' ').filter(Boolean)
+  try {
+    for (const [name, run] of Object.entries(cases)) {
+      if (chosen?.length && !chosen.includes(name.split(' ')[0])) continue
+      try { await run(); pass(name) } catch (error) {
+        failures.push(name)
+        console.log(`FAIL ${name}: ${error.message}`)
+        for (const [index, page] of browser.contexts().flatMap(context => context.pages()).entries()) {
+          await page.screenshot({path: `/evidence/presenter-${name.split(' ')[0]}-${index}.png`, timeout: 5000}).catch(() => {})
+        }
+      }
+      await Promise.all(browser.contexts().map(context => context.close()))
+    }
+    assert.deepEqual(pageErrors, [], 'page errors')
+    assert.deepEqual(failures, [], 'failed cases')
+  } finally { await browser.close() }
+}
+
+await {accounts: createAccounts, caldav, office, reopen, presenter}[phase]()
