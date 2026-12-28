@@ -6,7 +6,7 @@
 //   reflow-page          the page scrolls sideways at 320 CSS pixels (WCAG 1.4.10)
 //   reflow-clipped       at that width a control lies outside the page where no scrolling reaches it
 //   keyboard-unreachable Tab never reaches a visible, enabled control (2.1.1)
-//   keyboard-trap        Tab, and Escape then Tab, leave the focus on the same element (2.1.2)
+//   keyboard-trap        Tab, and Escape then Tab, leave the focus on the same element, or in a ring of the last controls (2.1.2)
 //   keyboard-escape      only Escape then Tab leaves the element, and its accessible description does not say so (2.1.2)
 //   focus-visible        nothing about a focused control changes (2.4.7)
 //   focus-offscreen      at 320 CSS pixels a closed drawer beside the page keeps its controls in the tab order (2.4.7)
@@ -222,6 +222,7 @@ export function install(exempt) {
         && !within(item, at => at.inert))
       return {found, none: !element, known, same, left: left.length, inside: !element || walk.scope === document || within(element, at => at === walk.scope),
         at: element ? describe(element) : null,
+        start: !!element && element === walk.list.find(visible),
         advised: !!element && advised(element),
         // These have several tab stops of their own: month, day and year, or play, volume and position.
         parts: !!element?.matches('input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], audio, video'), exempt: !!element && exempted(element)}
@@ -234,7 +235,7 @@ export function install(exempt) {
       following[0]?.focus({focusVisible: true})
       return {found: [finding(rule, element)], moved: following.length > 0}
     },
-    // Shift+Tab stayed here, and the element names no other way out.
+    // The focus stayed here, or in a ring around here, and the element names no other way out.
     held() {
       return [finding('keyboard-trap', walk.last)]
     },
@@ -381,12 +382,16 @@ export async function audit() {
     add(state.found)
     // Popups that open on focus add stops of their own, so only a longer row of known controls means a full circle.
     let circling = 0
-    // One press more after the last control: it can be a trap too. A single control only gets the focus back.
-    let more = start.controls > 1 ? 1 : 0
-    for (let press = 0; press < start.controls * 3 + 80 && (state.left || more-- > 0) && circling < 15; press++) {
+    // After the last control the focus must leave: to the browser, out of the dialog or back to the first control.
+    // Otherwise the last controls are a trap, alone or as a ring. A single control only gets the focus back.
+    let left = start.controls < 2
+    let trapped = false
+    let more = start.controls + 20
+    for (let press = 0; press < start.controls * 4 + 100 && (state.left ? circling < 15 : !left && more-- > 0); press++) {
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
+      if (!state.left && (state.none || state.start || !state.inside)) { left = true; continue }
       // A canvas moves its own selection with Tab, and may pass the focus on after the last object.
       for (let part = 0; state.same && (state.parts || state.exempt) && part < 40; part++) {
         await page.keyboard.press('Tab')
@@ -408,10 +413,11 @@ export async function audit() {
       }
       const stuck = await page.evaluate(() => window.fpAccessibility.stuck('keyboard-trap'))
       add(stuck.found)
-      if (!stuck.moved) break
+      if (!stuck.moved) { trapped = true; break }
       state = await step(page)
       add(state.found)
     }
+    if (!state.left && !left && !trapped) add(await page.evaluate(() => window.fpAccessibility.held()))
     // What lies after a trap can still be reached backwards, from the end of the page.
     if (state.left && await page.evaluate(() => window.fpAccessibility.end())) {
       state = await step(page)
@@ -556,6 +562,8 @@ export async function selfTest(browser) {
     const {visit, result} = await audit()
     await visit(page, 'Self test', [
       {view: 'page', open},
+      {view: 'ring', open: target => target.setContent(document.replace(/<main>[^]*<\/main>/, '<main><h1>Ring</h1><button>One</button><button id="two">Two</button>'
+        + '<button>Three</button><button onkeydown="if (event.key === \'Tab\' && !event.shiftKey) { event.preventDefault(); two.focus() }">Four</button></main>'))},
       {view: 'loose', open, opener: target => target.locator('#mouse'), dialog: target => target.locator('#loose')},
       {view: 'lost', open, opener: target => target.locator('#native'), dialog: target => target.locator('#lost')},
       {view: 'beside', open, opener: target => target.locator('#beside-open'), dialog: target => target.locator('#beside'), modal: false},
@@ -564,6 +572,7 @@ export async function selfTest(browser) {
     assert.deepEqual(result.problems, [])
     assert.deepEqual(defects.filter(rule => !found.has(rule)), [], 'the checks missed defects made for them')
     assert.ok(result.findings.some(item => item.view === 'beside' && item.rule === 'keyboard-trap'), 'the walk of a dialog that is not modal missed its trap')
+    assert.ok(result.findings.some(item => item.view === 'ring' && item.rule === 'keyboard-trap'), 'the walk missed a ring of the last controls')
     assert.ok(result.findings.some(item => item.theme === 'dark' && item.rule === 'focus-visible'), 'the focus was not checked in the dark theme')
   } finally {
     await context.close()
