@@ -44,7 +44,7 @@ Example: an organization requires at least 30 days of trash retention, then the 
 
 - A level can't save a minimum above its own maximum, or a new limit outside the range it inherits. The write is refused with `LIMIT_CONFLICT` and the allowed range.
 - A higher level can save a limit that conflicts with a lower one. The write is first refused with `LIMIT_CONFIRMATION_REQUIRED` and the affected organizations, and succeeds only when repeated with confirmation. The affected organization's administrators then see that their limit is overridden, and by which level.
-- An application that deletes content must treat the changed range as a new limit, with its usual warning and delay. In Files that is [F-3](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md).
+- An application that deletes content must treat the changed range as a new limit, with its usual warning and delay. In Files that is [F-3](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md).
 
 ## Administrator diagnosis
 
@@ -114,14 +114,14 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | Application | PRD | First use |
 | --- | --- | --- |
 | Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) | Blocked senders |
-| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) | Retention limits |
+| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md) | Retention limits |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md) | Organization-wide address books |
 | Calendar | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0070-calendar-settings-levels.md) | Working hours |
-| Documents, Spreadsheets and Presentations | [0071](0071-office-settings-levels.md) | Default page size |
+| Documents, Spreadsheets and Presentations | [0071](../Done/0071-office-settings-levels.md) | Default page size |
 
 ## Progress by requirement
 
-State of the main branches on 2026-12-27. "Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell. The platform part of every requirement except S-2 is on main.
+State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://github.com/fuzzypeanut/files/pull/26)) included. "Platform" is this repository: contracts, SDKs, Registry, Gateway, Authorization, Audit and Shell. The platform part of every requirement except S-2 is on main.
 
 **Met:** S-7, S-12 and S-13. They need nothing from the applications. **Met as proposed:** the platform part of S-9, which waits for the owner's confirmation.
 
@@ -130,20 +130,20 @@ State of the main branches on 2026-12-27. "Platform" is this repository: contrac
 | ID | On main in the platform | Open |
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests | Contacts has no declaration |
-| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It needs Contacts' declaration, and suite pins to releases that declare settings: today only the pinned Files does |
-| S-3 | Contract, fixtures and generated SDK types. Calendar and the three Office editors check their answers against the contract | Contacts, Files and Mail. Removal of application configuration v1 follows S-2 |
-| S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar and Documents store and enforce all three levels, Spreadsheets and Presentations their personal settings | Contacts, Files and Mail |
-| S-5 | Three separate grants, checked by Authorization and by the Gateway on every request. Calendar and the Office editors check them in the service too | Contacts, Files and Mail |
-| S-6 | Server, Organization and Personal settings pages on both origins | Check in each application that its own screen shows the same values |
+| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It is written on `finish/0066-require-settings` and waits for Contacts' declaration and for suite pins to releases that declare settings |
+| S-3 | Contract, fixtures and generated SDK types. Calendar, Files and the three Office editors check their answers against the contract | Contacts and Mail. Removal of application configuration v1 follows S-2 |
+| S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Documents and Files store and enforce all three levels, Spreadsheets and Presentations their personal settings | Contacts and Mail |
+| S-5 | Three separate grants, checked by Authorization and by the Gateway on every request. Calendar, Files and the Office editors check them in the service too | Contacts and Mail |
+| S-6 | Server, Organization and Personal settings pages on both origins. The screens of Calendar, Files and the Office editors read and write the same stored values as those pages | Contacts and Mail |
 | S-7 | Sources, locks and limits in the editors | None |
-| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar and the Office editors answer the diagnosis route | Contacts, Files and Mail. No application on main declares a test yet; Mail's is in progress |
-| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*) | The owner's confirmation. An application with its own personal settings screen states there that administrators can view it |
-| S-10 | Core settings and the open personal editor within 5 seconds | A timed test in every application, including background work. None has one yet |
-| S-11 | Gateway and Authorization scoping. Documents keeps one account's settings apart in two organizations | The same test in the other applications. Calendar serves one organization for each deployment and refuses any other |
+| S-8 | Diagnosis route and view, and an application's own test. The Gateway refuses a private value from an application. Calendar, Files and the Office editors answer the diagnosis route | Contacts and Mail. No application on main declares a test yet; Mail's is in progress |
+| S-9 | Audit receipt before disclosure, and the member's own history (*proposed*). Files settings states that administrators can view these settings | The owner's confirmation. The same statement in the personal settings screens of Calendar (written on `finish/0066-adoption`), Contacts and Mail. The Office editors have no such screen |
+| S-10 | Core settings and the open personal editor within 5 seconds. Files times requests and a running cleanup pass | A timed test in Calendar and the Office editors (written on `finish/0066-adoption` in each repository), Contacts and Mail |
+| S-11 | Gateway and Authorization scoping. Documents and Files keep one account's settings apart in two organizations. Calendar, Spreadsheets and Presentations serve one organization for each deployment and refuse any other | Contacts and Mail |
 | S-12 | Rust, TypeScript and Python SDKs, shared vectors, and an example in all three templates | None |
 | S-13 | One organization, then two, with the inherited values listed first | None |
-| S-14 | Inherited values without other organizations, including the raw response. Calendar and the Office editors supply the inherited values | Contacts, Files and Mail |
-| S-15 | Shared vectors, both refusals, the confirmation and the notice | Files and Mail, which have the settings with limits, apply them in their transaction |
+| S-14 | Inherited values without other organizations, including the raw response. Calendar, Files and the Office editors supply the inherited values | Contacts and Mail |
+| S-15 | Shared vectors, both refusals, the confirmation and the notice. Files applies them in its transaction | Mail |
 
 ### Applications
 
@@ -153,7 +153,7 @@ State of the main branches on 2026-12-27. "Platform" is this repository: contrac
 | Documents | [0071](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0071-documents-settings.md), done | Yes | No |
 | Spreadsheets | [0071](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0071-spreadsheets-settings.md), done | Yes | No |
 | Presentations | [0071](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0071-presentations-settings.md), done | Yes | No |
-| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md), in progress | Personal settings only | Personal settings only |
+| Files | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0068-files-settings-levels.md), done | Yes | Personal settings only |
 | Mail | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md), in progress | Yes | No |
 | Contacts | [0069](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0069-contacts-settings-levels.md), in progress | No | No |
 
