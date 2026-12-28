@@ -23,7 +23,10 @@ cleanup() {
     if [[ $status != 0 && $target == helm ]]; then
         { kubectl get pods -A -o wide; kubectl get events -A --sort-by=.lastTimestamp | tail -30; kubectl -n fuzzypeanut-system logs deployment/storage --tail 5; } >&2 || true
     fi
-    docker rm -f -v "$project-k3s" "$project-postgres" "$project-storage" "$project-app" "$project-controller" "$project-foreign" >/dev/null 2>&1 || true
+    if [[ $status != 0 && $target == compose ]]; then
+        { docker logs --tail 5 "$project-storage"; docker logs --tail 15 "$project-postgres"; cat "$work/out"; } >&2 || true
+    fi
+    docker rm -f -v "$project-k3s" "$project-postgres" "$project-storage" "$project-app" "$project-controller" "$project-foreign" "$project-migration" >/dev/null 2>&1 || true
     docker volume rm "${project}_storage-data" "${project}_secrets" >/dev/null 2>&1 || true
     docker network rm "${project}_postgres" >/dev/null 2>&1 || true
     docker run --rm --network none -v "$work:/work" --entrypoint sh "$postgres_image" -ec 'find /work -mindepth 1 -delete' || true
@@ -40,17 +43,19 @@ echo package >"$home/runtime/packages/0123"
 cat >"$work/scripts/storage" <<'SCRIPT'
 sql() { psql -X -q -At -v ON_ERROR_STOP=1 -h postgres -U postgres -d "$1" -c "$2"; }
 until sql files 'SELECT 1 FROM blob LIMIT 1' >/dev/null 2>&1 || [ -e /data/stop ]; do sleep 0.2; done
+# A connection that was being opened when a long pause began is refused after it.
+keep() { until sql files "$1"; do sleep 0.2; done; }
 i=0
 while [ ! -e /data/stop ]; do
     i=$((i + 1))
     mkdir -p "/data/blobs/$i"
     echo "$i" >"/data/blobs/$i/chunk"
-    sql files "INSERT INTO blob VALUES ($i, 'chunk')" || exit 1
+    keep "INSERT INTO blob VALUES ($i, 'chunk') ON CONFLICT DO NOTHING"
     cp "/data/blobs/$i/chunk" "/data/blobs/$i/object"
-    sql files "UPDATE blob SET layout='object' WHERE id=$i" || exit 1
+    keep "UPDATE blob SET layout='object' WHERE id=$i"
     rm "/data/blobs/$i/chunk"
     if [ $i -gt 15 ]; then
-        sql files "DELETE FROM blob WHERE id=$((i - 15))" || exit 1
+        keep "DELETE FROM blob WHERE id=$((i - 15))"
         rm -r "/data/blobs/$((i - 15))"
     fi
 done
@@ -84,13 +89,14 @@ schema="CREATE DATABASE a_grants; CREATE DATABASE files;
 \\c a_grants
 CREATE TABLE granted (id int);
 \\c files
+CREATE TABLE held (id int);
 CREATE TABLE link (id int); INSERT INTO link VALUES (0);
 CREATE TABLE blob (id int PRIMARY KEY, layout text); INSERT INTO blob VALUES (0, 'chunk'), (-1, 'chunk');
 \\c a_grants
 INSERT INTO granted VALUES (0);"
 
 # The installer's steps with stand-ins for what they reach in a complete installation. HOOK runs while the services
-# should be paused.
+# should be paused, LATER when they run again and before the databases are written.
 cat >"$work/suite.sh" <<'DRIVER'
 set -euo pipefail
 umask 077
@@ -116,12 +122,26 @@ if [[ $target == helm ]]; then
     ensure_cluster() { :; }
     release() { :; }
 fi
-eval "installer_$(declare -f dump_database)"
-dump_database() {
-    installer_dump_database "$@"
-    touch "$work/copying"
-    eval "$HOOK"
-}
+if declare -F start_dump >/dev/null; then
+    eval "installer_$(declare -f start_dump)"
+    start_dump() {
+        installer_start_dump "$@" || return
+        touch "$work/copying"
+        eval "$HOOK"
+    }
+    eval "installer_$(declare -f finish_dump)"
+    finish_dump() {
+        touch "$work/writing"
+        eval "${LATER:-:}"
+        installer_finish_dump
+    }
+else
+    eval "installer_$(declare -f dump_database)"
+    dump_database() {
+        installer_dump_database "$@"
+        eval "$HOOK"
+    }
+fi
 if [[ -n "${SLOW_PAUSE:-}" ]]; then
     eval "installer_$(declare -f pause_writers)"
     pause_writers() { installer_pause_writers; sleep "$SLOW_PAUSE"; }
@@ -155,6 +175,11 @@ if [[ $target == compose ]]; then
     in_storage() { docker exec -i "$project-storage" "$@"; }
     states() { docker inspect --format '{{.State.Status}}' "$project-storage" "$project-app" "$project-controller" "$project-foreign" | paste -sd' '; }
     all_running='running running running running'
+    # The migration of an application, as the controller runs it.
+    migration() {
+        if [[ $1 == start ]]; then container migration --label fuzzypeanut.io/migration=fixture --network "${project}_postgres" --entrypoint sleep "$postgres_image" 86400
+        else docker rm -f "$project-migration" >/dev/null; fi
+    }
     starts() { docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' "$project-storage" "$project-app"; }
     stop_app() { docker rm -f "$project-app" >/dev/null; }
 else
@@ -216,6 +241,13 @@ else
             while read -r id; do awk -v id="$id" '$1 == id { print tolower($3) }' <<<"$tasks"; done | paste -sd' '
     }
     all_running='running running running running'
+    migration() {
+        if [[ $1 == start ]]; then
+            kubectl -n fp-workloads run migration --image "docker.io/library/$postgres_image" --restart Never \
+                --labels fuzzypeanut.io/migration=fixture,fuzzypeanut.io/installation=fixture --command -- sleep 86400 >/dev/null
+            kubectl -n fp-workloads wait --for=condition=Ready pod/migration --timeout=120s >/dev/null
+        else kubectl -n fp-workloads delete pod migration --now >/dev/null; fi
+    }
     starts() {
         { kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/name=storage -o json; kubectl -n fp-workloads get pods -o json; } |
             jq -r '.items[] | .metadata.name + (.status.containerStatuses[] | " \(.containerID) \(.restartCount)")'
@@ -226,6 +258,7 @@ for _ in $(seq 1 90); do sql -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; do
 sql <<<"$schema"
 
 written() { sql -d files -c 'SELECT (SELECT max(id) FROM blob) + (SELECT max(id) FROM link)'; }
+sessions() { sql -c "SELECT count(*) FROM pg_stat_activity WHERE query LIKE '%pg_export_snapshot%' AND pid <> pg_backend_pid()"; }
 progress() {
     local before now
     before=$(written)
@@ -244,9 +277,15 @@ for _ in $(seq 1 120); do (($(written) > 60)) && break; sleep 1; done
 running 'before the backup'
 
 hook='sleep 4; { docker inspect --format "{{.State.Status}}" "$project-foreign" 2>/dev/null || true; } >"$work/foreign"'
-drive backup "$work/backup"
+# The services write on for some seconds before the databases are written, and nothing may empty or alter a table.
+export -f sql written
+later='before=$(written); sleep 6; (($(written) > before + 4)) || fail "the services do not write while the databases are copied"
+    ! sql -d a_grants -c "SET lock_timeout = 1000; TRUNCATE granted" 2>"$work/truncate" || fail "a table was emptied before it was written"
+    grep -q "lock timeout" "$work/truncate"'
+LATER=$later drive backup "$work/backup"
 running 'after the backup'
-pass 'a backup completes and every service continues'
+[[ "$(sessions)" == 0 ]] || broken 'a session of the backup is left'
+pass 'a backup completes, and every service continues before the databases are written'
 [[ $target == helm || "$(cat "$work/foreign")" == running ]] || broken 'a container of something else was paused'
 
 # Not every failure below exists in an installer without the pause.
@@ -283,6 +322,35 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
         running "$signal"
         pass "SIG$signal: every service continues and no partial backup is left"
     done
+    export LATER='sql -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE \$\$%pg_export_snapshot%\$\$ AND pid <> pg_backend_pid()" >/dev/null'
+    hook=: refused 'a session that breaks off'
+    grep -q 'The databases could not be copied' "$work/out" || broken 'the reason is not given'
+    unset LATER
+    sql -d files -c 'BEGIN; LOCK TABLE held IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(600)' >/dev/null 2>&1 &
+    holder=$!
+    hook=: refused 'a long transaction that locks a table'
+    grep -q 'a long transaction locks a table' "$work/out" || broken 'the reason is not given'
+    sql -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()" >/dev/null
+    wait "$holder" || true
+    migration start
+    all_running_before=$all_running
+    if [[ $target == helm ]]; then all_running+=' running'; fi
+    hook=: refused 'a migration that runs'
+    all_running=$all_running_before
+    grep -q 'is being installed or updated' "$work/out" || broken 'the reason is not given'
+    migration stop
+    rm -f "$work/writing"
+    hook=: LATER='sleep 15' drive backup "$work/refused" >"$work/out" 2>&1 &
+    writing=$!
+    for _ in $(seq 1 600); do [[ -e "$work/writing" ]] && break; sleep 0.2; done
+    [[ "$(sessions)" -gt 0 ]] || broken 'no session keeps the databases'
+    kill -KILL "$(pgrep -P "$writing" -f "$work/suite.sh" || echo "$writing")"
+    wait "$writing" || true
+    for _ in $(seq 1 60); do [[ "$(states)" != "$all_running" || "$(sessions)" != 0 ]] || break; sleep 1; done
+    running 'KILL while the databases are written'
+    [[ "$(sessions)" == 0 ]] || broken 'KILL: a session of the backup is left'
+    rm -rf "$work/refused.partial"
+    pass 'SIGKILL while the databases are written: the controllers run again and no session is left'
     interrupted KILL
     for _ in $(seq 1 60); do [[ "$(states)" != "$all_running" ]] || break; sleep 1; done
     running KILL
@@ -341,5 +409,9 @@ fi
 pass 'the restored databases and storage belong together, although every service wrote all the time'
 tar tzf "$work/backup/installation.tar.gz" | sort | tr '\n' ' ' | grep -q 'runtime/key runtime/packages/ runtime/packages/0123' ||
     broken 'the installation archive is not complete'
+if [[ $target == compose ]]; then docker logs "$project-postgres" >"$work/postgres" 2>&1
+else kubectl -n fuzzypeanut-system logs postgres-0 >"$work/postgres"; fi
+if grep 'terminating any other active server processes' "$work/postgres"; then broken 'PostgreSQL restarted because of the backup'; fi
+pass 'PostgreSQL never restarted'
 (cd "$work/backup" && sha256sum --quiet -c SHA256SUMS)
 pass 'the backup holds the settings, keys and packages, with checksums'

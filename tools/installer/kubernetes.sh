@@ -649,7 +649,7 @@ check_shells() {
     compose_check_shells
 }
 
-dump_database() { ns exec statefulset/postgres -- sh -ec "$dump_command" sh "$1"; }
+dump_database() { ns exec -i statefulset/postgres -- bash -c "$dump_script" bash "$dump_kept"; }
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
@@ -659,6 +659,7 @@ archive_objects() {
     if [[ "$2" == 1 ]]; then start_helper fp-objects storage-data true; fi
     ns exec fp-objects -- sh -ec "$object_archive" sh /tmp/objects "$2"
 }
+read_objects() { ns exec fp-objects -- sh -ec "$warm_objects"; }
 
 # Pausing for a backup (suite.sh). Kubernetes cannot pause a Pod, but the node's containerd can pause its containers.
 # Prints "CONTAINER STATUS" for this installation's Pods, except PostgreSQL and the helpers that make the copies.
@@ -680,6 +681,10 @@ writers() {
 }
 running_writers() { writers | awk '$2 == "RUNNING" { print $1 }'; }
 writer_states() { writers; }
+migrating() {
+    [[ -n "$(kubectl -n "$workloads" get pods -l "fuzzypeanut.io/migration,$owned=$FP_INSTALLATION" -o json |
+        jq -r '.items[] | select(.status.phase | IN("Succeeded", "Failed") | not) | .metadata.name')" ]]
+}
 stop_controllers() {
     stopped_controllers=$(ns get deployments -l 'app.kubernetes.io/name in (controller,activator)' -o json |
         jq -r '.items[] | select(.spec.replicas > 0) | "\(.metadata.name) \(.spec.replicas)"')
