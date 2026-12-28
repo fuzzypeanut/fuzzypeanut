@@ -63,7 +63,7 @@ Each merge to `main` produces one signed, verifiable development release, includ
 
 ## Owner actions (manual)
 
-An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040).
+An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040), with notes to read before the first one.
 
 1. **Create the `release` environment, restricted to `main`, with yourself as required reviewer.**
 
@@ -84,7 +84,8 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
      secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
      openssl genpkey -algorithm ED25519 \
        | tee >(openssl pkey -pubout -out "release-$name.pub") \
-       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+       echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
    done
    sleep 1
    for name in publisher index; do     # print each public key's fingerprint
@@ -105,7 +106,7 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
    The `publish` job refuses to sign until the committed public parts equal the secrets' (`release-keys.py check`).
 4. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
 5. **Turn the release path on** once the PR of action 3 and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269), which puts the license texts of the browser code into the signed packages, have merged: `gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut`. Until then, merges to `main` skip the release jobs instead of failing them. To pause releases, `gh variable delete FP_RELEASE_ENABLED --repo fuzzypeanut/fuzzypeanut`.
-6. **Approve the first publish.** The next release run waits for your review: open the run in Actions and choose Review deployments.
+6. **Start and approve the first publish.** Start it with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`; only the first run needs the option. It waits for your review: open the run in Actions and choose Review deployments.
 7. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
 8. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
 
@@ -343,7 +344,7 @@ The procedure for each key is [docs/release-keys.md](../../docs/release-keys.md)
 
 **Verification.** In the pull-request `dry-run`, `key-rotation.sh` follows the documented steps with test-only keys. It stages four further releases with `release.sh stage`, as the publish job does, with keys written by `write-keys.sh`: the overlap release, one signed with the new key, one with a new index key, and the release that revokes the old key (A-40 to A-43). `release-install` refuses the revoking release's index with `VERSION_REVOKED` (A-45). The `upgrade` qualification replaces an installation's index key before its update (A-44).
 
-**Limits.** `update` of an installation made from a published release is [increment 7](#increment-7-update-and-rollback-of-release-installations). It verifies a newer release with any committed publisher key, applies `release.py trust` to the Registry and runs the shared `index_fingerprint` and `configure_source` steps (A-50). A new index key across a release update is verified only on the local source (A-44), which runs the same steps. The publish job's read of `ghcr.io/fuzzypeanut/source:dev` first runs on `main`, like the rest of the real publication (owner actions 1 to 7).
+**Limits.** `update` of an installation made from a published release is [increment 7](#increment-7-update-and-rollback-of-release-installations). It verifies a newer release with any committed publisher key, applies its committed keys to the Registry and runs the shared `index_fingerprint` and `configure_source` steps (A-50). A new index key across a release update is verified only on the local source (A-44), which runs the same steps. The publish job's read of `ghcr.io/fuzzypeanut/source:dev` first runs on `main`, like the rest of the real publication (owner actions 1 to 7).
 
 | Requirement | Implementation | Acceptance |
 | --- | --- | --- |
@@ -357,7 +358,7 @@ Status: implemented on Compose in PR #109 and on Helm since. `Release` run [5200
 
 **Update** (`release_update` in `tools/installer/release.sh`). `suite.sh update` fetches `suite.json` and `suite.sig` from the tree (`FP_MIRROR`, `FP_RELEASE_URL` or the official source) and verifies them with the publisher key the installer carries, through `plan.sh`. An older release is refused, and the installed one is already up to date. A newer release's bundle must have the digest its verified `suite.json` names. It is unpacked beside the running installer, in a directory named by its version (the layout `install.sh` uses), with the bundle beside it, and that installer continues with `update`. Nothing is unpacked or changed before these checks pass. The installer of the offered release then runs the existing update path with release steps in place of the build. It fetches, verifies and loads its own release exactly as install does (`release_fetch`), preparing the verified plan beside the installed one while the installation still serves. It stops everything and takes the pre-update backup, which now includes the verified plan. Then it migrates the platform, switches to the new plan, refreshes the `official` source with the new index and approvals (`release.py source`, `release.py approvals`), and replaces each application whose pinned version changed, keeping its data. A failure after the backup rolls back automatically, as from a clone.
 
-**Keys (R-11, increment 6).** The handing-over installer verifies the newer `suite.json` with every publisher key it commits (`release_pems`), the signing key first, so the release after a rotation's overlap release, signed with the new key, verifies. The newer installer then applies its own `release.py trust` (every key it commits active, any other revoked) and, when the trust file changed, the Registry's trust (`catalog trust` at the generation `catalog trust-generation` reports, a read-only command added here). It also records its index key fingerprint (`index_fingerprint`), and `configure_source` replaces the source's fingerprint when it changed.
+**Keys (R-11, increment 6).** The handing-over installer verifies the newer `suite.json` with every publisher key it commits (`release_pems`), the signing key first, so the release after a rotation's overlap release, signed with the new key, verifies. The newer installer then trusts every key it commits beside the old ones and, only after it has replaced the applications, revokes the keys of the namespace it no longer commits (`release_trust`, PRD 0095 R-17). Each step starts from the Registry's current trust (`catalog trust-generation`, read-only) and calls `catalog trust` only when something changes. It also records its index key fingerprint (`index_fingerprint`), and `configure_source` replaces the source's fingerprint when it changed.
 
 **Rollback.** Each install and update keeps its bundle and `suite.json` in `FP_HOME/installers/VERSION`; update refuses to start without the installed release's copy. Before it stops anything, `rollback` checks the backup and the earlier images, and unpacks the earlier installer beside the current one after checking it against its kept `suite.json`. That installer restores the backup. Rollback uses no network.
 
