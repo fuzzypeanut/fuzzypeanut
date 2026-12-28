@@ -86,8 +86,10 @@ throwaway local registries:
   attaches notice bundles and Trivy reports as referrers with ORAS, signs the packages through
   `tools/installer/publish.py`, signs and verifies the index, admits every package with `verify-packages.sh`,
   builds and signs the installer bundle and `install.sh`, and assembles and signs `suite.json`;
-- `release.sh publish` checks every tag at the destination, then copies images, referrers and the `source` artifact;
+- `release.sh publish` checks every tag at the destination, then copies images, referrers and the `source` artifact.
+  `source:dev` and `source:stable` only move forward: it refuses an older version or index serial than the published;
 - `release.sh resign` re-signs the published index weekly without rebuilding;
+- `release.sh revoke` does the same and marks the packages of a published release revoked (PRD 0095 R-13);
 - `release.sh promote` makes a stable release from a published development release without building anything (PRD 0095
   R-8). It verifies the candidate, refuses one older than 30 days, scans its images again, and signs the same images,
   frontends and installer files with the stable keys. `promote.py` changes only the version, key ID and signature of
@@ -96,7 +98,9 @@ throwaway local registries:
   with test keys, and `.github/workflows/stable.yml` with the stable ones.
 
 `release-keys.py` compares the release keys' public parts with `tools/installer/official-release.json`, which holds
-placeholders until the owner's keys exist; a publish refuses them. The fifth column of `images.tsv` is each image's
+placeholders until the owner's keys exist; a publish refuses them. After a key change that file names the last release
+made with the old keys (`previousSuite`, [docs/release-keys.md](../../docs/release-keys.md)); `tests/after-stable.sh` and
+`tests/promote.sh` rotate and revoke both stable keys after a stable release. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.
 
 After a stable release, raise the base versions above it before the next development release (PRD 0095 R-3). With

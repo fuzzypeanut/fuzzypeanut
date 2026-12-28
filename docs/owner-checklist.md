@@ -181,6 +181,7 @@ Only after a development release has been published with the steps above. Run th
 - [ ] Merge `docs/releases/X.Y.Z.json` ([format](releases/README.md)) with every gate passed on that candidate. You enter G-9 yourself: it is your approval for production.
 - [ ] Start the workflow: `gh workflow run stable.yml --ref main -f version=X.Y.Z --repo fuzzypeanut/fuzzypeanut`. It first checks everything without a key. Then open the run in Actions, choose **Review deployments** and approve `stable`. No package is public until the signed release has been installed on fresh hosts.
 - [ ] If a job fails after `sign`, use **Re-run failed jobs** within 7 days. The same signed files are used again. If `source:X.Y.Z` is already published, do not start a new run for that version.
+- [ ] To withdraw a bad stable release, mark it revoked and promote a higher version ([how](release-keys.md#withdrawing-a-stable-release)). This cannot be taken back.
 - [ ] Before the next development release, raise the base versions and ranges ([how](../tools/distribution/README.md)). Until then its publication is refused.
 
 ## External identity provider (PRD 0041)

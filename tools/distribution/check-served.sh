@@ -7,11 +7,21 @@
 #   check-served.sh expiry [URL]
 #       Fails if an index that is served expires in less than 20 days. The weekly signing leaves at least 23, so this
 #       reports a signing that failed, or that still waits for an approval, while installations still accept the index.
+#   check-served.sh dev-tag TAG [URL]
+#       Prints the published tag of the development tree that a deployment must serve: TAG (dev.N), or without one the
+#       release that is served now. A tag older than the served index is refused, because installations would answer
+#       INDEX_ROLLBACK. That happens when an earlier run's deployment is run again.
 #
 # URL is https://fuzzypeanut.github.io/fuzzypeanut/. FP_PLAIN_HTTP=1 is for the test alone.
 set -euo pipefail
 fail() { printf 'check-served.sh: %s\n' "$*" >&2; exit 1; }
-[[ $# == 1 || $# == 2 ]] || fail 'Usage: check-served.sh first-publication|expiry [URL]'
+tag=
+if [[ "${1:-}" == dev-tag && $# -ge 2 ]]; then
+    tag=$2
+    set -- "$1" "${@:3}"
+    [[ -z "$tag" || "$tag" =~ ^dev\.[1-9][0-9]*$ ]] || fail "$tag is not dev.N"
+fi
+[[ $# == 1 || $# == 2 ]] || fail 'Usage: check-served.sh first-publication|expiry [URL], or dev-tag TAG [URL]'
 url=${2:-https://fuzzypeanut.github.io/fuzzypeanut/}
 protocol='=https'
 [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || protocol='=http'
@@ -51,6 +61,17 @@ case "$1" in
             fi
         done
         exit "$late"
+        ;;
+    dev-tag)
+        if ! served dev; then
+            [[ -n "$tag" ]] || fail 'No development release is served yet, so there is none to keep'
+            echo "$tag"
+            exit 0
+        fi
+        # An index is published as source:dev.SERIAL, by a release and by a re-signing.
+        serial=$(jq -er '.source.serial | select(type == "number")' "$work/dev.json") || fail "$url""dev/index.json has no serial"
+        [[ -z "$tag" ]] || (( ${tag#dev.} >= serial )) || fail "dev.$serial is served already; $tag is older and does not replace it"
+        echo "${tag:-dev.$serial}"
         ;;
     *) fail "Unknown check: $1" ;;
 esac

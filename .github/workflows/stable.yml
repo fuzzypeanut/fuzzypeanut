@@ -7,6 +7,9 @@
 #   publish  the release that passed, to GHCR. No secret, so a failed push can be run again with the same files
 #   pages    the whole site, with both channels
 #
+# With a reason in `revoke`, the run promotes nothing. It marks the packages of the published release VERSION as revoked
+# in the stable index (R-13), after the owner's review in the `stable` environment, and deploys the site.
+#
 # The weekly run signs the published stable index again in the `stable-index` environment. That one has no reviewer and
 # holds only the index key, which cannot sign a package (R-10).
 #
@@ -19,6 +22,10 @@ on:
         description: The stable version, for example 1.0.0. docs/releases/VERSION.json must be on main.
         required: true
         type: string
+      revoke:
+        description: Only to withdraw the published VERSION for good. The reason, in one line, which everyone can read.
+        type: string
+        default: ''
   schedule:
     - cron: '53 6 * * 1'
 # One at a time: a re-signing during a promotion could move source:stable back.
@@ -32,7 +39,7 @@ env:
   REGISTRY_IMAGE: registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.FP_STABLE_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.revoke == '' && github.ref == 'refs/heads/main' && vars.FP_STABLE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -197,13 +204,46 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/docker-config"
 
+  # The index key alone marks a version revoked. The environment is `stable`, because a revocation cannot be taken back.
+  revoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.revoke != '' && github.ref == 'refs/heads/main' && vars.FP_STABLE_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: stable
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Write the index key
+        env:
+          INDEX_KEY: ${{ secrets.FP_STABLE_INDEX_KEY }}
+        run: bash tools/distribution/write-keys.sh --index-only "$RUNNER_TEMP/keys"
+      - name: Sign in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
+          printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Mark the release revoked in the published stable index
+        env:
+          FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+          VERSION: ${{ inputs.version }}
+          REASON: ${{ inputs.revoke }}
+        run: |
+          bash tools/distribution/release.sh revoke ghcr.io/fuzzypeanut "$(date -u +%s)" \
+            tools/installer/official-release-stable.json "$RUNNER_TEMP/release" "$VERSION" "$REASON"
+      - name: Remove the index key and the credential
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/docker-config"
+
   pages:
-    needs: [publish, resign]
-    if: always() && (needs.publish.result == 'success' || needs.resign.outputs.signed == 'true')
+    needs: [publish, resign, revoke]
+    if: always() && (needs.publish.result == 'success' || needs.resign.outputs.signed == 'true' || needs.revoke.result == 'success')
     permissions:
       contents: read
       pages: write
       id-token: write
     uses: ./.github/workflows/pages.yml
-    with:
-      keep_dev: true

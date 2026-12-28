@@ -10,11 +10,18 @@
   revoked UNSIGNED PREVIOUS TRUST
       Print the unsigned index with the previous release's revoked versions carried forward, and the versions it
       lists that a publisher key no longer in TRUST signed marked revoked (R-11). PREVIOUS is its verified tree.
+  revoke UNSIGNED CURRENT WITHDRAWN VERSION REASON
+      Print the unsigned index of the release tree CURRENT with the packages of the release VERSION, whose verified tree
+      is WITHDRAWN, marked revoked (PRD 0095 R-13). A package that CURRENT, a later release, still uses is kept.
+  newer NEW CURRENT
+      Fail unless the release tree NEW may replace CURRENT at the tag that installations follow: not an older version,
+      and an index with a higher serial.
   [--amd64-only] referrers DISCOVERED
       Check `oras discover --format json` output: per platform, one notice bundle and one Trivy report.
 """
 from datetime import datetime, timedelta, timezone
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -142,12 +149,60 @@ def revoked(path, previous, trust):
             if version["version"] not in {listed["version"] for listed in target["versions"]}:
                 target["versions"].append(version)
                 print(f"revoked {plugin['id']} {version['version']}", file=sys.stderr)
+    print_index(document, plugins)
+
+
+def print_index(document, plugins):
     for plugin in plugins.values():
         current = [version for version in plugin["versions"] if not version["revoked"]]
         withdrawn = [version for version in plugin["versions"] if version["revoked"]]
         plugin["versions"] = current + withdrawn[max(0, len(withdrawn) + len(current) - 32):]
     document["plugins"] = sorted(plugins.values(), key=lambda plugin: plugin["id"])
     print(json.dumps(document))
+
+
+def revoke(path, current, withdrawn, version, reason):
+    if not 1 <= len(reason) <= 256 or not reason.isprintable():
+        raise SystemExit("The reason must be one line of at most 256 characters")
+    document = json.loads(Path(path).read_text())
+    plugins = {plugin["id"]: plugin for plugin in document["plugins"]}
+    listed = {plugin["id"]: plugin for plugin in json.loads((Path(withdrawn) / "index.json").read_text())["plugins"]}
+    now, old = (json.loads((Path(tree) / "suite.json").read_text()) for tree in (current, withdrawn))
+    if old["version"] != version:
+        raise SystemExit(f"That release is {old['version']}, not {version}")
+    used = {} if now["version"] == version else now["platforms"]["amd64"]["packages"]
+    changed = False
+    for app, package in sorted(old["platforms"]["amd64"]["packages"].items()):
+        plugin_id, number = f"org.fuzzypeanut.{app}", package["version"]
+        if app in used and used[app]["version"] == number:
+            print(f"kept {plugin_id} {number}, which {now['version']} still uses", file=sys.stderr)
+            continue
+        entry, = [entry for entry in listed[plugin_id]["versions"] if entry["version"] == number]
+        versions = plugins.setdefault(plugin_id, {**listed[plugin_id], "versions": []})["versions"]
+        position = next((n for n, listed_entry in enumerate(versions) if listed_entry["version"] == number), None)
+        if position is None:
+            versions.append({**entry, "revoked": True, "revokedReason": reason})
+        elif versions[position]["revoked"]:
+            continue
+        else:
+            versions[position] = {**versions[position], "revoked": True, "revokedReason": reason}
+        changed = True
+        print(f"revoked {plugin_id} {number}", file=sys.stderr)
+    if not changed:
+        raise SystemExit(f"Nothing of {version} is left to revoke")
+    print_index(document, plugins)
+
+
+def newer(new, current):
+    spec = importlib.util.spec_from_file_location("assemble_suite", Path(__file__).with_name("assemble-suite.py"))
+    assemble = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(assemble)
+    versions = [json.loads((Path(tree) / "suite.json").read_text())["version"] for tree in (new, current)]
+    serials = [json.loads((Path(tree) / "index.json").read_text())["source"]["serial"] for tree in (new, current)]
+    if assemble.precedence(versions[0]) < assemble.precedence(versions[1]):
+        raise SystemExit(f"{versions[0]} is older than the published {versions[1]}")
+    if serials[0] <= serials[1]:
+        raise SystemExit(f"The index serial {serials[0]} is not above the published {serials[1]}")
 
 
 def referrers(path):
@@ -163,7 +218,8 @@ if sys.argv[1:2] == ["--amd64-only"]:
     ARCHITECTURES = ("amd64",)
     del sys.argv[1]
 
-COMMANDS = {"merge": (merge, 5 + len(ARCHITECTURES)), "reindex": (reindex, 3), "revoked": (revoked, 3), "referrers": (referrers, 1)}
+COMMANDS = {"merge": (merge, 5 + len(ARCHITECTURES)), "reindex": (reindex, 3), "revoked": (revoked, 3),
+            "revoke": (revoke, 5), "newer": (newer, 2), "referrers": (referrers, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])

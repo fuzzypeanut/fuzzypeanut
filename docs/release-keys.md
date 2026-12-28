@@ -16,6 +16,23 @@ Stable releases have two keys of their own ([PRD 0095](../prds/Todo/0095-stable-
 
 The procedures below are written for the development keys. For the stable ones use these names, the stable file, and key IDs `org.fuzzypeanut.stable-release-N` and `org.fuzzypeanut.stable-index-N`. A merge does not publish a stable release: each step takes effect with the next promotion.
 
+- **Promote soon after a key change.** Until then the weekly signing of the stable index refuses and fails, because the published release still belongs to the old keys. Its index expires at most 30 days after its last signing.
+- **A new stable publisher key needs higher versions of all seven applications.** Their packages are signed anew, and a published version never gets another content (PRD 0095 R-2). Raise their base versions, let a development release be made and tested, and promote that one.
+- After a revocation, the new stable release marks every stable version that the old key signed as revoked.
+
+## Name the last release before a key change
+
+Every publication, promotion and Pages deployment first verifies what is already published, also that of the other channel. After a change of the signing or index key it is still signed with the old one. So the pull request of every such change also names the last published release, for the changed channel:
+
+```bash
+channel=dev file=tools/installer/official-release.json                # or: channel=stable file=tools/installer/official-release-stable.json
+curl -fsS "https://fuzzypeanut.github.io/fuzzypeanut/$channel/suite.json" -o last-suite.json
+keys previous "$file" last-suite.json
+rm last-suite.json
+```
+
+This writes the digest of that `suite.json` to `previousSuite`. Exactly that release is then still read, with the keys in its own installer bundle, whose digest `suite.json` holds. Nothing else that the old key signs is accepted. Without the entry, or if another release was published in between, every command stops and says so; it never goes on without the earlier revocations. So merge nothing else until the first release with the new key is served. Later releases do not need the entry any more; the next key change replaces it.
+
 The public parts of the development keys are committed in `tools/installer/official-release.json`. `publisher` is the key releases are signed with, and `overlapPublishers` lists further keys that installations trust during a rotation. Releases carry that file in their installer, so a release changes what installations trust only when they install or update to it.
 
 Rules:
@@ -60,7 +77,7 @@ Rotation takes three releases, so that every installation can follow it with `su
    keys sign-with tools/installer/official-release.json org.fuzzypeanut.release-2
    ```
 
-   The merge publishes a release signed with the new key, from the secret that holds it. The old key stays trusted, so applications installed from packages it signed keep their approval while `update` replaces them with packages signed with the new key. The Registry carries an approval forward only while the key that signed the package is active.
+   Also [name the last release](#name-the-last-release-before-a-key-change). The merge publishes a release signed with the new key, from the secret that holds it. The old key stays trusted, so applications installed from packages it signed keep their approval while `update` replaces them with packages signed with the new key. The Registry carries an approval forward only while the key that signed the package is active.
 3. **Remove the old key.** Once installations have updated past step 2:
 
    ```bash
@@ -91,7 +108,7 @@ Use this when the key may be compromised. There is no overlap.
    keys revoke-publisher tools/installer/official-release.json org.fuzzypeanut.release-1
    ```
 
-   `revoke-publisher` removes the key like `remove-publisher` and also names it in `revokedPublishers`. The signed installer thereby tells installations that the key is compromised and not just rotated out, so that a rollback never trusts it again ([below](#rollback-and-revoked-keys)).
+   Also [name the last release](#name-the-last-release-before-a-key-change). `revoke-publisher` removes the key like `remove-publisher` and also names it in `revokedPublishers`. The signed installer thereby tells installations that the key is compromised and not just rotated out, so that a rollback never trusts it again ([below](#rollback-and-revoked-keys)).
 
    **Affected versions are marked `revoked`.** The publish job reads the previous published release (`FP_PREVIOUS_SOURCE`, `ghcr.io/fuzzypeanut/source:dev`). The new index lists every version that release listed and the removed key signed, with `revoked: true` and the reason "signed by a withdrawn publisher key". It also carries forward any version already revoked. A fetch of such a version is refused with `VERSION_REVOKED` before anything is downloaded. An installation whose official source is the HTTPS source flags each installed revoked version. The released installer refuses to install a release whose pinned versions are revoked.
 3. **Apply ADR 008's emergency trust removal on installations at once**, without waiting for an update. An administrator signs in to the Administrative Shell, opens **Publishers**, and selects **Revoke** for `org.fuzzypeanut.release-1`, after checking that the fingerprint shown is the compromised key's. The Registry marks the key revoked and, in the same transaction, stops carrying forward the approvals of every package it signed. Those applications stop at once and stay withdrawn until step 4. Their data stays. The change is audited. An update to the new release revokes the key too, because the new installer no longer commits it.
@@ -117,9 +134,19 @@ An installation configures its source with exactly one index key fingerprint, so
    keys index-key tools/installer/official-release.json release-index-2.pub org.fuzzypeanut.index-2
    ```
 
-   The first release after the change cannot verify the previous index against the new fingerprint, so it carries no revoked versions forward. Its stage log says so.
+   Also [name the last release](#name-the-last-release-before-a-key-change). Without it the publish job cannot verify the previous index against the new fingerprint, and stops instead of losing the revoked versions.
 2. **On installations**, the installer of an earlier release refuses the new index with `INDEX_KEY_MISMATCH`, and so does the platform for the configured source. `suite.sh update`, run by the newer release's installer, records the fingerprint that installer carries. It removes the source and adds it again with the new fingerprint, then refreshes it. Removing a source keeps every installed application, and only its cached index and fetches go. The update prints `The official source has a new index key`. If the old key was compromised, an administrator can first disable the official source in the Administrative Shell (**Sources**, **Disable**), so that nothing from it is fetched until the update.
 3. **Mirrors** (`suite.sh mirror`) hold the index of the release they copy. Make a new mirror from the new release.
+
+## Withdrawing a stable release
+
+A stable release that turns out to be bad is marked revoked and replaced by a higher version (PRD 0095 R-13). Its keys stay.
+
+```bash
+gh workflow run stable.yml --ref main -f version=X.Y.Z -f revoke='Why, in one line that everyone can read' --repo fuzzypeanut/fuzzypeanut
+```
+
+Then approve `stable` under **Review deployments**. The run signs the stable index again, with the index key alone, and marks the seven packages of `X.Y.Z` revoked (`release.sh revoke`). A Registry refuses to fetch them from then on, with `VERSION_REVOKED`, and so does `install.sh` of that release. Applications that already run are not stopped. A package that the current stable release still uses is kept, unless `X.Y.Z` is the current one. **This cannot be taken back**, and until a higher version is promoted, nobody can install stable.
 
 ## The release update
 

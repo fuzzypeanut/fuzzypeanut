@@ -17,6 +17,10 @@
 #       and a new expiry, without rebuilding, and push it as source:dev.N or source:stable.N; OUT/site is the new
 #       tree. Needs only the index key, which cannot sign a package or a suite (PRD 0095 R-10). With FP_SERVED_SUITE, the
 #       suite.json that the Pages site serves, it refuses any other release: one that has not passed release-smoke.
+#   revoke DESTINATION N OFFICIAL OUT VERSION REASON
+#       The same, and mark the packages of the published release VERSION as revoked, with REASON, so that no Registry
+#       installs them any more (PRD 0095 R-13). A package that the current release still uses is kept, unless VERSION is
+#       the current release. A revocation cannot be taken back: a higher version replaces the release.
 #   pages DESTINATION DEVELOPMENT STABLE OUT
 #       Assemble the whole Pages site from DESTINATION's published trees: OUT/pages/dev from source:dev and
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
@@ -38,6 +42,8 @@
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
+# When the signing or index key of a release description changes, that description names the last release made with the
+# earlier keys (previousSuite, docs/release-keys.md). Only that release is then still read with the keys it carries.
 # FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, as last-stable wrote it. A release that
 # is not newer is refused (PRD 0095 R-2, R-3).
 set -euo pipefail
@@ -155,12 +161,27 @@ check_referrers() {
     py tools/distribution/release-image.py "${scope[@]}" referrers "$out/referrers.json"
 }
 
+# previous_description OFFICIAL SITE TARGET
+# After a key change the last published release is still signed with the earlier keys. OFFICIAL then names it by the
+# digest of its suite.json, previousSuite. If SITE is that release, writes the release description of its own installer,
+# which that suite.json names, to TARGET: it holds the keys SITE was signed with. Otherwise returns 1.
+previous_description() {
+    local pinned bundle=$2/fuzzypeanut-installer.tar.gz
+    pinned=$(jq -r '.previousSuite // empty' "$1")
+    [[ -n "$pinned" && "$(digest_of "$2/suite.json")" == "$pinned" ]] || return 1
+    [[ "$(digest_of "$bundle")" == "$(jq -er '.installer["fuzzypeanut-installer.tar.gz"]' "$2/suite.json")" ]] ||
+        fail 'The previous release: suite.json does not name this fuzzypeanut-installer.tar.gz'
+    tar -xzOf "$bundle" tools/installer/official-release.json >"$3" || fail 'The previous release has no release description'
+    [[ "$(jq -r '.channel, .source.name' "$3")" == "$(jq -r '.channel, .source.name' "$1")" ]] ||
+        fail 'The previous release is of another channel'
+}
+
 # R-11: the revoked versions of the previous release (FP_PREVIOUS_SOURCE, a directory holding its tree or the
 # reference of its published source artifact) carry forward into the new index, and so do the versions it listed that
-# a publisher key no longer committed signed, marked revoked. The previous index must verify against the committed
-# index key; after an index key change it cannot, and nothing is carried.
+# a publisher key no longer committed signed, marked revoked. An index that cannot be verified stops the release: going
+# on would drop every revocation.
 carry_revoked() {
-    local previous=${FP_PREVIOUS_SOURCE:-}
+    local previous=${FP_PREVIOUS_SOURCE:-} trusted=$fingerprint
     [[ -n "$previous" ]] || return 0
     if [[ ! -d "$previous" ]]; then
         if ! oras manifest fetch --descriptor "$previous" >/dev/null 2>"$out/previous.err"; then
@@ -175,11 +196,11 @@ carry_revoked() {
     fi
     previous=$(realpath "$previous")
     mounts+=(-v "$previous:$previous:ro")
-    if ! registry_tool -v "$previous/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" \
-        --local >/dev/null 2>"$out/previous.err"; then
-        say "The previous index does not verify with the committed index key ($(cat "$out/previous.err")); no revocation is carried forward"
-        return 0
-    fi
+    ! previous_description "$official" "$previous" "$out/previous-release.json" ||
+        trusted=$(py tools/distribution/release-keys.py fingerprint "$out/previous-release.json")
+    registry_tool -v "$previous/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$trusted" \
+        --local >/dev/null 2>"$out/previous.err" ||
+        fail "The previous index does not verify with the committed index key ($(cat "$out/previous.err")), so its revoked versions cannot be carried forward. After a key change, name the last release in the release description (docs/release-keys.md)"
     say 'Carrying forward the revoked versions of the previous release'
     py tools/distribution/release-image.py revoked "$out/index-unsigned.json" "$previous" "$out/trust.json" \
         >"$out/index-revoked.json"
@@ -398,6 +419,25 @@ stage() {
     say "Staged release $suite_version: $(wc -l <"$out/images.txt") artifacts"
 }
 
+# advances TAG: 0 if the staged source may become source:TAG, 1 if it already is. An older release, or an older index of
+# the same one, never replaces a newer one: installations would answer INDEX_ROLLBACK, or be offered the older release.
+advances() {
+    local reference=$destination/source:$1 digest
+    digest=$(awk '$1 == "source" { print $3 }' "$out/images.txt")
+    if ! oras manifest fetch "${destination_http[@]}" --descriptor "$reference" >"$out/current.json" 2>"$out/current.err"; then
+        [[ "$(cat "$out/current.err")" =~ (not\ found|NOT_FOUND|NAME_UNKNOWN|MANIFEST_UNKNOWN|DENIED|denied) ]] ||
+            fail "$reference: $(cat "$out/current.err")"
+        return 0
+    fi
+    [[ "$(jq -er .digest "$out/current.json")" != "$digest" ]] || return 1
+    rm -rf "$out/current"
+    mkdir "$out/current"
+    (cd "$out/current" && oras pull "${destination_http[@]}" "$reference" >/dev/null) || fail "$reference cannot be read"
+    py tools/distribution/release-image.py newer "$out/site" "$out/current/site" ||
+        fail "$reference is not replaced"
+    rm -rf "$out/current"
+}
+
 publish() {
     [[ $# == 2 ]] || fail 'Usage: release.sh publish OUT DESTINATION'
     out=$(realpath "$1") destination=$2
@@ -406,7 +446,12 @@ publish() {
     [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
     local name tag digest pending=()
     [[ -s "$out/images.txt" ]] || fail "$out holds no staged release"
+    # The tag that the channel's installations and the Pages site follow.
+    local moving=stable source_tag
+    source_tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")
+    [[ "$source_tag" != dev.* ]] || moving=dev
     say "Checking every tag at $destination before pushing"
+    advances "$moving" || echo "    source:$moving is already this release"
     while read -r name tag digest; do
         if guard "$destination/$name:$tag" "$digest"; then pending+=("$name $tag $digest"); else
             echo "    $name:$tag is already published with this digest"
@@ -420,11 +465,8 @@ publish() {
         oras cp --include-referrers --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
         printf '    %s/%s:%s %s\n' "$destination" "$name" "$tag" "$digest"
     done
-    tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")
-    # The tag that the channel's installations and the Pages site follow.
-    local moving=stable
-    [[ "$tag" != dev.* ]] || moving=dev
-    oras tag "${destination_http[@]}" "$destination/source:$tag" "$moving" >/dev/null
+    # Once more, because the push took a while.
+    ! advances "$moving" || oras tag "${destination_http[@]}" "$destination/source:$source_tag" "$moving" >/dev/null
     say 'Verifying the published release'
     while read -r name tag digest; do
         check_pushed "$destination/$name:$tag" "$digest" "${destination_http[@]}"
@@ -435,6 +477,30 @@ publish() {
 
 resign() {
     [[ $# == 4 && "$2" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: release.sh resign DESTINATION N OFFICIAL OUT'
+    resign_index "$@"
+}
+revoke() {
+    [[ $# == 6 && "$2" =~ ^[1-9][0-9]*$ && -n "$6" ]] || fail 'Usage: release.sh revoke DESTINATION N OFFICIAL OUT VERSION REASON'
+    resign_index "$@"
+}
+# For resign_index: marks the packages of the published release $version in the unsigned index.
+revoke_version() {
+    local target=$version
+    [[ "$channel" == stable ]] || target=dev.${version##*-dev.}
+    say "Revoking $version: $reason"
+    mkdir "$out/revoked"
+    (cd "$out/revoked" && oras pull "${destination_http[@]}" "$destination/source:$target" >/dev/null) || fail "source:$target cannot be read"
+    bash tools/installer/plan.sh "$out/revoked/site/suite.json" "$out/revoked/site/suite.sig" "$out/publisher.pem" "$arch" --channel "$channel" >/dev/null ||
+        fail "source:$target is not a release signed with the committed publisher key. Versions of a withdrawn key are revoked already"
+    registry_tool -v "$out/revoked/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" --local >/dev/null ||
+        fail "source:$target: the index does not verify with the committed index key"
+    py tools/distribution/release-image.py revoke "$out/index-unsigned.json" "$out/pulled/site" "$out/revoked/site" "$version" "$reason" \
+        >"$out/index-revoked.json"
+    mv "$out/index-revoked.json" "$out/index-unsigned.json"
+}
+# resign_index DESTINATION N OFFICIAL OUT [VERSION REASON]
+resign_index() {
+    local version=${5:-} reason=${6:-}
     destination=$1 n=$2 official=$(realpath "$3")
     mkdir -p "$4"
     out=$(realpath "$4")
@@ -451,6 +517,9 @@ resign() {
     mkdir "$out/pulled"
     (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
     [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail "source:$tag holds no source tree"
+    # An installation of a release made with earlier keys would refuse an index signed with the new one.
+    ! previous_description "$official" "$out/pulled/site" "$out/previous-release.json" ||
+        fail "source:$tag was made before the keys changed. Publish a new release instead. Nothing was signed"
     # The Pages site only ever serves a release that passed release-smoke, but source:dev moves before that test.
     [[ -z "${FP_SERVED_SUITE:-}" ]] || cmp -s "$FP_SERVED_SUITE" "$out/pulled/site/suite.json" ||
         fail "source:$tag is not the release that the Pages site serves, so it has not passed release-smoke. Nothing was signed"
@@ -463,6 +532,7 @@ resign() {
     serial=$(registry_tool -v "$out/pulled/site/index.json:/index.json:ro" "$registry_image" verify-index /index.json \
         "$fingerprint" --local | jq -er .serial)
     py tools/distribution/release-image.py reindex "$out/pulled/site/index.json" "$n" "$days" >"$out/index-unsigned.json"
+    [[ -z "$version" ]] || revoke_version
     mv "$out/pulled/site" "$out/site"
     sign_index "$out/index-unsigned.json" >"$out/site/index.json"
     verify_index "$out/site/index.json" "$n"
@@ -496,7 +566,7 @@ tree_exists() {
 }
 # fetch_tree OFFICIAL TARGET [TAG]
 # Copies the published tree of OFFICIAL's channel (or its release TAG) to TARGET, after checking it against the public
-# keys in OFFICIAL.
+# keys in OFFICIAL, or those of the release that OFFICIAL names as the last one before a key change.
 # An expired index passes with a warning: refusing it would keep the other channel from being deployed.
 fetch_tree() {
     local official=$1 target=$2 channel tag=stable pulled site arch image file blob
@@ -508,11 +578,15 @@ fetch_tree() {
     mkdir "$pulled"
     (cd "$pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
     [[ -s "$site/index.json" && -s "$site/suite.json" ]] || fail "source:$tag holds no source tree"
+    if previous_description "$official" "$site" "$out/$tag-description.json"; then
+        say "source:$tag is the last release made before the keys changed; reading it with the keys of that release"
+        official=$out/$tag-description.json
+    fi
     py tools/distribution/release-keys.py pem "$official" >"$out/$tag.pem"
     fingerprint=$(py tools/distribution/release-keys.py fingerprint "$official")
     arch=$(docker version --format '{{.Server.Arch}}')
     bash tools/installer/plan.sh "$site/suite.json" "$site/suite.sig" "$out/$tag.pem" "$arch" --channel "$channel" >/dev/null ||
-        fail "source:$tag: suite.json is not a signed $channel suite"
+        fail "source:$tag: suite.json is not a signed $channel suite. After a key change, name the last release in the release description (docs/release-keys.md)"
     for file in fuzzypeanut-installer.tar.gz install.sh; do
         [[ "$(digest_of "$site/$file")" == "$(jq -er --arg file "$file" '.installer[$file]' "$site/suite.json")" ]] ||
             fail "source:$tag: suite.json does not name this $file"
@@ -531,7 +605,8 @@ fetch_tree() {
         [[ "$(digest_of "$file")" == "sha256:${file##*/}" ]] || fail "source:$tag: blob ${file##*/} has another digest"
     done
     # A revoked version keeps its entry, but later trees do not hold its files, and the Registry installs none.
-    jq -er '.plugins[].versions[] | select(.revoked | not) | .manifest.digest, .frontend[].digest' "$site/index.json" >"$out/$tag.blobs"
+    # All of them can be revoked, until a higher version replaces the release.
+    jq -r '.plugins[].versions[] | select(.revoked | not) | .manifest.digest, .frontend[].digest' "$site/index.json" >"$out/$tag.blobs"
     while read -r blob; do
         [[ -f "$site/blobs/sha256/${blob#sha256:}" ]] || fail "source:$tag lacks the listed blob $blob"
     done <"$out/$tag.blobs"
@@ -688,7 +763,7 @@ promote() {
 }
 
 case "${1:-}" in
-    stage | publish | resign | pages | promote) command=$1; shift; "$command" "$@" ;;
+    stage | publish | resign | revoke | pages | promote) command=$1; shift; "$command" "$@" ;;
     last-stable) shift; last_stable "$@" ;;
     *) sed -n '2,/^# Environment: /p' "$0" | sed '$d' >&2; exit 2 ;;
 esac

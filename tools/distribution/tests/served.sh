@@ -26,6 +26,19 @@ index() { # TREE DAYS
 
 accepted first-publication 'an empty site was refused'
 accepted expiry 'an empty site was reported'
+tag() { [[ "$(FP_PLAIN_HTTP=1 bash tools/distribution/check-served.sh dev-tag "$1" "$url" 2>"$work/log")" == "$2" ]] || { cat "$work/log" >&2; echo "FAIL dev-tag '$1': expected '$2'" >&2; exit 1; }; }
+tag dev.7 dev.7
+tag '' ''
+grep -q 'none to keep' "$work/log"
+mkdir "$work/dev"
+echo '{"source":{"serial":9}}' >"$work/dev/index.json"
+tag '' dev.9
+tag dev.9 dev.9
+tag dev.10 dev.10
+tag dev.8 ''
+grep -q 'dev.8 is older' "$work/log"
+tag dev ''
+echo 'PASS a deployment keeps the served development release or moves it forward, never back'
 index dev 23
 refused first-publication 'dev/ already serves a release'
 accepted expiry 'an index signed a week ago was reported'

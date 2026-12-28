@@ -216,6 +216,7 @@ jobs:
           INDEX_KEY=$(cat "$RUNNER_TEMP/test-keys/index/index.key") bash tools/distribution/write-keys.sh --index-only "$FP_RELEASE_KEYS"
           bash tools/distribution/tests/resign.sh "localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")"
           bash tools/distribution/tests/pages.sh "localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")"
+          bash tools/distribution/tests/after-stable.sh "localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")"
           bash tools/distribution/release.sh resign localhost:5001/fuzzypeanut "$((GITHUB_RUN_NUMBER + 1))" \
             "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/resigned"
           cmp "$RUNNER_TEMP/release/site/suite.json" "$RUNNER_TEMP/resigned/site/suite.json"
@@ -657,3 +658,6 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/pages.yml
+    with:
+      # This run's own release or re-signing, never a newer one that has not passed release-smoke.
+      dev_tag: dev.${{ github.run_number }}

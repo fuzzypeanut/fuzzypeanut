@@ -45,7 +45,7 @@ promote() { # DIGEST VERSION [JQ-FILTER for the gate record], with FP_RELEASE_KE
              .["G-9"] = $passed + {outcome: "approved", by: "dry-run", date: "2026-01-01"})}' |
         jq "${3:-.}" >"$work/records/$2.json"
     FP_PLAIN_HTTP=1 bash tools/distribution/release.sh promote "$destination" "$work/records/$2.json" "$development" \
-        "$work/official.json" "$work/out$n" >"$work/log" 2>&1
+        "${description:-$work/official.json}" "$work/out$n" >"$work/log" 2>&1
 }
 # The keys do not exist here, so a refusal with MESSAGE came before a key was read.
 refused() { # MESSAGE WHAT DIGEST VERSION [JQ-FILTER]
@@ -177,3 +177,54 @@ for case in "$receipt 1.0.0 not:above" "$work/changed.json 1.0.1 published:with:
     grep -qF "${message//:/ }" "$work/log" || { cat "$work/log" >&2; exit 1; }
 done
 pass 'a published version cannot be promoted again, nor an application version with another content'
+
+# Both stable keys are replaced and the old publisher key is revoked, with 1.0.0 published (docs/release-keys.md). The
+# candidate's applications are those of 1.0.0, and a new key signs them anew, which needs higher versions. So 1.0.0 is
+# replaced here by a release of the same packages with lower versions, and with an earlier version revoked.
+previous=$work/previous/site
+mkdir -p "$work/previous" "$work/next/publisher" "$work/next/index"
+cp -r "$site" "$previous"
+py python -B - "$previous" <<'PYTHON'
+import json, pathlib, sys
+tree = pathlib.Path(sys.argv[1])
+suite, index = (json.loads((tree / name).read_text()) for name in ("suite.json", "index.json"))
+for package in suite["platforms"]["amd64"]["packages"].values():
+    package["version"] = "0.9.0"
+for plugin in index["plugins"]:
+    entry, = plugin["versions"]
+    plugin["versions"] = [{**entry, "version": "0.9.0"}, {**entry, "version": "0.8.0", "revoked": True, "revokedReason": "Loses data"}]
+index["integrity"] = {}
+(tree / "suite.json").write_text(json.dumps(suite))
+(tree.parent / "index.json").write_text(json.dumps(index))
+PYTHON
+registry_tool() { docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work:$work:ro" "$staging/registry@$(awk '$1 == "registry" { print $3 }' "$work/release/images.txt")" "$@"; }
+registry_tool sign-index "$work/previous/index.json" "$work/keys/index/index.key" >"$previous/index.json"
+bash tools/distribution/sign-suite-candidate.sh "$previous/suite.json" "$work/keys/publisher/publisher.key" >"$previous/suite.sig"
+(cd "$work/previous" && docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:$work" -w "$PWD" \
+    "$(sed -n 's/^oras_image=//p' "$repo/tools/distribution/release.sh")" push --plain-http \
+    --artifact-type application/vnd.fuzzypeanut.source.v1 "$destination/source:stable" site >/dev/null)
+
+chmod 700 "$work/next" "$work/next/publisher" "$work/next/index"
+for key in publisher index; do py openssl genpkey -algorithm ED25519 -out "$work/next/$key/$key.key"; done
+description=$work/next.json
+cp "$work/official.json" "$description"
+keytool() { py python -B tools/distribution/release-keys.py "$@"; }
+keytool add-publisher "$description" "$work/next/publisher/publisher.key" org.fuzzypeanut.stable-release-2
+keytool sign-with "$description" org.fuzzypeanut.stable-release-2
+keytool revoke-publisher "$description" org.fuzzypeanut.stable-release-1
+keytool index-key "$description" "$work/next/index/index.key" org.fuzzypeanut.stable-index-2
+refused 'name the last release in the release description' 'a key change that does not name the last release' "$suite_digest" 1.0.1
+keytool previous "$description" "$previous/suite.json"
+FP_RELEASE_KEYS=$work/next promote "$suite_digest" 1.0.1 || { tail -60 "$work/log" >&2; exit 1; }
+index=$work/out$n/site/index.json
+jq -e '.source.serial as $serial | [.plugins[].versions] | length == 7 and all(
+    [.[] | {version, revoked, revokedReason}] == [{version: "1.0.0", revoked: false, revokedReason: null},
+        {version: "0.9.0", revoked: true, revokedReason: "signed by a withdrawn publisher key"},
+        {version: "0.8.0", revoked: true, revokedReason: "Loses data"}])' "$index" >/dev/null ||
+    { jq -c '.plugins[].versions[] | {version, revoked, revokedReason}' "$index" >&2; echo 'FAIL a revocation was lost' >&2; exit 1; }
+registry_tool verify-index "$index" "$(keytool fingerprint "$description")" --select org.fuzzypeanut.contacts 1.0.0 >/dev/null
+FP_PLAIN_HTTP=1 bash tools/distribution/release.sh publish "$work/out$n" "$destination" >/dev/null
+FP_PLAIN_HTTP=1 bash tools/distribution/release.sh pages "$destination" "$development" "$description" "$work/rotated" >/dev/null
+diff -r "$work/out$n/site" "$work/rotated/pages/stable"
+diff -r "$work/before/pages/dev" "$work/rotated/pages/dev"
+pass 'after a change of both stable keys the next release is promoted with the new ones: it carries the earlier revocations forward and revokes what the old publisher key signed'
