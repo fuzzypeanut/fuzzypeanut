@@ -28,7 +28,7 @@ registry_outage() {
     pass 'after a Registry outage health fails and names the application that is not running'
     rm "$FP_HOME/state/directory"
     bash "$suite" install >"$work/outage" 2>&1 || { cat "$work/outage" >&2; exit 1; }
-    grep -q 'Starting org.fuzzypeanut.contacts again' "$work/outage" || { cat "$work/outage" >&2; exit 1; }
+    grep -q 'Starting again: contacts' "$work/outage" || { cat "$work/outage" >&2; exit 1; }
     bash "$suite" health
     pass 'install starts the missing application again before it reports success'
 }
