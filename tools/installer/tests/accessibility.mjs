@@ -198,7 +198,9 @@ export function install(exempt) {
       const left = walk.list.filter(item => !walk.seen.has(item) && visible(item) && !item.matches(':disabled') && item.tabIndex >= 0
         && !within(item, at => at.inert))
       return {found, none: !element, known, same, left: left.length, inside: !element || walk.scope === document || within(element, at => at === walk.scope),
-        at: element ? describe(element) : null, exempt: !!element && exempted(element)}
+        at: element ? describe(element) : null,
+        // These have several tab stops of their own: month, day and year, or play, volume and position.
+        parts: !!element?.matches('input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], audio, video'), exempt: !!element && exempted(element)}
     },
     // The element that kept the focus, and the focus moved on to the control after it.
     stuck(rule) {
@@ -224,7 +226,8 @@ export function install(exempt) {
   }
 }
 
-export async function accessibility({browser, context, tab, signIn, api, origin, admin, organization, pass}) {
+// One audit: visit() inspects views, finish() writes the report and fails on anything unexpected.
+export async function audit() {
   const engine = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
   const findings = []
   const review = []
@@ -249,8 +252,8 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     await page.evaluate(install, canvases[application] ?? [])
     return page.evaluate(([name, args]) => window.fpAccessibility[name](...args), [method, values])
   }
-  const theme = async (page, value) => {
-    await page.getByRole('group', {name: 'Workspace appearance'}).getByLabel('Theme', {exact: true}).selectOption(value)
+  const setTheme = async (page, value) => {
+    await page.getByRole('group', {name: 'Workspace appearance'}).getByLabel('Theme').selectOption(value)
     await page.locator('html[data-theme=' + value + ']').waitFor()
     await page.waitForTimeout(800)
   }
@@ -262,6 +265,7 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     const add = list => { for (const item of list) findings.push({application, view, theme: value, ...item}) }
     const check = (method, ...values) => inPage(page, application, method, ...values)
     await state.open(page)
+    if (await page.locator('html').getAttribute('data-theme') !== value) await setTheme(page, value)
     if (state.opener) {
       const opener = state.opener(page)
       await opener.waitFor()
@@ -276,6 +280,7 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
       }
     }
     await settle(page)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), value, 'the theme changed while the view opened')
     const result = await (async () => {
       await page.evaluate(engine)
       return check('axe', !!state.opener)
@@ -324,6 +329,11 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
+      for (let part = 0; state.same && state.parts && part < 12; part++) {
+        await page.keyboard.press('Tab')
+        state = await step(page)
+        add(state.found)
+      }
       if (!state.same) {
         // Back at a control already seen, not merely past the end of the page: nothing new follows.
         if (state.known && !state.none && press > start.controls + 10) break
@@ -372,7 +382,7 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
 
   async function visit(page, application, states) {
     for (const value of ['light', 'dark']) {
-      try { await theme(page, value) } catch (error) {
+      try { await setTheme(page, value) } catch (error) {
         problems.push({application, view: 'theme', theme: value, error: String(error)})
         continue
       }
@@ -385,6 +395,45 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
       }
     }
   }
+
+  // The verdict.
+  async function finish(pass, installed = 9) {
+    await Promise.all(reading)
+    assert.ok([...scripts.values()].filter(state => state === 'read').length >= installed, 'too few scripts were read: ' + JSON.stringify([...scripts]))
+    assert.deepEqual([...scripts].filter(([, state]) => state === 'engine'), [], 'an installed script contains the accessibility engine')
+    const key = item => [item.application, item.view, item.theme, item.rule, item.element].join(' | ')
+    const known = JSON.parse(await readFile(new URL('./accessibility-known.json', import.meta.url), 'utf8')).findings
+    for (const item of known) assert.ok(/^\d{4}-\d\d-\d\d$/.test(item.since) && item.repository && item.note, 'incomplete entry: ' + JSON.stringify(item))
+    const listed = new Set(known.flatMap(item => item.themes.map(value => key({...item, theme: value}))))
+    const occurring = new Map()
+    for (const item of findings) {
+      const same = occurring.get(key(item))
+      if (same) same.count++
+      else occurring.set(key(item), {...item, count: 1})
+    }
+    const unlisted = [...occurring].filter(([name]) => !listed.has(name)).map(([, item]) => item)
+    const gone = [...listed].filter(name => !occurring.has(name))
+    await writeFile('/evidence/accessibility.json', JSON.stringify({engine: 'axe-core ' + version, axeRules: rules, views, problems,
+      findings: [...occurring.values()], unlisted: unlisted.length, gone, review}, null, 1))
+    console.log('MEASURE accessibility: ' + views.length + ' view and theme combinations, axe-core ' + version + ' with ' + rules + ' rules, '
+      + occurring.size + ' findings, ' + (occurring.size - unlisted.length) + ' of them listed, ' + review.length + ' left by axe-core for manual review')
+    for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, 300) : ''))
+    for (const name of gone) console.log('GONE ' + name + ' (remove it from accessibility-known.json)')
+    for (const item of problems) console.log('NOT CHECKED ' + JSON.stringify(item))
+    assert.ok(!unlisted.length && !gone.length && !problems.length,
+      unlisted.length + ' unlisted accessibility findings, ' + gone.length + ' listed findings that no longer occur, ' + problems.length + ' views not checked')
+    pass('axe-core and the keyboard, reflow, forced-colors and reduced-motion checks found nothing in both Shells and all seven applications '
+      + 'beyond the ' + listed.size + ' listed findings, and no installed script contains the engine')
+  }
+  // One part of the suite failing to start must not hide the findings of the others.
+  async function part(application, run) {
+    try { await run() } catch (error) { problems.push({application, view: 'preparation', error: String(error?.stack ?? error).slice(0, 1500)}) }
+  }
+  return {visit, watch, finish, setTheme, part}
+}
+
+export async function accessibility({browser, context, tab, signIn, api, origin, admin, organization, pass}) {
+  const {visit, watch, finish, setTheme, part} = await audit()
 
   // ---- Seeded data. Fixed names, so that findings do not depend on the run. ----
   const plugin = name => 'org.fuzzypeanut.' + name
@@ -468,50 +517,54 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     }, opener: page => button(page, 'Delete contact'), dialog: page => dialog(page, 'Delete contact')},
   ])
 
-  const event = page => page.locator('.calendar button.event').filter({hasText: title}).first()
-  await tab.goto(base('calendar'))
-  await button(tab, 'New event').first().click()
-  const editor = tab.getByRole('dialog', {name: 'New event'})
-  await editor.getByLabel('Title', {exact: true}).fill(title)
-  await editor.getByRole('button', {name: 'Save', exact: true}).click()
-  await editor.waitFor({state: 'hidden'})
-  await visit(tab, 'Calendar', [
-    {view: 'calendar', open: library('calendar', event)},
-    {view: 'event editor', open: library('calendar', event), opener: event, dialog: page => dialog(page, 'Edit event')},
-    {view: 'new calendar dialog', open: library('calendar', event), opener: page => button(page, 'New calendar'),
-      dialog: page => dialog(page, 'New calendar')},
-  ])
+  await part('Calendar', async () => {
+    const event = page => page.locator('.calendar button.event').filter({hasText: title}).first()
+    await tab.goto(base('calendar'))
+    await button(tab, 'New event').first().click()
+    const editor = tab.getByRole('dialog', {name: 'New event'})
+    await editor.getByLabel('Title', {exact: true}).fill(title)
+    await editor.getByRole('button', {name: 'Save', exact: true}).click()
+    await editor.waitFor({state: 'hidden'})
+    await visit(tab, 'Calendar', [
+      {view: 'calendar', open: library('calendar', event)},
+      {view: 'event editor', open: library('calendar', event), opener: event, dialog: page => dialog(page, 'Edit event')},
+      {view: 'new calendar dialog', open: library('calendar', event), opener: page => button(page, 'New calendar'),
+        dialog: page => dialog(page, 'New calendar')},
+    ])
+  })
 
-  // The mailbox that the members phase connected receives a message from itself.
-  const message = page => page.locator('.mail-row').filter({hasText: title}).first()
-  const newMessage = page => button(page, 'New message')
-  await library('mail', newMessage)(tab)
-  if (!await message(tab).isVisible()) {
-    await newMessage(tab).click()
-    const compose = dialog(tab, 'New message')
-    await compose.getByLabel('To', {exact: true}).fill('alice@example.test')
-    await compose.getByLabel('To', {exact: true}).press('Enter')
-    await compose.getByPlaceholder('Subject').fill(title)
-    await compose.getByRole('textbox', {name: 'Message body'}).fill('Synthetic message for the accessibility check.')
-    await compose.getByText(/^Saved /).waitFor()
-    await compose.getByRole('button', {name: 'Send', exact: true}).click()
-    for (let attempt = 0; attempt < 40 && !await message(tab).isVisible(); attempt++) {
-      await tab.waitForTimeout(3000)
-      await button(tab, 'Check for new mail').click()
+  await part('Mail', async () => {
+    // The mailbox that the members phase connected receives a message from itself.
+    const message = page => page.locator('.mail-row').filter({hasText: title}).first()
+    const newMessage = page => button(page, 'New message')
+    await library('mail', newMessage)(tab)
+    if (!await message(tab).isVisible()) {
+      await newMessage(tab).click()
+      const compose = dialog(tab, 'New message')
+      await compose.getByLabel('To', {exact: true}).fill('alice@example.test')
+      await compose.getByLabel('To', {exact: true}).press('Enter')
+      await compose.getByPlaceholder('Subject').fill(title)
+      await compose.getByRole('textbox', {name: 'Message body'}).fill('Synthetic message for the accessibility check.')
+      await compose.getByText(/^Saved /).waitFor()
+      await compose.getByRole('button', {name: 'Send', exact: true}).click()
+      for (let attempt = 0; attempt < 40 && !await message(tab).isVisible(); attempt++) {
+        await tab.waitForTimeout(3000)
+        await button(tab, 'Check for new mail').click()
+      }
     }
-  }
-  await visit(tab, 'Mail', [
-    {view: 'message list', open: library('mail', message)},
-    {view: 'message', open: async page => {
-      await library('mail', message)(page)
-      await message(page).click()
-      await page.getByRole('heading', {name: title, exact: true}).waitFor()
-      await page.locator('.mail-body').first().waitFor()
-    }},
-    {view: 'compose', open: library('mail', message), opener: newMessage, dialog: page => dialog(page, 'New message'), modal: false},
-    {view: 'shortcuts dialog', open: library('mail', message), opener: page => button(page, 'Keyboard shortcuts'),
-      dialog: page => dialog(page, 'Keyboard shortcuts')},
-  ])
+    await visit(tab, 'Mail', [
+      {view: 'message list', open: library('mail', message)},
+      {view: 'message', open: async page => {
+        await library('mail', message)(page)
+        await message(page).click()
+        await page.getByRole('heading', {name: title, exact: true}).waitFor()
+        await page.locator('.mail-body').first().waitFor()
+      }},
+      {view: 'compose', open: library('mail', message), opener: newMessage, dialog: page => dialog(page, 'New message'), modal: false},
+      {view: 'shortcuts dialog', open: library('mail', message), opener: page => button(page, 'Keyboard shortcuts'),
+        dialog: page => dialog(page, 'Keyboard shortcuts')},
+    ])
+  })
 
   const file = page => page.locator('.files-open').filter({hasText: 'accessibility.txt'}).first()
   await visit(tab, 'Files', [
@@ -562,65 +615,41 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     }, opener: page => page.locator('.menubar-pop button, [role=menuitem]').filter({hasText: 'Page setup'}).first(),
       dialog: page => dialog(page, 'Page setup')},
   ])
-  await theme(tab, 'system')
+  await setTheme(tab, 'system')
 
   // ---- The Administrative Shell ----
-  const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
-  const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: wide, reducedMotion: 'reduce'})
-  try {
-    const shell = await shellContext.newPage()
-    shell.setDefaultTimeout(30000)
-    watch(shell)
-    await shell.goto(admin)
-    await signIn(shell, administrator.login, administrator.password, administrator.key)
-    const nav = shell.getByRole('navigation', {name: 'Workspace'})
-    await nav.waitFor()
-    const organizations = nav.getByRole('combobox', {name: 'Organization'})
-    const open = name => async page => {
-      await page.goto(admin)
-      if (await organizations.count()) await organizations.selectOption(organization)
-      await nav.getByRole('button', {name, exact: true}).click()
-      await page.waitForLoadState('networkidle')
-      await page.locator('#content h1').first().waitFor()
+  await part('Administrative Shell', async () => {
+    const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
+    const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: wide, reducedMotion: 'reduce'})
+    try {
+      const shell = await shellContext.newPage()
+      shell.setDefaultTimeout(30000)
+      watch(shell)
+      await shell.goto(admin)
+      await signIn(shell, administrator.login, administrator.password, administrator.key)
+      const nav = shell.getByRole('navigation', {name: 'Workspace'})
+      await nav.waitFor()
+      const organizations = nav.getByRole('combobox', {name: 'Organization'})
+      const open = name => async page => {
+        await page.goto(admin)
+        if (await organizations.count()) await organizations.selectOption(organization)
+        await nav.getByRole('button', {name, exact: true}).click()
+        await page.waitForLoadState('networkidle')
+        await page.locator('#content h1').first().waitFor()
+      }
+      await nav.getByRole('button', {name: 'Audit', exact: true}).waitFor()
+      const pages = (await nav.getByRole('button').allTextContents()).map(text => text.replace(/^[^A-Za-z]+/, '').trim())
+        .filter(name => name && name !== 'Sign out')
+      for (const name of ['Overview', 'Server settings', 'Membership', 'Manage plugins', 'Audit']) assert.ok(pages.includes(name), 'the Administrative Shell offers no ' + name)
+      await visit(shell, 'Administrative Shell', [
+        ...pages.map(name => ({view: name.toLowerCase(), open: open(name)})),
+        {view: 'disable plugin dialog', open: open('Manage plugins'), opener: page => button(page, 'Disable Contacts'),
+          dialog: page => dialog(page, 'Disable plugin')},
+      ])
+    } finally {
+      await shellContext.close()
     }
-    await nav.getByRole('button', {name: 'Audit', exact: true}).waitFor()
-    const pages = (await nav.getByRole('button').allTextContents()).map(text => text.replace(/^[^A-Za-z]+/, '').trim())
-      .filter(name => name && name !== 'Sign out')
-    for (const name of ['Overview', 'Server settings', 'Membership', 'Manage plugins', 'Audit']) assert.ok(pages.includes(name), 'the Administrative Shell offers no ' + name)
-    await visit(shell, 'Administrative Shell', [
-      ...pages.map(name => ({view: name.toLowerCase(), open: open(name)})),
-      {view: 'disable plugin dialog', open: open('Manage plugins'), opener: page => button(page, 'Disable Contacts'),
-        dialog: page => dialog(page, 'Disable plugin')},
-    ])
-  } finally {
-    await shellContext.close()
-  }
+  })
 
-  // ---- The verdict ----
-  await Promise.all(reading)
-  assert.ok([...scripts.values()].filter(state => state === 'read').length >= 9, 'too few scripts were read: ' + JSON.stringify([...scripts]))
-  assert.deepEqual([...scripts].filter(([, state]) => state === 'engine'), [], 'an installed script contains the accessibility engine')
-  const key = item => [item.application, item.view, item.theme, item.rule, item.element].join(' | ')
-  const known = JSON.parse(await readFile(new URL('./accessibility-known.json', import.meta.url), 'utf8')).findings
-  for (const item of known) assert.ok(/^\d{4}-\d\d-\d\d$/.test(item.since) && item.repository && item.note, 'incomplete entry: ' + JSON.stringify(item))
-  const listed = new Set(known.flatMap(item => item.themes.map(value => key({...item, theme: value}))))
-  const occurring = new Map()
-  for (const item of findings) {
-    const same = occurring.get(key(item))
-    if (same) same.count++
-    else occurring.set(key(item), {...item, count: 1})
-  }
-  const unlisted = [...occurring].filter(([name]) => !listed.has(name)).map(([, item]) => item)
-  const gone = [...listed].filter(name => !occurring.has(name))
-  await writeFile('/evidence/accessibility.json', JSON.stringify({engine: 'axe-core ' + version, axeRules: rules, views, problems,
-    findings: [...occurring.values()], unlisted: unlisted.length, gone, review}, null, 1))
-  console.log('MEASURE accessibility: ' + views.length + ' view and theme combinations, axe-core ' + version + ' with ' + rules + ' rules, '
-    + occurring.size + ' findings, ' + (occurring.size - unlisted.length) + ' of them listed, ' + review.length + ' left by axe-core for manual review')
-  for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, 300) : ''))
-  for (const name of gone) console.log('GONE ' + name + ' (remove it from accessibility-known.json)')
-  for (const item of problems) console.log('NOT CHECKED ' + JSON.stringify(item))
-  assert.ok(!unlisted.length && !gone.length && !problems.length,
-    unlisted.length + ' unlisted accessibility findings, ' + gone.length + ' listed findings that no longer occur, ' + problems.length + ' views not checked')
-  pass('axe-core and the keyboard, reflow, forced-colors and reduced-motion checks found nothing in both Shells and all seven applications '
-    + 'beyond the ' + listed.size + ' listed findings, and no installed script contains the engine')
+  await finish(pass)
 }

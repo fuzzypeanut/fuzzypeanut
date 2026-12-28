@@ -49,6 +49,8 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--accent); }
+/* The smallest pointer target of WCAG 2.5.8 is 24 CSS pixels, whatever the font size. */
+:where(summary) { min-block-size: 24px; }
 button, input, select { font: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input, select {
