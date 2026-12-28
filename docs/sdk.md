@@ -18,12 +18,14 @@ Every contract below is at version 1.0.0. The coverage column shows generated op
 |---|---|---|---|---|---|---|---|
 | Rust 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope | Not in scope |
 | Rust 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
+| Rust 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
 | Python 0.1.0 | Models | 1 of 2 | None | None | Not in scope | Not in scope | Not in scope |
 | Python 0.1.1 | Models | 2 of 2 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
+| Python 0.1.2 | Models | 3 of 3 | 11 of 11 | Models | Not in scope | Not in scope | Not in scope |
 | TypeScript 0.1.0 | Models | `checkAuthorization` | Not in scope | Not in scope | Hand-written subset | None | Hand-written (2) |
 | TypeScript 0.1.1 | Models | `checkAuthorization` | Not in scope | Not in scope | 67 of 67 | 5 of 5 | 2 of 2 |
 
-Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`).
+Plugin manifests declare SDK ranges such as `>=0.1.0 <0.2.0`. These ranges admit every 0.1.x version. The Registry compares each range with the package versions it embeds at build time (`components/registry/sdk-releases.py`). An application that asks which members may use it needs `>=0.1.2 <0.2.0` for Rust, so that a platform without that call refuses it.
 
 Shared behaviour across all three SDKs, tested against `contracts/shell/sdk-fixtures.json`:
 
@@ -44,6 +46,14 @@ The 0.1.1 releases add to 0.1.0. They change no function signatures, except as l
 - A mutation transport failure used to return `Error::Transport`. It now returns `Error::Api { status: 0, code: Some("OPERATION_OUTCOME_UNKNOWN"), request_id: None }`. A mutation 5xx without a code now carries the same code.
 - The `authorization` module is now public. It adds `check_current_group_membership`, `GroupMembershipCheck`, `GroupMembershipDecision` and `OPERATIONS`.
 - New modules: `office_resources` (with `OfficeResources::new(&client, prefix)`) and `recipient_discovery`. New helpers: `collect_pages`, `next_cursor`, `page_limit`, `check_idempotency_key`, `is_route_prefix` and `api_error`.
+
+### Rust 0.1.1 to 0.1.2
+
+- New: `authorization::check_application_access` and its models, and the helper `ApplicationAccess` for work that no member's request starts ([PRD 0098](../prds/Todo/0098-background-access.md)). It signs the question with the workload's key, shares answers for at most 4 seconds and pauses between failed questions. Nothing else changes.
+
+### Python 0.1.1 to 0.1.2
+
+- New: `Client.check_application_access` and its models. The caller signs the proof.
 
 ### Python 0.1.0 to 0.1.1
 

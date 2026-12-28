@@ -1,0 +1,66 @@
+# PRD — Background work follows a member's current access
+
+Status: **In progress.** The platform part is in this repository; Mail and Calendar follow in theirs. It must be finished before 1.0.
+
+## Problem
+
+Applications check a member's access on each request. Work that no request starts had no such check:
+
+- **Mail** kept synchronizing a mailbox and sending scheduled messages for up to 30 days after the member's last request. A denial counted only if the member themself was refused by Mail afterwards. A disabled account never gets that far.
+- **Calendar** kept downloading a member's calendar subscriptions without any limit.
+
+[docs/security.md](../../docs/security.md) promises that access ends at most 5 seconds after a committed withdrawal, background work included.
+
+Contacts, Files, Documents, Spreadsheets and Presentations do no background work on a member's behalf, only housekeeping (expiry, cleanup, delivery of Audit records), which must go on.
+
+## Requirements
+
+| ID | Requirement |
+| --- | --- |
+| R-1 | An application can ask Authorization which of up to 100 members may use one of its own routes now. The answer needs current membership, the grant for the route and an enabled account. |
+| R-2 | The application's own workload key authenticates the question. Its organization and plugin come from the key's admission, never from the request. Another organization is refused, and another application cannot be named. |
+| R-3 | A member who is unknown, removed, denied or disabled is simply missing from the answer. If the policy or Identity cannot be read there is no answer at all, never a partial one. |
+| R-4 | An application stops each member's background work within 5 seconds of the committed withdrawal, with any number of replicas. An answer is usable for 4 seconds from the moment the question was sent, and is checked again directly before each lasting effect. |
+| R-5 | Without an answer the work stops too, but nothing is recorded about the member. Questions are repeated with a growing, randomized pause of up to 15 seconds. |
+| R-6 | A denial loses nothing: mailboxes, waiting messages, subscriptions and downloaded data stay. A denied member is asked about again about once a minute, and work resumes when access returns. |
+| R-7 | A lasting denial is visible: the member sees that their mailbox or subscription is paused, and the application's health data and log give the number of paused members and the time of the first denial, without naming anyone. |
+| R-8 | An application that needs this call cannot be installed on a platform without it. There is no quiet fallback to an older rule. |
+
+## Contract
+
+`POST /api/v1/authorization/application-access/check` in [contracts/authorization/v1.openapi.json](../../contracts/authorization/v1.openapi.json), with the scope `authorization:application-access`. Rust SDK 0.1.2 has the helper `ApplicationAccess`, which signs, shares and limits the questions; the Python SDK has the generated call.
+
+- Migration `0018_application_access.sql` gives the scope to the workload keys that the controller has already admitted, so an update needs no new keys.
+- A workload that an operator pinned in the trust bundle needs the new scope there, and qualifies only through an entry in the sharing admission that names it as `issuer`.
+
+## Updating and going back
+
+- `suite.sh update` migrates and starts the platform before it replaces the applications. Between the two, the old applications work as before.
+- Mail and Calendar require SDK `>=0.1.2 <0.2.0`. A Registry of an older platform refuses them with `SDK_INCOMPATIBLE`.
+- There is no command that returns only the platform to an earlier release: `suite.sh rollback` restores platform and applications together. The earlier Authorization refuses to migrate the newer database. If someone runs an older platform regardless, background work in Mail and Calendar stands still, and both say so in their log.
+
+## Decisions
+
+The coordinator decided these **provisionally** on 2026-12-28. The owner may change them.
+
+| ID | Decision |
+| --- | --- |
+| D-1 | The contract above. |
+| D-2 | The new SDK version is required; no fallback to Mail's 30 days. |
+| D-3 | Mail's 30 days since the member's last request stay as an extra limit. A "yes" from Authorization does not extend them. |
+| D-4 | A sign-in reset or a restriction of sign-in providers does not stop background work: the account is still enabled and still a member. |
+| D-5 | A disabled application whose controller is down is a separate item (see below). |
+
+## Known limits
+
+- **A message whose transmission has begun is not recalled.** Mail asks directly before SMTP `DATA`. After that the message may go out.
+- **A disabled application while the controller is down.** Its background work ends when the controller removes the workload and withdraws its key. Until the controller runs again, that work continues for every member who still may use the application, without a time limit. Members' requests are not affected, because the Gateway refuses a disabled application. Withdrawing the members' grants, or `workload-key withdraw` in Authorization, stops the work within 5 seconds. Authorization does not know which applications are disabled; the Registry does.
+- **Work is paused for everyone while Authorization or Identity is down.** This is intended (R-5).
+
+## Acceptance
+
+- [x] Authorization: each withdrawal (grant, explicit denial, membership in the organization, membership in the group, disabled account) shows in the next answer, and so does its return; another organization or plugin is refused; no answer while Identity or the policy cannot be read (`components/authorization/tests/application_access.py`).
+- [x] An upgrade gives admitted keys the scope, and the earlier release refuses the newer database.
+- [ ] Mail: each withdrawal timed from the commit to the last message and synchronization, on two replicas; slow SMTP and IMAP servers; Authorization and Identity down; more than 100 members. Passed locally on 2026-12-28 with this branch's SDK: at most 2.8 s to the last message and 1.0 s to the last synchronization; waiting messages went out 9 to 44 s after access returned. Open until Mail pins the released SDK.
+- [ ] Calendar: the same for subscriptions, with a slow calendar server. Passed locally on 2026-12-28 with this branch's SDK: no refresh after the commit; the first one 2 to 22 s after access returned. Open until Calendar pins the released SDK.
+- [ ] The suite pins both applications, and its update from the release before passes.
