@@ -27,6 +27,15 @@ Provision trust roots by an offline operator-controlled process. Record publishe
 
 Measure revocation from the authoritative transaction commit to the last allowed use in each applicable path. Exercise synchronous authorization, cached grants, continued requests using active sessions, subscription delivery, search counts and signed access under representative load and degraded policy connectivity. Authentication sessions cannot extend revoked product access. Measure each path and record failures; fail closed when trustworthy policy is unavailable.
 
+The five seconds promise the following, counted from the commit of the withdrawal:
+
+- **New requests** are checked one by one, so each request that begins after the commit is refused.
+- **Open downloads, uploads and streams** are checked again every second. The Gateway passes on nothing while a check is due or running. A check that had begun before the commit can still allow data for up to about two seconds after it.
+- **Short replies**, such as those for calendar and contacts devices, are collected within two seconds (at most 4 MiB) and then sent whole, without another check.
+- **The end.** A refusal ends the transfer at once. When the checks get no answer, the transfer ends 4.5 seconds after the last successful check began.
+- **Data that waits in the Gateway** at that moment is dropped. Over HTTP/1.1 the connection is reset. Over HTTP/2, which shares a connection between responses, the kernel's queue of at most 128 KiB and small buffers in the Gateway can still be sent. A slow client can receive the last of them after the five seconds.
+- **Not covered:** data that has left the Gateway, in the network or on the person's device. A slow client can still read it later. No withdrawal takes back what a person has already received.
+
 Identity provider discovery and assertion exchange use operator-authorized egress, constrained redirects and replay protection. Verify issuer, audience, expiry, signature and protocol claims with reviewed libraries. Linking requires ownership proof or authorized migration. Never fall back to weaker authentication after a provider outage. Kubernetes labels restrict network paths only. Workload authentication must separately verify scoped credentials, issuer, principal and target audience.
 
 Infrastructure providers require independent policy admission; classification never grants access. Scope secrets, workloads, data transfers and approved destinations. Security-sensitive routes fail closed when no provider can satisfy the capability's security and consistency guarantees. Separate bootstrap policy and trust from ordinary plugin registration.
