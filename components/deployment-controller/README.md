@@ -248,14 +248,15 @@ and its files as they are.
   files make the bundle count as complete, so its remaining settings would
   not be written again.
 - **The stored `runtime-password` is missing or damaged.** The steps above do
-  not repair this. Run `suite.sh stop`, put the file back from a backup
+  not repair this. Keep the damaged file. Only a backup can supply the
+  password, and it must hold the one that the database role has now. A backup from before the plugin was purged and installed again, or
+  from before the password was reset, holds an old one. The controller would
+  write a wrong URL from it, and later starts would keep that URL. With a
+  suitable backup, run `suite.sh stop`, put the file back
   (`runtime/application-inputs/fp-database-<16 hex>/runtime-password` in its
   `installation.tar.gz`) with owner 999:999 and mode 0440, and run
-  `suite.sh start`. Do not write another password into the file: the database
-  role would refuse it. Without a backup, delete the damaged file while the
-  platform runs and run `provision` (below) for every organization that
-  installed the plugin. That sets a new password and writes it to their
-  workloads. Then run `suite.sh stop` and `suite.sh start`.
+  `suite.sh start`. Do not write another password into the file. There is no
+  tested repair without such a backup.
 
 Operator commands:
 
