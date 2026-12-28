@@ -77,6 +77,8 @@ installer() {
      fail() { printf '%s\n' "$*" >&2; exit 1; }
      architecture() { echo "$arch"; }
      update() { echo 'UPDATE STARTED'; }
+     # shellcheck disable=SC1090
+     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
      source tools/installer/release.sh
      "$@")
@@ -118,7 +120,9 @@ for channel in development stable; do
 
     refused "this installation runs the $other release ${version[$other]}" \
         "$channel" "$work/tree-$channel" amd64 "${version[$other]}" release_update
-    pass "$channel: its installer does not update a $other installation"
+    refused 'this installation was built from source revision 0123456789ab' \
+        "$channel" "$work/tree-$channel" amd64 0123456789ab release_update
+    pass "$channel: its installer does not update a $other or a source-built installation"
 
     refused 'supports only Linux AMD64 (x86-64); ARM64 is not supported yet' \
         "$channel" "$work/tree-$channel" arm64 '' release_verify arm64
@@ -130,23 +134,94 @@ output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 releas
 [[ "$output" == *'UPDATE STARTED'* ]]
 pass 'development: an update from an earlier development release still starts'
 
-# suite.sh itself on a Docker engine of another architecture: refused in preflight, before FP_HOME exists.
+# suite.sh itself, with stand-ins for Docker and the cluster tools, on both targets. Loading or running anything fails.
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'SH'
 #!/bin/sh
 case "$*" in
   *'.Server.Version'*) echo 28.0.0 ;;
-  *'.Server.Os'*) echo linux/arm64 ;;
-  *'.Server.Arch'*) echo arm64 ;;
+  *'.Server.Os'*) echo "linux/$FP_TEST_ENGINE" ;;
+  *'.Server.Arch'*) echo "$FP_TEST_ENGINE" ;;
   *DriverStatus*) echo io.containerd.snapshotter.v1 ;;
+  info | 'compose version') ;;
+  *) exit 9 ;;
 esac
 SH
-chmod 0755 "$work/bin/docker"
-status=0
-output=$(PATH="$work/bin:$PATH" FP_HOME="$work/arm64-home" bash "$work/development/tools/installer/suite.sh" install 2>&1) || status=$?
-[[ $status != 0 && ! -e "$work/arm64-home" && "$output" == *'Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'* ]] ||
-    { printf '%s\n' "$output" >&2; exit 1; }
-pass 'suite.sh install on an ARM64 Docker engine is refused before FP_HOME is created'
+cat >"$work/bin/kubectl" <<'SH'
+#!/bin/sh
+case "$*" in
+  *current-context*) echo fixture ;;
+  *cluster.server*) echo https://cluster.invalid:6443 ;;
+  *metadata.uid*) echo fixture-uid ;;
+  *can-i*) echo yes ;;
+  *api-resources*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' | tee "$work/bin/helm" >"$work/bin/fixture-ctr"
+chmod 0755 "$work"/bin/*
+suite() { # CHANNEL TARGET ENGINE COMMAND...
+    local bundle=$work/$1 target=$2 engine=$3
+    shift 3
+    status=0
+    output=$(PATH="$work/bin:$PATH" FP_TEST_ENGINE=$engine FP_TARGET=$target FP_CTR=fixture-ctr KUBECONFIG=$work/kubeconfig \
+        FP_HOME="$work/suite-home" FP_MIRROR="$work" bash "$bundle/tools/installer/suite.sh" "$@" 2>&1) || status=$?
+}
+contents() { (cd "$work/suite-home" && find . -type f -exec sha256sum {} + | sort; find . | sort); }
+for target in compose helm; do
+    for command in install restore mirror; do
+        rm -rf "$work/suite-home"
+        suite development "$target" arm64 "$command" "$work/mirror"
+        [[ $status == 1 && ! -e "$work/suite-home" && ! -e "$work/mirror" &&
+           "$output" == *'Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'* ]] ||
+            { printf '%s %s: %s\n' "$target" "$command" "$output" >&2; exit 1; }
+    done
+    pass "$target: install, restore and mirror on an ARM64 Docker engine are refused before FP_HOME is created"
+
+    # An installation of the other channel, or of a clone, that stopped before its plan was verified, stopped after the
+    # release stage, or is complete.
+    for channel in development stable; do
+        other=stable; [[ $channel == development ]] || other=development
+        for tag in "${version[$other]}" 0123456789ab; do
+            expected="this installation runs the $other release $tag"
+            [[ $tag == *.* ]] || expected="this installation was built from source revision $tag"
+            for stage in unverified release directory; do
+                rm -rf "$work/suite-home"
+                mkdir -p "$work/suite-home/state" "$work/suite-home/release"
+                echo "$tag" >"$work/suite-home/tag"
+                if [[ $stage != unverified ]]; then
+                    mkdir "$work/suite-home/verified-plan"
+                    echo '{}' >"$work/suite-home/verified-plan/plan.json"
+                    echo "$tag" >"$work/suite-home/state/release"
+                fi
+                [[ $stage != directory ]] || touch "$work/suite-home/state/directory"
+                before=$(contents)
+                suite "$channel" "$target" amd64 install
+                [[ $status == 1 && "$output" == *"$expected"*'Nothing was changed.'* && "$(contents)" == "$before" ]] ||
+                    { printf '%s %s over %s (%s): %s\n' "$target" "$channel" "$tag" "$stage" "$output" >&2; exit 1; }
+            done
+        done
+        # Its own channel is not refused: the run goes on to the stand-in Docker, which runs nothing.
+        rm -rf "$work/suite-home"
+        mkdir -p "$work/suite-home/state"
+        echo "${version[$channel]}" >"$work/suite-home/tag"
+        suite "$channel" "$target" amd64 install
+        [[ "$output" == *"Fetching FuzzyPeanut ${version[$channel]}"* && "$output" != *'this installation'* ]] ||
+            { printf '%s\n' "$output" >&2; exit 1; }
+        pass "$target: the $channel installer refuses an unfinished or complete $other or source-built installation and changes nothing, and resumes its own"
+    done
+done
+
+# The release tools make only development releases, whatever keys they are given, and stop before they read one.
+mkdir -p "$work/no-keys"
+for command in stage resign; do
+    status=0
+    if [[ $command == stage ]]; then arguments=("$work/no-keys" 1); else arguments=(localhost:1/none 1); fi
+    output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh "$command" "${arguments[@]}" \
+        "$work/stable/tools/installer/official-release.json" "$work/out-$command" 2>&1) || status=$?
+    [[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-$command")" ]] ||
+        { printf '%s\n' "$output" >&2; exit 1; }
+done
+pass 'release.sh stage and resign refuse a stable release description before they read a key'
 
 # A-10: install.sh on a simulated aarch64 host, with a curl that records any call.
 for tool in curl tar openssl; do printf '#!/bin/sh\necho "%s $*" >>%q\nexit 7\n' "$tool" "$work/called" >"$work/bin/$tool"; done
