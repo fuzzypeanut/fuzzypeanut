@@ -290,6 +290,25 @@ def main():
                 operator("approve-provider",tenant,local)
                 devices = [issue_device(name) for name in ("carddav","caldav","webdav")]
                 assert all(access(device)==200 for device in devices)
+                # A recheck of an open transfer is no new use, however often it repeats; its refusal is recorded.
+                def events(device):
+                    with psycopg.connect(migration) as db:
+                        return [row[0] for row in db.execute("SELECT action FROM device_credential_event "
+                            "WHERE credential=%s ORDER BY id",(device["id"],))]
+                route = {"owner":"fp.files","action":"fp.files.read","id":"dav"}
+                opened = dict(devices[2],route=route)
+                assert access(opened)==200 and events(devices[2])==["issue","use"], events(devices[2])
+                rechecked = dict(opened,recheck=True)
+                assert [access(rechecked) for _ in range(3)]==[200]*3
+                assert events(devices[2])==["issue","use"], events(devices[2])
+                assert access(dict(devices[2],recheck=True))==400
+                # Policy or the route ended a transfer of another device, whose credential is still valid.
+                ended = dict(devices[1],route=route,refused=True)
+                assert access(ended)==400 and events(devices[1])==["issue"], events(devices[1])
+                status, _, answer = request("/internal/v1/identity/devices/access",
+                    assertion("edge","identity:device-access"),dict(ended,recheck=True))
+                assert (status,answer)==(200,{"organization":tenant}), (status,answer)
+                assert events(devices[1])==["issue","refuse"], events(devices[1])
                 status, warning = policy(change=command)
                 assert status==409 and warning["code"]=="LIMIT_CONFIRMATION_REQUIRED"
                 assert warning["organizations"]==[tenant] and set(warning)=={"code","organizations","confirmation"}
@@ -309,6 +328,9 @@ def main():
                 assert available()=={local} and lookup(secondary)[0]==401 and lookup(admin_handle)[0]==200
                 assert all(access(device)==401 for device in devices)
                 assert time.monotonic()-start < 5
+                assert access(rechecked)==401 and events(devices[2])==["issue","use","refuse"], events(devices[2])
+                assert access(dict(rechecked,password=encode(bytes(32)).decode()))==401
+                assert events(devices[2])==["issue","use","refuse"], "a wrong password is not the credential's event"
                 blocked_proof = assertion("oidc","identity:establish",provider_id=federation,upstream_issuer=upstream)
                 assert request(SESSIONS,blocked_proof)[0]==403 and request(SESSIONS,blocked_proof)[0]==409
                 assert policy(handle=secondary)[0]==403

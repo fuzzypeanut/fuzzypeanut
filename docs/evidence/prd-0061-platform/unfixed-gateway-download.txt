@@ -1,0 +1,3 @@
+FAIL app Gateway 1: open WebDAV download: 2352 accepted and 0 refused answers
+FAIL app Gateway 2: open WebDAV download: 2344 accepted and 0 refused answers
+FAIL app Gateway 3: open WebDAV download: 2350 accepted and 0 refused answers

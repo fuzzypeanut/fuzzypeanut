@@ -296,14 +296,48 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
     Ok(json!({"generation":generation,"trustGeneration":trust_generation}))
 }
 
-fn resolve_capabilities(manifest: &Value, active: &[(String, Value)]) -> Result<BTreeMap<String, Value>> {
+/// The provider release an administrator selected for each capability of an organization (PRD 0054).
+pub(crate) type Selections = BTreeMap<String, Selected>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Selected {
+    plugin_id: String,
+    candidate: String,
+}
+
+pub(crate) async fn provider_selections<'a, E>(db: E, org: &str) -> Result<Selections>
+where E: sqlx::Executor<'a, Database = Postgres>
+{
+    let selected: Value = sqlx::query_scalar("SELECT registry_provider_selections($1)")
+        .bind(org).fetch_one(db).await.map_err(unavailable)?;
+    serde_json::from_value(selected).map_err(|_| "CATALOG_UNAVAILABLE")
+}
+
+/// The capability of `provider` that may bind to `wanted`: its own, or once selected, the one it declares to
+/// implement it. A selection excludes every other provider and every other release of the selected one.
+fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Selections)
+    -> impl Iterator<Item = &'a Value>
+{
+    let selected = selections.get(wanted)
+        .map(|chosen| provider["id"] == chosen.plugin_id.as_str() && digest == chosen.candidate);
+    let implementing: BTreeSet<&str> = items(&provider["providerDeclarations"])
+        .filter(|declaration| selected == Some(true) && declaration["implements"] == wanted)
+        .filter_map(|declaration| declaration["capability"].as_str()).collect();
+    let wanted = wanted.to_owned();
+    items(&provider["capabilities"]["provided"]).filter(move |offered| selected != Some(false)
+        && (offered["id"] == wanted || offered["id"].as_str().is_some_and(|id| implementing.contains(id))))
+}
+
+fn resolve_capabilities(manifest: &Value, active: &[(String, Value)], selections: &Selections)
+    -> Result<BTreeMap<String, Value>>
+{
     let mut bindings = BTreeMap::new();
     for consumed in items(&manifest["capabilities"]["consumed"]).filter(|item| item["optional"] != true) {
         let id = consumed["id"].as_str().ok_or("INVALID_MANIFEST")?;
         let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
         for (digest, provider) in active {
-            for offered in items(&provider["capabilities"]["provided"]) {
-                if offered["id"] != id { continue; }
+            for offered in bindable(digest, provider, id, selections) {
                 let version = semver::Version::parse(offered["version"].as_str().ok_or("INVALID_MANIFEST")?)
                     .map_err(|_| "INVALID_VERSION")?;
                 if version::matches(range,&version)?
@@ -362,8 +396,9 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
     let active = sqlx::query_as::<_,(String, Value)>("SELECT c.digest,c.manifest FROM registry_eligible_activation a JOIN registry_candidate c
         ON c.digest=a.candidate AND c.architecture=a.architecture WHERE a.organization=$1 AND a.plugin<>$2 AND a.architecture=$3")
         .bind(org).bind(&plugin).bind(arch).fetch_all(&mut *tx).await.map_err(unavailable)?;
+    let selections = provider_selections(&mut *tx, org).await?;
     let snapshot = install_plan(org, request, &plugin, digest, arch, generation, trust_generation,
-        manifest, workloads, approval, trust, active)?;
+        manifest, workloads, approval, trust, active, &selections)?;
     let occupied: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_intent
         WHERE organization=$1 AND plugin=$2 AND organization_generation=$3 AND trust_generation=$4)")
         .bind(org).bind(&plugin).bind(generation).bind(trust_generation)
@@ -379,13 +414,13 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
 
 pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str, arch: &str,
     generation: i64, trust_generation: i64, manifest: Value, workloads: Value, approval: Approval,
-    trust: Value, active: Vec<(String, Value)>) -> Result<Value>
+    trust: Value, active: Vec<(String, Value)>, selections: &Selections) -> Result<Value>
 {
     version::check_sdks(&manifest)?;
     for (_, package) in &active {
         signature::verify(package.clone(), trust.clone())?;
     }
-    let bindings = resolve_capabilities(&manifest, &active)?;
+    let bindings = resolve_capabilities(&manifest, &active, selections)?;
     let mut graph: Vec<_> = active.into_iter().map(|(_, manifest)| manifest).collect();
     let execution_plans: BTreeMap<_, _> = items(&manifest["services"])
         .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), service["resources"].clone()))
