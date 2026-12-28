@@ -964,9 +964,10 @@ EOF
 }
 
 # Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as tar.gz streams.
+# dump_database SECONDS fails when the dump takes longer (0: no limit), or when a paused migration keeps a table locked.
 dump_command='export PGPASSWORD="$(cat /run/fp/admin-password)"
-    exec pg_dumpall -U postgres --clean --if-exists --lock-wait-timeout=30000' # a migration paused with its locks fails it
-dump_database() { dc exec -T postgres sh -ec "$dump_command"; }
+    exec timeout "$1" pg_dumpall -U postgres --clean --if-exists --lock-wait-timeout=30000'
+dump_database() { dc exec -T postgres sh -ec "$dump_command" sh "$1"; }
 load_database() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
 }
@@ -1003,6 +1004,7 @@ writers() {
             $2 == project { if ($3 != "postgres") print $1; next }
             "," $4 "," ~ "," project "_(postgres|connected|storage)," { print $1 }' | sort
 }
+running_writers() { writers --filter status=running; }
 # What must not change during the pause.
 writer_states() { writers -a | xargs -r docker inspect --format '{{.Id}} {{.State.Paused}} {{.State.StartedAt}}'; }
 # The controllers are stopped, not paused: the deployment controller removes a workload when an answer of the Registry
@@ -1024,7 +1026,7 @@ start_controllers() {
 pause_writers() {
     local running
     for _ in $(seq 1 10); do
-        running=$(writers --filter status=running)
+        running=$(running_writers)
         [[ -n "$running" ]] || return 0
         # A container that ends meanwhile makes this fail; the next round tells.
         # shellcheck disable=SC2086
@@ -1045,6 +1047,51 @@ unpause_writers() {
     return 1
 }
 
+# One command at a time changes what runs here. The number of its process is in FP_HOME/.lock; a process that is gone
+# holds nothing. A command that this one starts (FP_CLAIMED) belongs to it.
+claim_installation() {
+    local holder
+    [[ -d "$home" && "${FP_CLAIMED:-}" != "$home" ]] || return 0
+    exec 9>>"$home/.lock"
+    flock 9
+    holder=$(cat "$home/.lock")
+    if [[ -n "$holder" && "$holder" != "$$" ]] && { tr '\0' ' ' <"/proc/$holder/cmdline"; } 2>/dev/null | grep 'suite\.sh' >/dev/null; then
+        fail "Another command is working on this installation (process $holder). Nothing was changed. Try again when it has ended."
+    fi
+    printf '%s\n' "$$" >"$home/.lock"
+    exec 9>&-
+    export FP_CLAIMED=$home
+}
+
+# Longer than this no pause lasts (seconds). Mail's claims on what it is sending hold for two minutes and are renewed
+# every 40 seconds, so they outlast a pause of one minute.
+pause_limit=${FP_BACKUP_PAUSE_LIMIT:-60}
+paused_at=
+# Ends the pause at its limit, or when this process PID is killed, whatever the copy is waiting for.
+pause_guard=
+guard_pause() {
+    (
+        trap - EXIT
+        trap '' HUP INT TERM PIPE
+        set +e
+        for ((second = 0; second < pause_limit; second++)); do
+            kill -0 "$1" || break
+            sleep 1
+        done
+        # Again and again: a pause that took this long can still take effect.
+        while unpause_writers; sleep 1; kill -0 "$1"; do :; done
+        unpause_writers
+        start_controllers
+    ) </dev/null >/dev/null 2>&1 &
+    pause_guard=$!
+}
+end_guard() {
+    [[ -n "$pause_guard" ]] || return 0
+    kill -KILL "$pause_guard" 2>/dev/null
+    wait "$pause_guard" 2>/dev/null
+    pause_guard=
+}
+
 # Ends a backup that did not complete, whatever stopped it: everything runs again and the partial backup, which nothing
 # can restore, is gone.
 abandon_backup() {
@@ -1052,19 +1099,27 @@ abandon_backup() {
     trap - EXIT
     trap '' HUP INT TERM PIPE
     set +e
+    end_guard
     unpause_writers || running=0
     # An interrupted pause can still take effect.
     sleep 1
     unpause_writers || running=0
     rm -rf -- "$1"
     start_controllers || running=0
+    if [[ -n "$paused_at" ]] && ((SECONDS - paused_at >= pause_limit)); then
+        cat >&2 <<EOF
+Error: The databases, keys and changes could not be copied within $pause_limit seconds, the longest pause.
+Make the backup while FuzzyPeanut is stopped, which has no limit: suite.sh stop, suite.sh backup, suite.sh start.
+EOF
+    fi
     echo 'The backup did not complete and was removed.' >&2
     ((running)) || echo "Some services may still be paused. Run: bash $checkout/$installer/suite.sh start" >&2
     exit "$status"
 }
 
 backup() {
-    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_at paused_for states owner
+    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_for states owner limit=0
+    [[ "$pause_limit" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'FP_BACKUP_PAUSE_LIMIT must be a number of seconds from 1 to 9999.'
     [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
     [[ ! -e "$target" ]] || fail "$target already exists."
     partial=$target.partial owner=$(id -u):$(id -g)
@@ -1079,15 +1134,20 @@ backup() {
     trap 'exit 143' TERM
     say "Backing up to $target"
     database_up
+    say 'Copying the object storage while the services run'
     # Only what changes from here on is copied again during the pause.
     archive_objects "$partial" 1 >"$partial/storage.tar.gz"
-    stop_controllers
-    say 'Pausing the services while the databases are copied'
-    paused_at=$SECONDS
-    pause_writers
+    # An update, or the operator, has stopped the services: then there is nothing to pause and no limit.
+    if [[ -n "$(running_writers)" ]]; then
+        stop_controllers
+        say "Pausing the services while the databases are copied, for at most $pause_limit s"
+        paused_at=$SECONDS limit=$pause_limit
+        guard_pause $$
+        pause_writers
+    fi
     states=$(writer_states)
     # Compressed after the pause, which keeps it short.
-    dump_database >"$partial/postgres.sql"
+    dump_database "$limit" >"$partial/postgres.sql"
     archive_objects "$partial" 0 >"$partial/storage-changes.tar.gz"
     archive_cluster "$partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container. A release
@@ -1095,19 +1155,24 @@ backup() {
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
          tar cf /backup/installation.tar --anchored --exclude=runtime/packages --exclude=runtime/sources -C /home "$@"'
+    # From the limit on services may have written, also before their states were noted. abandon_backup names the limit.
+    [[ -z "$paused_at" ]] || ((SECONDS - paused_at < pause_limit)) || exit 1
     [[ "$(writer_states)" == "$states" ]] ||
         fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
-    unpause_writers || fail 'Not every service continued after the pause.'
-    paused_for=$((SECONDS - paused_at))
-    start_controllers
-    say "The services continue after a pause of $paused_for s"
+    if [[ -n "$paused_at" ]]; then
+        unpause_writers || fail 'Not every service continued after the pause.'
+        paused_for=$((SECONDS - paused_at)) paused_at=
+        end_guard || true
+        start_controllers
+        say "The services continue after a pause of $paused_for s"
+    fi
     # Packages are named by their digest, and nothing removes or changes one: these include all that the databases name.
     archive_packages "$partial"
     docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; cd /home; owner=$1; set --
          for directory in runtime/packages runtime/sources; do [ ! -d "$directory" ] || set -- "$@" "$directory"; done
          [ $# = 0 ] || tar rf /backup/installation.tar "$@" || [ $? = 1 ]
-         gzip /backup/installation.tar; rm /backup/.objects
+         gzip /backup/installation.tar; rm -f /backup/.objects
          chown "$owner" /backup/installation.tar.gz' sh "$owner"
     gzip "$partial/postgres.sql"
     (cd "$partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
@@ -1638,6 +1703,9 @@ if [[ "$fp_source" == release ]]; then
     esac
 fi
 
+case "${1:-}" in
+  install | backup | restore | update | rollback | start | stop | remove | reissue-certificates) claim_installation ;;
+esac
 case "${1:-}" in
   install)
     preflight

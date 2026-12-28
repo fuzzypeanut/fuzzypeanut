@@ -309,11 +309,24 @@ bash tools/installer/suite.sh restore DIRECTORY --replace-data
 
 A backup is a consistent set, taken without stopping the installation. Files content is copied first, while everything runs. Then every service and application is paused, so that nothing can write while the databases, the keys and what changed in the storage meanwhile are copied. The packages follow after the pause.
 
-**What users notice.** During the pause pages do not answer; afterwards they continue where they were, still signed in. A request or a transfer that waits longer than its browser or client allows fails and can be repeated. How much content Files holds hardly matters for the length of the pause; the size of the databases does, and the number of files a little. `backup` prints how long the pause was. For a small household expect some seconds, on a busy or slow machine more, and make backups of a large installation when few people work.
+**What users notice.** During the pause pages do not answer. Afterwards everybody is still signed in. What was open at that moment can fail:
 
-If a backup fails, is interrupted or runs out of disk space, the services continue and the partial backup is removed. Only if the command itself is killed (`kill -9`) can services stay paused: `suite.sh start` lets them continue. While it runs, a backup needs free space for the uncompressed databases and packages in addition to its final size.
+- A new page or request waits and is answered after the pause. One that was already being handled can fail with an error; repeat it.
+- An upload in the browser stops with an error if the pause lasts more than a few seconds. **Retry** continues it where it left off; what was uploaded is kept.
+- A download, or a transfer over WebDAV, ends with an error if the pause lasts more than about four seconds. Start it again; a file is never stored half.
+- Mail that was being sent is sent after the pause. If the mail server's answer was lost, Mail says that the outcome is unknown and does not send the message twice. New mail waits at your mail provider.
 
-The content of folders on [external storage](#8-storage-and-mail) is not in the backup, only the records of those files.
+How much content Files holds hardly matters for the length of the pause; the size of the databases does, and the number of files a little. `backup` prints how long the pause was. For a small household expect some seconds, on a busy or slow machine more, and make backups of a large installation when few people work.
+
+**The longest pause is 60 seconds.** If the copies are not complete by then, the services continue, and the backup is refused and removed. A very large database or a slow disk needs a backup while FuzzyPeanut is stopped, which has no limit: `suite.sh stop`, `suite.sh backup`, `suite.sh start`. `FP_BACKUP_PAUSE_LIMIT` sets another limit in seconds. Above 60, Mail can lose its claim on a message that it is sending, and more messages end with an unknown outcome.
+
+`backup` says what it waits for. On Helm it copies the storage through a Pod that must start first, before the pause. While that Pod does not start, for example because the node is full or an image is still being pulled, the reason is printed every ten seconds, and after ten minutes the backup is given up. Nobody notices this wait.
+
+One command at a time works on an installation. A second backup, or a backup during an update, a restore or a start, is refused, and the reverse too.
+
+If a backup fails, is interrupted or runs out of disk space, the services continue and the partial backup is removed. If the command itself is killed (`kill -9`), the services still continue, and you remove the directory ending in `.partial` yourself. After a power cut during the pause, `suite.sh start` starts everything again. While it runs, a backup needs free space for the uncompressed databases and packages in addition to its final size.
+
+**What is outside this installation is not in the backup.** Of folders on [external storage](#8-storage-and-mail) it holds only the records, not the content. Back up that storage with its provider's own means, for example versioning, and keep deleted content at least as long as your backups: after a restore, a file whose content was deleted there since the backup cannot be read. The installer always runs its own PostgreSQL. If you run the components yourself with another database server, this command does not back it up.
 
 | File | Contents |
 | --- | --- |

@@ -353,7 +353,26 @@ start_helper() {
             command: ["sleep", "86400"], securityContext: $security,
             volumeMounts: [{name: "data", mountPath: "/data", readOnly: $ro}, {name: "tmp", mountPath: "/tmp"}]}],
             volumes: [{name: "data", persistentVolumeClaim: {claimName: $claim}}, {name: "tmp", emptyDir: {}}]})}' | ns create -f - >/dev/null
-    ns wait --for=condition=Ready "pod/$pod" --timeout=10m >/dev/null
+    pod_ready "$pod" 600
+}
+# Waits until helper POD is ready, for at most SECONDS, and says what it waits for: a full or slow node, or an image.
+pod_ready() {
+    local pod=$1 limit=$2 began=$SECONDS told=0 seconds reason=
+    while true; do
+        reason=$(ns get pod "$pod" -o json | jq -r '
+            if any(.status.conditions[]?; .type == "Ready" and .status == "True") then "ready" else
+                ([.status.containerStatuses[]?.state | (.waiting, .terminated) // empty | "\(.reason) \(.message // "")"]
+                 + [.status.conditions[]? | select(.type == "PodScheduled" and .status != "True") | "\(.reason): \(.message // "")"])[0]
+                // "not started" end') || reason='the cluster does not answer'
+        [[ "$reason" != ready ]] || return 0
+        seconds=$((SECONDS - began))
+        ((seconds < limit)) || fail "The Pod $pod did not start within $limit s: $reason"
+        if ((seconds >= told + 10)); then
+            told=$seconds
+            say "Waiting for the Pod $pod since $seconds s: $reason" >&2
+        fi
+        sleep 1
+    done
 }
 stop_helper() { ns delete pod "$1" --wait=false >/dev/null 2>&1 || true; }
 
@@ -630,7 +649,7 @@ check_shells() {
     compose_check_shells
 }
 
-dump_database() { ns exec statefulset/postgres -- sh -ec "$dump_command"; }
+dump_database() { ns exec statefulset/postgres -- sh -ec "$dump_command" sh "$1"; }
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
@@ -659,11 +678,13 @@ writers() {
         | (.status.containerStatuses, .status.initContainerStatuses)[]? | .containerID // empty | sub("^containerd://"; "")' |
         awk 'NR == FNR { status[$1] = $3; next } $1 in status { print $1, status[$1] }' <(printf '%s\n' "$tasks") - | sort -u
 }
+running_writers() { writers | awk '$2 == "RUNNING" { print $1 }'; }
 writer_states() { writers; }
 stop_controllers() {
     stopped_controllers=$(ns get deployments -l 'app.kubernetes.io/name in (controller,activator)' -o json |
         jq -r '.items[] | select(.spec.replicas > 0) | "\(.metadata.name) \(.spec.replicas)"')
     [[ -n "$stopped_controllers" ]] || return 0
+    say 'Waiting until the controllers have stopped' >&2
     ns scale deployment -l 'app.kubernetes.io/name in (controller,activator)' --replicas=0 >/dev/null
     ns wait --for=delete pod -l 'app.kubernetes.io/name in (controller,activator)' --timeout=5m >/dev/null
 }
@@ -677,18 +698,21 @@ start_controllers() {
 }
 # node_tasks ACTION CONTAINERS...: pause or resume, all at once.
 node_tasks() {
-    local action=$1 container
+    local action=$1 container started=()
     shift
-    for container in "$@"; do node_ctr tasks "$action" "$container" </dev/null >/dev/null 2>&1 & done
-    wait
+    for container in "$@"; do
+        node_ctr tasks "$action" "$container" </dev/null >/dev/null 2>&1 &
+        started+=("$!")
+    done
+    wait "${started[@]}" || true
 }
 paused_tasks=()
 pause_writers() {
     local listed running
     for _ in $(seq 1 10); do
-        listed=$(writers)
-        mapfile -t running < <(awk '$2 == "RUNNING" { print $1 }' <<<"$listed")
-        ((${#running[@]})) || return 0
+        listed=$(running_writers)
+        [[ -n "$listed" ]] || return 0
+        mapfile -t running <<<"$listed"
         paused_tasks+=("${running[@]}")
         node_tasks pause "${running[@]}"
     done

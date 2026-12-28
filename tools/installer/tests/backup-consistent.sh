@@ -91,7 +91,7 @@ INSERT INTO granted VALUES (0);"
 
 # The installer's steps with stand-ins for what they reach in a complete installation. HOOK runs while the services
 # should be paused.
-cat >"$work/driver" <<'DRIVER'
+cat >"$work/suite.sh" <<'DRIVER'
 set -euo pipefail
 umask 077
 state=$home/state checkout=$PWD FP_ORGANIZATION=fixture auth_services=()
@@ -118,13 +118,18 @@ if [[ $target == helm ]]; then
 fi
 eval "installer_$(declare -f dump_database)"
 dump_database() {
-    installer_dump_database
+    installer_dump_database "$@"
     touch "$work/copying"
     eval "$HOOK"
 }
+if [[ -n "${SLOW_PAUSE:-}" ]]; then
+    eval "installer_$(declare -f pause_writers)"
+    pause_writers() { installer_pause_writers; sleep "$SLOW_PAUSE"; }
+fi
+! declare -F claim_installation >/dev/null || claim_installation
 "$@"
 DRIVER
-drive() { HOOK=${hook-sleep 4} bash "$work/driver" "$@"; }
+drive() { HOOK=${hook-sleep 4} bash "$work/suite.sh" "$@"; }
 
 if [[ $target == compose ]]; then
     labels=(--label "com.docker.compose.project=$project")
@@ -143,13 +148,14 @@ if [[ $target == compose ]]; then
     chmod 0644 "$work"/scripts/*
     container storage "${labels[@]}" --network "${project}_postgres" -v "${project}_storage-data:/data" --entrypoint bash "$postgres_image" /scripts/storage
     # An application runs outside the Compose project, on its networks.
-    container app --network "${project}_postgres" --entrypoint bash "$postgres_image" /scripts/app
+    container app --network "${project}_postgres" --health-cmd true --health-interval 2s --health-timeout 1s --health-retries 2 --entrypoint bash "$postgres_image" /scripts/app
     container controller "${labels[@]}" --label com.docker.compose.service=controller --network none --entrypoint sleep "$postgres_image" 86400
     container foreign --network none --entrypoint sleep "$postgres_image" 86400
     sql() { docker exec -i -e PGPASSWORD=fixture "$project-postgres" psql -X -q -At -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres "$@"; }
     in_storage() { docker exec -i "$project-storage" "$@"; }
     states() { docker inspect --format '{{.State.Status}}' "$project-storage" "$project-app" "$project-controller" "$project-foreign" | paste -sd' '; }
     all_running='running running running running'
+    starts() { docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.RestartCount}}' "$project-storage" "$project-app"; }
     stop_app() { docker rm -f "$project-app" >/dev/null; }
 else
     bash tools/installer/tests/k3s-node.sh "$project-k3s" "$work/kubeconfig"
@@ -170,14 +176,15 @@ else
             selector: {matchLabels: $selector}, template: {metadata: {labels: (if $space == "fp-workloads" then $selector else $labels end)},
             spec: {terminationGracePeriodSeconds: 1, securityContext: {runAsUser: 999, runAsGroup: 999, fsGroup: 999},
                 containers: [{name: "service", image: $image, command: $command,
-                env: [{name: "PGPASSWORD", value: "fixture"}], resources: {limits: {memory: "256Mi"}},
+                env: [{name: "PGPASSWORD", value: "fixture"}],
+                readinessProbe: {exec: {command: ["true"]}, periodSeconds: 2, timeoutSeconds: 1, failureThreshold: 2}, resources: {limits: {memory: "256Mi"}},
                 volumeMounts: ([{name: "scripts", mountPath: "/scripts"}] + (if $claim then [{name: "data", mountPath: "/data"}] else [] end))}],
                 volumes: ([{name: "scripts", configMap: {name: "scripts"}}] +
                     (if $claim then [{name: "data", persistentVolumeClaim: {claimName: "storage-data"}}] else [] end))}}}}'
     }
     system() { printf '{"app.kubernetes.io/part-of":"fuzzypeanut","app.kubernetes.io/name":"%s"}' "$1"; }
     {
-        jq -n '{apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: {name: "storage-data", namespace: "fuzzypeanut-system"},
+        jq -n '("storage-data", "packages") as $name | {apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: {name: $name, namespace: "fuzzypeanut-system"},
             spec: {accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}}}'
         jq -n '{apiVersion: "v1", kind: "Service", metadata: {name: "postgres", namespace: "fuzzypeanut-system"},
             spec: {selector: {"app.kubernetes.io/name": "postgres"}, ports: [{port: 5432}]}}'
@@ -205,10 +212,14 @@ else
         tasks=$(docker exec "$project-k3s" ctr -n k8s.io tasks ls)
         { kubectl -n fuzzypeanut-system get pods -l 'app.kubernetes.io/name in (storage)' -o json; kubectl -n fp-workloads get pods -o json
           kubectl -n fuzzypeanut-system get pods -l 'app.kubernetes.io/name in (controller)' -o json; } |
-            jq -r '.items[].status.containerStatuses[].containerID | sub("containerd://"; "")' |
+            jq -r '.items[].status.containerStatuses[]?.containerID // empty | sub("containerd://"; "")' |
             while read -r id; do awk -v id="$id" '$1 == id { print tolower($3) }' <<<"$tasks"; done | paste -sd' '
     }
     all_running='running running running running'
+    starts() {
+        { kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/name=storage -o json; kubectl -n fp-workloads get pods -o json; } |
+            jq -r '.items[] | .metadata.name + (.status.containerStatuses[] | " \(.containerID) \(.restartCount)")'
+    }
     stop_app() { kubectl -n fp-workloads delete deployment app --wait=true >/dev/null; }
 fi
 for _ in $(seq 1 90); do sql -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
@@ -261,7 +272,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
         for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
         [[ "$(states)" == *paused* ]] || broken "$1: nothing was paused"
         # The driver, not the function that runs it.
-        kill "-$1" "$(pgrep -P "$job" -f "$work/driver" || echo "$job")"
+        kill "-$1" "$(pgrep -P "$job" -f "$work/suite.sh" || echo "$job")"
         wait "$job" || status=$?
         [[ $status != 0 ]] || broken "$1: the backup succeeded"
     }
@@ -273,12 +284,44 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
         pass "SIG$signal: every service continues and no partial backup is left"
     done
     interrupted KILL
-    [[ "$(states)" == *paused* ]] || broken 'KILL: nothing is paused'
-    drive unpause_writers
-    if [[ $target == compose ]]; then docker start "$project-controller" >/dev/null
-    else kubectl -n fuzzypeanut-system scale deployment/controller --replicas=1 >/dev/null; fi
+    for _ in $(seq 1 60); do [[ "$(states)" != "$all_running" ]] || break; sleep 1; done
     running KILL
-    pass 'after SIGKILL the step that start begins with lets every service continue'
+    rm -rf "$work/refused.partial"
+    pass 'SIGKILL: the guard lets every service continue'
+    # As after a power cut or when the guard is killed too: what start begins with. The pause is longer than the
+    # default limit, with health and readiness checks that fail meanwhile.
+    before=$(starts)
+    drive eval 'pause_writers; trap - EXIT'
+    [[ "$(states)" == *paused* ]] || broken 'nothing is paused'
+    sleep 75
+    [[ "$(starts)" == "$before" ]] || broken 'a container was restarted during a long pause'
+    drive unpause_writers
+    running 'start'
+    sleep 5
+    [[ "$(starts)" == "$before" ]] || broken 'a container was restarted after a long pause'
+    pass 'failing health checks restart nothing during a pause of 75 s'
+    pass 'start lets services continue that are found paused'
+
+    export FP_BACKUP_PAUSE_LIMIT=5
+    hook='sleep 12' refused 'a copy that takes longer than the limit'
+    grep -q 'could not be copied within 5 seconds' "$work/out" || broken 'the limit is not named'
+    SLOW_PAUSE=8 hook=: refused 'services that take longer than the limit to pause'
+    grep -q 'could not be copied within 5 seconds' "$work/out" || broken 'the limit is not named for a slow pause'
+    unset FP_BACKUP_PAUSE_LIMIT
+    # The guard ends the pause itself while the copy still hangs.
+    rm -f "$work/copying"
+    hook='sleep 25' FP_BACKUP_PAUSE_LIMIT=5 drive backup "$work/refused" >"$work/out" 2>&1 &
+    hanging=$!
+    for _ in $(seq 1 300); do [[ -e "$work/copying" ]] && break; sleep 0.2; done
+    if drive true >"$work/second" 2>&1; then broken 'a second command was accepted during a backup'; fi
+    grep -q 'Another command is working on this installation' "$work/second" || broken 'the second command got no reason'
+    pass 'a second command during a backup is refused'
+    sleep 12
+    [[ "$(states)" != *paused* ]] || broken 'services stay paused beyond the limit'
+    kill -0 "$hanging" || broken 'the copy did not hang long enough to show the guard'
+    if wait "$hanging"; then broken 'a backup beyond the limit was accepted'; fi
+    running 'after the limit'
+    pass 'the pause ends at its limit even while the copy hangs, and the backup is refused'
 fi
 
 # Restore over data that has changed since, with nothing writing.
