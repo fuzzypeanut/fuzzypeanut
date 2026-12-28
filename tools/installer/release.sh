@@ -533,10 +533,7 @@ release_update() {
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
     installed=$(cat "$home/tag")
-    # Moving an installation from one channel to the other needs both publisher keys (PRD 0095 R-11), so it is refused.
-    if [[ "$installed" == *-dev.* ]]; then name=development; else name=stable; fi
-    [[ "$name" == "$release_channel" ]] ||
-        fail "Refused: this installation runs the $name release $installed, and this installer updates only $release_channel releases. Nothing was changed."
+    refuse_other_channel
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf -- '$work'" EXIT
