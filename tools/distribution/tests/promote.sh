@@ -109,7 +109,9 @@ mv "$work/out$n" "$work/release"
 site=$work/release/site
 FP_PLAIN_HTTP=1 bash tools/distribution/release.sh publish "$work/release" "$destination"
 published=1
-FP_PLAIN_HTTP=1 bash tools/distribution/release.sh publish "$work/release" "$destination" | grep -q 'Pushing 0 artifacts'
+# Into a file: grep -q closes a pipe early, and publish would then fail.
+FP_PLAIN_HTTP=1 bash tools/distribution/release.sh publish "$work/release" "$destination" >"$work/log"
+grep -q 'Pushing 0 artifacts' "$work/log"
 
 count=0
 while read -r name version index; do
