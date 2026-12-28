@@ -5,8 +5,9 @@
 #      that approves them;
 #   2. that command updates, keeps the data and leaves imports closed;
 #   3. approved sources stay out of reach until contacts-migration-access on. Then a member imports an address book
-#      from a synthetic CardDAV server in the Shell (contacts-import.mjs, contacts-import-source.py), and Contacts'
-#      journal names who read which source;
+#      from a synthetic CardDAV server in the Shell (contacts-import.mjs, contacts-import-source.py). Addresses that are
+#      not approved, a second member, a source that misbehaves and a restart of Contacts are refused or survived. The
+#      password is in neither Contacts' log nor its database, and its journal names who read which source;
 #   4. the access survives stop and start, an interruption, a conflicting environment and a backup, and ends with off;
 #   5. rollback returns to the earlier release and approval, without direct imports.
 #
@@ -25,6 +26,7 @@ migration_source=${FP_TEST_IMPORT_SOURCE:-fp-ci-import-source}
 migration_approved=
 migration_python=$(sed -n "s/^python_image=//p" tools/installer/suite.sh)
 migration_cleanup() {
+    [[ -z "${restart:-}" ]] || kill "$restart" 2>/dev/null || true
     docker rm -f "$migration_source" >/dev/null 2>&1 || true
     local tree
     for tree in migration migration-without; do
@@ -97,7 +99,7 @@ migration_fixture() {
         openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.crt 2>/dev/null
         : >requests'
     docker run -d --name "$migration_source" --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
-        --security-opt no-new-privileges -p "$migration_address:9455-9456:9455-9456" -v "$work/import-source:/source" \
+        --security-opt no-new-privileges -p "$migration_address:9455-9457:9455-9457" -v "$work/import-source:/source" \
         -v "$PWD/tools/installer/tests/contacts-import-source.py:/source.py:ro" --entrypoint python "$migration_python" \
         -B /source.py >/dev/null
     jq -n --rawfile ca "$work/import-source/ca.crt" --arg address "$migration_address" --arg redirect \
@@ -110,21 +112,27 @@ migration_fixture() {
 migration_browser() {
     if declare -F forward >/dev/null; then forward; fi
     browser_run -e "FP_APP_ORIGIN=https://fp-app.localhost:${FP_APP_PORT:-8443}" -e FP_ORGANIZATION=household \
+        -e "FP_ADMIN_ORIGIN=https://fp-admin.localhost:${FP_ADMIN_PORT:-8444}" \
         -v "$work:/state" -v "$evidence:/evidence" \
         -v "$PWD/tools/installer/tests/contacts-import.mjs:/fixture-test/test.mjs:ro" -- /fixture-test/test.mjs "$1" | tee -a "$results"
 }
-# Contacts' own journal of source uses, one JSON object for each, from the database that has it.
-migration_journal() {
+# Runs SCRIPT as the PostgreSQL administrator for the one database that has Contacts' journal, named by $database.
+migration_database() {
     local run=(kubectl -n fuzzypeanut-system exec statefulset/postgres --)
     [[ "$migration_target" == helm ]] || run=(docker exec "$(docker ps -q \
         --filter "label=com.docker.compose.project=${FP_PROJECT:-fuzzypeanut}" --filter label=com.docker.compose.service=postgres)")
     "${run[@]}" sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
         for database in $(psql -XAtc "SELECT datname FROM pg_database WHERE datname ~ '"'^fp_a[0-9a-f]{16}\$'"'"); do
             [ "$(psql -XAtd "$database" -c "SELECT to_regclass('"'public.contact_source_access'"') IS NOT NULL")" = t ] || continue
-            psql -XAtd "$database" -v ON_ERROR_STOP=1 -c "SELECT to_jsonb(a) || jsonb_build_object('"'result'"', to_jsonb(o))
-                FROM contact_source_access a LEFT JOIN contact_source_outcome o
-                ON (o.organization, o.actor, o.access_id) = (a.organization, a.actor, a.id) ORDER BY a.occurred_at"
-        done'
+            eval "$1"
+        done' sh "$1"
+}
+# Contacts' own journal of source uses, one JSON object for each.
+migration_journal() {
+    # shellcheck disable=SC2016 # expanded in the database container
+    migration_database 'psql -XAtd "$database" -v ON_ERROR_STOP=1 -c "SELECT to_jsonb(a) || jsonb_build_object('"'result'"', to_jsonb(o))
+        FROM contact_source_access a LEFT JOIN contact_source_outcome o
+        ON (o.organization, o.actor, o.access_id) = (a.organization, a.actor, a.id) ORDER BY a.occurred_at"'
 }
 migration_host() { sed -n 2p "$FP_HOME/state/workload-contacts"; }
 # The Contacts workload as something that changes whenever it is replaced.
@@ -135,18 +143,61 @@ migration_workload() {
         docker inspect "$(migration_host)" --format '{{.Id}} {{json .NetworkSettings.Networks}}' | sed 's/"EndpointID[^}]*//g'
     fi
 }
-# Whether the running Contacts workload can open the source, from its own network namespace.
+migration_log() {
+    if [[ "$migration_target" == helm ]]; then
+        kubectl -n fp-workloads logs -l "fuzzypeanut.io/workload=$(migration_host)" --tail=-1 >>"$work/contacts.log" 2>&1
+    else
+        docker logs "$(migration_host)" >>"$work/contacts.log" 2>&1
+    fi
+}
+# Restarts Contacts once /state/restart-contacts of contacts-import.mjs failures appears, and removes that file.
+migration_restart_on_request() {
+    local attempt
+    for attempt in $(seq 1200); do
+        [[ ! -e "$work/restart-contacts" ]] || break
+        sleep 0.5
+    done
+    [[ -e "$work/restart-contacts" ]] || return 1
+    # A new Pod starts a new log.
+    migration_log
+    if [[ "$migration_target" == helm ]]; then
+        kubectl -n fp-workloads delete pod -l "fuzzypeanut.io/workload=$(migration_host)" --grace-period=1 >/dev/null
+        kubectl -n fp-workloads rollout status "deployment/$(migration_host)" --timeout=120s >/dev/null
+    else
+        docker restart -t 1 "$(migration_host)" >/dev/null
+    fi
+    rm "$work/restart-contacts"
+}
+# After the failures: neither Contacts' log nor a dump of its whole database holds the password of the source, in any
+# form it could take there. The dump does hold what was imported, and no photograph, which the source sent as well.
+migration_secrets() {
+    local basic hex dump=$work/contacts.sql log=$work/contacts.log
+    migration_log
+    # shellcheck disable=SC2016 # expanded in the database container
+    migration_database 'pg_dump -d "$database"' >"$dump"
+    grep -q 'one@import.invalid' "$dump" && grep -q 'dav.example.test:9456' "$dump" || { echo 'the dump is not that of Contacts' >&2; exit 1; }
+    [[ -s "$log" ]] || { echo 'Contacts wrote no log to search' >&2; exit 1; }
+    basic=$(printf 'source-user:fixture-secret-password' | base64)
+    hex=$(printf 'fixture-secret-password' | od -An -v -tx1 | tr -d ' \n')
+    if grep -qiF -e fixture-secret-password -e "$basic" -e "$hex" -e fixture-client-secret "$dump" "$log"; then
+        echo "Contacts' log or database holds a credential of the source." >&2; exit 1
+    fi
+    if grep -qF 'iVBORw0KGgoAAAANSUhEUg' "$dump"; then echo 'a direct import stored a photograph' >&2; exit 1; fi
+    rm "$dump"
+    pass "PRD 0055: neither Contacts' log nor its database holds the password of the source, and the photographs it sent were left out"
+}
+# Whether the running Contacts workload can open the source, or PORT at its address, from its own network namespace.
 migration_reaches() {
-    local pod pid
+    local pod pid port=${1:-9455}
     if [[ "$migration_target" == helm ]]; then
         pod=$(docker exec "$node" crictl pods -q --state ready --label "fuzzypeanut.io/workload=$(migration_host)" | head -1)
         pid=$(docker exec "$node" crictl inspectp "$pod" | jq -er .info.pid)
-        docker exec "$node" nsenter -t "$pid" -n wget -q -T 4 -O - "http://$migration_address:9455/" 2>/dev/null | grep -q 'import source'
+        docker exec "$node" nsenter -t "$pid" -n wget -q -T 4 -O - "http://$migration_address:$port/" 2>/dev/null | grep -q 'import source'
     else
         docker run --rm --network "container:$(migration_host)" --entrypoint python \
             "$migration_python" -c \
             'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1], timeout=4).read().decode())' \
-            "http://$migration_address:9455/" 2>/dev/null | grep -q 'import source'
+            "http://$migration_address:$port/" 2>/dev/null | grep -q 'import source'
     fi
 }
 migration_expect() { # open|closed LABEL. A policy can take a moment to apply to a new Pod.
@@ -160,15 +211,17 @@ migration_expect() { # open|closed LABEL. A policy can take a moment to apply to
     [[ "$seen" == "$1" ]] || { echo "$2: the import source is $seen, expected $1" >&2; exit 1; }
 }
 migration_suite() { bash "$work/migration/tools/installer/suite.sh" "$@"; }
-# Every use of the source is in Contacts' journal with its member and outcome, and without credentials or contacts.
+# Every use of a source is in Contacts' journal with its member and outcome, and without credentials or contacts. Only
+# the read that a restart interrupted has no outcome.
 migration_recorded() {
     migration_journal >"$evidence/contacts-import-journal.jsonl"
     jq -se --arg actor "$(cat "$work/actor")" '
         all(.[]; .organization == "household" and .actor == $actor and .provider == "carddav" and
-            .destination == "https://dav.example.test:9456" and .result.outcome != null) and
+            (.destination == "https://dav.example.test:9456" or .result.outcome == "denied")) and
+        ([.[] | select(.result.outcome == null) | .operation] == ["read"]) and
         (map([.operation, .result.outcome, .result.contacts]) as $uses |
             all((["connect", "denied", 0], ["connect", "failed", 0], ["connect", "refused", 0], ["connect", "success", 0],
-                ["read", "success", 2]); . as $use | $uses | index([$use]) != null))' \
+                ["read", "success", 2], ["read", "failed", 0], ["read", "refused", 0]); . as $use | $uses | index([$use]) != null))' \
         "$evidence/contacts-import-journal.jsonl" >/dev/null ||
         { cat "$evidence/contacts-import-journal.jsonl" >&2; echo "Contacts' journal does not show the imports." >&2; exit 1; }
     if grep -qiE 'fixture-secret|source-user|import (one|two)|import\.invalid|family' "$evidence/contacts-import-journal.jsonl"; then
@@ -179,7 +232,7 @@ migration_recorded() {
 
 # contacts_migration_update EARLIER_SUITE: EARLIER_SUITE is the installed revision's own suite.sh.
 contacts_migration_update() {
-    local earlier=$1 old command approvals before backup unavailable=absent
+    local earlier=$1 old command approvals before backup restart unavailable=absent
     local named='org.fuzzypeanut.contacts:egress:contacts-migration org.fuzzypeanut.contacts:secret:contacts-migration-oauth'
     migration_fixture
     old=$(cat "$FP_HOME/tag")
@@ -230,6 +283,20 @@ contacts_migration_update() {
         [[ "$(migration_workload)" == "$before" ]] || { echo 'a repeated on replaced Contacts or its network' >&2; exit 1; }
     fi
     migration_browser import
+    if [[ "$migration_target" == helm ]]; then
+        # The chart opens only the approved ports of a pinned address. On Compose the network has no such rule.
+        if migration_reaches 9457; then echo 'Contacts reached a port that is not approved' >&2; exit 1; fi
+        ! grep -q UNLISTED "$work/import-source/requests" || { echo 'a port that is not approved received a connection' >&2; exit 1; }
+        migration_expect open 'while another port of the same address is closed'
+        pass 'PRD 0055: the network policy kept a port of the same address closed that is not approved'
+    fi
+    migration_restart_on_request &
+    restart=$!
+    migration_browser failures
+    wait "$restart"
+    restart=
+    migration_expect open 'after a restart of Contacts during a read'
+    migration_secrets
     migration_suite stop
     migration_suite start
     migration_expect open 'after stop and start'
@@ -254,7 +321,7 @@ contacts_migration_update() {
     data_intact "$work/migration/tools/installer/suite.sh" 'restore and off'
     migration_browser closed
     migration_recorded
-    pass 'PRD 0055: contacts-migration-access on opened exactly the approved path, survived a restart, an interruption, a conflicting environment and a restore, and off closed it'
+    pass 'PRD 0055: contacts-migration-access on opened the path to the approved source, survived a restart, an interruption, a conflicting environment and a restore, and off closed it'
 
     unset FP_COMPONENT_DIR_CONTACTS
     migration_suite rollback
