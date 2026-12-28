@@ -22,6 +22,8 @@
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
+# FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, whose signature the caller verified. A
+# release that is not newer is refused (PRD 0095 R-2, R-3). Nothing sets it before there is a stable channel.
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -330,7 +332,12 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
           platforms: (to_entries | map({key: $names[.key], value: {
             infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: .value}}) | from_entries)}' \
         "${receipts[@]}" >"$out/suite-inputs.json"
-    py tools/distribution/assemble-suite.py "${scope[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
+    local -a after=()
+    if [[ -n "${FP_STABLE_SUITE:-}" ]]; then
+        cp "$FP_STABLE_SUITE" "$out/stable-suite.json"
+        after=(--after "$out/stable-suite.json")
+    fi
+    py tools/distribution/assemble-suite.py "${scope[@]}" "${after[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
     bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
     for arch in "${architectures[@]}"; do
         bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null

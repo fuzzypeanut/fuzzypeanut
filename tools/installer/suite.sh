@@ -1431,11 +1431,12 @@ update() {
 # if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 rollback_update() {
-    local record old new target tooling signer named trusted revoked='{}' status=0 revocations=$home/revoked-publishers.json
+    local record old new target tooling signer named trusted revoked='{}' status=0 revocations=$home/revoked-publishers.json requested=1
     local -a action
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    [[ ! -f "$home/update-in-progress" ]] || requested=0
     if [[ -d "$target" ]]; then
         check_backup "$target" "$old"
         action=(restore "$target" --replace-data --rolling-back)
@@ -1521,6 +1522,8 @@ rollback_update() {
     fi
     rm -f "$home/update-in-progress" "$home/last-update" "$revocations"
     echo "Rolled back to $old."
+    # PRD 0095 R-13. The rollback of a failed update loses nothing, and says so itself.
+    [[ "$requested" != 1 ]] || echo 'Changes made after that update are lost: this is the data from before it.'
 }
 
 show_status() {
