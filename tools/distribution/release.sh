@@ -21,7 +21,7 @@
 #       Assemble the whole Pages site from DESTINATION's published trees: OUT/pages/dev from source:dev and
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
 #       deployment replaces the whole site, so every one needs both (PRD 0095 R-6). Without a stable release the site
-#       holds dev alone. Needs no key.
+#       holds dev alone. Needs no key. FP_DEV_TAG=dev.N takes that development tree instead of the newest one.
 #   promote DESTINATION RECORD DEVELOPMENT STABLE OUT
 #       Make a stable release from a development release of DESTINATION without rebuilding anything (PRD 0095 R-8).
 #       RECORD, docs/releases/X.Y.Z.json, names both, and every gate must have passed in it (release-gates.py). Verify the
@@ -544,15 +544,16 @@ published_trees() {
 }
 pages() {
     [[ $# == 4 ]] || fail 'Usage: release.sh pages DESTINATION DEVELOPMENT STABLE OUT'
-    local development stable
+    local development stable dev=${FP_DEV_TAG:-dev}
     development=$(realpath "$2") stable=$(realpath "$3")
+    [[ "$dev" =~ ^dev(\.[1-9][0-9]*)?$ ]] || fail 'FP_DEV_TAG must be dev or dev.N'
     [[ "$(jq -er .channel "$development") $(jq -er .channel "$stable")" == 'development stable' ]] ||
         fail 'Name the development release description, then the stable one'
     published_trees "$1" "$4"
     [[ ! -e "$out/pages" ]] || fail "$out already holds a site"
     mkdir "$out/pages"
     tree_exists dev || fail "$destination has no development release"
-    fetch_tree "$development" "$out/pages/dev"
+    fetch_tree "$development" "$out/pages/dev" "$dev"
     if tree_exists stable; then
         fetch_tree "$stable" "$out/pages/stable"
     else

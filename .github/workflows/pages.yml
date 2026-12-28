@@ -4,6 +4,11 @@
 name: Pages
 on:
   workflow_call:
+    inputs:
+      keep_dev:
+        description: Keep the development release that the site serves now. The newest one may not have passed release-smoke.
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   deploy:
@@ -28,7 +33,14 @@ jobs:
           persist-credentials: false
       # Without a credential: whatever the site serves, everyone can fetch.
       - name: Assemble the Pages site from the published trees
+        env:
+          KEEP_DEV: ${{ inputs.keep_dev }}
         run: |
+          if [[ "$KEEP_DEV" == true ]]; then
+            # An index is published as source:dev.SERIAL, by a release and by a re-signing.
+            serial=$(curl --proto '=https' --max-redirs 0 -fsS https://fuzzypeanut.github.io/fuzzypeanut/dev/index.json | jq -er .source.serial)
+            export FP_DEV_TAG=dev.$serial
+          fi
           bash tools/distribution/release.sh pages ghcr.io/fuzzypeanut tools/installer/official-release.json \
             tools/installer/official-release-stable.json "$RUNNER_TEMP/site"
       # The attempt is in the name, because a re-run may not find two artifacts of one name.

@@ -136,6 +136,18 @@ last_stable || { cat "$work/log" >&2; exit 1; }
 cmp "$work/stable/site/suite.json" "$work/last$n/suite.json"
 pass 'last-stable finds no suite before the first stable release, and its verified suite.json after it'
 
+# A stable deployment keeps the development release that the site serves, although a newer one is published.
+(cd "$work/development" && oras push --plain-http --artifact-type application/vnd.fuzzypeanut.source.v1 "$destination/source:dev.1000" site >/dev/null)
+cp -r "$work/development/site" "$work/served"
+index development "$(date -u -d '+21 days' +%Y-%m-%dT%H:%M:%SZ)"
+publish development
+FP_DEV_TAG=dev.1000 expect 'the served development release'
+diff -r "$work/served" "$work/out$n/pages/dev"
+expect 'the newest development release'
+diff -r "$work/development/site" "$work/out$n/pages/dev"
+if diff -rq "$work/served" "$work/out$n/pages/dev" >/dev/null; then echo 'FAIL the two development trees are equal' >&2; exit 1; fi
+pass 'a stable deployment can keep the served development release'
+
 # GHCR answers DENIED for a package that does not exist and for one that it hides. That is no first publication.
 denying=$server-denying
 docker run -d --name "$denying" -p 127.0.0.1::8000 "$python_image" python -c '
