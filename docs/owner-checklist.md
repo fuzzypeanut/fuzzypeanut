@@ -97,7 +97,7 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys have merged; until then merges to `main` skip the release jobs:
+- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
