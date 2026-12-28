@@ -61,6 +61,11 @@ now: $identity). Nothing was changed."
     read -r FP_KUBE_SERVER FP_KUBE_SYSTEM_UID <<<"$identity"
     [[ -n "$FP_KUBE_SERVER" && -n "$FP_KUBE_SYSTEM_UID" ]] || fail "Context $FP_KUBE_CONTEXT names no reachable cluster."
     FP_INSTALLATION=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+    # restore records the cluster only once it has accepted the backup.
+    [[ "$1" == restore ]] || record_cluster
+}
+record_cluster() {
+    [[ ! -f "$cluster_file" ]] || return 0
     install -d -m 700 "$home"
     printf 'FP_INSTALLATION=%q\nFP_KUBECONFIG=%q\nFP_KUBE_CONTEXT=%q\nFP_KUBE_SERVER=%q\nFP_KUBE_SYSTEM_UID=%q\n' \
         "$FP_INSTALLATION" "$FP_KUBECONFIG" "$FP_KUBE_CONTEXT" "$FP_KUBE_SERVER" "$FP_KUBE_SYSTEM_UID" >"$cluster_file.partial"
@@ -375,12 +380,28 @@ secure_sources() {
     stop_helper fp-sources
 }
 
+database_exists() {
+    local claims
+    claims=$(kubectl -n "$namespace" get persistentvolumeclaims -o name) || return 0
+    grep -qxF persistentvolumeclaim/data-postgres-0 <<<"$claims"
+}
+# Whether PostgreSQL is scaled up, ready or not. If that cannot be told, it counts as running, so that nobody stops it.
+database_running() {
+    local replicas
+    replicas=$(ns get statefulset postgres --ignore-not-found -o jsonpath='{.spec.replicas}' 2>/dev/null) || return 0
+    [[ "$replicas" == [1-9]* ]]
+}
+database_stop() { ns scale statefulset/postgres --replicas=0 >/dev/null; }
 database_up() {
-    if helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1; then
+    local answer
+    if answer=$(helm status fuzzypeanut -n "$namespace" 2>&1 >/dev/null); then
         ns scale statefulset/postgres --replicas=1 >/dev/null
-    else
+    elif [[ "$answer" == *'release: not found'* ]]; then
         ensure_cluster
         release false
+    else
+        # On a running installation, release false would remove the platform.
+        fail "Helm cannot say whether the release fuzzypeanut exists: $answer"
     fi
     say "Waiting for the PostgreSQL StatefulSet" >&2
     ns rollout status statefulset/postgres --timeout=10m >/dev/null
@@ -634,6 +655,10 @@ dump_database() {
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
+}
+query_registry() {
+    ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
 }
 archive_objects() {
     start_helper fp-objects storage-data true

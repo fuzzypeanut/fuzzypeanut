@@ -60,6 +60,7 @@ for channel in development stable; do
     sign "$other" "$work/tree-$channel-foreign-key"
 done
 
+revoked_keys='{}'
 # Runs COMMAND of CHANNEL's release.sh against TREE, for a host of architecture ARCH, with an installation of VERSION.
 installer() {
     local channel=$1 tree=$2 arch=$3 version=$4 bundle=$work/$1
@@ -77,8 +78,10 @@ installer() {
      fail() { printf '%s\n' "$*" >&2; exit 1; }
      architecture() { echo "$arch"; }
      update() { echo 'UPDATE STARTED'; }
+     # The Registry's revoked publisher keys (suite.sh); rollback-trust.sh checks how they are read.
+     revoked_publishers() { [[ "$revoked_keys" != unreadable ]] && printf '%s\n' "$revoked_keys"; }
      # shellcheck disable=SC1090
-     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
+     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p; /^refuse_unfinished_restore() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
      source tools/installer/release.sh
      "$@")
@@ -134,6 +137,57 @@ output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 releas
 [[ "$output" == *'UPDATE STARTED'* ]]
 pass 'development: an update from an earlier development release still starts'
 
+# PRD 0095 R-18: an administrator revoked the key that this installer trusts. A release signed with it, which a thief
+# can make, is refused under any key ID, and so is an update when the Registry cannot be asked.
+own=$(jq -c .publisher "$work/development/tools/installer/official-release.json")
+for key_id in "$(jq -r .keyId <<<"$own")" org.fuzzypeanut.other-id; do
+    revoked_keys=$(jq -c --arg id "$key_id" '{($id): {public_key: .publicKey, status: "revoked"}}' <<<"$own")
+    refused 'every publisher key this installer trusts was revoked on this installation' \
+        development "$work/tree-development" amd64 0.1.0-dev.6 release_update
+done
+revoked_keys=unreadable
+refused 'The Registry cannot be asked which publisher keys were revoked' \
+    development "$work/tree-development" amd64 0.1.0-dev.6 release_update
+revoked_keys='{}'
+pass 'development: an update signed with a publisher key revoked on this installation is refused'
+
+# PRD 0095 R-12, A-16: the oldest supported stable release, 1.0.0, is offered a release that skips one. Its own
+# release_update verifies the newer release and hands over to that release's installer, here a stand-in that records the
+# call. Updating the data itself needs whole releases: release-smoke.sh does that for one pair of releases.
+offer() { # VERSION KEY: a stable tree of VERSION, signed with KEY
+    local tree=$work/tree-stable-$1 bundle=$work/bundle-$1
+    mkdir -p "$bundle/tools/installer" "$tree"
+    echo "$1" >"$bundle/tools/installer/RELEASE"
+    printf 'echo "INSTALLER %s RUNS $* (FP_SUITE_TAG=${FP_SUITE_TAG:-unset})"\n' "$1" >"$bundle/tools/installer/suite.sh"
+    tar -czf "$tree/fuzzypeanut-installer.tar.gz" -C "$bundle" tools
+    jq --arg version "$1" --arg bundle "sha256:$(sha256sum "$tree/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" \
+        '.version = $version | .installer["fuzzypeanut-installer.tar.gz"] = $bundle' "$work/tree-stable/suite.json" >"$tree/suite.json"
+    sign "$2" "$tree"
+}
+offer 1.2.0 stable
+output=$(FP_SUITE_TAG=1.0.0 installer stable "$work/tree-stable-1.2.0" amd64 1.0.0 release_update)
+[[ "$output" == *'INSTALLER 1.2.0 RUNS update (FP_SUITE_TAG=unset)'* && "$(cat "$work/1.2.0/tools/installer/RELEASE")" == 1.2.0 ]] ||
+    { printf '%s\n' "$output" >&2; exit 1; }
+pass 'stable: 1.0.0 updates directly to 1.2.0, with the installer of 1.2.0'
+
+# The publisher key was rotated in two steps since: 1.0.0 commits the new key as its overlap key, or does not know it.
+py openssl genpkey -algorithm ED25519 -out "$work/keys/rotated-publisher.key"
+offer 1.3.0 rotated
+refused 'is not a release signed by the FuzzyPeanut publisher key' \
+    stable "$work/tree-stable-1.3.0" amd64 1.0.0 release_update
+[[ ! -e "$work/1.3.0" ]]
+cp "$work/stable/tools/installer/official-release.json" "$work/official.saved"
+py python -B "$repo/tools/distribution/release-keys.py" add-publisher "$work/stable/tools/installer/official-release.json" \
+    "$work/keys/rotated-publisher.key" org.fuzzypeanut.stable-release-2
+output=$(installer stable "$work/tree-stable-1.3.0" amd64 1.0.0 release_update)
+[[ "$output" == *'INSTALLER 1.3.0 RUNS update'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+cp "$work/official.saved" "$work/stable/tools/installer/official-release.json"
+pass 'stable: 1.0.0 updates to a release signed with a rotated key only if it carries that key, and otherwise changes nothing'
+
+# The stable tree of 1.0.0 is older than what this installation runs, and is refused.
+refused 'older than the installed 1.2.0' stable "$work/tree-stable" amd64 1.2.0 release_update
+pass 'stable: a tree that goes back to an older release is refused'
+
 # suite.sh itself, with stand-ins for Docker and the cluster tools, on both targets. Loading or running anything fails.
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'SH'
@@ -177,6 +231,12 @@ for target in compose helm; do
     done
     pass "$target: install, restore and mirror on an ARM64 Docker engine are refused before FP_HOME is created"
 
+    rm -rf "$work/suite-home"
+    suite development "$target" amd64 restore "$work" --replace-data
+    [[ $status == 1 && ! -e "$work/suite-home" && "$output" == *'is not a complete backup. Nothing was changed.'* ]] ||
+        { printf '%s: %s\n' "$target" "$output" >&2; exit 1; }
+    pass "$target: restore into an empty FP_HOME refuses an unusable backup and records nothing"
+
     # An installation of the other channel, or of a clone, that stopped before its plan was verified, stopped after the
     # release stage, or is complete.
     for channel in development stable; do
@@ -212,16 +272,14 @@ for target in compose helm; do
 done
 
 # The release tools make only development releases, whatever keys they are given, and stop before they read one.
+# Re-signing an existing stable index is another matter (tools/distribution/tests/resign.sh).
 mkdir -p "$work/no-keys"
-for command in stage resign; do
-    status=0
-    if [[ $command == stage ]]; then arguments=("$work/no-keys" 1); else arguments=(localhost:1/none 1); fi
-    output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh "$command" "${arguments[@]}" \
-        "$work/stable/tools/installer/official-release.json" "$work/out-$command" 2>&1) || status=$?
-    [[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-$command")" ]] ||
-        { printf '%s\n' "$output" >&2; exit 1; }
-done
-pass 'release.sh stage and resign refuse a stable release description before they read a key'
+status=0
+output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh stage "$work/no-keys" 1 \
+    "$work/stable/tools/installer/official-release.json" "$work/out-stage" 2>&1) || status=$?
+[[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-stage")" ]] ||
+    { printf '%s\n' "$output" >&2; exit 1; }
+pass 'release.sh stage refuses a stable release description before it reads a key'
 
 # A-10: install.sh on a simulated aarch64 host, with a curl that records any call.
 for tool in curl tar openssl; do printf '#!/bin/sh\necho "%s $*" >>%q\nexit 7\n' "$tool" "$work/called" >"$work/bin/$tool"; done
