@@ -17,8 +17,9 @@
 //   dialog-open, dialog-initial-focus, dialog-trap, dialog-close, dialog-return
 //                        a dialog opens from the keyboard, takes the focus, keeps it, closes with Escape and gives it back
 //
-// accessibility-known.json lists the known findings. The phase fails on a finding that is not listed and on a listed
-// finding that no longer occurs. The report goes to /evidence/accessibility.json.
+// accessibility-known.json lists the known findings, with the largest number of elements that each entry covers. The
+// phase fails on a finding that is not listed, on more elements than listed and on a listed finding that no longer
+// occurs. The report goes to /evidence/accessibility.json.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -109,6 +110,22 @@ export function install(exempt) {
   const advised = element => /\besc(ape)?\b/i.test((element.getAttribute('aria-description') ?? '')
     + (element.getAttribute('aria-describedby') ?? '').split(/\s+/).map(id => element.getRootNode().getElementById(id)?.textContent ?? '').join(' '))
   const looks = list => new Map(list.map(element => [element, look(element)]))
+  // The open dialog, also one that leaves the page usable, such as Compose in Mail.
+  const open = () => top() ?? [...all(document)].filter(element => element.matches('dialog[open], [role=dialog]') && visible(element)).at(-1)
+  // Controls that look the same with and without the focus. This moves the focus around.
+  const unshown = rule => {
+    const list = controls(top() ?? document).filter(element => !exempted(element))
+    focused()?.blur()
+    const before = looks(list)
+    const found = []
+    for (const element of list) {
+      if (!visible(element)) continue
+      element.focus({focusVisible: true, preventScroll: true})
+      if (focused() === element && look(element) === before.get(element) && !caret(element)) found.push(finding(rule, element))
+      element.blur()
+    }
+    return found
+  }
   let walk
   window.fpAccessibility = {
     async axe(scope) {
@@ -141,17 +158,9 @@ export function install(exempt) {
         // The browser itself opts a color field out, so that it shows its value.
         && getComputedStyle(element).forcedColorAdjust === 'none' && !element.matches('input[type=color]') && !within(parent(element), at => getComputedStyle(at).forcedColorAdjust === 'none'))
         .map(element => finding('forced-colors-opt-out', element))
-      const list = controls(top() ?? document).filter(element => !exempted(element))
-      focused()?.blur()
-      const before = looks(list)
-      for (const element of list) {
-        if (!visible(element)) continue
-        element.focus({focusVisible: true, preventScroll: true})
-        if (focused() === element && look(element) === before.get(element) && !caret(element)) found.push(finding('forced-colors-focus', element))
-        element.blur()
-      }
-      return found
+      return [...found, ...unshown('forced-colors-focus')]
     },
+    focus: () => unshown('focus-visible'),
     reflow() {
       const root = document.documentElement
       const found = []
@@ -178,8 +187,9 @@ export function install(exempt) {
       return found
     },
     // Keyboard walk: begin() focuses the first control, step() judges the element that Tab reached.
-    begin(dialog) {
-      const scope = dialog ? top() : document
+    // Of a dialog that is not modal, only its own controls must be reached: Tab may leave it.
+    begin(dialog, modal = true) {
+      const scope = dialog ? modal ? top() : open() : document
       if (!scope) return null
       if (!dialog) focused()?.blur()
       const list = controls(scope)
@@ -191,6 +201,9 @@ export function install(exempt) {
       walk = {scope, list, before, seen: new Set(), judged: new Set(), last: null}
       if (!dialog) list[0]?.focus({focusVisible: true})
       return {controls: list.length, inside: !!focused() && within(focused(), at => at === scope)}
+    },
+    first() {
+      walk.list.find(visible)?.focus({focusVisible: true})
     },
     step() {
       const element = focused()
@@ -243,7 +256,7 @@ export function install(exempt) {
       return [finding('dialog-return', from, 'the focus went to ' + (element ? describe(element) : 'the page'))]
     },
     modal: () => !!top(),
-    blame: rule => [finding(rule, top() ?? document.body)],
+    blame: rule => [finding(rule, open() ?? document.body)],
   }
 }
 
@@ -317,8 +330,11 @@ export async function audit() {
     review.push(...result.review.map(item => ({application, view, theme: value, ...item})))
     await page.screenshot({path: '/evidence/accessibility-' + [application, view, value].join('-').replace(/[^A-Za-z]+/g, '-').toLowerCase() + '.png'})
     views.push({application, view, theme: value})
-    if (value === 'dark') return
-    // The checks that do not depend on the theme run once.
+    if (value === 'dark') {
+      // The colors of the focus depend on the theme. The other checks below do not and run once.
+      add(await check('focus'))
+      return
+    }
     add(await check('motion'))
     await page.setViewportSize(narrow)
     await settle(page)
@@ -352,10 +368,15 @@ export async function audit() {
   }
 
   const step = page => page.evaluate(() => window.fpAccessibility.step())
-  async function keyboard(page, application, add) {
+  async function keyboard(page, application, add, dialog = false) {
     await page.mouse.move(0, 0)
-    await page.evaluate(install, canvases[application] ?? [])
-    const start = await page.evaluate(() => window.fpAccessibility.begin(false))
+    if (!dialog) await page.evaluate(install, canvases[application] ?? [])
+    const start = await page.evaluate(dialog => window.fpAccessibility.begin(dialog, false), dialog)
+    if (dialog) {
+      assert.ok(start, application + ': no dialog is open')
+      if (!start.inside) add(await page.evaluate(() => window.fpAccessibility.blame('dialog-initial-focus')))
+      await page.evaluate(() => window.fpAccessibility.first())
+    }
     let state = await step(page)
     add(state.found)
     // Popups that open on focus add stops of their own, so only a longer row of known controls means a full circle.
@@ -411,7 +432,10 @@ export async function audit() {
   }
 
   async function dialogKeyboard(page, application, state, add) {
-    if (state.modal !== false) {
+    if (state.modal === false) {
+      await keyboard(page, application, add, true)
+      await page.evaluate(() => window.fpAccessibility.first())
+    } else {
       const start = await page.evaluate(() => window.fpAccessibility.begin(true))
       assert.ok(start, state.view + ': no modal dialog is open')
       if (!start.inside) add(await page.evaluate(() => window.fpAccessibility.blame('dialog-initial-focus')))
@@ -462,20 +486,24 @@ export async function audit() {
     const key = item => [item.application, item.view, item.theme, item.rule, item.element].join(' | ')
     const known = JSON.parse(await readFile(new URL('./accessibility-known.json', import.meta.url), 'utf8')).findings
     for (const item of known) assert.ok(/^\d{4}-\d\d-\d\d$/.test(item.since) && item.repository && item.note, 'incomplete entry: ' + JSON.stringify(item))
-    const listed = new Set(known.flatMap(item => item.views.flatMap(view => item.themes.flatMap(theme => item.elements.map(element => key({...item, view, theme, element}))))))
+    // {"elements": {"button.x": 2}}: at most two of these buttons per view and theme. A third one is a new finding.
+    const listed = new Map(known.flatMap(item => item.views.flatMap(view => item.themes.flatMap(theme => Object.entries(item.elements).map(([element, most]) => {
+      assert.ok(Number.isInteger(most) && most > 0, 'no number of elements: ' + JSON.stringify(item))
+      return [key({...item, view, theme, element}), most]
+    })))))
     const occurring = new Map()
     for (const item of findings) {
       const same = occurring.get(key(item))
       if (same) same.count++
       else occurring.set(key(item), {...item, count: 1})
     }
-    const unlisted = [...occurring].filter(([name]) => !listed.has(name)).map(([, item]) => item)
-    const gone = [...listed].filter(name => !occurring.has(name))
+    const unlisted = [...occurring].filter(([name, item]) => item.count > (listed.get(name) ?? 0)).map(([, item]) => item)
+    const gone = [...listed.keys()].filter(name => !occurring.has(name))
     await writeFile('/evidence/accessibility.json', JSON.stringify({engine: 'axe-core ' + version, axeRules: rules, views, problems,
       findings: [...occurring.values()], unlisted: unlisted.length, gone, review}, null, 1))
     console.log('MEASURE accessibility: ' + views.length + ' view and theme combinations, axe-core ' + version + ' with ' + rules + ' rules, '
       + occurring.size + ' findings, ' + (occurring.size - unlisted.length) + ' of them listed, ' + review.length + ' left by axe-core for manual review')
-    for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, 300) : ''))
+    for (const item of unlisted) console.log('VIOLATION ' + key(item) + ' | x' + item.count + (listed.has(key(item)) ? ', listed ' + listed.get(key(item)) : '') + ' | ' + item.sample + (item.detail ? ' | ' + item.detail.replace(/\s+/g, ' ').slice(0, 300) : ''))
     for (const name of gone) console.log('GONE ' + name + ' (remove it from accessibility-known.json)')
     for (const item of problems) console.log('NOT CHECKED ' + JSON.stringify(item))
     assert.ok(!unlisted.length && !gone.length && !problems.length,
@@ -512,6 +540,9 @@ export async function selfTest(browser) {
     <button style="margin-left: 500px">Far</button><div style="position: fixed; left: -300px; width: 200px"><button>Drawer</button></div>
     <button id="mouse" onkeydown="event.preventDefault()" onclick="loose.hidden = false">Loose</button>
     <button id="native" onclick="lost.showModal()">Lost</button>
+    <button id="beside-open" onclick="beside.hidden = false; aside.focus()">Beside</button>
+    <div id="beside" role="dialog" aria-modal="false" aria-label="Beside dialog" onkeydown="if (event.key === 'Escape') this.hidden = true" hidden>
+      <button id="aside">Inside</button><textarea aria-label="Trap beside" onkeydown="event.stopPropagation(); if (event.key === 'Tab') event.preventDefault()"></textarea></div>
     <div id="loose" class="modal" role="dialog" aria-modal="true" aria-label="Loose dialog" hidden><button>Inside</button></div>
     <dialog id="lost" aria-label="Lost dialog" onclose="setTimeout(() => document.activeElement.blur())"><button>Inside</button></dialog></main>`
   const context = await browser.newContext({viewport: wide, reducedMotion: 'reduce'})
@@ -525,10 +556,13 @@ export async function selfTest(browser) {
       {view: 'page', open},
       {view: 'loose', open, opener: target => target.locator('#mouse'), dialog: target => target.locator('#loose')},
       {view: 'lost', open, opener: target => target.locator('#native'), dialog: target => target.locator('#lost')},
+      {view: 'beside', open, opener: target => target.locator('#beside-open'), dialog: target => target.locator('#beside'), modal: false},
     ])
     const found = new Set(result.findings.map(item => item.rule))
     assert.deepEqual(result.problems, [])
     assert.deepEqual(defects.filter(rule => !found.has(rule)), [], 'the checks missed defects made for them')
+    assert.ok(result.findings.some(item => item.view === 'beside' && item.rule === 'keyboard-trap'), 'the walk of a dialog that is not modal missed its trap')
+    assert.ok(result.findings.some(item => item.theme === 'dark' && item.rule === 'focus-visible'), 'the focus was not checked in the dark theme')
   } finally {
     await context.close()
   }
