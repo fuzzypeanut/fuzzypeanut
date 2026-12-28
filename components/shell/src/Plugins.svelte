@@ -8,6 +8,7 @@
   import Table from '../../design-system/src/Table.svelte'
   import RetainedPurge from './RetainedPurge.svelte'
   import RetainedUninstall from './RetainedUninstall.svelte'
+  import DependentCheck from './DependentCheck.svelte'
   import PackageAdmission from './PackageAdmission.svelte'
   import PluginInstallations from './PluginInstallations.svelte'
 
@@ -17,7 +18,7 @@
   let admissionRevision = $state(0)
   let catalog = $state<PluginAdministrationCatalog>()
   let selected = $state({pluginId:'',name:''})
-  let check = $state<'loading' | 'failed' | 'gone'>('loading')
+  let check = $state<'loading' | 'failed' | 'gone' | 'ready'>('loading')
   let pending = $state<{
     pluginId:string;name:string;generation:number;requestId:string
     dependents: {id:string; name?:string}[]
@@ -73,6 +74,7 @@
     const names = new Map(current.plugins.map(item => [item.pluginId, item.name]))
     pending = {pluginId,name,generation:current.generation,requestId:crypto.randomUUID(),
       dependents:(plugin.requiredBy ?? []).map(id => ({id, name:names.get(id)})),disabled:plugin.disabledDependents ?? []}
+    check = 'ready'
   }
 
   async function disable() {
@@ -126,6 +128,8 @@
 {/if}
 
 <Dialog bind:open title="Disable plugin">
+  <DependentCheck name={selected.name} {check} count={pending ? pending.dependents.length + pending.disabled.length : 0}
+    gone={`${selected.name} is no longer enabled.`} retry={() => void prepare(selected.pluginId,selected.name)} />
   {#if pending}
     <div class="fp-form">
       <p>Disable {pending.name} for this organization? Disablement retains its data.</p>
@@ -148,13 +152,6 @@
       {#if error}<Status kind="error">{error}</Status>{/if}
       <div class="fp-actions"><Button primary disabled={busy} onclick={disable}>Confirm plugin disablement</Button></div>
     </div>
-  {:else if check === 'loading'}
-    <Status kind="loading">Checking which plugins require {selected.name}…</Status>
-  {:else if check === 'failed'}
-    <Status kind="error">The plugins that require {selected.name} could not be loaded.</Status>
-    <Button onclick={() => prepare(selected.pluginId,selected.name)}>Try again</Button>
-  {:else}
-    <Status>{selected.name} is no longer enabled.</Status>
   {/if}
 </Dialog>
 

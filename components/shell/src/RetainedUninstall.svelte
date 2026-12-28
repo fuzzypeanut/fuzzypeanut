@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy} from 'svelte'
   import {administration, ApiError, type RetainedUninstallCatalog} from '../../sdk-typescript/src/index'
+  import DependentCheck from './DependentCheck.svelte'
   import {retryTransportOnce} from './catalog-refresh'
   import Button from '../../design-system/src/Button.svelte'
   import Dialog from '../../design-system/src/Dialog.svelte'
@@ -13,7 +14,7 @@
   type Command = {pluginId:string; generation:number; requestId:string}
   type State = RetainedUninstallCatalog['plugins'][number]['state']
   let selected = $state('')
-  let check = $state<'loading' | 'failed' | 'gone'>('loading')
+  let check = $state<'loading' | 'failed' | 'gone' | 'ready'>('loading')
   let pending = $state<Command & {dependents: {pluginId:string; name?:string; state?:State}[]}>()
   let checks = 0
   let open = $state(false)
@@ -66,6 +67,7 @@
     const states = new Map(current.plugins.map(item => [item.pluginId, item.state]))
     pending = {pluginId,generation:current.generation,requestId:crypto.randomUUID(),
       dependents:(plugin.dependents ?? []).map(item => ({...item, state:states.get(item.pluginId)}))}
+    check = 'ready'
   }
 
   async function uninstall(command: Command) {
@@ -123,6 +125,8 @@
 {/if}
 
 <Dialog bind:open title="Uninstall plugin and keep its data">
+  <DependentCheck name={selected} {check} count={pending?.dependents.length ?? 0}
+    gone={`${selected} is no longer waiting to be uninstalled.`} retry={() => void prepare(selected)} />
   {#if pending}
     {@const command = pending}
     {#if command.dependents.length}
@@ -138,13 +142,6 @@
       {#if error}<Status kind="error">{error}</Status>{/if}
       <Button primary disabled={busy} onclick={() => uninstall(command)}>Confirm uninstall</Button>
     {/if}
-  {:else if check === 'loading'}
-    <Status kind="loading">Checking which plugins require {selected}…</Status>
-  {:else if check === 'failed'}
-    <Status kind="error">The plugins that require {selected} could not be loaded.</Status>
-    <Button onclick={() => prepare(selected)}>Try again</Button>
-  {:else}
-    <Status>{selected} is no longer waiting to be uninstalled.</Status>
   {/if}
 </Dialog>
 
