@@ -412,6 +412,7 @@ If the invitation expires, or the command is interrupted, run it again: it leave
 | `all predefined address pools have been fully subnetted` | Free unused Docker networks you own, or set `FP_COMPOSE_OVERRIDE` with explicit subnets and `FP_MAIL_SUBNET`/`FP_CALENDAR_SUBNET`. |
 | Build killed or very slow | Lower `FP_CARGO_JOBS`, then rerun `install`; it resumes. |
 | An application did not reconcile or become ready | The installer prints the workload image and logs. Run `status`, then rerun `install` or `start`. |
+| `start`, `restore` or `rollback` ends with `these applications are not running` (exit status 75) | The data is in place and the other applications run. Run `start`, and do not repeat the restore or rollback. |
 | Browser certificate warning | Confirm `development-ca.crt` is trusted in this browser profile and run `health` for expiry. |
 | Authenticator code rejected | Wait for the next code; each is accepted once across both Shells. Check the machine clock. |
 | Invitation rejected | It expires after one hour. Run `renew-enrollment`, or `recover-administrator` for a recovery invitation. |

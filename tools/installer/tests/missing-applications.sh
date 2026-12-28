@@ -4,7 +4,7 @@
 # uninstalled or has no service is not missing. Also that start reaches every further plugin.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-for name in installed_workloads missing_applications application_names ensure_applications reconcile_connected reconcile_applications; do
+for name in installed_workloads missing_applications application_names ensure_applications finish reconcile_connected reconcile_applications; do
     source <(sed -n "/^$name() {/,/^}$/p" tools/installer/suite.sh | sed "/^$name() {.*}$/q")
     declare -F "$name" >/dev/null
 done
@@ -85,4 +85,17 @@ rm "$work/no-registry" "$work/broken" "$work/missing-2"
 reconcile_applications 2>/dev/null </dev/null
 [[ "$(paste -sd' ' "$work/reconciled")" == '1 2 3' ]] ||
     { echo "start reconciled only: $(paste -sd' ' "$work/reconciled")" >&2; exit 1; }
+# start, restore and rollback end with this line.
+[[ "$(finish 'Restore complete' . </dev/null)" == 'Restore complete.' ]]
+touch "$work/missing-2"
+status=0
+finish 'Restore complete' . >"$work/out" 2>&1 </dev/null || status=$?
+[[ $status == 75 && "$(cat "$work/out")" == 'Error: Restore complete, but these applications are not running: mail. To start them: bash tools/installer/suite.sh start' ]] ||
+    { echo "restore with a stopped application: status $status" >&2; cat "$work/out" >&2; exit 1; }
+rm "$work/missing-2"
+touch "$work/no-registry"
+if finish 'Restore complete' . >"$work/out" 2>&1 </dev/null; then echo 'restore succeeded without a list' >&2; exit 1; fi
+grep -q 'could not be listed' "$work/out"
+rm "$work/no-registry"
+echo 'PASS start and restore end with an error that names an application that does not run'
 echo 'PASS install starts a missing application again or names it, a disabled one is not missing, and start reaches every plugin'

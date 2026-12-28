@@ -924,6 +924,23 @@ ensure_applications() {
     fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
 }
 
+# Ends start, restore and rollback, whose own work is done by now: prints DONE and REST if every installed application
+# runs. Otherwise the line names those that do not, and the status is 75, which no failed step of a restore uses. A
+# rollback that ran an earlier revision's restore thereby knows that the data is back.
+finish() {
+    local missing reason
+    if ! missing=$(missing_applications); then
+        reason='the installed applications could not be listed. To check them: bash tools/installer/suite.sh health'
+    elif [[ -n "$missing" ]]; then
+        reason="these applications are not running: $(application_names <<<"$missing"). To start them: bash tools/installer/suite.sh start"
+    else
+        printf '%s%s\n' "$1" "$2"
+        return 0
+    fi
+    printf 'Error: %s, but %s\n' "$1" "$reason" >&2
+    return 75
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -1306,7 +1323,6 @@ restore() {
     rm -f "$home/.restoring"
     start_platform
     reconcile_applications
-    echo 'Restore complete.'
 }
 
 # Signed release version this installer installs for APP (pinned by the verified suite.json of a release, or built by
@@ -1685,6 +1701,7 @@ unapproved_notice() {
 # The backup also holds the publisher trust from before the update (PRD 0095 R-19). A key that the update only dropped
 # is trusted again, because the earlier release's applications need it. A key that was revoked for good stays revoked;
 # if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
+# Applications that did not start afterwards set unstarted to finish's status.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 # The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
 rollback_update() {
@@ -1764,7 +1781,7 @@ rollback_update() {
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
-        [[ $status == 0 ]] || fail "Returning to release $old failed; run rollback again."
+        [[ $status == 0 || $status == 75 ]] || fail "Returning to release $old failed; run rollback again."
         echo "Use the installer of $old from now on: bash $tooling/$installer/suite.sh"
     else
         # The backup's images and data belong to revision $old, so its own Compose definitions and start-up steps
@@ -1784,7 +1801,7 @@ rollback_update() {
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
         git -C "$checkout" worktree remove --force "$tooling/checkout"
         rmdir "$tooling"
-        [[ $status == 0 ]] || fail "Returning to revision $old failed; run rollback again."
+        [[ $status == 0 || $status == 75 ]] || fail "Returning to revision $old failed; run rollback again."
     fi
     # An earlier installer may not know the record, so it is applied, and thereby checked, here too.
     carry_revocations
@@ -1797,7 +1814,8 @@ rollback_update() {
             echo "Warning: release $new names this publisher key as compromised, but this installation still trusts it: $trusted. Revoke it in the Administrative Shell, under Publishers (docs/release-keys.md, Revoking the publisher key)." >&2
     fi
     rm -f "$home/update-in-progress" "$home/last-update" "$revocations" "$home/.restoring"
-    echo "Rolled back to $old."
+    unstarted=0
+    finish "Rolled back to $old" . || unstarted=$?
     # PRD 0095 R-13. The rollback of a failed update loses nothing, and says so itself.
     [[ "$requested" != 1 ]] || echo 'Changes made after that update are lost: this is the data from before it.'
 }
@@ -1923,7 +1941,7 @@ case "${1:-}" in
     refuse_unfinished_restore
     start_platform
     reconcile_applications
-    echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
+    finish Started ". Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
     ;;
   stop)
     stop_applications
@@ -2073,9 +2091,15 @@ case "${1:-}" in
     parse_update "$@"
     if [[ "$fp_source" == release ]]; then release_update; else update; fi
     ;;
-  rollback) rollback_update "${2:-}" ;;
+  rollback)
+    rollback_update "${2:-}"
+    exit "$unstarted"
+    ;;
   backup) backup "${2:-}" ;;
-  restore) restore "${2:-}" "${3:-}" "${4:-}" ;;
+  restore)
+    restore "${2:-}" "${3:-}" "${4:-}"
+    finish 'Restore complete' .
+    ;;
   renew-enrollment)
     [[ -f "$state/enrollment" ]] || fail 'There is no installation to renew enrollment for.'
     actor=$(cat "$state/administrator")
