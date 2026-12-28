@@ -1,11 +1,11 @@
 # shellcheck shell=bash disable=SC2154
 # Shared by the disposable Compose and Helm qualification drivers. The caller supplies work, suite, FP_HOME, pass() and,
-# on Compose, service_container().
+# on Compose, service_container() and python_image.
 # The controller removes a workload that a silent Registry does not confirm (fail closed). The outage is made during
 # a pass over Contacts; health must then name it, and a rerun of the unfinished install must start it again.
 registry_outage() {
-    local request fence host registry status=0
-    { read -r fence; read -r host; read -r request; } <"$FP_HOME/state/workload-contacts"
+    local request fence host principal registry status=0
+    { read -r fence; read -r host; read -r request; read -r principal; } <"$FP_HOME/state/workload-contacts"
     if [[ ${FP_TARGET:-compose} == helm ]]; then
         kubectl -n fuzzypeanut-system scale deployment/registry --replicas=0 >/dev/null
         kubectl -n fuzzypeanut-system wait --for=delete pod -l app.kubernetes.io/name=registry --timeout=90s >/dev/null
@@ -31,4 +31,25 @@ registry_outage() {
     grep -q 'Starting again: contacts' "$work/outage" || { cat "$work/outage" >&2; exit 1; }
     bash "$suite" health
     pass 'install starts the missing application again before it reports success'
+    [[ ${FP_TARGET:-compose} != helm ]] || return 0
+    # Earlier controllers left a bundle without the database URL. A start must repair it and keep the other settings.
+    docker stop "$host" >/dev/null
+    local edit='import json, os, sys
+os.chdir("/bundle")
+settings = json.load(open("application.json"))
+if sys.argv[1] == "check":
+    sys.exit(not (settings["databaseUrl"].startswith("postgresql://") and settings["fixture"] == "kept"))
+del settings["databaseUrl"]
+settings["fixture"] = "kept"
+with open(".fixture", "w") as file: json.dump(settings, file)
+os.chmod(".fixture", 0o440)
+os.replace(".fixture", "application.json")'
+    local bundle=(docker run --rm --network none --user 999:999 -v "$FP_HOME/runtime/workload-credentials/$principal:/bundle"
+        "$python_image" python -I -c "$edit")
+    "${bundle[@]}" break
+    docker exec "$(service_container controller)" /usr/local/bin/fp-deployment-controller reconcile-connected \
+        compose household "$request" "$fence" >"$work/outage" 2>&1 || { cat "$work/outage" >&2; exit 1; }
+    "${bundle[@]}" check || { echo 'The database URL was not restored, or another setting was lost' >&2; exit 1; }
+    bash "$suite" health
+    pass 'an installed application whose settings lack the database URL gets it back and starts'
 }
