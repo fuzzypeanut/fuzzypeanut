@@ -283,10 +283,7 @@ export interface ManagedAccount extends AccountStatus {
   administratorEligible?: boolean
 }
 export type AuthenticationPolicy = shell.ReadOrganizationAuthenticationPolicyResponse
-export interface PluginAdministrationCatalog {
-  generation: number
-  plugins: {pluginId:string; name?:string; publisher?:string; candidate:string; architecture:string}[]
-}
+export type PluginAdministrationCatalog = shell.ReadPluginAdministrationCatalogResponse
 
 export interface RetainedUninstallCatalog {
   generation: number
@@ -294,6 +291,8 @@ export interface RetainedUninstallCatalog {
     pluginId: string
     state: 'disabled' | 'cleanupPending' | 'uninstalled'
     request: {requestId: string; generation: number} | null
+    /** Plugins that require this one and must be uninstalled first. */
+    dependents?: {pluginId: string; name?: string}[]
   }[]
 }
 

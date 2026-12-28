@@ -63,6 +63,9 @@ cleanup() {
     if [[ $status != 0 ]]; then
         # The node is removed below, so keep what explains the failure. The logs hold no credentials by design.
         { docker exec "$node" kubectl get pods -A -o wide
+          # Why PostgreSQL's container ended before, such as OOMKilled, and its last lines.
+          docker exec "$node" kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}'
+          docker exec "$node" kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30
           docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
               echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
         } >"$evidence/diagnostics.txt" 2>&1 || true

@@ -119,3 +119,10 @@ test('the membership refresh retries one transport error and never an HTTP refus
   await assert.rejects(retryTransportOnce(refused, AbortSignal.timeout(1800)), ApiError)
   assert.equal(once.length, 1)
 })
+
+test('dependency refusals distinguish missing providers from circular requirements', async () => {
+  const {dependencyError} = await import('../src/dependency-error.ts')
+  assert.match(dependencyError('DEPENDENCY_MISSING'), /missing or incompatible.*DEPENDENCY_MISSING/)
+  assert.match(dependencyError('DEPENDENCY_CYCLE'), /circular dependency.*DEPENDENCY_CYCLE/)
+  for (const code of [null, undefined, 'OTHER', 'toString']) assert.equal(dependencyError(code), undefined)
+})
