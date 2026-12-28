@@ -48,7 +48,7 @@ The standalone package inputs use Files `1.0.0-dev.16`, Documents `1.0.0-dev.22`
 
 ### Refreshed pins (2026-12-27, AMD64)
 
-`compat/suite.json` pins Files `ecea9e3` from its main, and the `finish/0043-files-actions` commits Documents `ea55f9c`, Spreadsheets `a11ecf0` and Presentations `eb3a870`, the heads of their pull requests.
+`compat/suite.json` pinned Files `ecea9e3` from its main, and the `finish/0043-files-actions` commits Documents `ea55f9c`, Spreadsheets `a11ecf0` and Presentations `eb3a870`, the heads of their pull requests.
 
 The results in this section and the hosted results below used the pins before these: Documents `f86c5e1`, Spreadsheets `2013656` and Presentations `e4d8c21`. The two commits since then in each editor move the platform SDK and `fp-office-provider` from `03cc213` to `8dfe05d` and correct links to this PRD. Each editor's hosted CI passed at the new pins. [Pull request #267](https://github.com/fuzzypeanut/fuzzypeanut/pull/267) lists the platform runs with them.
 

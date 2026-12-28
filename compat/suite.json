@@ -40,8 +40,8 @@
     {
       "id": "org.fuzzypeanut.spreadsheets",
       "repository": "https://github.com/fuzzypeanut/spreadsheets",
-      "version": "1.0.0-dev.18",
-      "commit": "a11ecf03ad2aede50eded13b07f4b6bd1432a75c"
+      "version": "1.0.0-dev.19",
+      "commit": "fb03c29cd6bfcfa311d884ec7bfe80d79dd3618a"
     },
     {
       "id": "org.fuzzypeanut.presentations",
