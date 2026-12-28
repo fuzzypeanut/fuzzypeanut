@@ -851,12 +851,13 @@ source_applications() {
 }
 
 # Reconciles one installed workload. Right after a start the Registry can refuse a connection or answer 503 for a
-# moment; only that answer is tried again, so that start does not leave an application stopped.
+# moment, and a busy Docker Engine or Kubernetes API can take longer than the controller waits. Only these answers are
+# tried again, so that start and restore do not leave an application stopped.
 reconcile_connected() {
     local request=$1 fence=$2 attempt answer
     for attempt in 1 2 3 4 5; do
         if answer=$(controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>&1 >/dev/null); then return 0; fi
-        [[ "$answer" == *HANDOFF_UNAVAILABLE* && $attempt != 5 ]] || break
+        [[ "$answer" =~ HANDOFF_UNAVAILABLE|ADAPTER_(UNAVAILABLE|CREATE_FAILED|START_FAILED) && $attempt != 5 ]] || break
         sleep 3
     done
     printf '%s\n' "$answer" >&2
@@ -940,7 +941,7 @@ reconcile_applications() {
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $app $approved")
         else
-            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
+            printf 'Warning: %s did not start. To start it: bash tools/installer/suite.sh start\n' "$app" >&2
         fi
     done
     while read -r request fence plugin <&3; do
@@ -948,7 +949,7 @@ reconcile_applications() {
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
-            printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
+            printf 'Warning: %s did not start. To start it: bash tools/installer/suite.sh start\n' "$plugin" >&2
         fi
     done 3< <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
@@ -959,7 +960,7 @@ reconcile_applications() {
         if ! observe_running "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" "$request" "$fence" "${image[@]}"; then
             # During an update return to the backup instead of reporting success with an unavailable workload.
             (( $# == 0 )) || fail "$plugin did not become ready during update."
-            printf 'Warning: %s did not start. See suite.sh status.\n' "$plugin" >&2
+            printf 'Warning: %s did not become ready. To start it: bash tools/installer/suite.sh start\n' "$plugin" >&2
         fi
     done
 }

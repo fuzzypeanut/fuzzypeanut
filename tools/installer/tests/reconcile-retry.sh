@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The installer's own reconcile_connected against a stand-in controller: a brief Registry outage is retried, an outage
-# that lasts is reported, and any other refusal is not tried again.
+# The installer's own reconcile_connected against a stand-in controller: a brief Registry outage and an engine
+# that answers late are retried, an outage that lasts is reported, and any other refusal is not tried again.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 source <(sed -n '/^reconcile_connected() {$/,/^}$/p' tools/installer/suite.sh)
@@ -25,5 +25,10 @@ check() {
 check 0 none 0 1
 check 2 HANDOFF_UNAVAILABLE 0 3
 check 9 HANDOFF_UNAVAILABLE 1 5
+check 2 ADAPTER_UNAVAILABLE 0 3
+check 1 ADAPTER_CREATE_FAILED 0 2
+check 1 ADAPTER_START_FAILED 0 2
+check 9 ADAPTER_UNAVAILABLE 1 5
 check 9 HANDOFF_DENIED 1 1
-echo 'PASS a brief Registry outage is retried during start, and a refusal is not'
+check 9 ADAPTER_WORKLOAD_MISMATCH 1 1
+echo 'PASS a brief Registry outage and a late engine are retried during start, and a refusal is not'

@@ -371,7 +371,17 @@ impl Adapter {
             "none"
         };
         let path = format!("/containers/{}/json", workload.name);
-        let (status, mut container) = self.call(Method::GET, &path, &[], None).await?;
+        let (mut status, mut container) = self.call(Method::GET, &path, &[], None).await?;
+        if status.is_success() && never_started(&container, owner) {
+            // An earlier pass stopped waiting for the engine, which finished creating the container after the cleanup.
+            // Its networks or mounts can be incomplete, so it is created again.
+            fence.current().await?;
+            let (deleted, _) = self.call(Method::DELETE, &path.replace("/json", ""), &[("force", "true")], None).await?;
+            if !matches!(deleted, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) {
+                return Err("ADAPTER_CREATE_FAILED");
+            }
+            status = StatusCode::NOT_FOUND;
+        }
         if status == StatusCode::NOT_FOUND {
             fence.current().await?;
             let mut labels = json!({(OWNER):owner});
@@ -718,6 +728,11 @@ fn safe_runtime_shape(workload: &Value, connected: bool) -> bool {
             .into_iter().all(|field| field.is_null() || *field == json!([]))))
 }
 
+/// Whether `container` belongs to this execution and was created but never started.
+fn never_started(container: &Value, owner: &str) -> bool {
+    container["Config"]["Labels"][OWNER] == owner && container["State"]["Status"] == "created"
+}
+
 fn docker_connection_matches(container: &Value, workload: &Workload) -> bool {
     let Some(mounts) = container["Mounts"].as_array() else { return false };
     let Some(connected) = &workload.connected else {
@@ -907,7 +922,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
 
 #[cfg(test)]
 mod tests {
-    use super::{engine_image_approved, installation_id};
+    use super::{OWNER, engine_image_approved, installation_id, never_started};
     use serde_json::{Value, json};
 
     const INDEX: &str = "sha256:2d1c3a92d1f9b66221343557138347611dc9ab51e9c94c0f2f7fb42e0f9aad91";
@@ -926,6 +941,17 @@ mod tests {
     }
 
     fn reference() -> String { format!("docker.io/probe@{INDEX}") }
+
+    #[test]
+    fn only_this_executions_container_that_never_started_is_created_again() {
+        let container = |owner: &str, status: &str| json!({"Config":{"Labels":{(OWNER):owner}},"State":{"Status":status}});
+        assert!(never_started(&container("ours", "created"), "ours"));
+        for status in ["running", "exited", "restarting", "paused", "dead"] {
+            assert!(!never_started(&container("ours", status), "ours"), "{status}");
+        }
+        assert!(!never_started(&container("another", "created"), "ours"));
+        assert!(!never_started(&json!({"State":{"Status":"created"}}), "ours"));
+    }
 
     #[test]
     fn installation_identifiers_are_short_lowercase_label_values() {
