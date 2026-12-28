@@ -216,7 +216,8 @@ case "${1:-}" in
     ;;
   browser)
     # The Shell and Gateway Chromium suite with real platform services and Dex. Each mode set is a
-    # separate fresh fixture run; K3s, plugin admission and other modes stay with their own gates.
+    # separate fresh fixture run. The provider modes run again with the Gateway and the OIDC adapters on Restricted
+    # K3s (PRD 0019); plugin admission and other modes stay with their own gates.
     # The Gateway accepts account and provider administration only on the administrative origin.
     build_provider
     for component in identity authorization gateway oidc-wrapper audit; do
@@ -245,10 +246,13 @@ case "${1:-}" in
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ENROLLMENT=1 FP_TEST_BOOTSTRAP_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_TRUST=1' \
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_SOURCE_INSTALL=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_ACCOUNT_ADMIN=1 FP_TEST_ENROLLMENT=1 FP_TEST_FEDERATED_ENROLLMENT=1' \
         'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1' \
-        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1'; do
+        'FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1' \
+        'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1' \
+        'FP_TEST_ADMIN_K3S=1 FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_POLICY=1 FP_TEST_PROVIDER_LINK=1 FP_TEST_PROVIDER_ACTIVATION=1 FP_TEST_OIDC_PROFILE_CATALOG=1 FP_TEST_PROVIDER_MIGRATION=1'; do
       echo "::group::Browser suite ${modes:-default}"
       # shellcheck disable=SC2086 # Each entry is a list of NAME=1 assignments.
       if ! env $modes bash components/shell/tests/run-browser.sh; then failed+=("${modes:-default}"); fi

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: FuzzyPeanut Private Registry Handoff
-  version: 1.14.0
+  version: 1.15.0
 paths:
   /internal/v1/registry/execution/inspect:
     post:
@@ -353,6 +353,56 @@ paths:
           description: No active provider (CAPABILITY_UNAVAILABLE)
         '409':
           description: More than one active provider (CAPABILITY_AMBIGUOUS)
+        '503':
+          description: Registry unavailable
+  /internal/v1/registry/capabilities/binding:
+    post:
+      operationId: resolveCapabilityBinding
+      description: The offer that serves a major version of a capability in one organization now (1.15); see handoff-v1.md.
+      security:
+        - controllerProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization, capability, major]
+              additionalProperties: false
+              properties:
+                organization:
+                  $ref: '#/components/schemas/Identifier'
+                capability:
+                  $ref: '#/components/schemas/Identifier'
+                major:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: The bound provider and the prefix of the route that serves the capability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pluginId, candidate, version, path]
+                properties:
+                  pluginId:
+                    type: string
+                  candidate:
+                    type: string
+                    pattern: '^sha256:[a-f0-9]{64}$'
+                  version:
+                    type: string
+                  path:
+                    type: string
+        '400':
+          description: Invalid organization, capability or major version
+        '403':
+          description: Invalid or withdrawn gateway proof
+        '404':
+          description: No bound provider (CAPABILITY_UNAVAILABLE)
+        '409':
+          description: More than one bound provider (CAPABILITY_AMBIGUOUS)
         '503':
           description: Registry unavailable
 components:

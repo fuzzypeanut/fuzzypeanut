@@ -25,7 +25,7 @@ source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
+        -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # suite.sh forward follows the Services' current Pods only from when it starts, so restart it after Pods change.
@@ -76,6 +76,7 @@ registry_sql() {
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
     docker rm -f fp-ci-mailserver >/dev/null 2>&1 || true
+    if declare -F migration_cleanup >/dev/null; then migration_cleanup; fi
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -237,6 +238,9 @@ bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
 browser webdav_revoke
 browser seed
 browser verify
+# PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
+browser_script=foundation-applications.mjs browser accounts
+browser_script=foundation-applications.mjs browser caldav
 
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
@@ -404,6 +408,18 @@ browser signin
 browser verify
 foreign_intact
 pass "rollback restored $old with that revision's own chart and the account and data from before the update"
+
+# PRD 0055: newly declared inputs and Contacts' access to import sources, on the chart.
+data_intact() {
+    forward
+    bash "$1" health
+    browser signin
+    browser verify
+    foreign_intact
+}
+# shellcheck source=tools/installer/tests/contacts-migration-update.sh
+source tools/installer/tests/contacts-migration-update.sh
+contacts_migration_update "$suite"
 
 bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]

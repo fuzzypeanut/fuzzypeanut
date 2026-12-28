@@ -12,7 +12,14 @@ cleanup() {
  rmdir "$root"
 }
 trap cleanup EXIT
-for component in registry deployment-controller identity authorization gateway; do
+components="registry deployment-controller identity authorization gateway"
+if [ "${FP_TEST_CATALOG_ONLY:-0}" = 1 ]; then
+ components=registry
+ unset FP_TEST_HANDOFF FP_TEST_HANDOFF_CLIENT FP_TEST_READINESS FP_TEST_GATEWAY
+else
+ export FP_TEST_HANDOFF=1 FP_TEST_HANDOFF_CLIENT=1 FP_TEST_READINESS=1 FP_TEST_GATEWAY=1
+fi
+for component in $components; do
  case "$component" in
    registry) image=${FP_TEST_REGISTRY_IMAGE:-fuzzypeanut-registry:prd0003-route-bound} ;;
    deployment-controller) image=fuzzypeanut-deployment-controller:prd0003-activation-bound ;;
@@ -31,10 +38,10 @@ compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/f
   sh /etc/fp/provision-db.sh identity /fixture/second-migration /fixture/second-runtime >/dev/null
   sh /etc/fp/provision-db.sh authorization /fixture/third-migration /fixture/third-runtime >/dev/null'
 docker run --rm --network "${project}_postgres" --user 999:999 \
- -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF=1 -e FP_TEST_HANDOFF_CLIENT=1 -e FP_TEST_READINESS=1 -e FP_TEST_GATEWAY=1 \
+ -e FP_GATEWAY_WITHDRAW -e FP_GATEWAY_REPLICAS -e FP_TEST_RELEASE_CHANGE -e FP_TEST_UNINSTALL -e FP_TEST_RELEASE_TRANSITION -e FP_TEST_CATALOG=1 -e FP_TEST_HANDOFF -e FP_TEST_HANDOFF_CLIENT -e FP_TEST_READINESS -e FP_TEST_GATEWAY \
  -v "$root/bin:/app:ro" -v "$FP_SECRETS_DIR/client:/fixture:ro" -v "$FP_SECRETS_DIR/client:/run/fp:ro" \
  -v "$PWD/components/gateway/tests:/gateway-tests:ro" -v "$PWD/contracts:/contracts:ro" -v "$PWD/components/registry/tests:/tests:ro" \
- -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro" -v /tmp/fp-auth-wheels:/wheels:ro \
+ -v "$PWD/components/identity/tests/requirements.lock:/tmp/requirements.lock:ro" -v "${FP_TEST_WHEELS:-/tmp/fp-auth-wheels}:/wheels:ro" \
  python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 sh -ec \
  'python -m pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements.lock --target /tmp/deps >/dev/null
   PYTHONPATH=/tmp/deps:/gateway-tests python -Bu /tests/conformance.py'
