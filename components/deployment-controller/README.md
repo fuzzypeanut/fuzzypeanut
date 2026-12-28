@@ -38,7 +38,12 @@ service account token and CA only for Kubernetes API access. The managed
 plugin pods receive no service account token.
 
 On an unsuccessful reconcile, the adapter removes only objects labeled with
-that exact execution identity. Kubernetes foreground deletion retains the
+that exact execution identity. There are two exceptions on Docker Compose,
+where it removes nothing: the engine did not answer in time
+(`ADAPTER_UNAVAILABLE`), and the workload's settings lack a database URL that
+can be restored (`DATABASE_PROVISIONING_FAILED`). In both cases the Registry
+confirmed the fence earlier in the same pass, and the next pass goes on from
+what is there. Kubernetes foreground deletion retains the
 deny policy during Pod termination. These policies have a lifecycle tied to the
 dedicated namespace and must be removed by the operator after confirming their
 pods are gone. The controller reports terminal cleanup only after the adapter
@@ -50,6 +55,12 @@ backend status. Kubernetes also checks Pod ownership through the ReplicaSet
 and Deployment, along with the exact reported image digest. Authenticated
 workload readiness, capability activation and gateway publication are separate
 gates.
+
+Two limits remain. Nothing stops two controllers, or a controller and
+`suite.sh start`, from working on the same execution at the same time; that
+needs a lock for each execution. And a migration container that can never
+start is created again on every pass, with the reason only in the controller's
+log; that needs a limit and a failure recorded at the Registry.
 
 Use `inspect-handoff TARGET ORG REQUEST FENCE` for the adapter-scoped plan
 and expected workload identity names used by the readiness proof contract.

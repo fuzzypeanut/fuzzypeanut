@@ -27,8 +27,8 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     CREATE TABLE registry_journal (id bigserial, operator text, action text, subject text);
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
-extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore dump_database'
+extract() { sed -n "/^$2() {/,/^}\$/p" "$1" | sed "/^$2() {.*}\$/q"; }
+functions='query_registry revoked_publishers named_publishers carry_revocations refuse_unfinished_restore check_restored_trust record_revocations rollback_update restore finish sort_missing dump_database'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
@@ -95,7 +95,8 @@ updated() {
     : >"$work/log"
     unreadable=''
 }
-run() { set +e; (set -e; rollback_update "$@") >"$work/out" 2>&1; status=$?; set -e; }
+missing_applications() { cat "$work/missing" 2>/dev/null || true; }
+run() { set +e; (set -e; rollback_update "$@"; exit "$unstarted") >"$work/out" 2>&1; status=$?; set -e; }
 expect() { # DESCRIPTION STATUS LOG TRUST
     [[ $status == "$2" && "$(paste -sd';' "$work/log")" == "$3" && "$(trust)" == "$4" ]] ||
         { printf 'FAIL %s\nstatus %s, log %s, trust %s\nexpected %s, %s, %s\n' "$1" "$status" "$(paste -sd';' "$work/log")" "$(trust)" "$2" "$3" "$4" >&2
@@ -110,6 +111,17 @@ expect 'a rollback trusts a key again that the update only dropped, because it s
     0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 [[ ! -e "$home/last-update" && ! -e "$home/revoked-publishers.json" ]]
 grep -qx 'Changes made after that update are lost: this is the data from before it.' "$work/out"
+grep -qx 'Rolled back to 1.0.0.' "$work/out"
+
+# The rollback is done, so it is not repeated, but its end must not read as if everything ran.
+updated "$dropped" '' '[]'
+echo 'r f org.fuzzypeanut.mail' >"$work/missing"
+run
+expect 'a rollback after which an application did not start names it and does not succeed' \
+    75 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -qx 'Error: Rolled back to 1.0.0, but these applications are not running: mail. To start them: bash tools/installer/suite.sh start' "$work/out"
+[[ ! -e "$home/last-update" ]] && ! grep -q 'Rolled back to 1.0.0\.$\|Restore complete' "$work/out"
+rm "$work/missing"
 
 updated "{$(entry A revoked), $(entry B active), $(entry T revoked org.example), $(entry N revoked org.new)}" 'T N' '[]'
 run
@@ -218,7 +230,7 @@ grep -q 'Warning: a publisher key that was revoked after this backup is trusted 
 dumped "$dropped" ''
 restoring
 expect 'restore trusts a key again that an update only dropped' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
-[[ ! -s "$work/out" || "$(cat "$work/out")" == 'Restore complete.' ]]
+[[ ! -s "$work/out" ]]
 dumped "$dropped" A
 unreadable=1 data=''
 load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }

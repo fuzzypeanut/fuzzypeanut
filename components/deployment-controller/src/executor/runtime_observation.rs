@@ -51,7 +51,8 @@ impl Adapter {
             return Err("ADAPTER_WORKLOAD_MISMATCH");
         }
         let generation = deployment["metadata"]["generation"].as_u64().ok_or("ADAPTER_RESPONSE_INVALID")?;
-        if deployment["status"]["observedGeneration"] != generation
+        if super::being_deleted(&deployment)
+            || deployment["status"]["observedGeneration"] != generation
             || deployment["status"]["readyReplicas"] != 1
         {
             return Ok(false);

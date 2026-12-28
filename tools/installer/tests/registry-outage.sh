@@ -54,4 +54,15 @@ if sys.argv[1] == "break":
     [[ "$after" == "$before" ]] || { echo "Another setting changed: $before, now $after" >&2; exit 1; }
     bash "$suite" health
     pass 'an installed application whose settings lack the database URL gets it back and starts'
+    # A busy engine can finish creating a container after the controller stopped waiting and cleaned up. Such a container
+    # lacks its networks. One pass must replace it.
+    local owner image
+    owner=$(docker inspect "$host" --format '{{index .Config.Labels "fuzzypeanut.io/execution"}}')
+    image=$(docker inspect "$host" --format '{{.Image}}')
+    docker rm -f "$host" >/dev/null
+    docker create --name "$host" --label "fuzzypeanut.io/execution=$owner" --network none "$image" >/dev/null
+    docker exec "$(service_container controller)" /usr/local/bin/fp-deployment-controller reconcile-connected \
+        compose household "$request" "$fence" >"$work/outage" 2>&1 || { cat "$work/outage" >&2; exit 1; }
+    bash "$suite" health
+    pass 'an application whose container was created but never started is replaced and starts'
 }

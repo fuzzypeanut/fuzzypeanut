@@ -352,6 +352,8 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 mid_migration || fail 'controller was not mid-migration'
+run=$(migrations --format '{{.Names}}')
+run_owner=$(docker inspect --format '{{index .Config.Labels "fuzzypeanut.io/migration"}}' "$run")
 docker kill "$project-controller" >/dev/null
 wait "$killed" || true
 controller provision-snapshot compose <"$root/work/interrupted.json" >"$root/work/resumed.log"
@@ -362,6 +364,28 @@ reported "$root/work/resumed.log" done done || fail 'retry did not complete'
     fail 'migration login enabled after resume'
 leftovers
 pass 'acceptance 4: interrupted after roles, after database and mid-migration; the retry left 2 roles, 1 database, one migration run and no stray container'
+
+# An engine too slow for the controller's request finishes creating the migration container after the controller gave
+# up and deleted its credential directory. That container can never start, so the next pass must replace it.
+mkdir "$root/work/late"
+docker create --name "$run" --label "fuzzypeanut.io/migration=$run_owner" --network "$network" \
+    --mount "type=bind,source=$root/work/late,target=/run/fp/migration,readonly" "$fast" migrate >/dev/null
+rmdir "$root/work/late"
+provision "$plugin" req-4 fence-4 "$fast" >"$root/work/late.log" 2>&1 &
+late=$!
+for _ in $(seq 1 90); do
+    kill -0 "$late" 2>/dev/null || break
+    sleep 1
+done
+if kill -0 "$late" 2>/dev/null; then
+    docker kill "$project-controller" >/dev/null || true
+    fail 'the controller waited for a migration container that never started'
+fi
+wait "$late" || fail 'provisioning after a migration container that never started'
+reported "$root/work/late.log" done done || fail 'the migration was not started afresh'
+[[ "$(admin "$db" -c 'SELECT count(*) FROM fixture_migration_run')" == 2 ]] || fail 'the replaced migration did not run once'
+leftovers
+pass 'a migration container that was created but never started is replaced by a fresh run'
 
 # Retained-data purge drops the database and both roles through the provisioner, and refuses another owner's.
 if controller drop-provisioned "$plugin" fp_identity >/dev/null 2>&1; then fail 'drop accepted a mismatched name'; fi

@@ -690,9 +690,15 @@ async fn migrate(
 ) -> Result<()> {
     let name = plan.migration_name(service);
     let job = migration::Job::new(adapter, plan, service, &name)?;
+    let mut state = migration::state(adapter, &job).await?;
+    if state == migration::State::Created {
+        // A slow engine finished creating it after an earlier pass gave up and removed its credential.
+        migration::remove(adapter, &job).await?;
+        state = migration::State::Absent;
+    }
     // A migration started by an earlier pass is awaited with the credential it was given.
-    let outcome = match migration::state(adapter, &job).await? {
-        migration::State::Absent => {
+    let outcome = match state {
+        migration::State::Absent | migration::State::Created => {
             let (password, verifier) = credential()?;
             execute(session, &sql::set_password(&names.migration, &verifier)?).await?;
             let url = provisioner.url(
