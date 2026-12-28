@@ -36,8 +36,14 @@ P-11 was moved, not completed. The owner agreed to the move on 2026-12-28. No ot
 Every remaining requirement was compared with its evidence again.
 
 - P-1, P-10: the `sdk` job reads the shared vectors for capability status in all three SDKs, contradictory reports included, and checks that the Work with AI contribution appears and is withdrawn (`components/sdk-typescript/tests/wire.mjs`).
-- P-2 to P-8 and P-12: `provider_admin.py` (`sources` job) and `provider-switch.mjs` (`browser` job). While the selected provider is stopped, only the optional capability is missing.
-- P-9: the author checks name each command. `FP_TEST_CATALOG_ONLY=1` of `run-tls.sh` runs in no hosted job; its last run was local, on 2026-12-27.
+- P-2: `provider-switch.mjs` (`shell-browser` job) reads the native settings route in the workspace and finds the pointer to it on the page.
+- P-3: `provider-switch.mjs` for a passed test and for a stopped provider. The Gateway unit test `a_test_without_a_route_is_a_failed_test` in `capability.rs` for a release without a route.
+- P-4, P-6: `provider_admin.py` (`sources` job) for the conditions, the lock, history and Audit events. `provider-switch.mjs` for the refusal without the permission and the records in the Audit ledger.
+- P-5: `source_install.py` (`sources` job) compares the source review with the signed declaration and the admitted release reviews with it. `source-install.mjs` (`shell-browser` job) reads the limits in both dialogs. `provider-switch.mjs` reads the unsupported feature on the provider page and in its dialog.
+- P-7: `provider_admin.py` and `provider-switch.mjs` for selection, reset and release changes. `tools/installer/tests/disabled-update.sh` (`installer.yml`) for the check before a suite update retires anything.
+- P-8: `provider-switch.mjs`.
+- P-9: the author checks name each command. The `sources` job now runs the platform reference test, the catalog mode of `run-tls.sh`. It passed locally on 2026-12-28 with migration 0044.
+- P-12: the Registry unit test `one_offer_of_the_major_version_is_bound` in `provider_admin.rs` refuses two matching offers. `provider-switch.mjs` stops the selected provider: the capability answers 503, and the consumer's own route still answers.
 
 Limits that stay: a provider without a native settings route is configured by its operator, and a stateful provider cannot be replaced. The [provisional decisions](#provisional-decisions) are still without an owner answer.
 
@@ -70,6 +76,7 @@ After the follow-up to the review (migration 0044):
 | `components/registry/tests/run-sources.sh` | Passed, with new cases in `provider_admin.py`: the upgrade notice, the group check with releases and version ranges, device lookup, Audit targets, and rollback, uninstall and purge after a stateful upgrade |
 | `tools/installer/tests/disabled-update.sh` | Passed: the installer checks all packages together before it retires anything, and prints the reason of each refusal |
 | `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed, with the notice in both upgrade dialogs and the notice about connected devices |
+| `FP_TEST_CATALOG_ONLY=1 components/gateway/tests/run-tls.sh` | Passed |
 | `generate_sdk.py` and the Shell's web build stage | Passed |
 
 The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
