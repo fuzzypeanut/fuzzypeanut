@@ -1756,7 +1756,8 @@ try {
       // One diagnosis and the two answered checks. A refused, invalid or unrecorded one disclosed nothing.
       const first = await accesses()
       assert.equal(first.items.length,3)
-      for (const row of first.items) {
+      assert.deepEqual(first.items.map(row=>row.testId),[appId+'.tags',appId+'.tags',undefined])
+      for (const {testId,...row} of first.items) {
         assert.deepEqual(row,{actorId:credentials.actor,applicationId:appId,occurredAt:row.occurredAt})
         assert.ok(Number.isFinite(Date.parse(row.occurredAt)))
       }
@@ -1769,6 +1770,7 @@ try {
       await access.getByRole('button',{name:'View settings access'}).click()
       await access.getByText(credentials.actor,{exact:true}).first().waitFor()
       await access.getByText(appId,{exact:true}).first().waitFor()
+      assert.equal(await access.getByRole('listitem').filter({hasText:'Test '+appId+'.tags'}).count(),2)
       for(let i=0;i<20;i++) await managed(detail)
       const latest = await accesses()
       assert.equal(latest.items.length,20)

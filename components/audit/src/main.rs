@@ -53,7 +53,7 @@ async fn write(State(app): State<Shared>, headers: HeaderMap, supplied: Result<J
     let Ok(Json(event)) = supplied else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };
-    if !event.valid() || event.application_id.is_some() || event.action == "settings.diagnosis" {
+    if !event.valid() || event.application_id.is_some() || event.test_id.is_some() || event.action == "settings.diagnosis" {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
     if claims.organization_id != event.organization_id || claims.sub != event.actor_id

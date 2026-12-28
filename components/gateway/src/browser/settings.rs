@@ -387,14 +387,16 @@ async fn current_actor(app:&App, handle:&str, org:&str) -> Result<Uuid> {
 // A diagnostic result never crosses the administrative boundary until its
 // value-free disclosure record is durable. Catalog and permission probes do
 // not call this path.
-async fn record_access(scope:&Scope, plugin:&str) -> Result<()> {
+async fn record_access(scope:&Scope, plugin:&str, test:Option<&str>) -> Result<()> {
     let (audit,signer) = scope.app.audit.as_ref().ok_or(UNAVAILABLE)?;
     let actor = current_actor(&scope.app,&scope.handle,&scope.organization).await?;
     let id = Uuid::new_v4().to_string();
-    let proof = signer.proof("fp.audit","audit:diagnosis", json!({
+    let mut claims = json!({
         "jti":id,"organization_id":scope.organization,"sub":actor.to_string(),
         "target":scope.member.ok_or(INVALID)?.to_string(),"application_id":plugin
-    }))?;
+    });
+    if let Some(test) = test { claims["test_id"] = json!(test); }
+    let proof = signer.proof("fp.audit","audit:diagnosis",claims)?;
     let receipt = crate::json_reply(audit.client.post(audit.url(HISTORY,None)).bearer_auth(proof))
         .await.map_err(|_| UNAVAILABLE)?;
     if receipt["id"] != id { return Err(UNAVAILABLE); }
@@ -454,7 +456,7 @@ pub(crate) async fn diagnose(State(app): State<Arc<App>>, Path((member, plugin))
     target.permission(&scope).await?;
     let (StatusCode::OK, body) = result? else { return Err(UNAVAILABLE) };
     let values = diagnostic_reply(body, &target.settings)?;
-    timeout(CHECK_TIMEOUT,record_access(&scope,&plugin)).await.map_err(|_| UNAVAILABLE)??;
+    timeout(CHECK_TIMEOUT,record_access(&scope,&plugin,None)).await.map_err(|_| UNAVAILABLE)??;
     target.permission(&scope).await?;
     Ok(reply(StatusCode::OK, json!({"settings":target.settings, "diagnosis":values})))
 }
@@ -524,7 +526,7 @@ pub(crate) async fn test(State(app): State<Arc<App>>, Path((member, plugin, sett
     target.permission(&scope).await?;
     let (StatusCode::OK, answer) = result? else { return Err(UNAVAILABLE) };
     if !test_answer(field, &answer) { return Err(UNAVAILABLE); }
-    timeout(CHECK_TIMEOUT, record_access(&scope, &plugin)).await.map_err(|_| UNAVAILABLE)??;
+    timeout(CHECK_TIMEOUT, record_access(&scope, &plugin, Some(&setting))).await.map_err(|_| UNAVAILABLE)??;
     read.permission(&scope).await?;
     target.permission(&scope).await?;
     Ok(reply(StatusCode::OK, answer))

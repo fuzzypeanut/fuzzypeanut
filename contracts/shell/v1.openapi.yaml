@@ -2484,6 +2484,7 @@ paths:
                       properties:
                         actorId: {type: string, format: uuid}
                         applicationId: {type: string, maxLength: 128}
+                        testId: {type: string, maxLength: 128, description: Setting whose diagnostic test the administrator ran. Absent for a view of the settings}
                         occurredAt: {type: string, format: date-time}
         '400': {description: Invalid cursor or unexpected parameters}
         '401': {description: Sign in required}
@@ -3106,4 +3107,5 @@ components:
         target: {type: string}
         occurredAt: {type: string, format: date-time}
         applicationId: {type: string, description: Signed application ID for a settings disclosure}
+        testId: {type: string, description: Setting whose diagnostic test disclosed the answer. Absent for a view of the settings}
         requestId: {type: string}
