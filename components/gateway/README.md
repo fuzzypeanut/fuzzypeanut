@@ -77,10 +77,13 @@ The proof that goes with it is made after the last byte, so access that was
 withdrawn during a slow upload is refused. A body can take five minutes, which
 is enough for 4 MiB at 14 KB each second, and ends with `408` when the client
 sends nothing for 30 seconds. A body that is larger than 256 KiB or takes longer
-than one second first needs a session with access to the route. It then leaves
+than 250 ms first needs a session with access to the route. It then leaves
 the shared request slots for one of 24 upload slots, at most 6 for each account
 and 16 for each organization; more get `503`. These uploads are held in memory,
-so do not lower the container's memory limit of 256 MiB.
+so do not lower the container's memory limit of 256 MiB. Settings writes and
+package admission on the administration origin follow the same rules, and so do
+CardDAV and CalDAV requests, with at most 256 KiB, once the device's password has
+been checked. Contacts takes 200 KB for one contact with its photo.
 
 The supplied deployments have no proxy in front of the gateway. If you add one,
 let it wait five minutes for a whole request. A shorter limit on the time for

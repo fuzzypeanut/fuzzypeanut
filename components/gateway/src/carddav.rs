@@ -5,7 +5,7 @@ use futures_util::StreamExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Dav {
+pub(crate) enum Dav {
     Contacts,
     Calendar,
     /// Files WebDAV (PRD 0048): the member's own files, with streamed bodies.
@@ -203,6 +203,7 @@ fn webdav_segment(raw: &str) -> bool {
         && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control()))
 }
 
+/// Above what Contacts takes for one contact with its photo (200 KB) and Calendar for one request (64 KiB).
 const BODY_LIMIT: usize = 256 * 1024;
 const REPLY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -404,6 +405,10 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     if !dav.enabled(&app) {
         return Err(StatusCode::NOT_FOUND);
     }
+    serve(app, dav, request).await
+}
+
+pub(crate) async fn serve(app: Arc<App>, dav: Dav, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
     let suffix = parts.uri.path().strip_prefix(dav.public()).ok_or(INVALID)?;
     if parts.uri.query().is_some()
@@ -449,10 +454,19 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
             buffered: Bytes::new(), refusal: crate::refusal(&parts), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
+    let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, book)).await.map_err(|_| UNAVAILABLE)??;
+    let Some(Admitted { mut proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+    let mut slots = vec![permit];
+    let mut upload = Upload::new(body, app.pace, BODY_LIMIT);
+    if !upload.small().await? {
+        // Like an upload from an application in the browser: in a slot of its own, and checked again after the last byte.
+        slots = app.uploads.open(None, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
+        upload.rest().await?;
+        (proof, _) = admission.check(&binding).await?;
+    }
+    let _slots = slots;
     timeout(CHECK_TIMEOUT,async {
-        let Some(Admitted { proof, workload, namespace, .. }) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
-        let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
-        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(bytes).send().await
+        let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(upload.into_data()).send().await
             .map_err(|_|UNAVAILABLE)?;
         let response=reply(&upstream, dav)?;
         let mut data=Vec::new();

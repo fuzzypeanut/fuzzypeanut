@@ -119,7 +119,8 @@ mod tests {
     }
 
     async fn services(world: Arc<World>) -> SocketAddr {
-        let (delegating, looking, checking, serving) = (world.clone(), world.clone(), world.clone(), world);
+        let (delegating, looking, admitting) = (world.clone(), world.clone(), world.clone());
+        let (checking, serving) = (world.clone(), world);
         let router = Router::new()
             .route("/internal/v1/registry/routes/resolve", post(|| async { Json(binding()) }))
             .route("/internal/v1/identity/delegations", post(move |Json(input): Json<Value>| async move {
@@ -132,6 +133,21 @@ mod tests {
             .route("/internal/v1/identity/sessions/lookup", post(move |Json(input): Json<Value>| async move {
                 let account = looking.accounts.lock().unwrap().get(input["handle"].as_str().unwrap()).copied();
                 account.map(|account| Json(json!({"actorId":account.to_string()}))).ok_or(StatusCode::UNAUTHORIZED)
+            }))
+            .route("/internal/v1/registry/capabilities/provider", post(|| async {
+                let binding = binding();
+                Json(json!({"pluginId":binding["route"]["pluginId"],"path":binding["route"]["prefix"],
+                    "candidate":binding["destination"]["candidate"]}))
+            }))
+            // A device's password is the handle of its member here. Each check is one of the proofs.
+            .route("/internal/v1/identity/devices/access", post(move |Json(input): Json<Value>| async move {
+                let account = admitting.accounts.lock().unwrap().get(input["password"].as_str().unwrap()).copied();
+                let account = account.ok_or(StatusCode::UNAUTHORIZED)?;
+                if input["route"].is_null() { return Ok(Json(json!({"organization":"one"}))); }
+                let number = admitting.proofs.fetch_add(1, Ordering::AcqRel) + 1;
+                let claims = json!({"sub":account.to_string(),"number":number});
+                Ok::<_, StatusCode>(Json(json!({"organization":"one",
+                    "proof":format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()))})))
             }))
             // No application here has settings that a member may change.
             .route("/internal/v1/registry/applications", post(|| async { Json(json!({"routes":[]})) }))
@@ -312,6 +328,42 @@ mod tests {
         drop(slots);
         assert_eq!(admission(0, parts(1, 256 * 1024 + 1, Duration::ZERO, false)).await.unwrap_err(), INVALID);
         assert!(admission(99, Body::from("small")).await.unwrap().1.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_contact_or_an_event_on_a_slow_line_arrives() {
+        use crate::carddav::{Dav, serve};
+        let (world, app) = members(1).await;
+        let put = |dav: Dav, path: &str, seed: u8, body: Body| {
+            let login = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", Uuid::new_v4(), handle(seed)));
+            serve(app.clone(), dav, Request::builder().method("PUT").uri(path).header("authorization", format!("Basic {login}"))
+                .body(body).unwrap())
+        };
+        let (contact, event) = ((Dav::Contacts, "/dav/carddav/books/personal/a.vcf"), (Dav::Calendar, "/dav/caldav/calendars/personal/a.ics"));
+        for (dav, path) in [contact, event] {
+            // As large as a contact with a photo may be, for longer than the services have for an answer.
+            let first = world.proofs.load(Ordering::Acquire);
+            let response = put(dav, path, 0, parts(25, 8192, TICK, false)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let reply: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            assert_eq!(reply, json!({"size":25 * 8192,"proof":first + 2}));
+            // One that arrives at once needs one proof.
+            assert_eq!(put(dav, path, 0, Body::from(vec![7; 200_000])).await.unwrap().status(), StatusCode::OK);
+            assert_eq!(world.proofs.load(Ordering::Acquire), first + 3);
+            assert_eq!(put(dav, path, 0, Body::from(vec![7; 256 * 1024 + 1])).await.unwrap_err(), StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(put(dav, path, 0, parts(1, 1, TICK, true)).await.unwrap_err(), StatusCode::REQUEST_TIMEOUT);
+            // Without a valid password nothing of the body is waited for.
+            let start = Instant::now();
+            assert_eq!(put(dav, path, 99, parts(1, 1, TICK, true)).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+            assert!(start.elapsed() < TEST.unknown, "{:?}", start.elapsed());
+        }
+        let served = world.served.load(Ordering::Acquire);
+        let sending = tokio::spawn(put(contact.0, contact.1, 0, parts(20, 1000, TICK, false)));
+        tokio::time::sleep(TICK * 10).await;
+        assert_eq!((app.slots.available_permits(), app.uploads.all.available_permits()), (64, UPLOADS.all - 1));
+        world.withdrawn.store(true, Ordering::Release);
+        assert_eq!(sending.await.unwrap().unwrap_err(), DENIED);
+        assert_eq!((world.served.load(Ordering::Acquire), app.uploads.all.available_permits()), (served, UPLOADS.all));
     }
 
     #[tokio::test]
