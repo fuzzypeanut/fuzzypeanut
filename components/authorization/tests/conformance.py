@@ -696,7 +696,8 @@ def main():
                                             *({"actorId": who, "effect": "allow", "action": use, "resource": route(fresh)}
                                               for who in (actor, target))]}
                 shown = install(0, target=fresh, snapshot=created, preview=True)
-                assert shown["settingsAdministrators"] == [actor]
+                assert shown["settingsAdministrators"] == [{"actorId":actor, "skipped":{},
+                    "granted":[permissions["organization"], permissions["diagnose"]]}]
                 assert install(0, target=fresh, snapshot=created) == shown
                 for name in ("organization", "diagnose"):
                     assert authorize(name, fresh)[1]["decision"] == "allow"

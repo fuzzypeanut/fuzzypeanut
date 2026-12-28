@@ -130,7 +130,7 @@ State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://g
 | ID | On main in the platform | Open |
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests. All seven applications declare their settings | None |
-| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It is written on `finish/0066-require-settings` and waits for suite pins to seven releases that declare their settings |
+| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default. It follows in its own change, after the suite pins to seven releases that declare their settings |
 | S-3 | Contract, fixtures and generated SDK types. Calendar, Contacts, Files and the three Office editors check their answers against the contract | Mail. Removal of application configuration v1, in its own change |
 | S-4 | Core settings are stored and enforced in Authorization and Identity. Calendar, Contacts, Documents and Files store and enforce all their levels, Spreadsheets and Presentations their personal settings. Calendar serves one organization for each deployment and shares the server values through its database | Mail |
 | S-5 | Three separate grants, checked by Authorization, by the Gateway and by Calendar, Contacts, Files and the Office editors on every request. The first administrator receives all three. A new organization gives its administrators the last two unless its policy denies them or already names them | Mail |

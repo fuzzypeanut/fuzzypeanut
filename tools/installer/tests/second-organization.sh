@@ -27,7 +27,8 @@ before=$(postgres_sql fp_authorization "$organizations")
 authorization_operator install-policy --preview qualification "$second" 0 /input/policy.json >"$work/second-preview.json"
 [[ "$(postgres_sql fp_authorization "$organizations")" == "$before" ]] || { echo 'The preview changed a policy' >&2; exit 1; }
 jq -e --slurpfile shell "$work/inheritance.json" --rawfile actor "$work/actor" \
-    '.inheritedServerSettings.appearance == $shell[0].appearance and .settingsAdministrators == [$actor | rtrimstr("\n")]' \
+    '.inheritedServerSettings.appearance == $shell[0].appearance and .settingsAdministrators == [{actorId: ($actor | rtrimstr("\n")), skipped: {},
+        granted: ["platform.settings.organization.manage", "platform.settings.diagnose"]}]' \
     "$work/second-preview.json" >/dev/null || { cat "$work/second-preview.json" >&2; exit 1; }
 authorization_operator install-policy qualification "$second" 0 /input/policy.json >"$work/second-created.json"
 cmp "$work/second-preview.json" "$work/second-created.json"
