@@ -424,7 +424,7 @@ impl Enrollment {
         if compose_bundle_present(&bundle_dir)? {
             return Ok(());
         }
-        let (lock_path, _lock) = lock_bundle(root, identity)?;
+        let _lock = lock_bundle(root, identity)?;
         let previous = put_back(root, identity)?;
         if compose_bundle_present(&bundle_dir)? {
             return Ok(());
@@ -487,7 +487,6 @@ impl Enrollment {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("ENROLLMENT_STORAGE"),
         }
-        let _ = fs::remove_file(&lock_path);
         Ok(())
     }
 
@@ -618,25 +617,23 @@ impl Adapter {
 
 /// Runs `step` on a Compose bundle directory, which need not exist, while no enrollment changes it.
 pub(crate) fn with_settings(root: &Path, identity: &str, step: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
-    let (lock_path, _lock) = lock_bundle(root, identity)?;
+    let _lock = lock_bundle(root, identity)?;
     put_back(root, identity)?;
-    let result = step(&root.join(identity));
-    let _ = fs::remove_file(&lock_path);
-    result
+    step(&root.join(identity))
 }
 
-/// Holds the bundle's lock until the returned file is dropped.
-fn lock_bundle(root: &Path, identity: &str) -> Result<(PathBuf, fs::File)> {
-    let path = root.join(format!(".{identity}.lock"));
+/// Holds the bundle's lock until the returned file is dropped. The file stays: a process that waits for a removed file
+/// and one that creates it again would both hold the lock.
+fn lock_bundle(root: &Path, identity: &str) -> Result<fs::File> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(0o600)
-        .open(&path)
+        .open(root.join(format!(".{identity}.lock")))
         .map_err(|_| "ENROLLMENT_STORAGE")?;
     lock.lock().map_err(|_| "ENROLLMENT_STORAGE")?;
-    Ok((path, lock))
+    Ok(lock)
 }
 
 /// Settings set aside by an attempt that stopped between its two renames go back first. Returns where they are set aside.
@@ -1104,7 +1101,7 @@ mod tests {
             Ok(())
         }).unwrap();
         assert_eq!(seen, br#"{"extra":1}"#);
-        assert!(!previous.exists() && root.join("identity").is_dir() && !root.join(".identity.lock").exists());
+        assert!(!previous.exists() && root.join("identity").is_dir());
         fs::remove_dir_all(&root).unwrap();
     }
 

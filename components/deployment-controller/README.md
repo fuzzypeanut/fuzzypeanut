@@ -235,6 +235,15 @@ Delivering the runtime credential on Kubernetes needs controller workload
 enrollment (increment 3) and until then fails with
 `DATABASE_PROVISIONING_FAILED`.
 
+On Compose, the controller adds a missing `databaseUrl` to a workload's
+`application.json` before each start. There, `DATABASE_PROVISIONING_FAILED`
+can also mean that this file cannot be parsed. The controller then leaves
+the workload and its files as they are. Correct the JSON. If the controller
+wrote the bundle (it contains `controller-enrollment`), you can instead delete the
+whole `fp.workload.<hash>` directory. Then run `suite.sh start`. Never delete
+only `application.json`: the other files make the bundle count as complete,
+so its remaining settings would not be written again.
+
 Operator commands:
 
 - `provision TARGET ORG REQUEST FENCE` provisions one fence and reports to

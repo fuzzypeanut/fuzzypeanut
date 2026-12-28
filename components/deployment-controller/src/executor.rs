@@ -790,6 +790,9 @@ pub async fn reconcile(target: &str, organization: &str, request: &str, nonce: &
         let enrollment = if connected { enroll::Enrollment::from_env()? } else { None };
         let result = execute(&adapter, &fence, &owner, connected, enrollment.as_ref()).await;
         let result = match result {
+            // The Registry confirmed the fence in this pass, but the settings on Compose lack a database URL that can be
+            // restored, or cannot be parsed. Cleanup would delete them with everything an operator added.
+            Err(error) if error == crate::provision::DATABASE_FAILED && matches!(adapter.target, Target::Compose) => Err(error),
             Err(error) => {
                 match adapter.cleanup(&owner, connected, organization, enrollment.as_ref()).await {
                     Ok(true) if error == "HANDOFF_DENIED" => {
