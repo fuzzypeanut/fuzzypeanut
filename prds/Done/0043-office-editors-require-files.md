@@ -69,4 +69,8 @@ The controlled upgrade on Compose ran at `0f0b69a`, which adds only that test (`
 
 ## Follow-up
 
-The dialog for disabling a plugin names only the approved plugins that require it. An editor that is already disabled is not named, although it still blocks uninstalling Files with `DEPENDENCY_IN_USE` until it is uninstalled. The refusal says that another installed plugin requires Files, but not which one. Naming it needs the installation history that migration `0038_required_plugin_uninstall.sql` follows, and a new field in the Shell contract.
+The dialog for disabling a plugin named only the approved plugins that require it. An editor that was already disabled was not named, although it still blocked uninstalling Files with `DEPENDENCY_IN_USE`. This is corrected with migration `0045_installed_dependents.sql`, which follows the same installation history as `0038_required_plugin_uninstall.sql`:
+
+- The dialog for disabling a plugin also lists the disabled plugins that require it.
+- The dialog for uninstalling a plugin lists every plugin that must be uninstalled first, and offers no confirmation while there is one.
+- The Shell contract has the optional fields `disabledDependents` and `dependents` for them.

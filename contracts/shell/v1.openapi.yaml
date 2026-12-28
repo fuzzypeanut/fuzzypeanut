@@ -1083,6 +1083,15 @@ paths:
                           type: array
                           uniqueItems: true
                           items: {type: string}
+                        disabledDependents:
+                          description: Disabled plugins that require this plugin directly. They block its uninstallation until they are uninstalled.
+                          type: array
+                          items:
+                            type: object
+                            required: [pluginId]
+                            properties:
+                              pluginId: {type: string}
+                              name: {type: string}
         '401': {description: Browser session required}
         '403': {description: Current organization authority or Registry admission required}
         '404': {description: Unavailable on this origin}
@@ -1326,6 +1335,15 @@ paths:
                           properties:
                             requestId: {type: string, format: uuid}
                             generation: {type: integer, minimum: 1}
+                        dependents:
+                          description: Plugins, approved or disabled, that require this plugin directly. They block its uninstallation until they are uninstalled.
+                          type: array
+                          items:
+                            type: object
+                            required: [pluginId]
+                            properties:
+                              pluginId: {type: string}
+                              name: {type: string}
         '403': {description: Organization uninstall permission required}
         '404': {description: Uninstall unavailable on this origin}
         '503': {description: Catalog authority unavailable}

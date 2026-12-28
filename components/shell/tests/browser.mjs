@@ -212,6 +212,16 @@ try {
       }
     } finally { await ordinary.close() }
     await showNavigation(page)
+    // The fixture has one plugin. Add a dependent to the real answer; the Registry source suite checks the real ones.
+    const dependents = [{pluginId:'org.example.reader',name:'Reader'}]
+    const nameDependents = (url,id,field) => page.route(url, async route => {
+      assert.equal(route.request().method(),'GET')
+      const response = await route.fetch()
+      const json = await response.json()
+      json.plugins.find(plugin => plugin.pluginId===id)[field] = dependents
+      await route.fulfill({response,json})
+    }, {times:1})
+    await nameDependents(path,pluginId,'disabledDependents')
     await nav.getByRole('button',{name:'Manage plugins'}).click()
     if (process.env.FP_TEST_PLUGIN_ADMISSION === '1') {
       const admissionPath = path+'/admission'
@@ -244,6 +254,8 @@ try {
     await disable.click()
     await dialog.waitFor()
     assert.equal(await dialog.getByRole('list',{name:'Affected plugins'}).count(), 0)
+    assert.equal(await dialog.getByRole('list',{name:'Disabled dependent plugins'}).innerText(),'Reader org.example.reader')
+    console.log('PASS the disable dialog names a disabled plugin that blocks uninstallation')
     await dialog.getByRole('button',{name:'Close',exact:true}).click()
     assert.equal((await (await context.request.get(path,{headers})).json()).generation,catalog.generation)
     await disable.click()
@@ -253,6 +265,7 @@ try {
       if (request.method()==='PUT' && request.url()===path) disableRequests++
     })
     if (process.env.FP_TEST_PLUGIN_UNINSTALL === '1') {
+      await nameDependents(path+'/uninstall',pluginId,'dependents')
       await page.route(path+'/uninstall', async route => {
         assert.equal(route.request().method(),'GET')
         const result = await route.fetch()
@@ -287,6 +300,14 @@ try {
       assert.ok(lostDisabledRead)
       assert.equal(disableRequests,1)
       console.log('PASS recovered the disabled plugin list after a lost response without repeating disablement')
+      assert.equal(await confirm.getByRole('list',{name:'Plugins to uninstall first'}).innerText(),'Reader org.example.reader')
+      assert.equal(await confirm.getByRole('button',{name:'Confirm uninstall'}).count(),0)
+      console.log('PASS the uninstall dialog names the plugins to uninstall first and offers no confirmation')
+      await page.reload()
+      await showNavigation(page)
+      await nav.getByRole('button',{name:'Manage plugins'}).click()
+      await uninstall.click()
+      await confirm.getByRole('button',{name:'Confirm uninstall'}).waitFor()
       await confirm.getByRole('button',{name:'Close',exact:true}).click()
       assert.equal((await (await context.request.get(uninstallPath,{headers})).json()).plugins[0].state,'disabled')
       await uninstall.click()

@@ -722,17 +722,44 @@ try:
     removal = {"plugin": target, "requestId": str(uuid.uuid4()), "generation": generation}
     assert post("catalog/administration", {"uninstall": {"target": "compose", "change": removal}},
                 "catalog-admin", ORG) == (409, {"code": "DEPENDENCY_IN_USE"})
+    generation = s.catalog("revoke-approval", ORG, indirect, generation)["generation"]
+
+    # The dialogs name what blocks an uninstallation: also disabled plugins, which no longer appear as required dependents.
+    def named(*packages):
+        return sorted(({"pluginId": p.manifest["id"], "name": p.manifest["name"]} for p in packages),
+                      key=lambda item: item["pluginId"])
+
+    def blockers():
+        status, disabled = post("catalog/administration", {"uninstall": {"target": "compose"}}, "catalog-admin", ORG)
+        assert status == 200, disabled
+        return {p["pluginId"]: p["dependents"] for p in disabled["plugins"]}
+
+    status, catalog = post("catalog/administration", {}, "catalog-admin", ORG)
+    assert status == 200, catalog
+    shown = {p["pluginId"]: (p["requiredBy"], p["disabledDependents"]) for p in catalog["plugins"]}
+    assert shown[dependent] == ([], named(report)), shown
+    assert shown[siblings[0]] == shown[optional] == ([], [])
+    assert blockers()[target] == named(reader, *readers)
+    assert post("catalog/administration", {"uninstall": {"target": "compose"}}, "catalog-admin", "another-org")[0] == 403
+    print("PASS disablement names disabled dependents of an approved plugin in this organization")
     generation = s.catalog("revoke-approval", ORG, dependent, generation)["generation"]
     s.catalog("uninstall-retain", ORG, target, "remove-provider", "compose", generation, error="DEPENDENCY_IN_USE")
     assert not sql("SELECT 1 FROM registry_uninstall WHERE organization=%s AND plugin=%s", (ORG, target))
     for plugin in siblings:
         generation = s.catalog("revoke-approval", ORG, plugin, generation)["generation"]
-    s.catalog("revoke-approval", ORG, indirect, generation)
+    names = blockers()
+    assert names[target] == named(reader, *readers), names
+    assert names[dependent] == named(report)
+    assert names[indirect] == []
     for plugin in siblings:
         uninstall(plugin, f"remove-{plugin}")
     uninstall(indirect, "remove-indirect")
+    names = blockers()
+    assert names[target] == named(reader) and names[dependent] == [], names
     uninstall(dependent, "remove-consumer")
+    assert blockers()[target] == []
     uninstall(target, "remove-provider")
+    print("PASS the uninstall catalog names exactly the direct dependents that are not uninstalled yet")
     assert current(pair[1]["requestId"])
     print("PASS required dependencies block uninstall until the disabled consumer is uninstalled; "
           "optional dependencies and retained history do not")

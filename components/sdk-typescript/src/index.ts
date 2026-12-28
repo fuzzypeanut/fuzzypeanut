@@ -237,6 +237,8 @@ export interface RetainedUninstallCatalog {
     pluginId: string
     state: 'disabled' | 'cleanupPending' | 'uninstalled'
     request: {requestId: string; generation: number} | null
+    /** Plugins that require this one and must be uninstalled first. */
+    dependents?: {pluginId: string; name?: string}[]
   }[]
 }
 

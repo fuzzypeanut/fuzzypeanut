@@ -19,6 +19,7 @@
   let pending = $state<{
     pluginId:string;name:string;generation:number;requestId:string
     dependents: {id:string; name?:string}[]
+    disabled: {pluginId:string; name?:string}[]
   }>()
   let open = $state(false)
   let busy = $state(false)
@@ -47,7 +48,7 @@
     const names = new Map(catalog.plugins.map(item => [item.pluginId, item.name]))
     const dependents = (plugin.requiredBy ?? []).map(id => ({id, name:names.get(id)}))
     pending = {pluginId:plugin.pluginId,name:plugin.name ?? plugin.pluginId,generation:catalog.generation,
-      requestId:crypto.randomUUID(),dependents}
+      requestId:crypto.randomUUID(),dependents,disabled:plugin.disabledDependents ?? []}
     error = ''
     message = ''
     open = true
@@ -111,7 +112,15 @@
         <p>These plugins require {pending.name} and will also be unavailable while it is disabled.</p>
         <ul aria-label="Affected plugins">
           {#each pending.dependents as item (item.id)}
-            <li>{#if item.name}{item.name} {/if}<code>{item.id}</code></li>
+            <li>{item.name ? item.name + " " : ""}<code>{item.id}</code></li>
+          {/each}
+        </ul>
+      {/if}
+      {#if pending.disabled.length}
+        <p>These disabled plugins also require {pending.name}. They must be uninstalled before {pending.name} can be uninstalled.</p>
+        <ul aria-label="Disabled dependent plugins">
+          {#each pending.disabled as item (item.pluginId)}
+            <li>{item.name ? item.name + " " : ""}<code>{item.pluginId}</code></li>
           {/each}
         </ul>
       {/if}
