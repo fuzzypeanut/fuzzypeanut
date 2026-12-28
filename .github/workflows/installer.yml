@@ -44,6 +44,7 @@ jobs:
           bash tools/installer/tests/packager-inputs.sh
           bash tools/installer/tests/reconcile-retry.sh
           bash tools/installer/tests/contacts-migration.sh
+          bash tools/installer/tests/egress-profiles.sh
           bash tools/distribution/check-namespace.sh
           # PRD 0040 A-31: a clone installs only what it builds; FP_SOURCE=release is refused before anything runs.
           status=0; FP_SOURCE=release bash tools/installer/suite.sh status 2>"$RUNNER_TEMP/release.err" || status=$?
