@@ -1,7 +1,7 @@
 # Development releases (PRD 0040 increment 3, R-1 to R-7 and R-14). Each merge to main builds every image and
 # frontend on AMD64, then the `publish` job in the `release` environment signs and publishes the release
-# to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/. A weekly run
-# re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
+# to GHCR and the `pages` job serves its source tree at https://fuzzypeanut.github.io/fuzzypeanut/dev/. A weekly
+# run re-signs the published index without rebuilding. Pull requests run the build and a dry-run of the same publish
 # logic with test-only keys and throwaway local registries, then install that release on AMD64, on Compose
 # and on Restricted K3s, with its own installer (`release-install`); they never reach the environment or its secrets.
 # On main, `release-smoke` installs the published release the same way, with images from GHCR, and Pages deploys only
@@ -306,7 +306,7 @@ jobs:
         run: |
           fixtures=$RUNNER_TEMP/release-fixtures/www
           mkdir -p "$fixtures"
-          for variant in release tampered-suite other-installer other-index revoked-version; do cp -r "$RUNNER_TEMP/release/site" "$fixtures/$variant"; done
+          for variant in release tampered-suite other-installer other-index other-source other-channel revoked-version; do cp -r "$RUNNER_TEMP/release/site" "$fixtures/$variant"; done
           # R-11 (A-45): the index of the release that revoked the test publisher key, which revokes this release's versions.
           cp "$RUNNER_TEMP/rotation/revoked-index.json" "$fixtures/revoked-version/index.json"
           sed -i '0,/"version"/s/"version"/"version" /' "$fixtures/tampered-suite/suite.json"
@@ -315,6 +315,12 @@ jobs:
             "$fixtures/release/suite.json" >"$fixtures/other-installer/suite.json"
           bash tools/distribution/sign-suite-candidate.sh "$fixtures/other-installer/suite.json" \
             "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/other-installer/suite.sig"
+          # PRD 0095 R-4: a stable suite, correctly signed with this release's own publisher key, is refused by its channel.
+          jq --arg digest "sha256:$(sha256sum "$fixtures/release/suite.json" | cut -d' ' -f1)" \
+            '.candidate = {version: .version, digest: $digest} | .channel = "stable" | .version = "1.0.0"' \
+            "$fixtures/release/suite.json" >"$fixtures/other-channel/suite.json"
+          bash tools/distribution/sign-suite-candidate.sh "$fixtures/other-channel/suite.json" \
+            "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/other-channel/suite.sig"
           # Both suites are genuinely signed and keep the offered version. Only
           # the signed candidate or platform image differs from the signed index.
           for variant in other-package other-image; do
@@ -336,6 +342,11 @@ jobs:
             -v "$FP_RELEASE_KEYS/other/index.key:/index.key:ro" "$registry" sign-index /index.json /index.key \
             >"$fixtures/other-index/index.json"
           if cmp -s "$fixtures/other-index/index.json" "$fixtures/release/index.json"; then exit 1; fi
+          # PRD 0095 R-4: an index of the stable source, signed with this release's own index key, is refused by its name.
+          jq '.source.name = "fuzzypeanut-stable"' "$RUNNER_TEMP/other-unsigned.json" >"$RUNNER_TEMP/other-source.json"
+          docker run --rm --pull never --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/other-source.json:/index.json:ro" \
+            -v "$FP_RELEASE_KEYS/index/index.key:/index.key:ro" "$registry" sign-index /index.json /index.key \
+            >"$fixtures/other-source/index.json"
           # The stand-in registry's storage, with every image the release pushed; stopped so that it is complete.
           docker stop fp-destination >/dev/null
           sudo cp -a "$RUNNER_TEMP/registry-data" "$RUNNER_TEMP/release-fixtures/registry"
@@ -512,9 +523,12 @@ jobs:
             echo 'Key material found' >&2
             exit 1
           fi
+      # Development releases live below /dev/ of the Pages site (PRD 0095 R-4). A deployment replaces the whole site.
+      - name: Put the source tree below /dev/
+        run: mkdir "$RUNNER_TEMP/pages" && cp -r "$RUNNER_TEMP/release/site" "$RUNNER_TEMP/pages/dev"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
-          path: ${{ runner.temp }}/release/site
+          path: ${{ runner.temp }}/pages
       - name: Remove the release keys and credentials
         if: always()
         run: |
@@ -553,9 +567,12 @@ jobs:
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
         run: bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
+      # Development releases live below /dev/ of the Pages site (PRD 0095 R-4). A deployment replaces the whole site.
+      - name: Put the source tree below /dev/
+        run: mkdir "$RUNNER_TEMP/pages" && cp -r "$RUNNER_TEMP/release/site" "$RUNNER_TEMP/pages/dev"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
-          path: ${{ runner.temp }}/release/site
+          path: ${{ runner.temp }}/pages
       - name: Remove the release keys and credentials
         if: always()
         run: |
@@ -603,8 +620,8 @@ jobs:
         run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
       - name: Serve the verified release tree
         run: |
-          mkdir -p "$RUNNER_TEMP/www/release"
-          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/www/release"
+          mkdir -p "$RUNNER_TEMP/www"
+          tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/www"
           ca=$(bash tools/installer/tests/serve-release.sh "$RUNNER_TEMP/www")
           echo "CURL_CA_BUNDLE=$ca" >>"$GITHUB_ENV"
       - name: Install the release with its own installer; no network after installation, and a mirror
@@ -612,7 +629,7 @@ jobs:
           FP_HOME: ${{ runner.temp }}/fuzzypeanut
           FP_EVIDENCE: ${{ runner.temp }}/evidence
           FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
-          FP_RELEASE_URL: https://localhost:9443/release/
+          FP_RELEASE_URL: https://localhost:9443/dev/
           FP_TARGET: ${{ matrix.target }}
           FP_TEST_SERVERS: fp-pages
         run: bash tools/installer/tests/release-smoke.sh
@@ -645,7 +662,7 @@ jobs:
       # The served tree must be the verified one, byte for byte, with status 200 and no redirect (A-5).
       - name: Verify the served source tree
         env:
-          URL: https://fuzzypeanut.github.io/fuzzypeanut/
+          URL: https://fuzzypeanut.github.io/fuzzypeanut/dev/
         run: |
           mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/served"
           tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
@@ -654,10 +671,10 @@ jobs:
             pending=0
             for file in "${files[@]}"; do
               status=$(curl --proto '=https' --max-redirs 0 -sS -o "$RUNNER_TEMP/served/$file" -w '%{http_code}' "$URL$file?attempt=$attempt" || true)
-              [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/served/$file" "$RUNNER_TEMP/site/$file" || pending=1
+              [[ "$status" == 200 ]] && cmp -s "$RUNNER_TEMP/served/$file" "$RUNNER_TEMP/site/dev/$file" || pending=1
             done
             [[ $pending == 0 ]] && break
             sleep 30
           done
           [[ $pending == 0 ]] || { echo 'Pages does not serve the verified release' >&2; exit 1; }
-          jq -r '"Serving source serial \(.source.serial), expires \(.source.expiresAt)"' "$RUNNER_TEMP/site/index.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '"Serving source serial \(.source.serial), expires \(.source.expiresAt)"' "$RUNNER_TEMP/site/dev/index.json" | tee -a "$GITHUB_STEP_SUMMARY"
