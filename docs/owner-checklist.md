@@ -41,6 +41,7 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 ## Owner acceptances and approvals
 
+- [ ] *Release.* Decide on VersityGW 1.12.0: approve publishing our own image built from its source (recommended), or grant a time-limited exception for six advisories and nine GPL-2.0 base packages. [Review and options](licenses/versitygw.md#decision-for-the-owner).
 - [ ] Accept initial administrator recovery. [PRD 0006](../prds/Done/0006-initial-administrator-recovery.md).
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).

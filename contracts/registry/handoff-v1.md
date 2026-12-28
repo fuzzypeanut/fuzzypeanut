@@ -179,6 +179,28 @@ returns 404 `CAPABILITY_UNAVAILABLE`. More than one returns 409
 resolves and authorizes each request path below `path` through route
 resolution and checks that it names the same plugin and candidate.
 
+Version 1.15 (PRD 0054) adds private `POST /internal/v1/registry/capabilities/binding`
+for calls addressed to a capability. The request is `organization`,
+`capability` (the full ID) and `major` (1 or more). The gateway key signs scope
+`registry:resolve-capability` with `request` equal to the capability and
+`fence` equal to `v<major>`, and needs the same route-lookup admission as route
+resolution. The response is `pluginId`, `candidate`, `version` and `path` of
+the one offer that binds. When an administrator selected a provider, only the
+selected release binds; otherwise only the package that owns the ID does. No match
+returns 404 `CAPABILITY_UNAVAILABLE`, more than one 409
+`CAPABILITY_AMBIGUOUS`. The Gateway resolves and authorizes the request below
+`path` through route resolution and checks plugin, candidate and prefix.
+
+`POST /internal/v1/registry/providers/administration` follows the catalog
+administration envelope below with `request` `provider-admin`. Without
+`change` it returns the managed capabilities, their providers, declared
+limits, last connection tests, consumers, the revision and the latest 20
+changes. `change` has `operation` (`test`, `select` or `reset`), `capability`,
+`revision`, `requestId` and, except for `reset`, `pluginId` and `candidate`.
+The administrative Gateway runs the connection test itself and adds `code`
+(`ROUTE_UNAVAILABLE` or `WORKLOAD_UNAVAILABLE`) when it failed. An exact replay
+returns the original revision and records nothing.
+
 ### Native catalog administration
 
 `POST /internal/v1/registry/catalog/administration` accepts the organization, canonical actor ID and an optional `disable` command with `plugin`, `generation` and UUID `requestId`. After checking the current organization grant, the administrative Gateway signs the exact body using `registry:catalog-admin`. The proof's `org` matches the requested organization, `request` is `catalog-admin`, and `fence` is the lowercase hexadecimal SHA-256 digest of the body. Registry requires a separately admitted catalog key for the organization. A read returns the generation and approved plugin digests. A disablement compares the catalog generation and returns the committed generation. Exact replay returns that original generation and does not append a duplicate journal entry.

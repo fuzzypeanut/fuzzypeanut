@@ -262,6 +262,8 @@ actions=["platform.groups.create","platform.groups.remove","platform.groups.memb
          # Installation-wide sources and publisher trust (PRD 0031 D-2): the first administrator holds it (Q9);
          # every other administrator needs an explicit grant, since no other action implies it.
          "platform.sources.manage",
+         # PRD 0054. Testing and selecting capability providers. No other action implies it.
+         "platform.providers.manage",
          # PRD 0066 S-5. Only the first installation administrator gets all three at bootstrap.
          "platform.settings.server.manage","platform.settings.organization.manage","platform.settings.diagnose",
          "org.fuzzypeanut.calendar.read"]

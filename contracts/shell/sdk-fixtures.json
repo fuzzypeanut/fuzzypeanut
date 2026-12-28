@@ -71,6 +71,29 @@
     "/api/v1/sta tus",
     "/api/v1/..\\status"
   ],
+  "capabilityPathCases": [
+    {"capability": "org.fuzzypeanut.files.store", "major": 1, "suffix": "/items/3?view=full", "path": "/api/v1/capabilities/org.fuzzypeanut.files.store/v1/items/3?view=full"},
+    {"capability": "org.fuzzypeanut.files.store", "major": 2, "suffix": "", "path": "/api/v1/capabilities/org.fuzzypeanut.files.store/v2"},
+    {"capability": "org.fuzzypeanut.files.store", "major": 0, "suffix": "", "path": null},
+    {"capability": "org.fuzzypeanut.files.store", "major": 1, "suffix": "items", "path": null},
+    {"capability": "org.fuzzypeanut.files.store", "major": 1, "suffix": "/../other", "path": null},
+    {"capability": "org.fuzzypeanut.files.store", "major": 1, "suffix": "/", "path": null},
+    {"capability": "org.fuzzypeanut/files", "major": 1, "suffix": "", "path": null},
+    {"capability": "Org.fuzzypeanut.files", "major": 1, "suffix": "", "path": null},
+    {"capability": "store", "major": 1, "suffix": "", "path": null}
+  ],
+  "availabilityCases": [
+    {"reports": [], "expected": null},
+    {"reports": ["available"], "expected": "available"},
+    {"reports": ["unavailable"], "expected": "unavailable"},
+    {"reports": ["unauthorized"], "expected": "unauthorized"},
+    {"reports": ["unsupported"], "expected": "unsupported"},
+    {"reports": ["degraded"], "expected": "degraded"},
+    {"reports": ["available", "available"], "expected": "available"},
+    {"reports": ["available", "unauthorized"], "expected": null},
+    {"reports": ["unauthorized", "available"], "expected": null},
+    {"reports": ["degraded", "unsupported"], "expected": null}
+  ],
   "optionalCapabilityCases": [
     {
       "required": [
