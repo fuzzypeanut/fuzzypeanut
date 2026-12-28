@@ -14,7 +14,7 @@
 //! controller beside the application inputs and delivered to every fence, so installing the plugin for another
 //! organization never breaks a running workload.
 
-use crate::executor::{Adapter, Target, application, fingerprint, identifier};
+use crate::executor::{Adapter, Target, application, enroll, fingerprint, identifier};
 use crate::{handoff, migration, sealed_input};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Method, StatusCode, Url};
@@ -787,22 +787,60 @@ pub(crate) fn kubernetes_database_url(plugin: &str) -> Result<String> {
     Ok(Provisioner::load()?.url(&names.runtime, &derived_runtime_password(plugin)?, &names.database, None))
 }
 
-/// Compose: writes `databaseUrl` again when the workload has no settings. Provisioning wrote it before the first start,
-/// but a cleanup removes it with the rest of the bundle, and starting the installed plugin again runs no provisioning.
-pub(crate) async fn restore_database_url(adapter: &Adapter, bundle: &Path, identity: &str, plugin: &str) -> Result<()> {
-    match fs::symlink_metadata(bundle.join("application.json")) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        // Present settings are used as they are; workload enrollment refuses an unreadable file.
-        _ => return Ok(()),
+/// Compose: writes `databaseUrl` into settings that lack it. Provisioning wrote it before the first start, but a cleanup
+/// removes it with the rest of the bundle, and starting the installed plugin again runs no provisioning. Without this,
+/// enrollment then writes settings without the URL, and an installation can already have such a bundle.
+pub(crate) fn restore_database_url(root: &Path, identity: &str, plugin: &str) -> Result<()> {
+    if has_database_url(&root.join(identity))? {
+        return Ok(());
     }
+    let inputs = input_root().map_err(|_| DATABASE_FAILED)?;
     let names = names(plugin);
-    let root = input_root().map_err(|_| DATABASE_FAILED)?;
+    enroll::with_settings(root, identity, |bundle| {
+        write_missing_database_url(bundle, &inputs, &names, |password| {
+            Ok(Provisioner::load()?.url(&names.runtime, password, &names.database, None))
+        })
+    })
+}
+
+fn has_database_url(bundle: &Path) -> Result<bool> {
+    Ok(settings(&bundle.join("application.json"))?.contains_key("databaseUrl"))
+}
+
+/// Writes the URL that `url` builds from the stored runtime password, unless the settings have one.
+fn write_missing_database_url(bundle: &Path, inputs: &Path, names: &Names, url: impl FnOnce(&str) -> Result<String>) -> Result<()> {
+    if has_database_url(bundle)? {
+        return Ok(());
+    }
     // A new password would not be the one that the database role has.
-    if fs::symlink_metadata(credential_directory(&root, &names).join("runtime-password")).is_err() {
+    if fs::symlink_metadata(credential_directory(inputs, names).join("runtime-password")).is_err() {
         return Err(DATABASE_FAILED);
     }
-    let url = Provisioner::load()?.url(&names.runtime, &runtime_password(&root, &names)?, &names.database, None);
-    deliver_database_url(adapter, identity, &url).await
+    write_database_url(bundle, &url(&runtime_password(inputs, names)?)?)
+}
+
+/// The settings in `application.json`, none if the file does not exist.
+fn settings(file: &Path) -> Result<Map<String, Value>> {
+    match fs::symlink_metadata(file) {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_DOCUMENT_BYTES => {
+            serde_json::from_slice(&fs::read(file).map_err(|_| DATABASE_FAILED)?).map_err(|_| DATABASE_FAILED)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        _ => Err(DATABASE_FAILED),
+    }
+}
+
+/// Replaces `application.json` atomically with the URL added, keeping every other field.
+fn write_database_url(bundle: &Path, url: &str) -> Result<()> {
+    ensure_directory(bundle)?;
+    let file = bundle.join("application.json");
+    let mut config = settings(&file)?;
+    config.insert("databaseUrl".into(), json!(url));
+    replace(
+        &file,
+        &serde_json::to_vec(&Value::Object(config)).map_err(|_| DATABASE_FAILED)?,
+        DATABASE_FAILED,
+    )
 }
 
 /// Writes `databaseUrl` into the fence's `application.json`.
@@ -831,25 +869,7 @@ pub(crate) async fn deliver_database_url(
     if !root.is_absolute() || hash.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err(DATABASE_FAILED);
     }
-    let bundle = root.join(identity);
-    ensure_directory(&bundle)?;
-    let file = bundle.join("application.json");
-    let mut config = match fs::symlink_metadata(&file) {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_DOCUMENT_BYTES => {
-            serde_json::from_slice::<Map<String, Value>>(
-                &fs::read(&file).map_err(|_| DATABASE_FAILED)?,
-            )
-            .map_err(|_| DATABASE_FAILED)?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
-        _ => return Err(DATABASE_FAILED),
-    };
-    config.insert("databaseUrl".into(), json!(url));
-    replace(
-        &file,
-        &serde_json::to_vec(&Value::Object(config)).map_err(|_| DATABASE_FAILED)?,
-        DATABASE_FAILED,
-    )
+    write_database_url(&root.join(identity), url)
 }
 
 /// A directory the controller owns, created if absent. Symbolic links are refused.
@@ -1396,6 +1416,58 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("runtime-password"), "short").unwrap();
         assert_eq!(runtime_password(&root, &n), Err(DATABASE_FAILED));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_missing_database_url_is_restored_from_the_stored_password() {
+        let root = scratch("restore");
+        let n = names("org.fuzzypeanut.mail");
+        let password = runtime_password(&root, &n).unwrap();
+        let expected = format!("url:{password}");
+        let build = |password: &str| Ok(format!("url:{password}"));
+        let read = |bundle: &Path| settings(&bundle.join("application.json")).unwrap();
+        // No settings, after a cleanup.
+        let bundle = root.join("absent");
+        write_missing_database_url(&bundle, &root, &n, build).unwrap();
+        assert_eq!(Value::Object(read(&bundle)), json!({"databaseUrl":expected}));
+        // A complete bundle without the URL keeps its other files and fields.
+        let bundle = root.join("incomplete");
+        fs::create_dir(&bundle).unwrap();
+        fs::write(bundle.join("tls.crt"), "certificate").unwrap();
+        fs::write(bundle.join("application.json"), r#"{"workloadIdentity":"w","audit":{"issuer":"w"}}"#).unwrap();
+        write_missing_database_url(&bundle, &root, &n, build).unwrap();
+        assert_eq!(Value::Object(read(&bundle)), json!({"workloadIdentity":"w","audit":{"issuer":"w"},"databaseUrl":expected}));
+        assert_eq!(fs::read_to_string(bundle.join("tls.crt")).unwrap(), "certificate");
+        // A URL that exists stays, and the file is not written again.
+        let bundle = root.join("present");
+        fs::create_dir(&bundle).unwrap();
+        let text = r#"{ "databaseUrl": "operator", "extra": 1 }"#;
+        fs::write(bundle.join("application.json"), text).unwrap();
+        write_missing_database_url(&bundle, &root, &n, |_| panic!("the URL exists")).unwrap();
+        assert_eq!(fs::read_to_string(bundle.join("application.json")).unwrap(), text);
+        // Settings that cannot be read are refused and stay as they are.
+        fs::write(bundle.join("application.json"), "[]").unwrap();
+        assert_eq!(write_missing_database_url(&bundle, &root, &n, build), Err(DATABASE_FAILED));
+        assert_eq!(fs::read_to_string(bundle.join("application.json")).unwrap(), "[]");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn restoring_the_database_url_never_creates_a_password() {
+        let root = scratch("no-password");
+        let n = names("org.fuzzypeanut.mail");
+        let bundle = root.join("bundle");
+        let restore = || write_missing_database_url(&bundle, &root, &n, |_| panic!("no password to use"));
+        assert_eq!(restore(), Err(DATABASE_FAILED));
+        let directory = credential_directory(&root, &n);
+        assert!(!directory.exists() && !bundle.exists());
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("runtime-password"), "short").unwrap();
+        assert_eq!(restore(), Err(DATABASE_FAILED));
+        assert_eq!(fs::read_to_string(directory.join("runtime-password")).unwrap(), "short");
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert!(!bundle.exists());
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -1,5 +1,5 @@
 pub(crate) mod application;
-mod enroll;
+pub(crate) mod enroll;
 mod image_load;
 mod runtime_observation;
 
@@ -863,8 +863,7 @@ async fn execute(adapter: &Adapter, fence: &Fence<'_>, owner: &str, connected: b
                         let root = credential_root();
                         let root = std::path::Path::new(&root);
                         if snapshot.provisioning.get(&service).is_some_and(|plan| plan["database"] == true) {
-                            crate::provision::restore_database_url(adapter, &root.join(identity), identity, &snapshot.plugin)
-                                .await?;
+                            crate::provision::restore_database_url(root, identity, &snapshot.plugin)?;
                         }
                         // A bundle that exists, whoever wrote it, is used as it is.
                         enrollment.compose(root, identity, &name,
