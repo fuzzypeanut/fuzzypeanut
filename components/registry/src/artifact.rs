@@ -1,3 +1,4 @@
+pub(crate) use crate::validation::references;
 use crate::{manifest::items, strict_json};
 use ring::digest::{Context, SHA256};
 use serde_json::Value;
@@ -53,28 +54,6 @@ fn blob(root: &Path, digest: &str, remaining: &mut u64, metadata: bool, expected
 
 fn document(root: &Path, digest: &str, remaining: &mut u64, expected: Option<u64>) -> Result<Value, &'static str> {
     strict_json::parse(&blob(root, digest, remaining, true, expected)?).map_err(|_| "ARTIFACT_MISMATCH")
-}
-
-pub(crate) fn references<'a>(node: &'a Value, references: &mut BTreeMap<&'a str, &'a str>) -> Result<(), &'static str> {
-    match node {
-        Value::Array(array) => {
-            for item in array {
-                self::references(item, references)?;
-            }
-        }
-        Value::Object(object) => {
-            if let (Some(path), Some(digest)) = (node["path"].as_str(), node["digest"].as_str())
-                && references.insert(path, digest).is_some_and(|previous| previous != digest)
-            {
-                return Err("ARTIFACT_MISMATCH");
-            }
-            for value in object.values() {
-                self::references(value, references)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn descriptor(value: &Value) -> Result<(&str, u64), &'static str> {

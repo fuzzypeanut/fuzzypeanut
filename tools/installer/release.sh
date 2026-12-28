@@ -592,7 +592,9 @@ release_update() {
     rm -rf -- "$work"
     trap - EXIT
     say "Verified the installer of $offered; continuing the update with it ($target)"
-    exec env -u FP_SUITE_TAG bash "$target/$installer/suite.sh" update
+    local input approvals=()
+    for input in "${approved_inputs[@]}"; do approvals+=(--approve-input "$input"); done
+    exec env -u FP_SUITE_TAG bash "$target/$installer/suite.sh" update "${approvals[@]}"
 }
 
 # The installer of the earlier release VERSION, kept in FP_HOME/installers when it installed or updated, unpacked

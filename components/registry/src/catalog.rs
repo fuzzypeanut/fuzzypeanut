@@ -13,8 +13,10 @@ pub(crate) async fn connect() -> Result<PgPool> {
     let url = fs::read_to_string(path).map_err(|_| "CATALOG_UNAVAILABLE")?;
     let options = PgConnectOptions::from_str(url.trim()).map_err(unavailable)?
         .ssl_mode(PgSslMode::VerifyFull)
-        .options([("statement_timeout", "2500"), ("lock_timeout", "1500")]);
-    PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(2))
+        // Planning the serving views takes 30 to 70 ms and running them 1 to 2 ms. By default PostgreSQL plans a
+        // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
+        .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
+    PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(2))
         .connect_with(options).await.map_err(unavailable)
 }
 
@@ -296,14 +298,48 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
     Ok(json!({"generation":generation,"trustGeneration":trust_generation}))
 }
 
-fn resolve_capabilities(manifest: &Value, active: &[(String, Value)]) -> Result<BTreeMap<String, Value>> {
+/// The provider release an administrator selected for each capability of an organization (PRD 0054).
+pub(crate) type Selections = BTreeMap<String, Selected>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Selected {
+    plugin_id: String,
+    candidate: String,
+}
+
+pub(crate) async fn provider_selections<'a, E>(db: E, org: &str) -> Result<Selections>
+where E: sqlx::Executor<'a, Database = Postgres>
+{
+    let selected: Value = sqlx::query_scalar("SELECT registry_provider_selections($1)")
+        .bind(org).fetch_one(db).await.map_err(unavailable)?;
+    serde_json::from_value(selected).map_err(|_| "CATALOG_UNAVAILABLE")
+}
+
+/// The capability of `provider` that may bind to `wanted`: its own, or once selected, the one it declares to
+/// implement it. A selection excludes every other provider and every other release of the selected one.
+fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Selections)
+    -> impl Iterator<Item = &'a Value>
+{
+    let selected = selections.get(wanted)
+        .map(|chosen| provider["id"] == chosen.plugin_id.as_str() && digest == chosen.candidate);
+    let implementing: BTreeSet<&str> = items(&provider["providerDeclarations"])
+        .filter(|declaration| selected == Some(true) && declaration["implements"] == wanted)
+        .filter_map(|declaration| declaration["capability"].as_str()).collect();
+    let wanted = wanted.to_owned();
+    items(&provider["capabilities"]["provided"]).filter(move |offered| selected != Some(false)
+        && (offered["id"] == wanted || offered["id"].as_str().is_some_and(|id| implementing.contains(id))))
+}
+
+fn resolve_capabilities(manifest: &Value, active: &[(String, Value)], selections: &Selections)
+    -> Result<BTreeMap<String, Value>>
+{
     let mut bindings = BTreeMap::new();
     for consumed in items(&manifest["capabilities"]["consumed"]).filter(|item| item["optional"] != true) {
         let id = consumed["id"].as_str().ok_or("INVALID_MANIFEST")?;
         let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
         for (digest, provider) in active {
-            for offered in items(&provider["capabilities"]["provided"]) {
-                if offered["id"] != id { continue; }
+            for offered in bindable(digest, provider, id, selections) {
                 let version = semver::Version::parse(offered["version"].as_str().ok_or("INVALID_MANIFEST")?)
                     .map_err(|_| "INVALID_VERSION")?;
                 if version::matches(range,&version)?
@@ -362,8 +398,9 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
     let active = sqlx::query_as::<_,(String, Value)>("SELECT c.digest,c.manifest FROM registry_eligible_activation a JOIN registry_candidate c
         ON c.digest=a.candidate AND c.architecture=a.architecture WHERE a.organization=$1 AND a.plugin<>$2 AND a.architecture=$3")
         .bind(org).bind(&plugin).bind(arch).fetch_all(&mut *tx).await.map_err(unavailable)?;
+    let selections = provider_selections(&mut *tx, org).await?;
     let snapshot = install_plan(org, request, &plugin, digest, arch, generation, trust_generation,
-        manifest, workloads, approval, trust, active)?;
+        manifest, workloads, approval, trust, active, &selections)?;
     let occupied: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM registry_intent
         WHERE organization=$1 AND plugin=$2 AND organization_generation=$3 AND trust_generation=$4)")
         .bind(org).bind(&plugin).bind(generation).bind(trust_generation)
@@ -379,13 +416,13 @@ async fn intent(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64,
 
 pub(crate) fn install_plan(org: &str, request: &str, plugin: &str, digest: &str, arch: &str,
     generation: i64, trust_generation: i64, manifest: Value, workloads: Value, approval: Approval,
-    trust: Value, active: Vec<(String, Value)>) -> Result<Value>
+    trust: Value, active: Vec<(String, Value)>, selections: &Selections) -> Result<Value>
 {
     version::check_sdks(&manifest)?;
     for (_, package) in &active {
         signature::verify(package.clone(), trust.clone())?;
     }
-    let bindings = resolve_capabilities(&manifest, &active)?;
+    let bindings = resolve_capabilities(&manifest, &active, selections)?;
     let mut graph: Vec<_> = active.into_iter().map(|(_, manifest)| manifest).collect();
     let execution_plans: BTreeMap<_, _> = items(&manifest["services"])
         .map(|service| (service["id"].as_str().unwrap_or_default().to_owned(), service["resources"].clone()))
@@ -650,11 +687,13 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
     Ok(json!({"generation":generation, "retire":retire, "disabled":disabled, "absent":absent}))
 }
 
-/// Check the staged candidate against the live approval before the first revocation.
+/// Check the staged candidate against the live approval before the first revocation. ACCEPTED is a JSON array of
+/// the newly declared inputs the operator approved for it, each egress:PROFILE or secret:REFERENCE.
 /// The generation is checked again by revoke-approval. This read grants no authority.
-async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str, expected: i64) -> Result<Value> {
+async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, arch: &str, expected: i64, accepted: &str) -> Result<Value> {
     id(org)?;
     id(plugin)?;
+    let accepted = serde_json::from_str(accepted).map_err(|_| "INVALID_REQUEST")?;
     let (generation, manifest, approval, trust) = sqlx::query_as::<_, (i64, Value, sqlx::types::Json<Approval>, Value)>("
         SELECT o.generation,c.manifest,jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs),a.trust
         FROM registry_approval p JOIN registry_organization o USING (organization)
@@ -666,7 +705,7 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     if generation != expected { return Err("STALE_GENERATION"); }
     if signature::verify(manifest.clone(), trust)? != digest { return Err("ARTIFACT_MISMATCH"); }
     version::check_sdks(&manifest)?;
-    crate::source_install::check_replacement(&manifest, approval.0)?;
+    crate::source_install::check_replacement(&manifest, approval.0, &accepted)?;
     // The candidate cannot run without these. `missing` are those that are disabled or not installed now.
     let requires: Vec<&str> = items(&manifest["dependencies"]).filter(|dependency| dependency["optional"] == false)
         .filter_map(|dependency| dependency["id"].as_str()).collect();
@@ -830,8 +869,8 @@ pub async fn run(args: &[&str]) -> Result<Value> {
             Ok(json!({"generation": generation.unwrap_or(0)}))
         }
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
-        ["check-replacement", org, plugin, digest, arch, expected] =>
-            check_replacement(&db, org, plugin, digest, arch, generation(expected)?).await,
+        ["check-replacement", org, plugin, digest, arch, expected, accepted @ ..] if accepted.len() < 2 =>
+            check_replacement(&db, org, plugin, digest, arch, generation(expected)?, accepted.first().unwrap_or(&"[]")).await,
         ["replace-disabled", org, plugin, digest, arch] => replace_disabled(&db, org, plugin, digest, arch).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
@@ -844,7 +883,7 @@ pub async fn run(args: &[&str]) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_inputs, provisioning_plan};
+    use super::{check_inputs, provisioning_plan, verify_release_change, ReleaseApproval};
     use serde_json::json;
 
     fn manifest() -> serde_json::Value {
@@ -854,6 +893,27 @@ mod tests {
              "egressProfiles":["destinations"]},
             {"id":"worker","storage":{"database":false}}
         ]})
+    }
+
+    /// PRD 0095 A-2: upgrades from stable 1.0.0 through the development builds of 1.0.1 to 1.0.1.
+    #[test]
+    fn upgrades_continue_through_development_builds_after_a_stable_release() {
+        let release = |version: &str, from: &str| json!({"version":version, "services":[],
+            "upgrade":{"from":from, "strategy":"compatible"}});
+        let upgrade = |from: &str, manifest: &serde_json::Value| verify_release_change(
+            Some(("sha256:old".into(), "amd64".into(), release(from, ">=1.0.0 <2.0.0"))),
+            "sha256:new", "amd64", manifest, ReleaseApproval::Upgrade, false);
+        let first = release("1.0.1-dev.1", ">=1.0.0-dev.1 <=1.0.1-dev.1");
+        let second = release("1.0.1-dev.2", ">=1.0.0-dev.1 <=1.0.1-dev.2");
+        let stable = release("1.0.1", ">=1.0.0-dev.1 <=1.0.1-dev.2");
+        for (from, to) in [("1.0.0", &first), ("1.0.0", &second), ("1.0.1-dev.1", &second), ("1.0.1-dev.2", &stable),
+            ("1.0.0", &stable), ("1.0.0-dev.30", &stable)]
+        {
+            assert_eq!(upgrade(from, to), Ok(()), "{from} to {}", to["version"]);
+        }
+        // Not back to an older build, and not with the range that the packages declare before 1.0.0.
+        assert_eq!(upgrade("1.0.1", &second), Err("INCOMPATIBLE_UPGRADE"));
+        assert_eq!(upgrade("1.0.1-dev.1", &release("1.0.1-dev.2", ">=1.0.0-dev.1 <2.0.0")), Err("INCOMPATIBLE_UPGRADE"));
     }
 
     #[test]

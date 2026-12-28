@@ -32,11 +32,29 @@ Every binary release is blocked until each published artifact carries its own no
 
 Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
+### Acceptance by item (AMD64, 2026-12-28)
+
+Hosted jobs are those of the `Complete-suite installer`, `Small-host installer qualification` and `Release` workflows. All of them passed at `416319b`.
+
+| Item | Evidence | Still open |
+| --- | --- | --- |
+| Accessibility | Shell: forced colors, reduced motion and five widths in `shell-browser` | Automated checks of the applications. Manual screen-reader review (owner). |
+| Native ARM64 | None claimed | All of it, after 1.0 |
+| Deployment resources | The suite installs, runs, backs up and restores with Docker capped at 4 GiB (`install-4gib`). [Six members in each of three editors](../../docs/verification-prd-0061-application.md#sustained-office-collaboration) and [three replicas](../../docs/verification-prd-0061-platform.md) are measured. | Office figures with the merged editors |
+| Failure and recovery | Loss of each service replica and of PostgreSQL (`helm-replicas`); Docker daemon restart (`clean-install`); backup, removal, restore and administrator recovery (`clean-install`, `helm`); update and rollback (`upgrade`, `release-install`) | Restart of the K3s node |
+| Revocation downstream | Gateway routes, sessions, device credentials, open transfers and delegated proofs on every replica within five seconds (`helm-replicas`). An open Shell page loses a disabled application's actions within five seconds without a reload (`clean-install`, `helm`). The services keep no shared cache and no broker subscription, so there is none to revoke; adding one reopens this item. | None on AMD64 |
+| Workload credentials | The older fixtures projected these credentials themselves. The installer does not: the controller issues each workload's certificate and readiness key from the installation's workload CA, binds them to its execution, and replaces them on restart, update and rollback (PRD 0031 increment 3; `clean-install`, `helm`, `release-install`). | None on AMD64 |
+| Vulnerabilities | Every first-party image is scanned and refused with a high or critical finding (`Release`) | Disposition of infrastructure images; [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
+| Notices | See N-1 to N-5 above | The published copies, at the first real release |
+| Production approval | | Owner |
+
 ### Who clears what remains
 
+- **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
-- **Engineering, still open:** the recovery and revocation measurements with several replicas, sustained Office collaboration, shared-calendar CalDAV writes on signed Compose and K3s, the OIDC browser cases and seven-application replacement parity on Restricted K3s, VersityGW and Presentations advisories. None has been run for this entry.
+- **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a restart of the K3s node.
+- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 
@@ -45,13 +63,13 @@ These were left open when their PRDs moved to Done. Each is a release gate, not 
 | From | Gate |
 | --- | --- |
 | [0005](../Done/0005-conformance-plugin.md), [0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall is documented with its remedy ([Registry](../../components/registry/README.md#uninstall-after-moving-between-compose-and-kubernetes)); no open work. |
-| [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | A recovery-specific multi-replica measurement (AR-4). The chart and Compose run one replica of each platform service, so AC-7 relies on PRD 0002's evidence. |
-| [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
-| [0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) Files | ARM64 measurements, VersityGW licensing, security and operational qualification. |
+| [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | Measured with three replicas on 2026-12-27 (AR-4, [record](../../docs/verification-prd-0061-platform.md#recovery-and-revocation-with-three-replicas)). The chart and Compose still run one replica of each platform service. No open work. |
+| [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Shared-calendar CalDAV writes passed on signed Compose and Restricted K3s on 2026-12-28 ([record](../../docs/verification-prd-0061-application.md#shared-calendar-caldav-writes)). Still open: production, recovery, accessibility and security qualification. |
+| [0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) Files | ARM64 measurements. VersityGW was upgraded to 1.12.0; its remaining advisories and GPL-2.0 base packages need an owner decision ([review](../../docs/licenses/versitygw.md)). |
 | [0014-3](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/LICENSING.md)). |
 | [0015-3](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |
-| [0016](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-presentations-native.md#outstanding-qualification) Presentations | Dependency advisories, public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |
-| [0019](../Done/0019-oidc-profile-and-binding-administration.md) OIDC administration | ARM64 and Restricted K3s browser runs of the profile and migration cases. `shell-browser` is AMD64 only and the installer configures no OIDC adapter. |
-| [0020](../Done/0020-public-styling.md) public styling | Restricted K3s seven-application replacement parity, broader accessibility and performance. |
+| [0016](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-presentations-native.md#outstanding-qualification) Presentations | Public redistribution, sustained enterprise performance, and presenter and audience synchronization through session expiry. |
+| [0019](../Done/0019-oidc-profile-and-binding-administration.md) OIDC administration | ARM64 browser runs. The profile and migration cases passed on Restricted K3s on 2026-12-27 ([record](../../docs/verification-prd-0019.md#restricted-k3s-browser-runs-2026-12-27)). |
+| [0020](../Done/0020-public-styling.md) public styling | Broader accessibility and performance. Seven-application replacement passed on Restricted K3s on 2026-12-27 ([record](../../docs/verification-prd-0061-platform.md#replacement-of-all-seven-applications)). |
 | [0031](../Done/0031-installation-from-sources.md) installation from sources | The live `fp-generated-*` Secret deletion (I7-15) runs on Restricted K3s in the `provisioning` job: the controller's own watcher deletes it and keeps an operator's Secret of that name. The Registry rows in that test are fixtures; the data owner's signed purge receipt is checked in the `sources` job. No open work. |
 

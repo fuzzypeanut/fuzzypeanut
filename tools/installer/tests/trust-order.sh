@@ -16,10 +16,10 @@ pass() { printf 'PASS %s\n' "$*"; }
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
 # shellcheck disable=SC1090
-source <(for name in update replacement_plan pinned_package refuse_unfinished_restore; do extract tools/installer/suite.sh "$name"; done
+source <(for name in update replacement_plan pinned_package refuse_unfinished_restore refuse_inputs unapproved_notice; do extract tools/installer/suite.sh "$name"; done
     # trust_digest was the helper of the order this test refuses, so that it names the fault on that code as well.
     for name in release_py release_trust trust_digest; do extract tools/installer/release.sh "$name"; done)
-for name in update replacement_plan release_py; do
+for name in update replacement_plan release_py refuse_inputs unapproved_notice; do
     declare -F "$name" >/dev/null || { echo "FAIL $name was not found in the installer" >&2; exit 1; }
 done
 
@@ -51,7 +51,7 @@ backup() { mkdir -p "$1"; }
 rollback_update() { echo 'rolled back' >>"$work/log"; }
 release_fetch() {
     mkdir -p "$1/verified-plan"
-    jq -n --arg digest "$pinned" '{activation: [{application: "contacts", digest: $digest}, {application: "files", digest: "new"}]}' \
+    jq -n --arg digest "$pinned" --arg files "${pinned_files:-new}" '{activation: [{application: "contacts", digest: $digest}, {application: "files", digest: $files}]}' \
         >"$1/verified-plan/plan.json"
 }
 active_key() { jq -e --arg key "$1" '.[$key].status == "active"' "$work/registry.json" >/dev/null; }
@@ -113,6 +113,7 @@ installation() {
     jq -c 'with_entries(select(.value.namespace == "org.fuzzypeanut") | .value.status = "active")' <<<"$1" >"$FP_SECRETS_DIR/operator/publisher-trust.json"
     echo 1 >"$work/generation"
     : >"$work/log"
+    approved_inputs=() pinned_files=''
     unchanged='' interrupted='' pinned=new inspected=runs planned=runs
 }
 # Not as a condition, which would switch off errexit inside update.
@@ -145,6 +146,13 @@ installation "$(jq -c '.A.status = "revoked"' <<<"$both")"
 run
 expect 'applications withdrawn by revoking their key in the Shell are replaced, and the key is never trusted again' \
     0 'trust B,C;replacing with B,C;replaced'
+
+# Inputs approved for an update that changes no application (--approve-input) are refused before a key is revoked.
+installation "$both"
+unchanged='contacts files' pinned=old pinned_files=old approved_inputs=(org.fuzzypeanut.contacts:egress:x)
+run
+expect 'approved inputs that no release declares stop the update before the dropped key is revoked' 1 'trust A,B,C;rolled back'
+grep -q 'declares no new input' "$work/out"
 
 # An application whose version did not change must still be the package the release pins: otherwise it would keep running
 # a package signed with the key that is about to be revoked.

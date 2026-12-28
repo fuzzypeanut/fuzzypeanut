@@ -1,6 +1,8 @@
 use super::*;
 use axum::extract::State;
 use base64::engine::general_purpose::STANDARD;
+use futures_util::StreamExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Dav {
@@ -264,19 +266,110 @@ fn authenticate(dav: Dav) -> Response {
         .expect("fixed response")
 }
 
+/// An admitted device: Identity's device-access command, with the route, and the access it was admitted to.
+pub(crate) struct Admission {
+    access: Access,
+    command: Value,
+}
+
+impl Admission {
+    /// The credential, the member's policy and the provider's exact route again, for a transfer that is still open.
+    pub(crate) async fn check(&self, binding: &Value) -> Result<(String, Confirmation)> {
+        let started = Instant::now();
+        let proof = timeout(CHECK_TIMEOUT, self.authorize(binding)).await.map_err(|_| UNAVAILABLE)??;
+        Ok((proof, Confirmation::new(started)))
+    }
+
+    async fn authorize(&self, binding: &Value) -> Result<String> {
+        // Identity records its own refusal of the credential.
+        let credential = device(&self.access.app, &self.command).await?.ok_or(DENIED)?;
+        if credential["organization"] != self.access.org.as_str() { return Err(DENIED) }
+        let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?;
+        let checked = self.access.check_delegation(binding, proof).await;
+        if checked == Err(DENIED) { self.record_refusal(); }
+        checked?;
+        Ok(proof.to_owned())
+    }
+
+    /// Policy or the route ended the transfer while the credential is still valid, so Identity cannot know. The
+    /// transfer does not wait for the record.
+    fn record_refusal(&self) {
+        let (app, mut command) = (self.access.app.clone(), self.command.clone());
+        command["refused"] = json!(true);
+        tokio::spawn(async move {
+            if !matches!(timeout(CHECK_TIMEOUT, device(&app, &command)).await, Ok(Ok(_))) {
+                eprintln!("Identity did not record the refusal that ended a device transfer");
+            }
+        });
+    }
+}
+
+/// The account of a delegated proof that Identity has just issued over its authenticated connection.
+fn account(proof: &str) -> Option<Uuid> {
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(1)?).ok()?).ok()?;
+    Uuid::parse_str(claims["sub"].as_str()?).ok()
+}
+
+/// The device's body for the provider. It fails, and sets STALLED, when the device sends nothing for IDLE_LIMIT. Time
+/// in which the provider does not take data does not count.
+fn upload(body: Body, stalled: Arc<AtomicBool>) -> reqwest::Body {
+    reqwest::Body::wrap_stream(stream::unfold(Some(body.into_data_stream()), move |state| {
+        let stalled = stalled.clone();
+        async move {
+            let mut body = state?;
+            match timeout(IDLE_LIMIT, body.next()).await {
+                Ok(Some(Ok(chunk))) => Some((Ok(chunk), Some(body))),
+                Ok(Some(Err(error))) => Some((Err(io::Error::other(error)), None)),
+                Ok(None) => None,
+                Err(_) => {
+                    stalled.store(true, Ordering::Release);
+                    Some((Err(io::ErrorKind::TimedOut.into()), None))
+                }
+            }
+        }
+    }))
+}
+
+/// Sends the request, with the device's body if it has one, and checks the authority until the provider answers.
+/// Returning early drops the request, which closes the upload before its end, so Files stores nothing of it.
+async fn dispatch<F: Future<Output = Result<(String, Confirmation)>>>(mut request: reqwest::RequestBuilder, body: Option<Body>,
+        mut confirmed: Confirmation, check: impl Fn() -> F) -> Result<(reqwest::Response, Confirmation)> {
+    let stalled = Arc::new(AtomicBool::new(false));
+    if let Some(body) = body { request = request.body(upload(body, stalled.clone())); }
+    let mut in_flight = Box::pin(request.send());
+    loop {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(confirmed.due) => confirmed = recheck(confirmed, &check).await?,
+            result = &mut in_flight => return match result {
+                Ok(upstream) => Ok((upstream, confirmed)),
+                Err(_) if stalled.load(Ordering::Acquire) => Err(StatusCode::REQUEST_TIMEOUT),
+                Err(_) => Err(UNAVAILABLE),
+            },
+        }
+    }
+}
+
+/// What `admit` established for one device request.
+struct Admitted {
+    proof: String,
+    workload: Arc<Workload>,
+    namespace: String,
+    admission: Admission,
+    binding: Value,
+}
+
 /// Identity's check of the device credential, the provider the Registry resolves in the credential's organization,
 /// and the delegated proof bound to that provider's route: the proof, the provider's workload and its DAV namespace.
 /// `None` means the credential was refused.
-async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<&str>)
-    -> Result<Option<(String, Arc<Workload>, String)>>
-{
+async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<&str>) -> Result<Option<Admitted>> {
     // The credential names its organization, in which the Registry then resolves the protocol's provider.
     let mut command = json!({"id":id.to_string(),"password":password,"book":book});
     if dav != Dav::Contacts { command["protocol"] = json!(dav.protocol()); }
     let Some(found) = device(app, &command).await? else { return Ok(None) };
     let org = found["organization"].as_str().filter(|value| identifier(value)).ok_or(UNAVAILABLE)?;
     let provider = Provider::resolve(app, org, dav).await?;
-    let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new() };
+    let access = Access { app: app.clone(), org: org.into(), method: Method::GET, path: provider.dav(), handle: String::new(), capability: None };
     let binding = provider.route(&access).await?;
     command["route"] = device_route(&binding)?;
     let Some(credential) = device(app, &command).await? else { return Ok(None) };
@@ -284,7 +377,10 @@ async fn admit(app: &Arc<App>, dav: Dav, id: Uuid, password: &str, book: Option<
     let proof = credential["proof"].as_str().ok_or(UNAVAILABLE)?.to_owned();
     access.check_delegation(&binding, &proof).await?;
     let (workload, _) = access.peer(&binding)?;
-    Ok(Some((proof, workload, provider.dav())))
+    let namespace = provider.dav();
+    // From here on Identity records only a refusal, not another use of the credential.
+    command["recheck"] = json!(true);
+    Ok(Some(Admitted { proof, workload, namespace, admission: Admission { access, command }, binding }))
 }
 
 /// The request to the provider with the protocol's forwarded headers. A repeated header is refused.
@@ -336,26 +432,31 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
     let Some((id, password)) = reader(&parts.headers) else {
         return Ok(authenticate(dav));
     };
-    let _permit = app
+    let permit = app
         .slots
         .clone()
         .try_acquire_owned()
         .map_err(|_| UNAVAILABLE)?;
     if dav == Dav::Files {
         // Files content streams in both directions: only admission is bounded by the check timeout, and the bodies
-        // are never buffered here. Files bounds each request by the member's quota and its own size limits.
+        // are never buffered here. Files bounds each request by the member's quota and its own size limits. While
+        // either body is open the device's authority is checked again every interval. An admitted request leaves the
+        // shared slot for one of the streams, whose number is limited for each device, account and organization.
+        let confirmed = Confirmation::new(Instant::now());
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
-        let Some((proof, workload, namespace)) = admitted else { return Ok(authenticate(dav)) };
-        let mut outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
-        if parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING) {
-            outbound = outbound.body(reqwest::Body::wrap_stream(body.into_data_stream()));
-        }
-        let upstream = outbound.send().await.map_err(|_| UNAVAILABLE)?;
+        let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
+        let slots = app.streams.open(id, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
+        drop(permit);
+        let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
+        let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
+            .then_some(body);
+        let (upstream, confirmed) = dispatch(outbound, body, confirmed, || admission.check(&binding)).await?;
         let response = reply(&upstream, dav)?;
-        return response.body(Body::from_stream(upstream.bytes_stream())).map_err(|_| UNAVAILABLE);
+        return response.body(stream_body(Transfer { authority: Authority::Device(admission), binding, upstream, confirmed,
+            buffered: Bytes::new(), _slots: slots })).map_err(|_| UNAVAILABLE);
     }
     timeout(CHECK_TIMEOUT,async {
-        let Some((proof, workload, namespace)) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
+        let Some(Admitted { proof, workload, namespace, .. }) = admit(&app, dav, id, &password, book).await? else { return Ok(authenticate(dav)) };
         let bytes=to_bytes(body,BODY_LIMIT).await.map_err(|_|StatusCode::PAYLOAD_TOO_LARGE)?;
         let mut upstream=outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?.body(bytes).send().await
             .map_err(|_|UNAVAILABLE)?;
@@ -429,6 +530,7 @@ pub(crate) async fn issue(State(app): State<Arc<App>>, request: Request) -> Resu
             method: Method::GET,
             path: format!("{}{collection}", provider.prefix),
             handle,
+            capability: None,
         };
         let binding = provider.route(&access).await?;
         let proof = access.authorize(&binding).await?;
@@ -486,6 +588,55 @@ mod tests {
     use super::*;
 
     const ORIGIN: &str = "https://fuzzypeanut.example";
+
+    /// Uploads one chunk after each pause, then ends the body or, with STALL, sends nothing more. The provider answers
+    /// with the size it received.
+    async fn uploaded(pauses: u32, stall: bool) -> Result<String> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let provider = axum::Router::new().route("/file", axum::routing::put(|body: Bytes| async move { body.len().to_string() }));
+        let provider = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let body = Body::from_stream(stream::unfold(0, move |sent| async move {
+            if sent == pauses {
+                if stall { std::future::pending::<()>().await; }
+                return None;
+            }
+            tokio::time::sleep(IDLE_LIMIT * 2 / 3).await;
+            Some((Ok::<_, io::Error>(Bytes::from_static(&[7; 1024])), sent + 1))
+        }));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let sent = dispatch(client.put(url), Some(body), Confirmation::new(Instant::now()),
+            || async { Ok((String::new(), Confirmation::new(Instant::now()))) }).await;
+        let received = match sent { Ok((upstream, _)) => Ok(upstream.text().await.unwrap()), Err(status) => Err(status) };
+        provider.abort();
+        received
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_upload_loses_its_slots_and_a_slow_one_does_not() {
+        let streams = Arc::new(Streams::new());
+        let (device, account) = (Uuid::new_v4(), Uuid::new_v4());
+        let slots = streams.open(device, account, "one").unwrap();
+        let started = Instant::now();
+        let stalled = tokio::spawn(async move { let _slots = slots; uploaded(1, true).await });
+        tokio::time::sleep(IDLE_LIMIT).await;
+        assert_eq!(streams.all.available_permits(), STREAMS - 1);
+        assert!(streams.open(Uuid::new_v4(), Uuid::new_v4(), "two").is_ok());
+        assert_eq!(stalled.await.unwrap(), Err(StatusCode::REQUEST_TIMEOUT));
+        assert!((IDLE_LIMIT * 5 / 3..IDLE_LIMIT * 2).contains(&started.elapsed()), "{:?}", started.elapsed());
+        assert_eq!(streams.all.available_permits(), STREAMS);
+        // Much longer than the limit in all, but never without data for that long.
+        assert_eq!(uploaded(6, false).await, Ok("6144".into()));
+    }
+
+    #[test]
+    fn the_account_comes_from_identitys_proof() {
+        let id = Uuid::new_v4();
+        let proof = |claims: Value| format!("e30.{}.c2ln", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        assert_eq!(account(&proof(json!({"sub":id.to_string()}))), Some(id));
+        assert_eq!(account(&proof(json!({"sub":"other"}))), None);
+        assert_eq!(account("opaque"), None);
+    }
 
     #[test]
     fn methods_contacts_receive_webdav_methods_calendar_unchanged() {

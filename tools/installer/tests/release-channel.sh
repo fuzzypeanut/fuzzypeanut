@@ -81,7 +81,7 @@ installer() {
      # The Registry's revoked publisher keys (suite.sh); rollback-trust.sh checks how they are read.
      revoked_publishers() { [[ "$revoked_keys" != unreadable ]] && printf '%s\n' "$revoked_keys"; }
      # shellcheck disable=SC1090
-     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
+     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p; /^refuse_unfinished_restore() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
      source tools/installer/release.sh
      "$@")

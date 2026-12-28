@@ -114,6 +114,10 @@ Each component's README and VERIFICATION document list its exact commands.
 
 For a shared change, run the affected services against the same platform revision and identify the tested commits in the pull request. Give each run its own ports, secrets, package staging, volumes and Compose project or Kubernetes namespace. Keep test images and workloads separate from persistent owner-dev.
 
+## Plugin development
+
+[`fp`](../components/cli/README.md) creates a plugin from a published template and checks its manifest and contract files with the Registry's rules, offline.
+
 ## Git worktree development
 
 Do every task in its own worktree on its own branch, so parallel work never collides. Leave the primary checkout on `main`, because several people or agents may share it. FuzzyPeanut spans several repositories (this platform, each application, `fp-auth` and the plugin templates). A convenient layout clones each as a sibling directory named after the repository, with worktrees in a shared `worktrees/` directory beside them:
