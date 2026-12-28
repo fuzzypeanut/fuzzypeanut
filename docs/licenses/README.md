@@ -67,7 +67,7 @@ Third-party plugins are outside this policy and choose their own licenses.
 | --- | --- |
 | First-party service images | `scratch` images containing one statically linked Rust binary and, for frontends, compiled JavaScript bundles. The binaries contain the shipped crates above, the Rust standard library (MIT OR Apache-2.0), musl libc (MIT) and Mozilla root certificates through `webpki-roots` (CDLA-Permissive-2.0). |
 | Frontend artifacts | Bundled runtime npm packages (see `javascript.tsv`). Presentations bundles seven Fontsource font families under the SIL Open Font License 1.1, which allows bundling with software as long as the fonts are not sold on their own. |
-| Infrastructure images, pulled by digest and not rebuilt | PostgreSQL 18.7 (PostgreSQL License), RabbitMQ 4.4.1 (MPL-2.0), Valkey 9.2.1 (BSD-3-Clause), OpenTelemetry Collector 0.156.0 (Apache-2.0), VersityGW (Apache-2.0, development object storage). Their Debian base layers carry their own distribution licenses. |
+| Infrastructure images, pulled by digest and not rebuilt | PostgreSQL 18.7 (PostgreSQL License), RabbitMQ 4.4.1 (MPL-2.0), Valkey 9.2.1 (BSD-3-Clause), OpenTelemetry Collector 0.156.0 (Apache-2.0), VersityGW 1.12.0 (Apache-2.0, bundled object storage; [review](versitygw.md)). Their Debian base layers carry their own distribution licenses. |
 
 Container SBOMs (SPDX) for qualified images are kept with the verification evidence (`docs/evidence/**/*.spdx.json.gz`). A release must produce an SBOM and a notice bundle for each published image.
 

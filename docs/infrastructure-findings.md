@@ -11,11 +11,11 @@ Third-party images that an installation runs, scanned on 2026-12-28 for [PRD 006
 | PostgreSQL 18.7 (Debian 13), `6ffe8a1f…` | The database, and helper containers of `suite.sh` | 2 / 128 | 2 / 114 | 57 |
 | Python 3.13.18 slim (Debian 13), `8ecf205d…` | Short-lived installer scripts; on Kubernetes also the readiness check | 0 / 69 | 0 / 58 | 21 |
 | ORAS 1.5.0, `c5ae490b…` | Fetching a published release | 0 / 18 | 0 / 3 | 1 |
-| VersityGW 1.11.0, `8319a530…` | Object storage for Files | 0 / 19 | 0 / 19 | 10 |
+| VersityGW 1.11.0 to 1.12.0, `6c597c8e…` | Object storage for Files | 0 / 19 | 0 / 9 | 6 |
 
 Counts are packages with a finding, so one advisory can count several times. First-party images are scanned separately, by `container-candidates.yml` and `release.yml`.
 
-VersityGW is reviewed in [pull request #262](https://github.com/fuzzypeanut/fuzzypeanut/pull/262) (`docs/licenses/versitygw.md`), which moves it to 1.12.0 and leaves 9 high findings from 6 advisories. Whichever of the two pull requests merges second must replace the VersityGW rows in the list.
+VersityGW has its own [review](licenses/versitygw.md): 1.12.0 leaves 9 high findings from 6 advisories.
 
 ## Upgrades made
 

@@ -86,7 +86,7 @@ def configure_browser(folder, origin):
                 "identity:administer-provider-policy","identity:administer-server-provider-policy"])
             if test_provider_activation:
                 trust["fixture-account-admin"]["scopes"].append("identity:activate-provider")
-    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL")):
+    if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_DISABLE", "FP_TEST_SOURCE_TRUST", "FP_TEST_SOURCE_INSTALL", "FP_TEST_PROVIDER_SWITCH")):
         registry_admin = Ed25519PrivateKey.generate()
         private = folder/"registry-admin.der"
         private.write_bytes(registry_admin.private_bytes(Encoding.DER,PrivateFormat.PKCS8,NoEncryption()))
@@ -99,6 +99,35 @@ def configure_browser(folder, origin):
             config["registryPackageAdmission"] = True
     (folder/"gateway.json").write_text(json.dumps(config))
     return trust
+
+
+def export_adapter(target, environment):
+    """Write one OIDC adapter's runtime files and adapter.env for a Pod that mounts them at /run/fp."""
+    target.mkdir(parents=True, mode=0o700)
+    def export(source):
+        source = Path(source)
+        content = source.read_text()
+        if source.name == "oidc-profiles.json":
+            catalog = json.loads(content)
+            for endpoint in catalog["endpoints"].values():
+                if "caFile" in endpoint:
+                    endpoint["caFile"] = export(endpoint["caFile"])
+            catalog["credentials"] = {name:export(path) for name, path in catalog["credentials"].items()}
+            content = json.dumps(catalog)
+        (target/source.name).write_text(content.replace("/fixture/ca.crt","/run/fp/ca.crt"))
+        return f"/run/fp/{source.name}"
+    for name in ("tls.crt","tls.key"):
+        export(Path("/run/fp")/name)
+    lines = []
+    for name, value in environment.items():
+        if name.startswith("FP_TEST_") or not name.startswith("FP_"):
+            continue
+        if name.endswith("_FILE"):
+            value = export(value)
+        elif name == "FP_IDENTITY_ORIGIN":
+            value = value.replace("localhost","fp-client")
+        lines.append(f"{name}={value}\n")
+    (target/"adapter.env").write_text("".join(lines))
 
 
 def run_browser(folder, stack, login, password, seed, recovery, actor, local_provider, ctx):
@@ -171,9 +200,15 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         print("PASS OIDC catalog rejected unapproved and insecure endpoints, unknown credential references and inline secrets",flush=True)
     subprocess.run([wrapper,"migrate"], check=True,
         env=dict(oidc_env, FP_DATABASE_URL_FILE=database("oidc_wrapper","first","migration")))
-    oidc = stack.enter_context(subprocess.Popen([wrapper], env=dict(oidc_env,
-        FP_DATABASE_URL_FILE=database("oidc_wrapper","first","runtime"))))
-    stack.callback(oidc.terminate)
+    # With the Gateway on Restricted K3s the provider cases run the adapters there too (run-k3s-admin.sh).
+    adapters_k3s = os.environ.get("FP_TEST_ADMIN_K3S") == "1" and os.environ.get("FP_TEST_PROVIDER_POLICY") == "1"
+    def run_adapter(name, environment):
+        if adapters_k3s:
+            export_adapter(Path("/fixture-ready/k3s-oidc")/name, environment)
+            return
+        process = stack.enter_context(subprocess.Popen([wrapper], env=environment))
+        stack.callback(process.terminate)
+    run_adapter("primary", dict(oidc_env, FP_DATABASE_URL_FILE=database("oidc_wrapper","first","runtime")))
     if os.environ.get("FP_TEST_PROVIDER_MIGRATION") == "1":
         admin("identity","first","workload-key","admit","fixture","fixture-secondary",str(folder/"oidc-secondary.pub"))
         admin("identity","first","operator","fixture","add-provider","fixture-secondary",issuer,"fixture-secondary")
@@ -188,9 +223,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             secondary_env.pop(name, None)
         subprocess.run([wrapper,"migrate"], check=True,
             env=dict(secondary_env, FP_DATABASE_URL_FILE=database("oidc_secondary","first","migration")))
-        secondary_wrapper = stack.enter_context(subprocess.Popen([wrapper], env=dict(secondary_env,
-            FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime"))))
-        stack.callback(secondary_wrapper.terminate)
+        run_adapter("secondary", dict(secondary_env, FP_DATABASE_URL_FILE=database("oidc_secondary","first","runtime")))
     ordinary = None
     test_actions = os.environ.get("FP_TEST_CONTEXTUAL_ACTIONS") == "1"
     if (os.environ.get("FP_TEST_ADMIN_SHELL") == "1" or test_actions) and not (folder/"browser-bootstrap").exists():
@@ -247,6 +280,11 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
     # PRD 0031 increment 6: org-household grants the administrator plugin installation and upgrade, and the ceiling
     # lets installers admit an installed plugin's own actions.
     test_source_install = os.environ.get("FP_TEST_SOURCE_INSTALL") == "1"
+    # PRD 0054. org-household grants the administrator provider management and both fixture providers' routes.
+    test_switch = os.environ.get("FP_TEST_PROVIDER_SWITCH") == "1"
+    manage_providers = "platform.providers.manage"
+    provider_routes = (("org.fuzzypeanut.provider","read","calendar"), ("org.fuzzypeanut.mirror","read","calendar"),
+                       ("org.fuzzypeanut.mirror","configure","settings"))
     install_actions = ("platform.plugins.install", "platform.plugins.upgrade")
     disable_plugin = "platform.plugins.disable"
     manage_access = "platform.application-access.manage"
@@ -289,12 +327,14 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         actions.append(disable_plugin)
     if test_uninstall:
         actions.append("platform.plugins.uninstall")
-    if test_admission:
+    if test_admission or test_source_install:
         actions.append("platform.plugins.admit")
     if test_sources:
         actions.append(manage_sources)
     if test_source_install:
         actions.extend(install_actions)
+    if test_switch:
+        actions.extend([manage_providers, *(f"{owner}.{action}" for owner, action, _ in provider_routes)])
     if test_server_settings or test_provider_policy:
         actions.append(manage_server)
     if test_server_settings:
@@ -362,7 +402,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.uninstall",
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
-        if test_admission and organization == "org-household":
+        if (test_admission or test_source_install) and organization == "org-household":
             scopes.append("platform.plugins.admit")
             entitlements.append({"actorId":actor,"effect":"allow","action":"platform.plugins.admit",
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
@@ -379,6 +419,13 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             entitlements.append({"actorId":actor,"effect":"allow","action":manage_sources,
                 "resource":{"organizationId":organization,"owner":"fp.authorization","type":"platform.organization",
                             "id":organization,"capabilityVersion":"1.0.0"}})
+        if test_switch and organization == "org-household":
+            for name, owner, kind, target in ((manage_providers,"fp.authorization","platform.organization",organization),
+                    *((f"{owner}.{action}",owner,"platform.route",route) for owner, action, route in provider_routes)):
+                scopes.append(name)
+                entitlements.append({"actorId":actor,"effect":"allow","action":name,
+                    "resource":{"organizationId":organization,"owner":owner,"type":kind,"id":target,
+                                "capabilityVersion":"1.0.0"}})
         if test_provider_activation and organization == "org-household":
             scopes.extend(provider_actions)
             for action in provider_actions:
@@ -469,7 +516,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         with connect(Path(database("registry","third","migration")).read_text()) as db:
             assert db.execute("""SELECT count(*) FROM registry_eligible_activation
                 WHERE organization='org-household' AND plugin='org.fuzzypeanut.calendar'""").fetchone()[0] == 1
-    if (test_sources or test_source_install) and not test_plugin_disable:
+    if test_switch:
+        enable()
+    if (test_sources or test_source_install or test_switch) and not test_plugin_disable:
         admin("registry","third","catalog","controller-key","admit-admin",
             "fixture-registry-admin","org-household","default",str(folder/"registry-admin.pub"))
     if test_source_install:
@@ -478,7 +527,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         (folder/"source-blobs").mkdir()
         # The catalog commands, the fetcher and the serving Registry resolve local sources under one root.
         os.environ["FP_SOURCES_ROOT"] = str(folder/"sources")
-        publish_second, activate_source, unstaged = prepare_source(folder, admin,
+        publish_second, activate_source, unstaged, prepare_admission = prepare_source(folder, admin,
             Path(database("registry","third","migration")).read_text(), folder/"sources")
         fetcher = stack.enter_context(subprocess.Popen(["/app/fp-registry", "watch-fetches"], env=dict(os.environ,
             FP_DATABASE_URL_FILE=database("registry","third","runtime"), FP_SOURCES_ROOT=str(folder/"sources"),
@@ -554,8 +603,9 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
 
     registry = stack.enter_context(subprocess.Popen(["/app/fp-registry", "serve-handoff"], env=dict(os.environ,
         FP_REGISTRY_LISTEN=f"{listen}:8447", FP_DATABASE_URL_FILE=database("registry","third","runtime"),
-        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"blobs") if test_admission or test_actions else "",
-        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission else "",
+        FP_REGISTRY_PACKAGE_BLOBS=str(folder/"source-blobs") if test_source_install else
+            str(folder/"blobs") if test_admission or test_actions else "",
+        FP_REGISTRY_PACKAGE_ARCH="amd64" if test_admission or test_source_install else "",
         FP_SOURCES_ROOT=str(folder/"sources"), **({"FP_REGISTRY_NATIVE_INSTALL_TARGET":"compose"} if test_source_install else {}),
         FP_AUDIT_ORIGIN="https://localhost:8450", FP_AUDIT_CA_FILE="/fixture/ca.crt",
         FP_AUDIT_ISSUER="fixture-registry-audit", FP_AUDIT_KEY_FILE=str(folder/"registry-audit.pem"))))
@@ -575,6 +625,37 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
             time.sleep(.05)
     else:
         raise AssertionError("shell ingress did not become ready")
+    if test_switch:
+        # The workspace Gateway beside the administrative one, with no administration key. Both use this host, so the
+        # browser's host-only session cookie reaches both ports.
+        workspace = json.loads((folder/"gateway.json").read_text())
+        for name in ("administrationOnly","applicationOrigin","registryCatalogKey"):
+            workspace.pop(name, None)
+        workspace["publicOrigin"] = "https://localhost:8452"
+        (folder/"workspace-gateway.json").write_text(json.dumps(workspace))
+        second = stack.enter_context(subprocess.Popen(["/app/fp-gateway"], env=dict(os.environ,
+            FP_GATEWAY_LISTEN="127.0.0.1:8452", FP_GATEWAY_CONFIG_FILE=str(folder/"workspace-gateway.json"),
+            FP_SHELL_DIST="/shell-dist", FP_FRONTEND_BLOBS=str(folder/"blobs"))))
+        stack.callback(second.terminate)
+        time.sleep(.5)
+        assert second.poll() is None
+
+    def record_consumer():
+        # What a rebuild or a new activation of the consumer would change.
+        from psycopg import connect
+        with connect(Path(database("registry","third","migration")).read_text()) as db:
+            row = db.execute("""SELECT a.candidate,r.request_id,r.activated_at::text,o.generation
+                FROM registry_active a JOIN registry_runtime_activation r USING (organization,plugin)
+                JOIN registry_organization o USING (organization)
+                WHERE a.organization='org-household' AND a.plugin='org.fuzzypeanut.calendar'""").fetchone()
+        Path("/fixture-ready/consumer.tmp").write_text(json.dumps(row))
+        Path("/fixture-ready/consumer.tmp").replace("/fixture-ready/consumer.json")
+
+    def stop_mirror():
+        servers[1].shutdown()
+        servers[1].server_close()
+        Path("/fixture-ready/mirror-stopped").touch()
+
     print(f"MEASURE Shell Gateway startup to HTTPS page {(time.monotonic()-started)*1000:.1f}ms")
     idle_seconds = 1
     stat = Path(f"/proc/{gateway.pid}/stat")
@@ -792,13 +873,15 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
                     admin("identity","first","operator","fixture",operation,"fixture-oidc")
                     (state/f"{command}-complete").touch()
         for command, execute in (("enable",enable),("disable",disable),("disable-optional",disable_optional),("revoke-groups",revoke_groups),("revoke-provider",revoke_provider),("activate-provider",install_provider),
+                                 ("record-consumer",record_consumer),("stop-mirror",stop_mirror),
                                  ("pause-authorization",pause_authorization),("resume-authorization",restore_authorization)):
             pending = state/command
             if pending.exists():
                 pending.unlink()
                 execute()
         if test_source_install:
-            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source)):
+            for command, execute in (("source-second-index", publish_second), ("source-activate", activate_source),
+                                     ("source-prepare-provider", prepare_admission)):
                 if (state/command).exists():
                     (state/command).unlink()
                     execute()

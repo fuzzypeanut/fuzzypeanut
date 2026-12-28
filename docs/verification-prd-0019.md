@@ -59,8 +59,20 @@ Pull request #77 adds a browser mode with `FP_TEST_PROVIDER_MIGRATION=1` to `too
 
 This closes the browser migration gap above on AMD64.
 
+### Restricted K3s browser runs (2026-12-27)
+
+`components/shell/tests/run-browser.sh` with `FP_TEST_ADMIN_K3S=1` runs the Gateway and every OIDC adapter as Pods on a disposable K3s node, in a namespace that enforces Restricted Pod Security. Each adapter has its own Secret and a NetworkPolicy that admits only the Gateway and lets it reach only Identity, PostgreSQL, Dex and DNS. The fixture starts no adapter process in this mode. Identity, Authorization, Registry, Audit, PostgreSQL and Dex stay in the fixture outside the cluster, so this is not a run of the installer's chart; the `helm-oidc` job covers that with Keycloak (PRD 0041).
+
+Both runs used the images of `751f7107d0fb` on AMD64 with these variables set to 1: `FP_TEST_ADMIN_K3S FP_TEST_ADMIN_SHELL FP_TEST_PROVIDER_POLICY FP_TEST_PROVIDER_LINK FP_TEST_PROVIDER_ACTIVATION FP_TEST_OIDC_PROFILE_CATALOG`.
+
+| Run | Result |
+|---|---|
+| Profile and activation | Passed: 1 adapter Pod; staging, real test, activation with replay protection, sign-in limits, linking, unlinking, catalog refusals and attributed receipts |
+| The same with `FP_TEST_PROVIDER_MIGRATION=1` | Passed: 2 adapter Pods; the cases above and binding migration with proof of ownership, claimed destination refusal, tampered adapter routing denial, old session withdrawal, and preserved actor, memberships and journal history |
+
+The `browser` mode of `tools/distribution/qualify-ci.sh` now includes both runs.
+
 ## Remaining gates
 
-- ARM64 and Restricted K3s/installer runs of the browser cases, including migration. `shell-browser` runs on AMD64 only. The complete-suite `helm` and ARM64 jobs passed on main ([48699046453](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48699046453)), but the installer configures no OIDC adapter, so they do not exercise this PRD's cases.
-- The installer does not create adapter inputs or build the adapter image; Helm and Compose packaging is operator-driven.
-- Manual screen-reader review of the provider rows and the migration dialog.
+- ARM64 runs of the browser cases, deferred until 1.0 ([#246](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)).
+- Manual screen-reader review of the provider rows and the migration dialog ([owner checklist](owner-checklist.md)).
