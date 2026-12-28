@@ -133,15 +133,18 @@ it('knows the beginning and the end of each license, however the file wraps them
 });
 
 it('refuses an export that the review of a package does not cover', () => {
-  const build = (used) => {
+  const build = (used, line = 'Reviewed exports: one,\ntwo.') => {
     const { root, chunk, licenses } = fixture({ 'licenses/b-1.0.2.txt':
-      `Reviewed exports: one,\ntwo.\n${'-'.repeat(78)}\nb 1.0.2 (MIT)\nReviewed text of b\n` });
+      `${line}\n${'-'.repeat(78)}\nb 1.0.2 (MIT)\nReviewed text of b\n` });
     for (const module of Object.values(chunk.modules)) module.renderedExports = used;
     return names(bundled(chunk, () => [], licenses, root));
   };
   assert.ok(build(['two', 'one']).includes('b 1.0.2'));
   assert.throws(() => build(['one', 'three']), /The review of b 1\.0\.2 does not cover three\./);
   assert.throws(() => build([]), /does not cover what the bundle uses/);
+  for (const line of ['Reviewed exports: one, two', 'Reviewed exports: one two.', 'Reviewed exports: one, two\nAnother sentence.', 'Reviewed exports:', 'reviewed export: one.']) {
+    assert.throws(() => build(['one'], line), /expected "Reviewed exports: a, b\."/, line);
+  }
 });
 
 it('puts the texts in the module and refuses a package without one', () => {
