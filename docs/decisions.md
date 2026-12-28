@@ -123,6 +123,18 @@ While a module is mounted, the Shell retries a failed catalog or membership refr
 - This amends the 2026-12-22 entry above in one respect: the three programs may now run in production as Engine A. Everything else in that entry stands, including the nine compatibility dispositions for the native implementation, the 0052 R-7, Mail 0062 to 0065 and 0066/0067 gates, and the rule that no implementation, dependency exception, production listener or release is approved by merging a PRD.
 - [Mail PRD 0093](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0093-mail-hosting-engines.md) records the design and the owner's decisions. Licence review of the three programs and their images is a gate.
 
+## Stable releases (owner-directed, 2026-12-28)
+
+The owner confirmed the recommended answers S-1 to S-9 of [PRD 0095](../prds/Todo/0095-stable-releases.md#owner-decisions):
+
+- Only the platform repository publishes the applications. This amends PRD 0052 R-5.
+- The suite and all seven applications start at 1.0.0, on AMD64 only. The SDKs stay at 0.x.
+- A stable release promotes the exact image digests that were tested. It has its own keys, and its own address beside the development one.
+- Sections A and B of the execution order and PRDs 0069 and 0071 come before 1.0.0. The rest of PRD 0053 comes after it.
+- Only the latest stable version gets fixes. The owner approves each production release.
+
+No key, environment, tag or publication follows from this entry. S-10 (revoked keys in a rollback) and S-11 (applications that the update disables) are still provisional.
+
 ## PRD order and numbers (proposed, 2026-12-22)
 
 The [execution order](../prds/README.md#execution-order) in the PRD index decides the order of work. PRD numbers no longer follow it and are not reassigned. This replaces "PRD numbers follow execution order" of 2026-12-13, because the PRDs are now spread over five repositories and requirement IDs such as `MAIL-0077-01` contain the number.
