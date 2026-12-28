@@ -321,7 +321,7 @@ The steps:
 | Application | What `update` does |
 | --- | --- |
 | Disabled in the Administrative Shell | Leaves it disabled and keeps its data. **Enable** then starts it at the new release, after you review its permissions. |
-| Requires an application that is disabled or uninstalled, for example Calendar without Contacts | Disables it as well, because the new release cannot start without the other one. Enable the required application first, then this one. This also happens if only the new release has that requirement, so an application that was running can stop; `update` names it. |
+| Requires an application that is disabled or uninstalled, for example Calendar without Contacts | Disables it as well, because the new release cannot start without the other one. Enable the required application first, then this one. This also happens if only the new release has that requirement, so an application that was running can stop; `update` lists these applications before it stops the first one. |
 | Uninstalled, or never installed | Skips it. After the update, **Available** offers the new release. |
 
 An application that is enabled but does not run for another reason, for example because its workload failed, still stops the update, which returns to the earlier revision.

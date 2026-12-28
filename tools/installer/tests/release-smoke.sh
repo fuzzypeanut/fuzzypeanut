@@ -457,13 +457,27 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             "$(jq -r '[.activation[] | select(.application == ("calendar", "contacts"))] | sort_by(.application)[] |
                 "org.fuzzypeanut.\(.application) \(.digest) active"' "$FP_HOME/verified-plan/plan.json" | paste -sd' ')" ]] ||
             { echo 'Contacts and Calendar cannot be enabled at the new release' >&2; exit 1; }
+        # The administrator enables both, the provider first: the controller starts the new release on the kept data.
+        healthy
+        browser signin
+        browser enable contacts
+        browser enable calendar
+        for app in contacts calendar; do
+            [[ "$(registry_sql "SELECT candidate FROM registry_active WHERE plugin='org.fuzzypeanut.$app'")" == \
+                "$(jq -r --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$FP_HOME/verified-plan/plan.json")" ]] ||
+                { echo "$app does not run the package of $later" >&2; exit 1; }
+        done
+        browser verify
+        browser apps
         bash "$later_suite" rollback
         runs_release "$version"
+        [[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.calendar'")" == 1 ]] ||
+            { echo 'the rollback did not enable Calendar again' >&2; exit 1; }
         [[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.contacts'")" == 0 ]] ||
             { echo 'the rollback enabled Contacts' >&2; exit 1; }
         bash "$suite" restore "$work/before-disabled" --replace-data
         healthy
-        pass "PRD 0095 A-17 ($target): with Contacts disabled, the update to $later succeeded, left Contacts and Calendar, which requires it, disabled, and offers both to be enabled at $later's packages; rollback left Contacts disabled"
+        pass "PRD 0095 A-17 ($target): with Contacts disabled, the update to $later succeeded, left Contacts and Calendar, which requires it, disabled, and offers both to be enabled at $later's packages; the administrator enabled both in the Shell, and they run with their data; rollback enabled Calendar again and left Contacts disabled"
     fi
 
     # PRD 0095 R-18 (A-13): the key that signed the installed release is stolen, and an administrator revokes it. On

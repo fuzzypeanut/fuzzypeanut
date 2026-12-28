@@ -695,8 +695,6 @@ fn unattended(manifest: &Value) -> (Vec<String>, bool, BTreeMap<String, String>,
     (grants, !manifest["frontend"].is_null(), egress, secrets)
 }
 
-/// Replaying an unattended confirmation must not widen an administrator's
-/// grant or replace a secret or egress profile they chose in the Shell.
 /// The inputs with which a disabled plugin is enabled at MANIFEST: those of its EARLIER release that MANIFEST still
 /// declares, and for the others what an unattended installation uses.
 pub(crate) fn replacement_inputs(manifest: &Value, earlier: &Value) -> Option<Value> {
@@ -711,6 +709,9 @@ pub(crate) fn replacement_inputs(manifest: &Value, earlier: &Value) -> Option<Va
     }
     approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}))
 }
+
+/// Replaying an unattended confirmation must not widen an administrator's
+/// grant or replace a secret or egress profile they chose in the Shell.
 pub(crate) fn matches_unattended(manifest: &Value, approval: &Approval) -> bool {
     let (_, frontend, egress, secrets) = unattended(manifest);
     catalog::check_grants(manifest, approval).is_ok()

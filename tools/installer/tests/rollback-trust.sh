@@ -28,7 +28,7 @@ sql "CREATE TABLE registry_authority (singleton boolean, generation bigint, trus
     INSERT INTO registry_authority VALUES (true, 1, '{}')"
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
-functions='query_registry revoked_publishers named_publishers carry_revocations check_restored_trust rollback_update restore dump_database'
+functions='query_registry revoked_publishers named_publishers carry_revocations check_restored_trust record_revocations rollback_update restore dump_database'
 # shellcheck disable=SC1090
 source <(for name in $functions; do
     extract tools/installer/suite.sh "$name"
@@ -47,7 +47,12 @@ dc() { shift 3; docker exec -i "$database" "$@"; }  # exec -T postgres COMMAND..
 for name in check_backup record_cluster teardown reset_data import_images restore_objects restore_cluster secure_packages \
     secure_sources reconcile_applications require_images release_previous; do eval "$name() { :; }"; done
 database_up() { [[ -z "$unreadable" ]]; }
-platform_stop() { :; }
+# The state of PostgreSQL: data is empty without a volume, database_running fails while stopped is set.
+data=1 stopped=''
+database_exists() { [[ -n "$data" ]]; }
+database_running() { [[ -z "$stopped" ]]; }
+database_stop() { echo 'PostgreSQL stopped' >>"$work/log"; }
+platform_stop() { echo 'platform stopped' >>"$work/log"; }
 eval "real_$(declare -f query_registry)"
 query_registry() { [[ -z "$unreadable" ]] && real_query_registry "$@"; }
 trust() { sql "SELECT string_agg(key||':'||(value->>'status'), ',' ORDER BY key) FROM registry_authority, jsonb_each(trust)"; }
@@ -104,6 +109,7 @@ run
 expect 'a rollback trusts a key again that the update only dropped, because it signed the earlier release' \
     0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 [[ ! -e "$home/last-update" && ! -e "$home/revoked-publishers.json" ]]
+grep -qx 'Changes made after that update are lost: this is the data from before it.' "$work/out"
 
 updated "{$(entry A revoked), $(entry B active), $(entry T revoked org.example), $(entry N revoked org.new)}" 'T N' '[]'
 run
@@ -122,6 +128,8 @@ for case in 'A []' '- ["A"]'; do
     run
     expect "the rollback of a failed update keeps that key revoked ($case)" 0 'started with A:revoked,B:active,T:active' 'A:revoked,B:active,T:active'
     grep -q 'stay withdrawn until an update succeeds' "$work/out"
+    # A failed update had no use, so nothing is lost.
+    ! grep -q 'Changes made after' "$work/out"
 done
 
 # Interrupted after the backup's files are back but before the database is: the tag no longer tells, the record does.
@@ -160,7 +168,8 @@ reset_data() { return 1; }
 run
 [[ $status != 0 && "$(cat "$home/tag")" == 1.0.1 && "$(cat "$home/revoked-publishers.json")" == '{}' ]]
 eval "$(declare -f real_reset_data | sed '1s/real_//')"
-# The database that starts in its place is empty; it becomes readable when the backup is loaded.
+# No data is left; it becomes readable when the backup is loaded.
+data=''
 eval "real_$(declare -f load_database)"
 load_database() { unreadable=''; real_load_database; }
 real_database_up=$(declare -f database_up)
@@ -173,6 +182,7 @@ run
 expect 'an interrupted rollback without revocations, run again without a database, needs no option' \
     0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 eval "$restored_trust"; eval "$real_database_up"
+data=1
 eval "$(declare -f real_load_database | sed '1s/real_//')"
 unreadable=''
 
@@ -210,7 +220,7 @@ restoring
 expect 'restore trusts a key again that an update only dropped' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 [[ ! -s "$work/out" || "$(cat "$work/out")" == 'Restore complete.' ]]
 dumped "$dropped" A
-unreadable=1
+unreadable=1 data=''
 load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
 eval "$(declare -f database_up | sed '1s/database_up/quiet_database_up/')"
 calls=0
@@ -218,6 +228,85 @@ database_up() { calls=$((calls + 1)); [[ -z "$unreadable" || -e "$work/loading" 
 reset_data() { touch "$work/loading"; }
 restoring
 rm -f "$work/loading"
-unreadable=''
+unreadable='' data=1
 expect 'without a current database, as on a new host, restore goes on and warns' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
 grep -q 'Warning: there is no current database to compare the backup with' "$work/out"
+
+# The data exists, but PostgreSQL does not answer.
+present="{$(entry A revoked), $(entry B active), $(entry T active org.example)}"
+eval "$(declare -f quiet_database_up | sed '1s/quiet_database_up/database_up/')"
+reset_data() { :; }
+dumped "$present" A
+unreadable=1
+restoring
+unreadable=''
+expect 'restore is refused while the current data exists but PostgreSQL does not answer' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'The current database does not answer.*Nothing was changed.*--ignore-revocations' "$work/out"
+unreadable=1 stopped=1
+restoring
+unreadable='' stopped=''
+expect 'that refusal stops PostgreSQL if restore had started it, and nothing else' 1 'PostgreSQL stopped' 'A:revoked,B:active,T:active'
+
+# The kept installer of the installed release is damaged: its list of compromised keys cannot be read.
+dumped "$present" A
+echo broken >"$home/installers/1.0.1/fuzzypeanut-installer.tar.gz"
+restoring
+expect 'a damaged installer bundle does not hide a revocation from restore' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'was revoked since: A\.' "$work/out"
+
+# One failed query, as when docker exec fails once, on a platform that runs.
+dumped "$present" A
+touch "$work/once"
+eval "steady_$(declare -f query_registry)"
+query_registry() { if [[ -e "$work/once" ]]; then rm "$work/once"; return 1; fi; steady_query_registry "$@"; }
+restoring
+eval "$(declare -f steady_query_registry | sed '1s/steady_//')"
+expect 'a refused restore after one failed query stops nothing' 1 '' 'A:revoked,B:active,T:active'
+grep -q 'was revoked since: A\.' "$work/out"
+
+# An earlier restore passed the comparison, deleted the data and failed while it loaded the backup.
+dumped "$present" ''
+load_database() { cat >/dev/null; echo 'ERROR: fixture' >&2; }
+restoring
+[[ $status != 0 && -f "$home/.restoring" ]]
+load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
+eval "strict_$(declare -f database_up)"
+reset_data() { database_up() { :; }; }
+unreadable=1
+restoring
+expect 'restore can be run again after it failed to load the backup' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+grep -q 'Warning: an earlier restore did not finish' "$work/out"
+[[ ! -e "$home/.restoring" ]]
+unreadable=''
+eval "$(declare -f strict_database_up | sed '1s/strict_//')"
+reset_data() { :; }
+
+# A rollback that is refused late changes nothing and leaves no record. T is revoked afterwards, and then PostgreSQL stops
+# answering.
+updated "$dropped" '' '[]'
+installer_revision() { echo 1.0.1; }
+mkdir -p "$checkout/$installer"
+jq -n '{revokedPublishers: []}' >"$checkout/$official"
+release_previous() { fail 'The installer of 1.0.0 is not kept. Nothing was changed.'; }
+run
+expect 'a rollback refused before the teardown changes nothing' 1 '' 'A:revoked,B:active,T:active'
+[[ ! -e "$home/revoked-publishers.json" ]]
+# The same with a record that a rollback left when it stopped before the data was gone.
+echo '{}' >"$home/revoked-publishers.json"
+sql "UPDATE registry_authority SET trust=jsonb_set(trust,'{T,status}','\"revoked\"');
+    INSERT INTO registry_journal (operator,action,subject) VALUES ('administrator','publisher-revoke','4 T org.example org.example 00')"
+unreadable=1
+run
+unreadable=''
+expect 'an earlier record does not stand in for a database that exists and does not answer' 1 '' 'A:revoked,B:active,T:revoked'
+grep -q 'rollback --ignore-revocations' "$work/out"
+# But it does once a rollback has started to replace the data, which an unfinished database then holds.
+: >"$home/.restoring"
+unreadable=1
+load_database() { cat >/dev/null; unreadable=''; sql "UPDATE registry_authority SET generation=7, trust='$backup_trust'; DELETE FROM registry_journal"; }
+jq -n '{T: {publisher: "org.example", namespace: "org.example", public_key: "AAAA", status: "revoked"}}' >"$home/revoked-publishers.json"
+status=0
+(rollback_update) >"$work/late" 2>&1 || status=$?
+unreadable=''
+! grep -q 'database cannot be read' "$work/late" || { echo 'FAIL the record was not used after an unfinished restore' >&2; cat "$work/late" >&2; exit 1; }
+pass 'the record of an interrupted rollback is used when its restore did not finish'
