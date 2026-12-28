@@ -129,7 +129,7 @@ for case in 'A []' '- ["A"]'; do
     expect "the rollback of a failed update keeps that key revoked ($case)" 0 'started with A:revoked,B:active,T:active' 'A:revoked,B:active,T:active'
     grep -q 'stay withdrawn until an update succeeds' "$work/out"
     # A failed update had no use, so nothing is lost.
-    ! grep -q 'Changes made after' "$work/out"
+    ! grep -q 'Changes made after' "$work/out" || { echo 'FAIL the rollback of a failed update speaks of lost changes' >&2; exit 1; }
 done
 
 # Interrupted after the backup's files are back but before the database is: the tag no longer tells, the record does.
