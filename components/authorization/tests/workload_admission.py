@@ -29,6 +29,8 @@ DELEGATE = "owner-delegate"
 ORG = "household"
 PLUGIN = "org.fuzzypeanut.calendar"
 ACTION = "org.fuzzypeanut.calendar.personal"
+# The controller asks for the first; the admission adds the second (PRD 0098).
+SCOPES = ("authorization:sharing-directory", "authorization:application-access")
 ROUTE = {"organizationId": ORG, "owner": PLUGIN, "type": "platform.route", "id": "personal",
          "capabilityVersion": "1.0.0"}
 
@@ -187,7 +189,7 @@ def main():
 
                 status, reply = admission(admit(first, installed))
                 assert (status, reply) == (200, {"issuer": first, "state": "admitted"}), (status, reply)
-                assert rows(first) == [("controller", ["authorization:sharing-directory"], ORG, PLUGIN, False)]
+                assert rows(first) == [("controller", [*SCOPES], ORG, PLUGIN, False)]
                 assert admission(admit(first, installed))[0] == 200
                 assert admission(admit(first, installed), organization_id="other")[0] == 403
                 assert admission(admit(first, installed, plugin="org.fuzzypeanut.mail"))[0] == 403
@@ -209,7 +211,7 @@ def main():
                 assert lookup(second, reenabled) == (200, {"eligible": True})
                 status, reply = admission(admit(first, installed))
                 assert (status, reply["code"]) == (409, "WORKLOAD_KEY_WITHDRAWN"), (status, reply)
-                assert rows(first) == [("controller", ["authorization:sharing-directory"], ORG, PLUGIN, True)]
+                assert rows(first) == [("controller", [*SCOPES], ORG, PLUGIN, True)]
                 print("PASS after withdrawal and a new enrollment the re-enabled workload's lookup succeeds with the "
                       "unchanged admission file; the withdrawn key stays a tombstone")
             finally:

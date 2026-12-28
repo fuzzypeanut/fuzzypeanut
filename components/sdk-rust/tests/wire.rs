@@ -155,7 +155,7 @@ fn generated_contract_models() {
     assert_eq!(page.items[0].kind, RecipientKind::Group);
     assert_eq!(fuzzypeanut_sdk::office_resources::OPERATIONS.len(), 11);
     assert_eq!(fuzzypeanut_sdk::authorization::OPERATIONS,
-        &["checkCurrentGroupMembership", "checkSettingsPermission", "checkDiagnosisGroupAccess", "checkAuthorization"]);
+        &["checkApplicationAccess", "checkCurrentGroupMembership", "checkSettingsPermission", "checkDiagnosisGroupAccess", "checkAuthorization"]);
 }
 
 #[test]

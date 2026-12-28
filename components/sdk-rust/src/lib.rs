@@ -4,11 +4,13 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::Duration;
 
+pub mod application_access;
 pub mod authorization;
 pub mod office_resources;
 pub mod recipient_discovery;
 pub mod settings;
-pub use authorization::{AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
+pub use application_access::{Access, ApplicationAccess};
+pub use authorization::{ApplicationAccessCheck, ApplicationAccessDecision, AuthorizationCheck, AuthorizationDecision, CapabilityAvailability, CapabilityStatus, Decision, DiagnosisGroupAccessCheck, EventEnvelope, GroupMembershipCheck, GroupMembershipDecision, ResourceReference, SettingsPermission, SettingsPermissionCheck};
 pub use office_resources::OfficeResources;
 
 /// Error code of a mutation whose outcome the client could not confirm.

@@ -1,0 +1,165 @@
+//! Whether members may still use this application, for work it does without a member's request (PRD 0098).
+//!
+//! An answer holds for four seconds, counted from when the question was sent, so a withdrawal reaches the last side
+//! effect within five. Ask directly before each side effect. Only [`Access::Denied`] is a withdrawal; keep the member's
+//! work for when access returns. [`Access::Unknown`] means that the platform gave no usable answer: stop, but record
+//! nothing about the member.
+use std::{collections::HashMap, time::{Duration, Instant}};
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::{digest, rand::{SecureRandom, SystemRandom}};
+use serde_json::json;
+use tokio::sync::Mutex;
+
+use super::{ApplicationAccessCheck, Client, Error};
+
+/// How long an answer may be used, from when its question was sent.
+pub const ANSWER_VALID: Duration = Duration::from_secs(4);
+/// An answer older than this is asked for again when it is next needed. A single failed question then does not interrupt work.
+const REFRESH: Duration = Duration::from_secs(2);
+/// The longest wait between two questions while the platform does not answer.
+pub const RETRY_MAX: Duration = Duration::from_secs(15);
+const RETRY_MIN: Duration = Duration::from_millis(500);
+const MEMBERS_PER_CHECK: usize = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Allowed,
+    Denied,
+    Unknown,
+}
+
+/// The application route whose access is asked for.
+pub struct Route {
+    pub action: String,
+    pub route_id: String,
+    pub capability_version: String,
+}
+
+/// What the platform last did, for the application's health data and log. It names no member.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Questions without a usable answer since the last answer. Zero after an answer.
+    pub failures: u32,
+    /// The HTTP status of the last failure; 0 without a response. 404 means that the platform is older than this call.
+    pub status: Option<u16>,
+}
+
+/// What is known about one organization.
+#[derive(Default)]
+struct State {
+    answers: HashMap<String, (Instant, bool)>,
+    retry_at: Option<Instant>,
+    health: Health,
+}
+
+type Sign = Box<dyn Fn(&[u8]) -> Vec<u8> + Send + Sync>;
+
+pub struct ApplicationAccess {
+    principal: String,
+    route: Route,
+    sign: Sign,
+    random: SystemRandom,
+    organizations: Mutex<HashMap<String, State>>,
+}
+
+impl ApplicationAccess {
+    /// `principal` is the workload's own name and `sign` its Ed25519 signature over the bytes.
+    pub fn new(principal: impl Into<String>, route: Route, sign: impl Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static) -> Self {
+        Self { principal: principal.into(), route, sign: Box::new(sign), random: SystemRandom::new(), organizations: Mutex::default() }
+    }
+
+    /// The organization with the most failures. Most applications serve one.
+    pub async fn health(&self) -> Health {
+        self.organizations.lock().await.values().map(|state| state.health).max_by_key(|health| health.failures).unwrap_or_default()
+    }
+
+    /// The access of every member asked for. Callers share the answers and wait for each other, so that many workers
+    /// ask once. After a failure nobody asks again before a growing, random wait has passed.
+    pub async fn check(&self, client: &Client, organization: &str, members: &[&str]) -> HashMap<String, Access> {
+        let mut organizations = self.organizations.lock().await;
+        let state = organizations.entry(organization.to_owned()).or_default();
+        let now = Instant::now();
+        state.answers.retain(|_, (sent, _)| now.duration_since(*sent) < ANSWER_VALID);
+        let mut missing: Vec<String> = members.iter()
+            .filter(|id| state.answers.get(**id).is_none_or(|(sent, _)| now.duration_since(*sent) >= REFRESH))
+            .map(|id| (*id).to_owned()).collect();
+        missing.sort_unstable();
+        missing.dedup();
+        for batch in missing.chunks(MEMBERS_PER_CHECK) {
+            if state.retry_at.is_some_and(|at| Instant::now() < at) { break }
+            let sent = Instant::now();
+            match self.ask(client, organization, batch).await {
+                Ok(allowed) => {
+                    state.health = Health::default();
+                    state.retry_at = None;
+                    for id in batch { state.answers.insert(id.clone(), (sent, allowed.contains(id))); }
+                }
+                Err(error) => {
+                    let failures = state.health.failures.saturating_add(1);
+                    state.health = Health { failures, status: match error { Error::Api { status, .. } => Some(status), _ => None } };
+                    state.retry_at = Some(Instant::now() + self.pause(failures));
+                }
+            }
+        }
+        // An answer that took too long, or that waited for the batches after it, is no longer one.
+        let now = Instant::now();
+        members.iter().map(|id| ((*id).to_owned(), match state.answers.get(*id) {
+            Some((sent, allowed)) if now.duration_since(*sent) < ANSWER_VALID => if *allowed { Access::Allowed } else { Access::Denied },
+            _ => Access::Unknown,
+        })).collect()
+    }
+
+    /// Between half and all of a wait that doubles, so that replicas do not return together.
+    fn pause(&self, failures: u32) -> Duration {
+        let longest = RETRY_MIN.saturating_mul(1 << failures.saturating_sub(1).min(8)).min(RETRY_MAX);
+        let mut byte = [255];
+        let _ = self.random.fill(&mut byte);
+        longest / 2 + longest / 2 * u32::from(byte[0]) / 255
+    }
+
+    async fn ask(&self, client: &Client, organization: &str, members: &[String]) -> Result<Vec<String>, Error> {
+        let check = ApplicationAccessCheck {
+            organization_id: organization.to_owned(), action: self.route.action.clone(),
+            route_id: self.route.route_id.clone(), capability_version: self.route.capability_version.clone(),
+            member_ids: members.to_vec(),
+        };
+        let proof = self.proof(&check)?;
+        Ok(client.check_application_access(&check, &proof).await?.allowed_member_ids)
+    }
+
+    fn proof(&self, check: &ApplicationAccessCheck) -> Result<String, Error> {
+        // The digest covers the bytes that the client sends, which it serializes from the same value.
+        let body = serde_json::to_value(check).and_then(|value| serde_json::to_vec(&value)).map_err(|_| Error::Argument("check"))?;
+        let mut id = [0; 16];
+        self.random.fill(&mut id).map_err(|_| Error::Argument("random"))?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| Error::Argument("clock"))?.as_secs();
+        let claims = json!({"iss": self.principal, "sub": self.principal, "aud": "fp.authorization", "iat": now, "nbf": now,
+            "exp": now + 5, "jti": URL_SAFE_NO_PAD.encode(id), "scope": "authorization:application-access",
+            "command_digest": URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, &body))});
+        let message = format!("{}.{}", URL_SAFE_NO_PAD.encode(br#"{"alg":"EdDSA","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(claims.to_string()));
+        let signature = URL_SAFE_NO_PAD.encode((self.sign)(message.as_bytes()));
+        Ok(format!("{message}.{signature}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn access() -> ApplicationAccess {
+        ApplicationAccess::new("fp.workload.x", Route { action: "org.example.use".into(), route_id: "main".into(),
+            capability_version: "1.0.0".into() }, |_| vec![0; 64])
+    }
+
+    #[test]
+    fn waits_double_to_a_limit_and_differ() {
+        let access = access();
+        for (failures, longest) in [(1, 500), (2, 1000), (3, 2000), (4, 4000), (5, 8000), (6, 15000), (u32::MAX, 15000)] {
+            let waits: Vec<Duration> = (0..64).map(|_| access.pause(failures)).collect();
+            let longest = Duration::from_millis(longest);
+            assert!(waits.iter().all(|wait| (longest / 2..=longest).contains(wait)), "{failures}: {waits:?}");
+            assert!(waits.iter().any(|wait| *wait != waits[0]));
+        }
+    }
+}

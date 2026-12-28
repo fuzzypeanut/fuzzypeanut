@@ -76,6 +76,23 @@ pub struct EventEnvelope {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ApplicationAccessCheck {
+    pub organization_id: String,
+    pub action: String,
+    pub route_id: String,
+    pub capability_version: String,
+    pub member_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplicationAccessDecision {
+    pub allowed_member_ids: Vec<String>,
+    pub policy_revision: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupMembershipCheck {
     pub check: AuthorizationCheck,
     pub group_ids: Vec<String>,
@@ -114,6 +131,7 @@ pub struct DiagnosisGroupAccessCheck {
 }
 
 pub const OPERATIONS: &[&str] = &[
+    "checkApplicationAccess",
     "checkCurrentGroupMembership",
     "checkSettingsPermission",
     "checkDiagnosisGroupAccess",
@@ -123,6 +141,7 @@ pub const OPERATIONS: &[&str] = &[
 pub const PATH_CHECK: &str = "/api/v1/authorization/check";
 pub const PATH_SETTINGS: &str = "/api/v1/authorization/settings/check";
 pub const PATH_DIAGNOSIS_GROUPS: &str = "/api/v1/authorization/settings/diagnosis/group-access";
+pub const PATH_APPLICATION_ACCESS: &str = "/api/v1/authorization/application-access/check";
 pub const PATH_GROUPS: &str = "/api/v1/authorization/group-membership/check";
 
 impl Client {
@@ -150,6 +169,20 @@ impl Client {
         let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
         let decision: AuthorizationDecision = self.request(Method::POST, path, proof, Some(&payload), None).await?;
         if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision) {
+            return Err(Error::InvalidDecision);
+        }
+        Ok(decision)
+    }
+
+    /// Which members may use the calling application now. `ApplicationAccess` signs, keeps and retries for you.
+    pub async fn check_application_access(&self, check: &ApplicationAccessCheck, proof: &str)
+        -> Result<ApplicationAccessDecision, Error>
+    {
+        let payload = serde_json::to_value(check).map_err(|_| Error::InvalidDecision)?;
+        let decision: ApplicationAccessDecision = self.request(Method::POST, PATH_APPLICATION_ACCESS, proof, Some(&payload), None).await?;
+        if !(1..=9_007_199_254_740_991).contains(&decision.policy_revision)
+            || !decision.allowed_member_ids.iter().all(|id| check.member_ids.contains(id))
+        {
             return Err(Error::InvalidDecision);
         }
         Ok(decision)

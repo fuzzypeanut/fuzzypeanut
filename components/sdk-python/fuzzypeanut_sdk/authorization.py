@@ -138,6 +138,50 @@ class EventEnvelope:
 
 
 @dataclass(frozen=True)
+class ApplicationAccessCheck:
+    organizationId: str
+    action: str
+    routeId: str
+    capabilityVersion: str
+    memberIds: list[str]
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "ApplicationAccessCheck":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.string(_wire.field(value, 'organizationId')),
+            _wire.string(_wire.field(value, 'action')),
+            _wire.string(_wire.field(value, 'routeId')),
+            _wire.string(_wire.field(value, 'capabilityVersion')),
+            _wire.array(_wire.string)(_wire.field(value, 'memberIds')),
+        )
+
+
+@dataclass(frozen=True)
+class ApplicationAccessDecision:
+    allowedMemberIds: list[str]
+    policyRevision: int
+
+    _optional: ClassVar[frozenset[str]] = frozenset([])
+
+    def to_wire(self) -> dict[str, object]:
+        return _wire.encode(self)
+
+    @classmethod
+    def from_wire(cls, value: object) -> "ApplicationAccessDecision":
+        value = _wire.mapping(value)
+        return cls(
+            _wire.array(_wire.string)(_wire.field(value, 'allowedMemberIds')),
+            _wire.integer(1, None)(_wire.field(value, 'policyRevision')),
+        )
+
+
+@dataclass(frozen=True)
 class GroupMembershipCheck:
     check: AuthorizationCheck
     groupIds: list[str]
@@ -218,6 +262,7 @@ class DiagnosisGroupAccessCheck:
 
 
 OPERATIONS = (
+    'checkApplicationAccess',
     'checkCurrentGroupMembership',
     'checkSettingsPermission',
     'checkDiagnosisGroupAccess',
@@ -228,6 +273,7 @@ OPERATIONS = (
 PATH_CHECK = '/api/v1/authorization/check'
 PATH_SETTINGS = '/api/v1/authorization/settings/check'
 PATH_DIAGNOSIS_GROUPS = '/api/v1/authorization/settings/diagnosis/group-access'
+PATH_APPLICATION_ACCESS = '/api/v1/authorization/application-access/check'
 PATH_GROUPS = '/api/v1/authorization/group-membership/check'
 
 
@@ -246,6 +292,20 @@ def check_settings_permission(send, check: SettingsPermissionCheck) -> Authoriza
 
 def check_diagnosis_group_access(send, check: DiagnosisGroupAccessCheck) -> AuthorizationDecision:
     return _decision(send(PATH_DIAGNOSIS_GROUPS, method="POST", body=check.to_wire()))
+
+
+def check_application_access(send, check: ApplicationAccessCheck) -> ApplicationAccessDecision:
+    result = send(PATH_APPLICATION_ACCESS, method="POST", body=check.to_wire())
+    if not isinstance(result, dict):
+        raise ValueError("Invalid authorization decision")
+    _revision(result)
+    try:
+        decision = ApplicationAccessDecision.from_wire(result)
+    except ValueError:
+        raise ValueError("Invalid authorization decision") from None
+    if not set(decision.allowedMemberIds) <= set(check.memberIds):
+        raise ValueError("Invalid authorization decision")
+    return decision
 
 
 def _decision(result) -> AuthorizationDecision:
