@@ -89,8 +89,7 @@ All three wait for official publication under 0040, which needs the owner. Indep
 | 2 | [0067](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0067-mail-settings-and-blocked-senders.md) Mail: settings and blocked senders | 0066 |
 | 3 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
 | 4 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
-| 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | Nothing. The data-ownership answer is provisional |
-| 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
+| 5 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | Nothing |
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
@@ -156,7 +155,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 | 0014 | Done: 0014, 0014-2, 0014-3, 0014-4. Todo: 0049 |
 | 0015 | Done: 0015, 0015-2, 0015-3. Todo: 0050 |
 | 0016 | Done: 0016, 0016-2, 0016-3, 0016-4 |
-| 0014 to 0016 "requires Files" amendments | 0043 |
+| 0014 to 0016 "requires Files" amendments | Done: 0043 |
 | 0022, 0023, 0024, 0025 | 0053, 0054, 0055, 0056 |
 | 0026, 0027 | 0058, 0057 |
 | 0028, 0029, 0030 | 0059, 0060, 0052 |

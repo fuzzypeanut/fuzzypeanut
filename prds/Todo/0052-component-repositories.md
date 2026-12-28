@@ -347,7 +347,7 @@ Nothing is published before the beta (D-3), so neither the official source index
 
 The [Documents](https://github.com/fuzzypeanut/documents), [Spreadsheets](https://github.com/fuzzypeanut/spreadsheets) and [Presentations](https://github.com/fuzzypeanut/presentations) repositories start with the public histories of their component directories at platform `8c82ea4`. Each initial tree matched its source Git tree and had one public snapshot root. The initial splits contained 14, 8 and 8 commits. Their pull requests #1 to #3 are merged.
 
-`compat/suite.json` pins all seven applications and `fp-auth`. `components/documents`, `components/spreadsheets`, `components/presentations`, the installer's `web.Dockerfile` and the interim step that hid the copies from CI are removed. Application PRDs 0014 to 0016, 0049 and 0050 moved to their owning repositories. PRDs [0043](0043-office-editors-require-files.md) and 0071 cover several repositories and stay here.
+`compat/suite.json` pins all seven applications and `fp-auth`. `components/documents`, `components/spreadsheets`, `components/presentations`, the installer's `web.Dockerfile` and the interim step that hid the copies from CI are removed. Application PRDs 0014 to 0016, 0049 and 0050 moved to their owning repositories. PRDs [0043](../Done/0043-office-editors-require-files.md) and 0071 cover several repositories and stay here.
 
 No application or provider source remains under `components/`. Official publication (R-2, R-5), the official source index and `fp-auth` from its signed release (R-6) still wait for PRD 0040.
 
