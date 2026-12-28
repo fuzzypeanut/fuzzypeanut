@@ -385,13 +385,15 @@ export async function audit() {
     // After the last control the focus must leave: to the browser, out of the dialog or back to the first control.
     // Otherwise the last controls are a trap, alone or as a ring. A single control only gets the focus back.
     let left = start.controls < 2
+    // Whether the walk went all the way round. If it only sees known controls without that, they are a ring.
+    let round = false
     let trapped = false
     let more = start.controls + 20
     for (let press = 0; press < start.controls * 4 + 100 && (state.left ? circling < 15 : !left && more-- > 0); press++) {
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
-      if (!state.left && (state.none || state.start || !state.inside)) { left = true; continue }
+      if (state.none || state.start || !state.inside) { round = true; if (!state.left) { left = true; continue } }
       // A canvas moves its own selection with Tab, and may pass the focus on after the last object.
       for (let part = 0; state.same && (state.parts || state.exempt) && part < 40; part++) {
         await page.keyboard.press('Tab')
@@ -417,7 +419,7 @@ export async function audit() {
       state = await step(page)
       add(state.found)
     }
-    if (!state.left && !left && !trapped) add(await page.evaluate(() => window.fpAccessibility.held()))
+    if (!trapped && (state.left ? circling >= 15 && !round : !left)) add(await page.evaluate(() => window.fpAccessibility.held()))
     // What lies after a trap can still be reached backwards, from the end of the page.
     if (state.left && await page.evaluate(() => window.fpAccessibility.end())) {
       state = await step(page)
@@ -564,6 +566,8 @@ export async function selfTest(browser) {
       {view: 'page', open},
       {view: 'ring', open: target => target.setContent(document.replace(/<main>[^]*<\/main>/, '<main><h1>Ring</h1><button>One</button><button id="two">Two</button>'
         + '<button>Three</button><button onkeydown="if (event.key === \'Tab\' && !event.shiftKey) { event.preventDefault(); two.focus() }">Four</button></main>'))},
+      {view: 'middle ring', open: target => target.setContent(document.replace(/<main>[^]*<\/main>/, '<main><h1>Ring</h1><button>One</button><button id="two">Two</button>'
+        + '<button onkeydown="if (event.key === \'Tab\' && !event.shiftKey) { event.preventDefault(); two.focus() }">Three</button><button>Four</button><button>Five</button></main>'))},
       {view: 'loose', open, opener: target => target.locator('#mouse'), dialog: target => target.locator('#loose')},
       {view: 'lost', open, opener: target => target.locator('#native'), dialog: target => target.locator('#lost')},
       {view: 'beside', open, opener: target => target.locator('#beside-open'), dialog: target => target.locator('#beside'), modal: false},
@@ -572,7 +576,7 @@ export async function selfTest(browser) {
     assert.deepEqual(result.problems, [])
     assert.deepEqual(defects.filter(rule => !found.has(rule)), [], 'the checks missed defects made for them')
     assert.ok(result.findings.some(item => item.view === 'beside' && item.rule === 'keyboard-trap'), 'the walk of a dialog that is not modal missed its trap')
-    assert.ok(result.findings.some(item => item.view === 'ring' && item.rule === 'keyboard-trap'), 'the walk missed a ring of the last controls')
+    for (const view of ['ring', 'middle ring']) assert.ok(result.findings.some(item => item.view === view && item.rule === 'keyboard-trap'), 'the walk missed the trap of the ' + view)
     assert.ok(result.findings.some(item => item.theme === 'dark' && item.rule === 'focus-visible'), 'the focus was not checked in the dark theme')
   } finally {
     await context.close()
