@@ -1759,8 +1759,12 @@ try {
     // alone is not enough for a write, which also returns the whole level.
     const grant = async (marker, method, status) => {
       await writeFile('/fixture-ready/'+marker,'')
+      let crossed = false
       for (let i=0;i<50;i++) {
         const result = method === 'PUT' ? await update(change) : await context.request.get(local,{headers})
+        // The one write that is under way when the grant ends is refused with an unknown outcome. The next is denied.
+        if (!crossed && method === 'PUT' && result.status() === 403 &&
+            (await result.json()).code === 'OPERATION_OUTCOME_UNKNOWN') { crossed = true; continue }
         if (result.status() === status) return result
         await page.waitForTimeout(100)
       }
