@@ -294,11 +294,11 @@ running() { # every Pod's containers are ready and started after $1, so a status
 }
 workloads() { kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o json | jq '[.items[] | select((.status.readyReplicas // 0) >= 1)] | length'; }
 [[ "$(workloads)" == 7 ]] || fail 'the seven applications do not run before the node restart'
-observe_start load /state/before.json 4 0
+observe_start load /state/before.json 8 0 # so many that some write is always waiting for its answer
 sleep 10
 killed=$(now) since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker kill "$node" >/dev/null
-dead=$(now) # a write that was sent by now and has no answer was in flight when the node died
+dead=$(now)
 sleep 2
 observe_stop
 docker start "$node" >/dev/null
@@ -310,7 +310,11 @@ measure "every Pod runs again $(awk -v a="$killed" -v b="$(now)" 'BEGIN { printf
 sleep 20
 observe_stop
 observe denials /state/before.json
-observe unanswered /state/before.json "$dead" | tee -a "$results"
+# Writes go on during the kill. Only one sent before it began was surely in flight: a later one may have met a dead node.
+observe unanswered /state/before.json "$killed" | tee -a "$results"
+jq -n --argjson sent "$(awk -v a="$killed" -v b="$dead" 'BEGIN { printf "%.6f", (a + b) / 2 }')" \
+    '{unanswered: {"sent during the kill": ["key", 1, $sent]}}' >"$work/observer/during.json"
+if observe unanswered /state/during.json "$killed" >/dev/null 2>&1; then fail 'a write sent only during the kill counts as in flight before it'; fi
 observe outages /state/after.json "restart of the node=$killed" | tee -a "$results"
 jq -es '(.[0].unanswered | keys) - (.[1].writes | keys) == []' "$work/observer/before.json" "$work/observer/after.json" >/dev/null ||
     fail 'a write in flight at the kill was never answered on repetition'
