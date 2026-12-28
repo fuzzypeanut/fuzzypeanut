@@ -23,7 +23,7 @@ Then one replica of each service was killed in turn under continuous reads and w
 - After the loss of PostgreSQL the last failed read was 1.4 s later. In the earlier run it was 24.9 s.
 - No failure was reported as a denial. All 782 acknowledged writes exist exactly once.
 
-Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 87 of PostgreSQL's 100 connections under this load, so more replicas need a higher `max_connections` first. PostgreSQL itself had one instance.
+Limits of this evidence: the chart still runs one replica of each service, and `suite.sh start` and `update` set that number again. Three replicas used 87 of PostgreSQL's 100 connections under this load, and the Registry has since got a larger pool, so `max_connections` is now 200. PostgreSQL itself had one instance.
 
 ### Defects found and fixed
 

@@ -29,7 +29,7 @@ source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" \
+        -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility.mjs:/fixture-test/accessibility.mjs:ro" \
         -v "$PWD/tools/installer/tests/accessibility-known.json:/fixture-test/accessibility-known.json:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
@@ -193,6 +193,9 @@ pass 'the external folder content is in the approved bucket under its prefix'
 docker rm -f "$external_server" >/dev/null
 browser seed
 browser verify
+# PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
+browser_script=foundation-applications.mjs browser accounts
+browser_script=foundation-applications.mjs browser caldav
 
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"

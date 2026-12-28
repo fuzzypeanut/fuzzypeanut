@@ -21,7 +21,7 @@
 | `tests/replicas.sh`, `tests/replicas.py` | Revocation, recovery and replica loss with three replicas on a disposable K3s node (`installer.yml` `helm-replicas`) |
 | `tests/replacement.sh` | Replacement of all seven applications by the releases of another checkout, on a disposable K3s node; run by hand |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for every K3s harness |
-| `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s, run by hand: shared-calendar CalDAV writes, and sustained Office collaboration with six members per application ([record](../../docs/verification-prd-0061-application.md)) |
+| `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s: shared-calendar CalDAV writes, also run by `installer.yml` (`clean-install`, `helm`), and sustained Office collaboration with six members per application, run by hand ([record](../../docs/verification-prd-0061-application.md)) |
 
 The release path verifies `suite.json` with `plan.sh` and records it with `fp.sh prepare`, described below.
 
