@@ -1,15 +1,15 @@
 # Follow-up PRD — Capability provider administration
 
-Owner-approved transfer from [PRD 0004](../Done/0004-shell-design-sdks.md#controlled-development-integration).
+Owner-approved transfer from [PRD 0004](0004-shell-design-sdks.md#controlled-development-integration).
 
 ## Dependencies
 
-ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution lifecycle. Shared AI interaction moved to AI-08 of [PRD 0060](0060-ai-roadmap.md).
+ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution lifecycle. Shared AI interaction moved to AI-08 of [PRD 0060](../Todo/0060-ai-roadmap.md).
 
 ## Acceptance and traceability
 
 - Expose provider-independent SDK contracts, capability status and native provider administration for configuration, testing, policy, limitations, audit and approved replacement. Demonstrate a conforming provider switch without rebuilding a consuming plugin. Publish provider author contracts and conformance instructions.
-- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Shared prompt/stream/preview/confirmation and AI preferences moved to AI-08 of [PRD 0060](0060-ai-roadmap.md), which implements them with verified APIs.
+- Reserve provider-neutral AI SDK hooks and the optional Work with AI contribution. Verify reactive availability and absence/disable cleanup. Shared prompt/stream/preview/confirmation and AI preferences moved to AI-08 of [PRD 0060](../Todo/0060-ai-roadmap.md), which implements them with verified APIs.
 - Preserve capability authorization, fail-closed contradictory status and ordinary application operation while providers are absent or unavailable.
 
 ## Requirement status
@@ -26,10 +26,20 @@ ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution l
 | P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
 | P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
 | P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
-| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | By agreement of the owner, 2026-12-28. Now part of AI-08 in [PRD 0060](0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
+| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | By agreement of the owner, 2026-12-28. Now part of AI-08 in [PRD 0060](../Todo/0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
 | P-12 | Capability authorization, fail-closed contradictory status, ordinary operation without a provider | Done | Two bound offers are refused as ambiguous. A stopped or withdrawn selected provider makes only the capability unavailable |
 
 P-11 was moved, not completed. The owner agreed to the move on 2026-12-28. No other requirement is open.
+
+### Closing review, 2026-12-28
+
+Every remaining requirement was compared with its evidence again.
+
+- P-1, P-10: the `sdk` job reads the shared vectors for capability status in all three SDKs, contradictory reports included, and checks that the Work with AI contribution appears and is withdrawn (`components/sdk-typescript/tests/wire.mjs`).
+- P-2 to P-8 and P-12: `provider_admin.py` (`sources` job) and `provider-switch.mjs` (`browser` job). While the selected provider is stopped, only the optional capability is missing.
+- P-9: the author checks name each command. `FP_TEST_CATALOG_ONLY=1` of `run-tls.sh` runs in no hosted job; its last run was local, on 2026-12-27.
+
+Limits that stay: a provider without a native settings route is configured by its operator, and a stateful provider cannot be replaced. The [provisional decisions](#provisional-decisions) are still without an owner answer.
 
 ### Verification, 2026-12-27, AMD64
 
@@ -59,7 +69,7 @@ After the follow-up to the review (migration 0044):
 | --- | --- |
 | `components/registry/tests/run-sources.sh` | Passed, with new cases in `provider_admin.py`: the upgrade notice, the group check with releases and version ranges, device lookup, Audit targets, and rollback, uninstall and purge after a stateful upgrade |
 | `tools/installer/tests/disabled-update.sh` | Passed: the installer checks all packages together before it retires anything, and prints the reason of each refusal |
-| `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed, with the notice in both upgrade dialogs |
+| `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed, with the notice in both upgrade dialogs and the notice about connected devices |
 | `generate_sdk.py` and the Shell's web build stage | Passed |
 
 The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
@@ -79,7 +89,7 @@ Taken without an owner answer. Each is the restrictive choice.
 9. After an upgrade of a selected provider to a stateful release, the provider can change only after a rollback to the selected release or a completed purge. An uninstall is not enough, because it keeps the data.
 10. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
 
-[Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+[Original acceptance](0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 
 ## Admitted release review
 
