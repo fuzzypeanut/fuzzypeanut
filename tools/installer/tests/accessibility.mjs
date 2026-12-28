@@ -7,8 +7,9 @@
 //   reflow-clipped       at that width a control lies outside the page where no scrolling reaches it
 //   keyboard-unreachable Tab never reaches a visible, enabled control (2.1.1)
 //   keyboard-trap        Tab, and Escape then Tab, leave the focus on the same element (2.1.2)
-//   keyboard-escape      only Escape then Tab leaves the element (2.1.2 then needs the page to say so)
+//   keyboard-escape      only Escape then Tab leaves the element, and its accessible description does not say so (2.1.2)
 //   focus-visible        nothing about a focused control changes (2.4.7)
+//   focus-offscreen      at 320 CSS pixels a closed drawer beside the page keeps its controls in the tab order (2.4.7)
 //   focus-obscured       a focused control is completely covered (2.4.11)
 //   forced-colors-focus  the same with forced colors, where shadows and backgrounds disappear
 //   forced-colors-opt-out  an element opts out of forced colors
@@ -43,10 +44,10 @@ export function install(exempt) {
   }
   const parent = element => element.parentElement ?? element.getRootNode().host ?? null
   const within = (element, test) => { for (let at = element; at; at = parent(at)) if (test(at)) return true; return false }
-  // A name without texts, generated IDs or dates, so that the same element has the same name in every run.
+  // A name without texts, generated IDs, dates or states, so that the same element has the same name in every run.
   const label = element => element.tagName.toLowerCase()
     + (element.id && !/\d/.test(element.id) ? '#' + element.id : '')
-    + [...element.classList].filter(name => !/^svelte-|\d/.test(name)).map(name => '.' + name).join('')
+    + [...element.classList].filter(name => !/^svelte-|\d|^(active|selected|current|on|open|reading|.*-focused)$/.test(name)).map(name => '.' + name).join('')
     + ['type', 'role', 'data-testid'].filter(name => element.getAttribute(name) && !/\d/.test(element.getAttribute(name)))
       .map(name => '[' + name + '=' + element.getAttribute(name) + ']').join('')
   const describe = element => {
@@ -105,6 +106,8 @@ export function install(exempt) {
     })
   }
   const finding = (rule, element, detail) => ({rule, element: describe(element), sample: sample(element), ...(detail ? {detail} : {})})
+  const advised = element => /\besc(ape)?\b/i.test((element.getAttribute('aria-description') ?? '')
+    + (element.getAttribute('aria-describedby') ?? '').split(/\s+/).map(id => element.getRootNode().getElementById(id)?.textContent ?? '').join(' '))
   const looks = list => new Map(list.map(element => [element, look(element)]))
   let walk
   window.fpAccessibility = {
@@ -135,7 +138,8 @@ export function install(exempt) {
     },
     forced() {
       const found = [...all(document)].filter(element => visible(element) && !exempted(element)
-        && getComputedStyle(element).forcedColorAdjust === 'none' && !within(parent(element), at => getComputedStyle(at).forcedColorAdjust === 'none'))
+        // The browser itself opts a color field out, so that it shows its value.
+        && getComputedStyle(element).forcedColorAdjust === 'none' && !element.matches('input[type=color]') && !within(parent(element), at => getComputedStyle(at).forcedColorAdjust === 'none'))
         .map(element => finding('forced-colors-opt-out', element))
       const list = controls(top() ?? document).filter(element => !exempted(element))
       focused()?.blur()
@@ -159,12 +163,18 @@ export function install(exempt) {
         const cause = inner[0] ?? document.body
         found.push(finding('reflow-page', cause, 'page is ' + root.scrollWidth + ' px wide at ' + root.clientWidth + ' px'))
       }
+      const closed = new Set()
       for (const element of controls(top() ?? document)) {
         const box = element.getBoundingClientRect()
+        // A closed drawer waits beside the page. That is no loss of content, but its controls must leave the tab order.
+        let drawer
+        within(element, at => { if (/fixed|absolute/.test(getComputedStyle(at).position)) { const edge = at.getBoundingClientRect(); if (edge.right <= 1 || edge.left >= root.clientWidth - 1) drawer = at } return false })
+        if (drawer) { closed.add(drawer); continue }
         if ((box.right <= 1 || box.left >= root.clientWidth - 1) && !exempted(element) && !scrolls(element)) {
           found.push(finding('reflow-clipped', element, 'from ' + Math.round(box.left) + ' to ' + Math.round(box.right) + ' px'))
         }
       }
+      for (const drawer of closed) found.push(finding('focus-offscreen', drawer, 'its controls take the focus while it is closed'))
       return found
     },
     // Keyboard walk: begin() focuses the first control, step() judges the element that Tab reached.
@@ -199,6 +209,7 @@ export function install(exempt) {
         && !within(item, at => at.inert))
       return {found, none: !element, known, same, left: left.length, inside: !element || walk.scope === document || within(element, at => at === walk.scope),
         at: element ? describe(element) : null,
+        advised: !!element && advised(element),
         // These have several tab stops of their own: month, day and year, or play, volume and position.
         parts: !!element?.matches('input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], audio, video'), exempt: !!element && exempted(element)}
     },
@@ -209,6 +220,16 @@ export function install(exempt) {
         && element.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING && !element.contains(item))
       following[0]?.focus({focusVisible: true})
       return {found: [finding(rule, element)], moved: following.length > 0}
+    },
+    // Shift+Tab stayed here, and the element names no other way out.
+    held() {
+      return [finding('keyboard-trap', walk.last)]
+    },
+    end() {
+      const last = walk.list.filter(visible).at(-1)
+      if (!last) return false
+      last.focus({focusVisible: true})
+      return true
     },
     unreached() {
       return walk.list.filter(item => !walk.seen.has(item) && visible(item) && !item.matches(':disabled') && item.tabIndex >= 0
@@ -253,7 +274,11 @@ export async function audit() {
     return page.evaluate(([name, args]) => window.fpAccessibility[name](...args), [method, values])
   }
   const setTheme = async (page, value) => {
-    await page.getByRole('group', {name: 'Workspace appearance'}).getByLabel('Theme').selectOption(value)
+    // Saved preferences that arrive after the choice put the earlier theme back, so choose again.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await page.getByRole('group', {name: 'Workspace appearance'}).getByLabel('Theme').selectOption(value)
+      if (await page.locator('html[data-theme=' + value + ']').waitFor({timeout: 5000}).then(() => true, () => false)) break
+    }
     await page.locator('html[data-theme=' + value + ']').waitFor()
     await page.waitForTimeout(800)
   }
@@ -266,7 +291,7 @@ export async function audit() {
     const check = (method, ...values) => inPage(page, application, method, ...values)
     await state.open(page)
     if (await page.locator('html').getAttribute('data-theme') !== value) await setTheme(page, value)
-    if (state.opener) {
+    const enter = async () => {
       const opener = state.opener(page)
       await opener.waitFor()
       await page.evaluate(install, canvases[application] ?? [])
@@ -279,6 +304,7 @@ export async function audit() {
         await state.dialog(page).waitFor()
       }
     }
+    if (state.opener) await enter()
     await settle(page)
     assert.equal(await page.locator('html').getAttribute('data-theme'), value, 'the theme changed while the view opened')
     const result = await (async () => {
@@ -300,7 +326,14 @@ export async function audit() {
     await page.screenshot({path: '/evidence/accessibility-' + [application, view, 'narrow'].join('-').replace(/[^A-Za-z]+/g, '-').toLowerCase() + '.png'})
     await page.setViewportSize(wide)
     await settle(page)
-    if (state.opener) await dialogKeyboard(page, application, state, add)
+    if (state.opener) {
+      // A view that changes its layout with the width (Calendar) has replaced the opener meanwhile: open the dialog again.
+      if (!await page.evaluate(() => window.fpOpener?.isConnected)) {
+        await state.open(page)
+        await enter()
+      }
+      await dialogKeyboard(page, application, state, add)
+    }
     else await keyboard(page, application, add)
     // Forced colors last: it moves the focus around.
     await state.open(page)
@@ -325,26 +358,29 @@ export async function audit() {
     const start = await page.evaluate(() => window.fpAccessibility.begin(false))
     let state = await step(page)
     add(state.found)
-    for (let press = 0; press < start.controls * 2 + 40 && state.left; press++) {
+    // Popups that open on focus add stops of their own, so only a longer row of known controls means a full circle.
+    let circling = 0
+    for (let press = 0; press < start.controls * 3 + 80 && state.left && circling < 15; press++) {
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
-      for (let part = 0; state.same && state.parts && part < 12; part++) {
+      // A canvas moves its own selection with Tab, and may pass the focus on after the last object.
+      for (let part = 0; state.same && (state.parts || state.exempt) && part < 40; part++) {
         await page.keyboard.press('Tab')
         state = await step(page)
         add(state.found)
       }
       if (!state.same) {
-        // Back at a control already seen, not merely past the end of the page: nothing new follows.
-        if (state.known && !state.none && press > start.controls + 10) break
+        circling = state.known ? circling + 1 : 0
         continue
       }
+      const held = state
       await page.keyboard.press('Escape')
       await page.keyboard.press('Tab')
       state = await step(page)
       add(state.found)
       if (!state.same) {
-        add([{rule: 'keyboard-escape', element: state.at ?? 'page', sample: 'Tab moved on after Escape'}])
+        if (!held.advised) add([{rule: 'keyboard-escape', element: held.at, sample: 'Tab moved on after Escape, but the description of the control does not say so'}])
         continue
       }
       const stuck = await page.evaluate(() => window.fpAccessibility.stuck('keyboard-trap'))
@@ -352,6 +388,24 @@ export async function audit() {
       if (!stuck.moved) break
       state = await step(page)
       add(state.found)
+    }
+    // What lies after a trap can still be reached backwards, from the end of the page.
+    if (state.left && await page.evaluate(() => window.fpAccessibility.end())) {
+      state = await step(page)
+      add(state.found)
+      for (let press = 0; press < start.controls * 2 && state.left; press++) {
+        await page.keyboard.press('Shift+Tab')
+        state = await step(page)
+        add(state.found)
+        if (state.same) {
+          if (!state.advised) { add(await page.evaluate(() => window.fpAccessibility.held())); break }
+          await page.keyboard.press('Escape')
+          await page.keyboard.press('Shift+Tab')
+          state = await step(page)
+          add(state.found)
+        }
+        if (state.same || state.none) break
+      }
     }
     add(await page.evaluate(() => window.fpAccessibility.unreached()))
   }
@@ -363,7 +417,9 @@ export async function audit() {
       if (!start.inside) add(await page.evaluate(() => window.fpAccessibility.blame('dialog-initial-focus')))
       let position = await step(page)
       let escaped = false
-      for (let press = 0; press < start.controls + 4; press++) {
+      // Once around, then on past the last control: three more presses show that the dialog holds the focus.
+      for (let press = 0, more = 3; press < start.controls * 3 + 40 && more > 0; press++) {
+        if (!position.left) more--
         await page.keyboard.press('Tab')
         position = await step(page)
         add(position.found)
@@ -399,12 +455,14 @@ export async function audit() {
   // The verdict.
   async function finish(pass, installed = 9) {
     await Promise.all(reading)
-    assert.ok([...scripts.values()].filter(state => state === 'read').length >= installed, 'too few scripts were read: ' + JSON.stringify([...scripts]))
+    if ([...scripts.values()].filter(state => state === 'read').length < installed) {
+      problems.push({application: 'Suite', view: 'served scripts', error: 'too few scripts were read: ' + JSON.stringify([...scripts])})
+    }
     assert.deepEqual([...scripts].filter(([, state]) => state === 'engine'), [], 'an installed script contains the accessibility engine')
     const key = item => [item.application, item.view, item.theme, item.rule, item.element].join(' | ')
     const known = JSON.parse(await readFile(new URL('./accessibility-known.json', import.meta.url), 'utf8')).findings
     for (const item of known) assert.ok(/^\d{4}-\d\d-\d\d$/.test(item.since) && item.repository && item.note, 'incomplete entry: ' + JSON.stringify(item))
-    const listed = new Set(known.flatMap(item => item.themes.map(value => key({...item, theme: value}))))
+    const listed = new Set(known.flatMap(item => item.views.flatMap(view => item.themes.flatMap(theme => item.elements.map(element => key({...item, view, theme, element}))))))
     const occurring = new Map()
     for (const item of findings) {
       const same = occurring.get(key(item))
@@ -426,15 +484,18 @@ export async function audit() {
       + 'beyond the ' + listed.size + ' listed findings, and no installed script contains the engine')
   }
   // One part of the suite failing to start must not hide the findings of the others.
-  async function part(application, run) {
-    try { await run() } catch (error) { problems.push({application, view: 'preparation', error: String(error?.stack ?? error).slice(0, 1500)}) }
+  async function part(application, page, run) {
+    try { await run() } catch (error) {
+      problems.push({application, view: 'preparation', error: String(error?.stack ?? error).slice(0, 1500)})
+      await page?.screenshot({path: '/evidence/accessibility-problem-' + problems.length + '.png'}).catch(() => {})
+    }
   }
   return {visit, watch, finish, setTheme, part, result: {findings, problems}}
 }
 
 // A page with one defect per rule. The checks must report every one of them before their silence about the suite counts.
 export async function selfTest(browser) {
-  const defects = ['color-contrast', 'target-size', 'reflow-page', 'reflow-clipped', 'keyboard-unreachable', 'keyboard-trap', 'keyboard-escape',
+  const defects = ['color-contrast', 'target-size', 'reflow-page', 'reflow-clipped', 'focus-offscreen', 'keyboard-unreachable', 'keyboard-trap', 'keyboard-escape',
     'focus-visible', 'focus-obscured', 'forced-colors-focus', 'forced-colors-opt-out', 'reduced-motion', 'dialog-open',
     'dialog-initial-focus', 'dialog-trap', 'dialog-close', 'dialog-return']
   const document = `<!doctype html><html lang="en" data-theme="light"><title>Defects</title><style>
@@ -448,7 +509,7 @@ export async function selfTest(browser) {
     <textarea aria-label="Trap" onkeydown="if (event.key === 'Tab') event.preventDefault()"></textarea>
     <textarea aria-label="Escape" onkeydown="if (event.key === 'Escape') this.free = true; if (event.key === 'Tab' && !this.free) event.preventDefault()"></textarea>
     <div style="position: relative"><button>Covered</button><div style="position: absolute; inset: -9px; background: silver"></div></div>
-    <button style="margin-left: 500px">Far</button>
+    <button style="margin-left: 500px">Far</button><div style="position: fixed; left: -300px; width: 200px"><button>Drawer</button></div>
     <button id="mouse" onkeydown="event.preventDefault()" onclick="loose.hidden = false">Loose</button>
     <button id="native" onclick="lost.showModal()">Lost</button>
     <div id="loose" class="modal" role="dialog" aria-modal="true" aria-label="Loose dialog" hidden><button>Inside</button></div>
@@ -560,12 +621,12 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     }, opener: page => button(page, 'Delete contact'), dialog: page => dialog(page, 'Delete contact')},
   ])
 
-  await part('Calendar', async () => {
+  await part('Calendar', tab, async () => {
     const event = page => page.locator('.calendar button.event').filter({hasText: title}).first()
     await tab.goto(base('calendar'))
     await button(tab, 'New event').first().click()
-    const editor = tab.getByRole('dialog', {name: 'New event'})
-    await editor.getByLabel('Title', {exact: true}).fill(title)
+    const editor = tab.getByRole('dialog', {name: 'Quick event'})
+    await editor.getByLabel('Title').fill(title)
     await editor.getByRole('button', {name: 'Save', exact: true}).click()
     await editor.waitFor({state: 'hidden'})
     await visit(tab, 'Calendar', [
@@ -576,7 +637,7 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
     ])
   })
 
-  await part('Mail', async () => {
+  await part('Mail', tab, async () => {
     // The mailbox that the members phase connected receives a message from itself.
     const message = page => page.locator('.mail-row').filter({hasText: title}).first()
     const newMessage = page => button(page, 'New message')
@@ -601,7 +662,9 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
         await library('mail', message)(page)
         await message(page).click()
         await page.getByRole('heading', {name: title, exact: true}).waitFor()
-        await page.locator('.mail-body').first().waitFor()
+        await page.locator('.mail-body').first().waitFor({timeout: 60000}).catch(async error => {
+          throw Error('the message did not open: ' + (await page.locator('.mail-reader').innerText().catch(() => 'no reader')).slice(0, 600) + '\n' + error)
+        })
       }},
       {view: 'compose', open: library('mail', message), opener: newMessage, dialog: page => dialog(page, 'New message'), modal: false},
       {view: 'shortcuts dialog', open: library('mail', message), opener: page => button(page, 'Keyboard shortcuts'),
@@ -661,7 +724,7 @@ export async function accessibility({browser, context, tab, signIn, api, origin,
   await setTheme(tab, 'system')
 
   // ---- The Administrative Shell ----
-  await part('Administrative Shell', async () => {
+  await part('Administrative Shell', null, async () => {
     const administrator = JSON.parse(await readFile('/state/account.json', 'utf8'))
     const shellContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: wide, reducedMotion: 'reduce'})
     try {
