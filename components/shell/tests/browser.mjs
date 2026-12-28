@@ -2317,8 +2317,18 @@ try {
     }, {times:1})
     await save.click()
     await page.getByText(/Could not confirm the change/).waitFor()
-    const retry = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'PUT')
+    // The next answer is a 503 although the change is stored. The Shell sends the same request again by itself.
+    let unconfirmedKey
+    await page.route(origin + path, async route => {
+      unconfirmedKey = (await route.request().allHeaders())['idempotency-key']
+      assert.equal((await route.fetch()).status(), 200)
+      await route.fulfill({status:503})
+    }, {times:1})
+    const retry = page.waitForResponse(response => response.url().endsWith(path) && response.status() === 200 &&
+      response.request().method() === 'PUT').then(response => response.request())
     await save.click()
+    await retry
+    assert.equal(unconfirmedKey, firstKey)
     assert.ok(firstKey)
     assert.equal((await (await retry).allHeaders())['idempotency-key'], firstKey)
     await page.getByText('Server theme saved.').waitFor()
@@ -2356,8 +2366,15 @@ try {
     assert.equal(await profile.getByLabel('Allow individual palette and typography overrides').isDisabled(), true)
 
     const changed = {...result.appearance, branding:{...result.appearance.branding, name:'Other administrator'}}
-    assert.equal((await context.request.put(origin + path, {data:changed, headers:{
-      ...headers, 'If-Match':'"1"', 'Idempotency-Key':randomUUID()}})).status(), 200)
+    // The Gateway waits two seconds. A commit that takes longer on a busy disk gives 503 and may still succeed, so
+    // repeat the same request, as the Shell does. Its key keeps it one change.
+    const other = {data:changed, headers:{...headers, 'If-Match':'"1"', 'Idempotency-Key':randomUUID()}}
+    let written = await context.request.put(origin + path, other)
+    for (let attempt = 0; written.status() === 503 && attempt < 5; attempt++) {
+      await page.waitForTimeout(500)
+      written = await context.request.put(origin + path, other)
+    }
+    assert.equal(written.status(), 200)
     await input.fill('Stale edit')
     await save.click()
     await page.getByText(/Another administrator changed/).waitFor()

@@ -7,6 +7,7 @@
   import ThemeFields from './ThemeFields.svelte'
   import AppearancePolicy from './AppearancePolicy.svelte'
   import {watchAppearance, type EffectiveAppearance} from './appearance-policy'
+  import {confirmedWrite, unconfirmed} from './confirmed-write'
   let {organization, label, revision = $bindable(), onsaved}: {
     organization:string; label:string; revision:number | null; onsaved:(previous:number, next:number)=>void
   } = $props()
@@ -80,8 +81,9 @@
     if (!attempt || attempt.body !== body) attempt = {body,revision,id:crypto.randomUUID()}
     busy = true
     try {
-      const result = await request<{revision:number}>(path, {method:'PUT', headers:{'X-FP-Organization':org,
-        'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal})
+      const command = {method:'PUT', headers:{'X-FP-Organization':org,
+        'If-Match':'"' + attempt.revision + '"','Idempotency-Key':attempt.id}, body, signal}
+      const result = await confirmedWrite(() => request<{revision:number}>(path, command), signal)
       if (signal.aborted) return
       onsaved(attempt.revision, result.revision)
       revision = result.revision
@@ -93,7 +95,8 @@
         attempt = undefined
         await load(org,signal)
         if (!signal.aborted) error = `The ${subject} changed. Review the current appearance before saving.`
-      } else error = `The ${subject} appearance could not be saved.`
+      } else error = unconfirmed(failure) ? 'Could not confirm the change. Save again to check the result.'
+        : `The ${subject} appearance could not be saved.`
     } finally { if (!signal.aborted) busy = false }
   }
 </script>
