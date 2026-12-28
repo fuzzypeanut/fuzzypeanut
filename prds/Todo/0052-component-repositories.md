@@ -364,6 +364,8 @@ What each repository's own CI proves against its pinned platform. ARM64 waits fo
 
 The `install` job installs the platform with its own installer, adds the repository's test-signed release as a source, and installs it in the Administrative Shell. The platform's Registry admits it and its controller activates it. The job then checks the application through the Gateway and in Chromium. It passed on `main` for Files `bf5b64c`, Contacts `29eb1e7`, Calendar `a6c913a` and Mail `c1550b9`.
 
-The three Office repositories share one such job, in `plugin-candidate.yml` and `tools/distribution/install-plugin.sh`. It passed in the pull requests above; it reaches their `main` when those merge.
+The three Office repositories share one such job, in `plugin-candidate.yml` and `tools/distribution/install-plugin.sh`. Those pull requests are merged, and the job also passed on `main` for Documents `935b71d`, Spreadsheets `4b542a1` and Presentations `8705e6a`.
+
+**Provisional, for the owner:** `fp-auth` is not a Registry package, so Registry admission and controller reconcile do not apply to it. Its R-4 check is the installer path it really uses: an `Install` workflow in its own repository runs the pinned platform's installer with that commit's `fp-auth`, then enrolls, signs in, opens every application and recovers the administrator in Chromium. That workflow is written on the `fp-auth` branch `finish/0052-provider-install` and has not run yet, so R-4 stays open for `fp-auth`.
 
 This repository's installer and qualification workflows install the pinned applications and `fp-auth` and sign in through Chromium. That covers the combination, not R-4, which asks each repository to prove it.

@@ -28,9 +28,9 @@ for app in contacts calendar mail files documents spreadsheets presentations fp-
     override=${app^^}
     unset "FP_COMPONENT_DIR_${override//-/_}"
     directory=$(component_source "$app")
-    # Tests and qualification fixtures may use org.example; applied migrations are immutable; *.md records history.
+    # Tests (test_*.py too, such as Mail's tools/test_release.py) and qualification fixtures may use org.example; applied migrations are immutable; *.md records history.
     scan "$directory" --exclude-dir=tests --exclude-dir=qualification --exclude-dir=migrations \
-        --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=target --exclude='*.md'
+        --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=target --exclude='*.md' --exclude='test_*.py'
 done
 scan contracts/capabilities tools/distribution/verify-packages.sh tools/installer/configure.py tools/installer/publish.py \
     tools/installer/bundle.py tools/installer/plan.py
