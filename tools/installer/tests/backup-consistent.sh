@@ -407,7 +407,7 @@ if grep -q '^unpause_writers' "$installer/suite.sh"; then
     ((left <= recorded + 1)) || broken "$left contents were restored for $recorded records: deletions were not"
 fi
 pass 'the restored databases and storage belong together, although every service wrote all the time'
-tar tzf "$work/backup/installation.tar.gz" | sort | tr '\n' ' ' | grep -q 'runtime/key runtime/packages/ runtime/packages/0123' ||
+tar tzf "$work/backup/installation.tar.gz" | sort | tr '\n' ' ' | grep 'runtime/key runtime/packages/ runtime/packages/0123' >/dev/null ||
     broken 'the installation archive is not complete'
 if [[ $target == compose ]]; then docker logs "$project-postgres" >"$work/postgres" 2>&1
 else kubectl -n fuzzypeanut-system logs postgres-0 >"$work/postgres"; fi
