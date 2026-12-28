@@ -787,6 +787,24 @@ pub(crate) fn kubernetes_database_url(plugin: &str) -> Result<String> {
     Ok(Provisioner::load()?.url(&names.runtime, &derived_runtime_password(plugin)?, &names.database, None))
 }
 
+/// Compose: writes `databaseUrl` again when the workload has no settings. Provisioning wrote it before the first start,
+/// but a cleanup removes it with the rest of the bundle, and starting the installed plugin again runs no provisioning.
+pub(crate) async fn restore_database_url(adapter: &Adapter, bundle: &Path, identity: &str, plugin: &str) -> Result<()> {
+    match fs::symlink_metadata(bundle.join("application.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // Present settings are used as they are; workload enrollment refuses an unreadable file.
+        _ => return Ok(()),
+    }
+    let names = names(plugin);
+    let root = input_root().map_err(|_| DATABASE_FAILED)?;
+    // A new password would not be the one that the database role has.
+    if fs::symlink_metadata(credential_directory(&root, &names).join("runtime-password")).is_err() {
+        return Err(DATABASE_FAILED);
+    }
+    let url = Provisioner::load()?.url(&names.runtime, &runtime_password(&root, &names)?, &names.database, None);
+    deliver_database_url(adapter, identity, &url).await
+}
+
 /// Writes `databaseUrl` into the fence's `application.json`.
 ///
 /// Compose: the bundle file is replaced atomically, keeping every other field. Kubernetes: the controller cannot
