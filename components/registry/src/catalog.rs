@@ -716,11 +716,12 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         }
         ["trust", expected, path] => change_trust(&db, generation(expected)?, crate::read_json(path)?, false).await,
         ["trust", "0", path, "--resume"] => change_trust(&db, 0, crate::read_json(path)?, true).await,
-        // The generation `trust` expects, for an installer that changes trust after installation (PRD 0040 R-11).
+        // The generation `trust` expects and the trust it replaces, public keys only, for an installer that changes trust
+        // after installation (PRD 0040 R-11) and keeps what an administrator changed in the Shell (PRD 0095 R-17).
         ["trust-generation"] => {
-            let generation: i64 = sqlx::query_scalar("SELECT generation FROM registry_authority WHERE singleton")
+            let (generation, trust): (i64, Value) = sqlx::query_as("SELECT generation,trust FROM registry_authority WHERE singleton")
                 .fetch_one(&db).await.map_err(unavailable)?;
-            Ok(json!({"trustGeneration": generation}))
+            Ok(json!({"trustGeneration": generation, "trust": trust}))
         }
         ["stage", manifest, blobs, arch] => {
             let manifest = crate::validate(&crate::validator()?, manifest)?;

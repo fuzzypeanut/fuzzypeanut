@@ -407,10 +407,15 @@ release_py() {
         "$python_image" python -B /release.py "$@"
 }
 
-# The digest of the Registry trust file release_py trust writes (root-owned, so read in a container).
-trust_digest() {
-    docker run --rm --network none -v "$FP_SECRETS_DIR/operator:/operator:ro" "$python_image" \
-        sh -c 'sha256sum /operator/publisher-trust.json 2>/dev/null || true'
+# Brings the Registry's publisher trust to this release's committed keys in one of two steps, for update (PRD 0095
+# R-17): `add` trusts them beside the ones the installation trusts already, and `revoke`, once nothing runs that an
+# old key signed, revokes the ones this release no longer commits. Does nothing when the trust is already so.
+release_trust() {
+    local current next
+    current=$(registry trust-generation)
+    next=$(release_py "trust-$1" "$(jq -ce .trust <<<"$current")")
+    [[ "$(jq -cS . <<<"$next")" != "$(jq -cS .trust <<<"$current")" ]] || return 0
+    registry trust "$(jq -er .trustGeneration <<<"$current")" /bootstrap/publisher-trust.json >/dev/null
 }
 
 # Writes publisher-N.pem in DIRECTORY for every publisher key this installer commits, the signing key first: during a

@@ -1185,7 +1185,14 @@ update() {
         say 'Upgrading applications whose signed release changed'
         changed=()
         for app in "${apps[@]}"; do
-            [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || changed+=("$app")
+            [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || { changed+=("$app"); continue; }
+            [[ "$fp_source" == release ]] || continue
+            # The same version must be the same signed package: one signed with a key this release drops would be
+            # withdrawn. An application that is disabled or withdrawn already has no execution to compare.
+            { read -r fence; read -r _; read -r request; } <"$state/workload-$app"
+            running=$(registry inspect-execution "$FP_ORGANIZATION" "$request" "$fence" 2>/dev/null | jq -r .candidate) || continue
+            [[ "$running" == "$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$home/verified-plan/plan.json")" ]] ||
+                fail "$app $(source_version "$app"): the new release pins another package under the installed version."
         done
         if (( ${#changed[@]} )); then
             replacements=$(replacement_plan "${changed[@]}")
@@ -1194,13 +1201,9 @@ update() {
         # A new index key (R-11, docs/release-keys.md) re-signs the index and is configured for the source here.
         index_fingerprint
         if [[ "$fp_source" == release ]]; then
-            # The new release's committed publisher keys (R-11): each is trusted, and a key it no longer commits is
-            # revoked in the Registry.
-            trust_before=$(trust_digest)
-            release_py trust
-            if [[ "$(trust_digest)" != "$trust_before" ]]; then
-                registry trust "$(registry trust-generation | jq -er .trustGeneration)" /bootstrap/publisher-trust.json >/dev/null
-            fi
+            # The new release's committed publisher keys (R-11) are trusted beside the old ones, which signed the
+            # applications that still run. Revoking a key withdraws everything it signed at once.
+            release_trust add
             release_py source "$(id -u)" "$(architecture)"
             release_py approvals "$(id -u)"
         else
@@ -1209,6 +1212,8 @@ update() {
         secure_sources
         configure_source
         if (( ${#changed[@]} )); then replace_applications "$replacements"; fi
+        # Only now does nothing depend on a key that the new release no longer commits.
+        [[ "$fp_source" != release ]] || release_trust revoke
         rm -f "$state/directory"
         directory
     )

@@ -66,6 +66,8 @@ jobs:
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /repo/tools/distribution/tests/channels.py
           bash tools/installer/tests/release-channel.sh
+          # PRD 0095 R-17: update revokes a dropped publisher key only after it replaced what the key signed.
+          bash tools/installer/tests/trust-order.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \

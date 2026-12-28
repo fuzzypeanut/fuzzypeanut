@@ -162,7 +162,14 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
             "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py fill /work/official-test.json \
             /work/test-keys/publisher/publisher.key /work/test-keys/index/index.key
-          jq '.source.url = "https://localhost:9443/release/"' "$RUNNER_TEMP/official-test.json" >"$RUNNER_TEMP/official.json"
+          jq '.source.url = "https://localhost:9443/release/"' "$RUNNER_TEMP/official-test.json" >"$RUNNER_TEMP/official-rotation.json"
+          # This release also trusts a second key, with which the later release of the update test is signed (R-11).
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/test-keys:/keys" "$PYTHON_IMAGE" sh -ec '
+            umask 077; mkdir /keys/overlap; openssl genpkey -algorithm ED25519 -out /keys/overlap/publisher.key'
+          cp "$RUNNER_TEMP/official-rotation.json" "$RUNNER_TEMP/official.json"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
+            "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py add-publisher /work/official.json \
+            /work/test-keys/overlap/publisher.key org.fuzzypeanut.test-overlap
       - name: Stage the release (dry-run)
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
@@ -229,7 +236,7 @@ jobs:
       - name: Rotate and revoke the release keys (test-only keys)
         run: |
           bash tools/distribution/tests/key-rotation.sh "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/release" \
-            "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/test-keys" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/rotation"
+            "$RUNNER_TEMP/official-rotation.json" "$RUNNER_TEMP/test-keys" "$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/rotation"
           cat "$RUNNER_TEMP/rotation/key-rotation.txt" >>"$GITHUB_STEP_SUMMARY"
       - name: Run the released install.sh from a local HTTPS copy, and refuse a tampered bundle
         run: |
@@ -274,16 +281,23 @@ jobs:
           FP_PLAIN_HTTP: '1'
         run: |
           rm -rf "$RUNNER_TEMP/release/layouts" "$RUNNER_TEMP"/rotation/*/layouts
-          # The later release commits a second, overlap publisher key (R-11), which the update must make the Registry
-          # trust (A-50); its signing key is unchanged, so the earlier installer verifies it.
+          # The later release is signed with the overlap key, which the earlier installer trusts. It commits a further
+          # key, which the update must make the Registry trust (A-50), and drops the earlier release's signing key,
+          # which the update must revoke only after it replaced the applications that key signed (PRD 0095 R-17).
           docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/test-keys:/keys" "$PYTHON_IMAGE" sh -ec '
-            umask 077; mkdir -p /keys/overlap; openssl genpkey -algorithm ED25519 -out /keys/overlap/publisher.key'
+            umask 077; mkdir -p /keys/next /keys/later/publisher /keys/later/index
+            openssl genpkey -algorithm ED25519 -out /keys/next/publisher.key
+            cp /keys/overlap/publisher.key /keys/later/publisher/; cp /keys/index/index.key /keys/later/index/'
           cp "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/official-later.json"
-          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
-            "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py add-publisher /work/official-later.json \
-            /work/test-keys/overlap/publisher.key org.fuzzypeanut.test-overlap
+          keytool() {
+            docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work" \
+              "$PYTHON_IMAGE" python -B /repo/tools/distribution/release-keys.py "$1" /work/official-later.json "${@:2}"
+          }
+          keytool sign-with org.fuzzypeanut.test-overlap
+          keytool remove-publisher "$(jq -r .publisher.keyId "$RUNNER_TEMP/official.json")"
+          keytool add-publisher /work/test-keys/next/publisher.key org.fuzzypeanut.test-next
           later=$((GITHUB_RUN_NUMBER + 2))
-          bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official-later.json" "$RUNNER_TEMP/later"
+          FP_RELEASE_KEYS=$FP_RELEASE_KEYS/later bash tools/distribution/release.sh stage "$RUNNER_TEMP/artifacts" "$later" "$RUNNER_TEMP/official-later.json" "$RUNNER_TEMP/later"
           rm -rf "$RUNNER_TEMP/later/layouts"
           bash tools/distribution/release.sh publish "$RUNNER_TEMP/later" localhost:5001/fuzzypeanut
           [[ "$(jq -r .version "$RUNNER_TEMP/later/site/suite.json")" == "0.1.0-dev.$later" ]]
@@ -296,6 +310,10 @@ jobs:
             "$fixtures/update/suite.json" >"$fixtures/update-other-installer/suite.json"
           bash tools/distribution/sign-suite-candidate.sh "$fixtures/update-other-installer/suite.json" \
             "$FP_RELEASE_KEYS/publisher/publisher.key" >"$fixtures/update-other-installer/suite.sig"
+          # The earlier release signed with a key the later installer trusts, so that only its version refuses it.
+          cp -r "$RUNNER_TEMP/release/site" "$fixtures/update-older"
+          bash tools/distribution/sign-suite-candidate.sh "$fixtures/update-older/suite.json" \
+            "$FP_RELEASE_KEYS/overlap/publisher.key" >"$fixtures/update-older/suite.sig"
           df -h "$RUNNER_TEMP"
       # Test fixtures for release-install (A-28): the release tree, a suite.json changed by one byte, one correctly
       # signed with the test publisher key but naming another installer, the index signed by another key, and an index

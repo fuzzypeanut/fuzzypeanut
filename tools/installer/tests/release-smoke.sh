@@ -10,8 +10,9 @@
 #   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/,
 #                        other-index/, other-channel/, other-source/ (A-28, A-33; only the dry-run has the test key that signs other-installer) and
 #                        revoked-version/, an index that revokes the pinned versions (A-45, PRD 0040 R-11)
-#   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release), update-tampered/ and
-#                        update-other-installer/: update, its refusals and rollback (A-50 to A-52; pull requests)
+#   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release, signed with the other key this one
+#                        trusts and no longer committing this one's), update-tampered/, update-other-installer/ and
+#                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests)
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
@@ -278,7 +279,7 @@ online
 pass "A-14 / A-29$(on_helm ' / A-34') ($target): with container egress rejected, stop, start, backup and restore succeeded with no image pulled, and the applications open"
 
 # A-50 to A-53 (pull requests): update to a later release and roll back. FP_TEST_UPDATE serves update/ (the later
-# release), update-tampered/ and update-other-installer/.
+# release), update-tampered/, update-other-installer/ and update-older/.
 if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     project=${FP_PROJECT:-fuzzypeanut}
     # Every container and volume of the installation with its identity and start time, as in upgrade.sh; on Helm also
@@ -331,6 +332,15 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         [[ "$(snapshot)" == "$before" && ! -e "$FP_HOME/update-in-progress" ]] ||
             { echo "the refused update from $tree changed the installation" >&2; exit 1; }
     }
+    registry_sql() {
+        local command='PGPASSWORD="$(cat /run/fp/admin-password)" psql -X -U postgres -d fp_registry -v ON_ERROR_STOP=1 -Atc "$1"'
+        if [[ "$target" == helm ]]; then
+            kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c "$command" sh "$1"
+        else
+            docker exec "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+                --filter label=com.docker.compose.service=postgres)" sh -c "$command" sh "$1"
+        fi
+    }
     later_url=${FP_TEST_UPDATE}update/
     later=$(curl -fsS "${later_url}suite.json" | jq -er .version)
     later_installer=$(dirname "$installer")/$later
@@ -357,6 +367,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     pass "A-52 ($target): update refused a tampered suite.json of $later and one naming another installer, unpacking nothing and changing nothing"
 
     started=$(date +%s)
+    journal=$(registry_sql 'SELECT max(id) FROM registry_journal')
     # This dry-run update reuses the image digests. The old tag keeps the correct
     # digest available even when the next tag happens to point at a different image.
     docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$later"
@@ -374,8 +385,20 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         [[ "$pinned" != "$(grep "^$app " "$work/versions-before" | cut -d' ' -f2)" ]] || { echo "$app was not updated" >&2; exit 1; }
     done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json")
     later_suite=$later_installer/tools/installer/suite.sh
-    # The later release commits an overlap publisher key in the pull-request dry-run (R-11); the update trusts it.
+    # The later release commits a further publisher key and drops the one that signed the installed release (R-11).
     trusts_keys_of "$later_installer"
+    # PRD 0095 R-17: the Registry trusted the new key before the first application was withdrawn, and revoked the old one
+    # only after the last was active again.
+    order=$(registry_sql "SELECT string_agg(action, ' ' ORDER BY id) FROM registry_journal
+        WHERE id > $journal AND action IN ('trust', 'uninstall-retained')")
+    [[ "$order" == "trust$(printf ' uninstall-retained%.0s' {1..7}) trust" ]] ||
+        { echo "the publisher keys changed in the wrong order: $order" >&2; exit 1; }
+    [[ "$(registry_sql "SELECT (SELECT max(recorded_at) FROM registry_journal WHERE action='trust') > max(activated_at) AND count(*) >= 7
+        FROM registry_runtime_activation")" == t ]] || { echo 'a publisher key was revoked before every application was active' >&2; exit 1; }
+    dropped=$(jq -r .publisher.keyId "$installer/tools/installer/official-release.json")
+    [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked ]] ||
+        { echo "the dropped publisher key $dropped is not revoked" >&2; exit 1; }
+    pass "PRD 0095 A-12 ($target): update trusted the new publisher key first, replaced all seven applications, and only then revoked $dropped, which signed the installed release"
     suite=$later_suite
     healthy
     browser signin
@@ -384,7 +407,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     pass "A-50 ($target): update from $version to $later in $(( $(date +%s) - started )) s handed over to $later's verified installer, which runs every platform image by $later's suite.json digest and each application at its pinned version, building nothing; the Registry trusts exactly its committed publisher keys, the added overlap key included; the seeded data is intact and the seven applications open"
     FP_RELEASE_URL=$later_url bash "$later_suite" update >"$work/update-again.out"
     grep -q "Already up to date ($later)" "$work/update-again.out"
-    update_refused "$url" "$url offers release $version, older than the installed $later" "$later_suite"
+    update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$later_suite"
     runs_release "$later"
     pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
 

@@ -104,7 +104,8 @@ An installation configures its source with exactly one index key fingerprint, so
 `suite.sh update` of an installation made from a published release (PRD 0040 increment 7) takes part in each step:
 
 - it verifies the newer release with any publisher key its installer commits, not only the signing key, so that step 2 of a rotation can be followed by update;
-- the newer release's installer applies its `release.py trust` to the Registry, through `catalog trust`, so that keys the new release no longer commits become revoked;
+- the newer release's installer applies its committed keys (`release_trust`) to the Registry, through `catalog trust`, in two steps: before it replaces the applications it trusts the new keys beside the old ones, and only after the last replacement it revokes the keys the new release no longer commits (PRD 0095 R-17). A failure in between is rolled back to the trust from before the update. Keys that an administrator trusted for another namespace in the Administrative Shell stay as they are;
+- it refuses a release that pins another signed package under an application version that is already installed;
 - it runs the shared `index_fingerprint` and `configure_source` steps, so that a new index key reaches the platform.
 
-Its pull-request qualification (PRD 0040 A-50) updates to a release that commits an added overlap key and checks that the Registry's trust then holds exactly that release's keys. The checkout's `suite.sh update` runs the same index-key steps, and its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).
+Its pull-request qualification (PRD 0040 A-50) updates to a release that is signed with the overlap key, commits a further key and drops the installed release's signing key. It checks the order in the Registry's journal, and that the Registry's trust then holds exactly that release's keys. The checkout's `suite.sh update` runs the same index-key steps, and its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).
