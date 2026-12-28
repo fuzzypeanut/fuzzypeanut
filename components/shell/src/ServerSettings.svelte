@@ -16,13 +16,16 @@
   let error = $state('')
   let notice = $state('')
   let lifecycle: AbortController
-  let attempt: {body: string; revision: number; id: string; open?: boolean} | undefined
+  let attempt: {body: string; revision: number; id: string} | undefined
+  // An earlier save may be stored, so a conflict need not come from another administrator. Loading the settings answers it.
+  let unconfirmed = false
 
   function display(result: appearance.ServerAppearance) {
     current = result
     draft = structuredClone(result.appearance?.branding ?? defaultTheme)
     allowOverrides = result.appearance?.allowOverrides ?? true
     attempt = undefined
+    unconfirmed = false
   }
 
   function denied(failure: unknown) {
@@ -70,14 +73,14 @@
     try {
       const command = {organization: org, body, ifMatch: '"' + attempt.revision + '"', idempotencyKey: attempt.id}
       const result = await confirmedWrite(() => appearance.updateServerAppearance(command, {signal}), signal,
-        {open: attempt.open})
+        {open: unconfirmed})
       if (signal.aborted) return
       display(result)
       notice = clear ? 'Server theme cleared.' : 'Server theme saved.'
     } catch (failure) {
       if (signal.aborted) return
       const open = failure instanceof UnconfirmedWrite
-      if (open) attempt.open = true
+      if (open) unconfirmed = true
       if (denied(failure)) {
         current = null
         error = (open ? 'Could not confirm the change. ' : '') + 'You need permission to manage server settings.'

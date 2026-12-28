@@ -2109,6 +2109,25 @@ try {
     await page.unroute(target)
     await workspaceSave.click()
     await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
+    // The change is stored, but no answer says so. The form is then edited: the conflict is with this very change.
+    let sent = 0
+    await page.route(target, async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      if (++sent === 1) assert.equal((await route.fetch()).status(), 200)
+      await route.fulfill({status:503})
+    })
+    await memberOverrides.uncheck()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Save again to check the result.').waitFor()
+    assert.equal(sent, 3)
+    await page.unroute(target)
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Could not confirm the change. Review the current appearance before saving.').waitFor()
+    assert.equal(await memberOverrides.isChecked(), false)
+    await memberOverrides.check()
+    await workspaceSave.click()
+    await workspace.getByText('Workspace appearance saved.',{exact:true}).waitFor()
     console.log('PASS an unconfirmed workspace appearance finds its own stored change and is never reported as failed or changed by others')
     assert.equal(await orgPage.count(), 0)
     const own = {organizations:['org-household'],organizationLabels:{'org-household':'Household Workspace'}}
