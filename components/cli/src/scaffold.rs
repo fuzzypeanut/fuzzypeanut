@@ -38,7 +38,7 @@ const YEAR_TAG: &str = "{% now 'utc', '%Y' %}";
 // 64 KiB in the largest file that is copied, 30 KiB in the largest that is rendered, and 70 tags.
 const MAX_ENTRIES: usize = 2000;
 const MAX_PATH: usize = 200;
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_TREE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_SOURCE: usize = 64 * 1024;
 const MAX_RENDERED: usize = 256 * 1024;
@@ -62,15 +62,16 @@ fn unsupported<T>(reason: &str) -> Result<T> {
 
 /// Reads one regular file. A symbolic link could point outside the template.
 fn read(path: &Path) -> Result<(Vec<u8>, bool)> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_FILE_BYTES => match fs::read(path) {
-            Ok(bytes) => Ok((bytes, metadata.permissions().mode() & 0o111 != 0)),
-            Err(error) => refuse(format!("TEMPLATE_UNAVAILABLE: {} cannot be read: {error}", path.display())),
-        },
-        Ok(metadata) if metadata.is_file() => unsupported(&format!("{} is too large", path.display())),
-        Ok(_) => unsupported(&format!("{} is not a regular file", path.display())),
-        Err(error) => refuse(format!("TEMPLATE_UNAVAILABLE: {}: {error}", path.display())),
+    let unavailable = |error| vec![format!("TEMPLATE_UNAVAILABLE: {} cannot be read: {error}", path.display())];
+    let Some(file) = check::open(path).map_err(unavailable)? else {
+        return unsupported(&format!("{} is a symbolic link or not a regular file", path.display()));
+    };
+    let executable = file.metadata().map_err(unavailable)?.permissions().mode() & 0o111 != 0;
+    let bytes = check::read(&file, MAX_FILE_BYTES).map_err(unavailable)?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return unsupported(&format!("{} is too large", path.display()));
     }
+    Ok((bytes, executable))
 }
 
 /// A directory of the template itself. A symbolic link could lead outside, so it is refused.
@@ -161,17 +162,42 @@ fn year() -> Result<i64> {
 
 type Rendered<T> = std::result::Result<T, minijinja::Error>;
 
-/// A chain of filters can grow a value exponentially.
-fn bounded(value: String) -> Rendered<String> {
-    if value.len() <= MAX_VALUE {
-        return Ok(value);
+fn too_long() -> minijinja::Error {
+    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "a value is too long")
+}
+
+/// Every input of a filter goes through here first, so no filter works on a long value. That includes a value joined
+/// with `~`: a join has no hook of its own, but one tag has room for few answers, and each answer is bounded.
+fn text(value: &minijinja::Value) -> Rendered<&str> {
+    match value.as_str() {
+        Some(text) if text.len() <= MAX_VALUE => Ok(text),
+        Some(_) => Err(too_long()),
+        None => Err(minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "a filter needs text")),
     }
-    Err(minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, "a value is too long"))
+}
+
+/// A filter's result, at most a few times as long as its input. A chain of filters could grow it further.
+fn bounded(value: String) -> Rendered<String> {
+    if value.len() <= MAX_VALUE { Ok(value) } else { Err(too_long()) }
+}
+
+fn lower(value: &minijinja::Value) -> Rendered<String> {
+    bounded(text(value)?.to_lowercase())
+}
+
+/// The result can be as long as the product of the inputs, so its length is computed before it is built.
+fn replace(value: &minijinja::Value, from: &minijinja::Value, to: &minijinja::Value) -> Rendered<String> {
+    let (value, from, to) = (text(value)?, text(from)?, text(to)?);
+    let count = value.matches(from).count();
+    if value.len() - count * from.len() + count * to.len() > MAX_VALUE {
+        return Err(too_long());
+    }
+    Ok(value.replace(from, to))
 }
 
 /// Jinja2's filter: ASCII only, with the HTML characters escaped. MiniJinja's own leaves other characters as they are.
 fn tojson(value: &minijinja::Value) -> Rendered<minijinja::Value> {
-    let json = serde_json::to_string(value).map_err(|error| {
+    let json = serde_json::to_string(text(value)?).map_err(|error| {
         minijinja::Error::new(minijinja::ErrorKind::BadSerialization, error.to_string())
     })?;
     let mut escaped = String::with_capacity(json.len());
@@ -267,8 +293,14 @@ impl Renderer {
         environment.set_keep_trailing_newline(true);
         environment.set_fuel(Some(FUEL));
         environment.add_filter("tojson", tojson);
-        environment.add_filter("lower", |value: String| bounded(value.to_lowercase()));
-        environment.add_filter("replace", |value: String, from: String, to: String| bounded(value.replace(&from, &to)));
+        environment.add_filter("lower", lower);
+        environment.add_filter("replace", replace);
+        environment.set_formatter(|output, state, value| {
+            if value.as_str().is_some_and(|text| text.len() > MAX_VALUE) {
+                return Err(too_long());
+            }
+            minijinja::escape_formatter(output, state, value)
+        });
         Ok(Self { environment, year: year()?.to_string(), tags: Cell::new(0) })
     }
 
@@ -310,6 +342,9 @@ fn answers(questions: &Value, given: &[(&str, &str)], renderer: &Renderer) -> Re
         if value.chars().any(char::is_control) || ["{{", "{%", "{#"].iter().any(|open| value.contains(open)) {
             errors.push(format!("{name} must be one line of text without template expressions"));
         }
+        if value.len() > MAX_VALUE {
+            errors.push(format!("{name} must be at most {MAX_VALUE} bytes"));
+        }
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -333,6 +368,10 @@ fn answers(questions: &Value, given: &[(&str, &str)], renderer: &Renderer) -> Re
             }
             _ => return unsupported(&format!("cookiecutter.json does not ask for {name}")),
         };
+        // A given answer was checked above. Later defaults and every file can repeat this one.
+        if answer.len() > MAX_VALUE {
+            return unsupported(&format!("the default for {name} is too long"));
+        }
         answers.insert(name.to_owned(), answer);
     }
     let get = |name: &str| answers[name].as_str();
@@ -502,7 +541,16 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let answers = BTreeMap::from([("a".to_owned(), "x".repeat(10_000))]);
         assert!(renderer.render("file", "{{ cookiecutter.a|lower }}", &answers).is_ok());
-        for source in ["{{ cookiecutter.a|replace('x','xxx') }}".to_owned(), format!("{{{{ '\"'{} }}}}", "|tojson".repeat(30)),
+        // The product of the lengths, 100 MB, is never built.
+        for source in ["'x',cookiecutter.a", "'',cookiecutter.a", "'x',cookiecutter.a~cookiecutter.a", "'x','xxx'"] {
+            let source = format!("{{{{ cookiecutter.a|replace({source}) }}}}");
+            assert!(renderer.render("file", &source, &answers).unwrap_err()[0].contains("a value is too long"), "{source}");
+        }
+        for (source, expected) in [("'aXbX'|replace('X','--')", "a--b--"), ("'ab'|replace('','-')", "-a-b-"), ("'ab'|replace('b','')", "a")] {
+            assert_eq!(renderer.render("file", &format!("{{{{ {source} }}}}"), &answers).unwrap(), expected);
+        }
+        for source in ["{{ cookiecutter.a~cookiecutter.a }}".to_owned(), "{{ (cookiecutter.a~cookiecutter.a)|lower }}".to_owned(),
+            "{{ (cookiecutter.a~cookiecutter.a)|tojson }}".to_owned(), "{{ cookiecutter|tojson }}".to_owned(), format!("{{{{ '\"'{} }}}}", "|tojson".repeat(30)),
             "{{ cookiecutter.a }}".repeat(100), "{{ '' }}".repeat(1100)]
         {
             assert!(renderer.render("file", &source, &answers).is_err(), "{source}");

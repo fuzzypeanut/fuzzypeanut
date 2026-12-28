@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import stat
 import subprocess
@@ -66,7 +67,7 @@ empty.mkdir()
 for language in LANGUAGES:
     for answer in ("plugin_slug=Bad_Slug", "publisher=example", "plugin_slug=1abc", "github_owner=bad/owner",
                    "plugin_id=org.other.hello-world", "kind=library", "plugin_slug=../escape", "plugin_name=",
-                   "plugin_name=" + "x" * 101, "license=GPL-3.0-only", "colour=red", "description=two\nlines",
+                   "plugin_name=" + "x" * 101, "license=GPL-3.0-only", "colour=red", "description=" + "x" * 16385, "description=two\nlines",
                    "author={{ cookiecutter }}", 'plugin_name=a "quoted" name', "publisher=org." + "x" * 120):
         result = run(FP, "plugin", "new", "--template", TEMPLATES / language, "--into", empty, answer)
         assert result.returncode == 1 and result.stderr.startswith("error: "), (answer, result)
@@ -103,6 +104,23 @@ def readme(text):
     return lambda root, project: (project / "README.md").write_text(text)
 
 
+def growing(length, text, name=None):
+    """A long default that `text` repeats, in a file or in the default of the question `name`."""
+    def change(root, project):
+        questions(root, lambda value: value.update({"description": "a" * length, **({name: text} if name else {})}))
+        if not name:
+            (project / "README.md").write_text(text)
+    return change
+
+
+def limited():
+    """Too little for the products of lengths below: a filter that builds its result first aborts."""
+    resource.setrlimit(resource.RLIMIT_AS, (128 * 1024 * 1024,) * 2)
+
+
+REPLACE, EMPTY = ("{{ cookiecutter.description|replace(" + start + ",cookiecutter.description) }}" for start in ("'a'", "''"))
+
+
 for label, change, code in (
     ("a changed post hook", lambda root, project: append(root / "hooks/post_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
     ("a changed pre hook", lambda root, project: append(root / "hooks/pre_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
@@ -118,6 +136,14 @@ for label, change, code in (
     ("deep blocks", readme("{% if 1 %}" * 900 + "{% endif %}" * 900), "TEMPLATE_UNSUPPORTED"),
     ("a macro", readme("{% macro f() %}{{ f() }}{% endmacro %}{{ f() }}"), "TEMPLATE_UNSUPPORTED"),
     ("a value that grows", readme("{{ 'aa'" + "|replace('a','aaaaaa')" * 9 + " }}"), "TEMPLATE_UNSUPPORTED"),
+    ("a long default", growing(60000, REPLACE), "TEMPLATE_UNSUPPORTED"),
+    ("a long default used by a question", growing(60000, REPLACE, "author"), "TEMPLATE_UNSUPPORTED"),
+    ("a replacement that multiplies", growing(16000, REPLACE), "a value is too long"),
+    ("a replacement of nothing", growing(16000, EMPTY), "a value is too long"),
+    ("a question that multiplies", growing(16000, REPLACE, "author"), "a value is too long"),
+    ("a question that replaces nothing", growing(16000, EMPTY, "author"), "a value is too long"),
+    ("joined values", growing(16000, "{{ " + "~".join(["cookiecutter.description"] * 4) + " }}"), "a value is too long"),
+    ("a FIFO", lambda root, project: os.mkfifo(project / "pipe"), "TEMPLATE_UNSUPPORTED"),
     ("a large source", readme("x" * 70000), "TEMPLATE_UNSUPPORTED"),
     ("a large file", lambda root, project: (project / "compat/large").write_bytes(b"x" * 1100000), "TEMPLATE_UNSUPPORTED"),
     ("too many files", lambda root, project: [(project / f"compat/{index}").touch() for index in range(2001)], "TEMPLATE_UNSUPPORTED"),
@@ -128,7 +154,8 @@ for label, change, code in (
     ("a manifest the Registry refuses", lambda root, project: (project / "plugin.json").write_text("{}"), "INVALID_MANIFEST"),
     ("no manifest", lambda root, project: (project / "plugin.json").unlink(), "TEMPLATE_UNSUPPORTED"),
 ):
-    result = run(FP, "plugin", "new", "--template", template(change), "--into", empty)
+    result = subprocess.run([FP, "plugin", "new", "--template", template(change), "--into", empty], capture_output=True,
+                            text=True, timeout=60, preexec_fn=limited)
     assert result.returncode == 1 and code in result.stderr, (label, result)
     assert "root:" not in result.stderr and not list(empty.iterdir()), label
 passed("changed hooks, links, unknown questions and broken templates are refused and nothing is written")
@@ -280,6 +307,20 @@ def linked_parent(project):
 result = validate(nested, linked_parent)
 assert result.returncode == 1 and "contracts is a symbolic link" in result.stderr, result
 assert hashlib.sha256(b"OUTSIDE").hexdigest() not in result.stderr
+
+
+def linked_manifest(project):
+    outside = Path(tempfile.mkdtemp(dir=work)) / "other.json"
+    outside.write_text('{"token": "OUTSIDE", "schemaVersion": "OUTSIDE"}')
+    (project / "plugin.json").unlink()
+    (project / "plugin.json").symlink_to(outside)
+
+
+result = validate(base, linked_manifest)
+assert result.returncode == 1 and "MANIFEST_UNAVAILABLE" in result.stderr, result
+assert "OUTSIDE" not in result.stdout + result.stderr and "token" not in result.stderr, result
+result = validate(base, lambda project: ((project / contract.name).unlink(), os.mkfifo(project / contract.name)))
+assert result.returncode == 1 and "not a regular file" in result.stderr, result
 result = validate(base, lambda project: (project / contract.name).write_text(" " * 1100000))
 assert result.returncode == 0 and "larger than 1 MiB" in result.stderr, result
 result = validate(base, lambda project: (project / contract.name).write_text("openapi: 3.1.0"))
@@ -288,7 +329,7 @@ result = validate(change(base, ["settings"], None))
 assert result.returncode == 0 and "warning: the manifest has no settings list" in result.stderr, result
 result = validate(base)
 assert result.returncode == 0 and "note: /main.js is a build output" in result.stderr and result.stdout.startswith("accepted: org.example.hello-world 0.1.0")
-passed("changed, missing and linked contracts are refused; unfinished packages, YAML and missing settings are not")
+passed("changed, missing and linked contracts and a linked manifest are refused; unfinished packages, YAML and missing settings are not")
 
 point = {"id": base["id"] + ".item-actions", "version": "1.0.0", "contract": {"path": "/point.json", "digest": "sha256:" + "0" * 64}}
 hosted = change(base, ["registrations", "extensionPoints"], [point])

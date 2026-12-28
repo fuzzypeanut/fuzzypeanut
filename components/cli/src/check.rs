@@ -3,7 +3,13 @@
 use crate::{manifest::items, strict_json, validation, version};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io, io::Read, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Read, Seek},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
 
 const SDK_RELEASES: &str = include_str!(env!("FP_SDK_RELEASES"));
 const MAX_ERRORS: usize = 20;
@@ -102,36 +108,55 @@ pub fn manifest(bytes: &[u8]) -> Result<Value, Vec<String>> {
     Ok(value)
 }
 
-/// Finds a bound file below the plugin directory. `None` means that it does not exist. Every part of the path must be
+/// Opens a regular file. `None` means that the path is a symbolic link or not a regular file. The caller checks and
+/// reads this one open file, so what the path means later does not matter. Opening a FIFO does not wait.
+pub fn open(path: &Path) -> io::Result<Option<File>> {
+    match fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
+        Ok(file) => Ok(file.metadata()?.is_file().then_some(file)),
+        // A link, or a socket.
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENXIO)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Opens a bound file below the plugin directory. `None` means that it does not exist. Every part of the path must be
 /// real: a linked file or parent directory could lead outside the plugin.
-fn locate(root: &Path, path: &str) -> Result<Option<PathBuf>, String> {
+fn locate(root: &Path, path: &str) -> Result<Option<File>, String> {
     let mut file = root.to_owned();
     let mut parts = path.trim_start_matches('/').split('/').peekable();
     while let Some(part) = parts.next() {
         file.push(part);
-        let last = parts.peek().is_none();
+        if parts.peek().is_none() {
+            break;
+        }
         match fs::symlink_metadata(&file) {
-            Ok(metadata) if last && metadata.is_file() || !last && metadata.is_dir() => {}
+            Ok(metadata) if metadata.is_dir() => {}
             Ok(metadata) if metadata.is_symlink() => return Err(format!("{} is a symbolic link", file.display())),
-            Ok(_) if last => return Err(format!("{} is not a regular file", file.display())),
             Ok(_) => return Err(format!("{} is not a directory", file.display())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{} cannot be read: {error}", file.display())),
         }
     }
-    Ok(Some(file))
+    match open(&file) {
+        Ok(Some(file)) => Ok(Some(file)),
+        Ok(None) => Err(format!("{} is a symbolic link or not a regular file", file.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{} cannot be read: {error}", file.display())),
+    }
 }
 
-fn digest(path: &Path) -> io::Result<String> {
+fn digest(mut file: &File) -> io::Result<String> {
     let mut hash = Sha256::new();
-    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    file.rewind()?;
+    io::copy(&mut file, &mut hash)?;
     Ok(format!("sha256:{:x}", hash.finalize()))
 }
 
 /// At most one byte more than `limit`, so that the caller sees when a file is larger.
-fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+pub fn read(mut file: &File, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    file.rewind()?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -204,12 +229,15 @@ fn contracts(value: &Value, root: &Path, report: &mut Report) {
 pub fn plugin(path: &Path) -> Report {
     let mut report = Report::default();
     let file = if path.is_dir() { path.join("plugin.json") } else { path.to_owned() };
-    if !file.is_file() {
-        report.refusals.push(format!("MANIFEST_UNAVAILABLE: {} is not a file", file.display()));
-        return report;
-    }
-    let bytes = match read(&file, strict_json::MAX_BYTES) {
-        Ok(bytes) => bytes,
+    let bytes = match open(&file).and_then(|open| open.map(|open| read(&open, strict_json::MAX_BYTES)).transpose()) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            report.refusals.push(format!(
+                "MANIFEST_UNAVAILABLE: {} is a symbolic link or not a regular file",
+                file.display()
+            ));
+            return report;
+        }
         Err(error) => {
             report.refusals.push(format!("MANIFEST_UNAVAILABLE: {} cannot be read: {error}", file.display()));
             return report;
