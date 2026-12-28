@@ -52,8 +52,11 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False):
+def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
+            settings=True):
     def mutate(manifest):
+        if not settings:
+            del manifest["settings"]
         manifest["integrity"]["keyId"] = KEY_ID
         manifest["dependencies"] = list(dependencies)
         if provider:
@@ -257,7 +260,7 @@ write_index([notes, heavy, forged, withdrawn], serial=1, revoked={("org.example.
 s.catalog("source", "add", SOURCE, f"file://{s.SOURCES}/{SOURCE}/", s.FINGERPRINT)
 
 registry = subprocess.Popen([s.REGISTRY, "serve-handoff"], env=dict(s.ENVIRONMENT["runtime"],
-    FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose"),
+    FP_REGISTRY_LISTEN="127.0.0.1:8448", FP_REGISTRY_NATIVE_INSTALL_TARGET="compose", FP_REGISTRY_PACKAGE_ARCH="amd64"),
     stdout=open(WORK / "registry.log", "a"), stderr=subprocess.STDOUT)
 fetcher = s.Fetcher()
 fetcher.start()
@@ -669,6 +672,92 @@ try:
                 assert "permission denied" in str(failure), failure
                 db.rollback()
     print("PASS the runtime role cannot read source installations, sealed inputs, reviews or refreshes directly")
+    # PRD 0066 S-2: a package admitted before the Registry required a settings declaration keeps its whole life cycle,
+    # while no route admits another one without it.
+    legacy = package("org.example.legacy", "1.0.0", settings=False)
+    declaring = package("org.example.legacy", "1.1.0")
+    silent = package("org.example.legacy", "1.2.0", settings=False)
+    for item in (legacy, declaring, silent):
+        for hex_ in item.needed():
+            if not (s.STORE / hex_).exists():
+                (s.STORE / hex_).write_bytes(item.blobs[hex_])
+
+    def admit(item):
+        return post("catalog/admission", {"manifest": item.manifest_bytes.decode()}, "catalog-admission", ORG)
+
+    def admitted():
+        return {row[0] for row in sql("SELECT digest FROM registry_candidate UNION SELECT candidate FROM registry_admission")}
+    held = admitted()
+    undeclared = {"code": "SETTINGS_DECLARATION_REQUIRED"}
+    assert admit(silent) == (409, undeclared)
+    (WORK / "silent.json").write_bytes(silent.manifest_bytes)
+    s.catalog("stage", WORK / "silent.json", s.STORE, "amd64", error=undeclared["code"])
+    write_index([notes, notes2, heavy, forged, withdrawn, alpha, beta, reader, report, silent], serial=4,
+                revoked={("org.example.withdrawn", "1.0.0"), ("org.example.notes", "1.0.0")})
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.legacy"), "the fourth index", timeout=240)
+    assert review(silent) == (409, undeclared)
+    fetched = str(uuid.uuid4())
+    s.catalog("source-fetch", SOURCE, "org.example.legacy", silent.version, "amd64", fetched)
+    job = s.wait_job(SOURCE, "org.example.legacy", silent.version, fetched)
+    assert (job["state"], job["code"]) == ("refused", undeclared["code"]), job
+    assert admitted() == held
+    print("PASS a package without a settings declaration is refused by upload, command line, review and source fetch, "
+          "and nothing is stored")
+
+    # Store the candidate with the function an earlier Registry admitted it with. The verified workloads come from a
+    # probe that declares settings and names the same images.
+    probe = copy.deepcopy(legacy.manifest)
+    probe.update(version="0.9.0", settings=[])
+    del probe["integrity"]["signature"]
+    probe["integrity"]["signature"] = s.encoded(s.PUBLISHER.sign(s.canonical(probe)))
+    (WORK / "probe.json").write_text(json.dumps(probe))
+    verified = s.catalog("stage", WORK / "probe.json", s.STORE, "amd64")["candidate"]
+    assert sql("SELECT registry_stage_browser_package(%s,%s::uuid,k.issuer,k.key_id,k.public_key,a.generation,%s,'amd64',"
+               "'org.example.legacy','1.0.0',%s::jsonb,p.workloads) FROM registry_controller_key k, registry_authority a, "
+               "registry_candidate p WHERE k.issuer='fixture-install-admin' AND k.organization=%s AND p.digest=%s",
+               (ORG, ACTOR, legacy.candidate, json.dumps(legacy.manifest), ORG, verified)) == [("STAGED",)]
+
+    def run_change(operation, item, previous=None):
+        """Confirm OPERATION as the Shell does and activate it once the previous release's workload is removed."""
+        named = {} if operation == "install" else {"operation": operation}
+        status, view = post("catalog/install", named, "catalog-install", ORG)
+        assert status == 200, view
+        offered = next(entry for entry in view["packages"] if entry["candidate"] == item.candidate)
+        command = {"requestId": str(uuid.uuid4()), "candidate": item.candidate, "architecture": "amd64",
+                   "generation": view["generation"], "frontend": True,
+                   "grants": [permission["id"] for permission in offered["permissions"] if not permission["optional"]]}
+        reply = post("catalog/install", {**named, "change": command}, "catalog-install", ORG)
+        assert reply == (200, {"requestId": command["requestId"], "accepted": True}), (operation, reply)
+        if previous:
+            # TEST ADAPTER (not the deployment controller): the previous release's workload was removed.
+            sql("UPDATE registry_execution_observation SET state='cleaned' WHERE organization=%s AND request_id=%s",
+                (ORG, previous))
+        activate(command["requestId"])
+        assert sql("SELECT candidate FROM registry_eligible_activation WHERE organization=%s "
+                   "AND plugin='org.example.legacy'", (ORG,)) == [(item.candidate,)]
+        return command["requestId"]
+
+    def disable_legacy():
+        generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+        disabling = {"plugin": "org.example.legacy", "requestId": str(uuid.uuid4()), "generation": generation}
+        status, reply = post("catalog/administration", {"disable": disabling}, "catalog-admin", ORG)
+        assert status == 200, reply
+        assert not sql("SELECT 1 FROM registry_eligible_activation WHERE organization=%s "
+                       "AND plugin='org.example.legacy'", (ORG,))
+
+    running = run_change("install", legacy)
+    disable_legacy()
+    running = run_change("enable", legacy, running)
+    status, reply = admit(declaring)
+    assert status == 200 and reply["candidate"] == declaring.candidate, reply
+    running = run_change("upgrade", declaring, running)
+    running = run_change("rollback", legacy, running)
+    disable_legacy()
+    run_change("enable", legacy, running)
+    print("PASS a package admitted before settings declarations were required is installed, disabled, enabled, upgraded "
+          "to a declaring release and rolled back")
 finally:
     fetcher.stop()
     registry.terminate()

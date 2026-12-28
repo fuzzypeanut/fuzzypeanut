@@ -78,10 +78,11 @@ async fn change_trust(db: &PgPool, expected: i64, replacement: Value, resume_ini
     Ok(json!({"trustGeneration":next}))
 }
 
+/// Used for admission and again for every change to an admitted package, so a rule for new packages only (S-2 of
+/// PRD 0066, `check_settings`) belongs in the admission routes and not here.
 pub(crate) fn verify_stage(manifest: &Value, trust: Value, blobs: &str, arch: &str) -> Result<(String,String,Value)> {
     let digest = signature::verify(manifest.clone(), trust)?;
     version::check_sdks(manifest)?;
-    crate::manifest::check_settings(manifest)?;
     let workloads = tokio::task::block_in_place(|| artifact::verify(manifest, Path::new(blobs), arch))?;
     let mut release = semver::Version::parse(manifest["version"].as_str().ok_or("INVALID_MANIFEST")?)
         .map_err(|_| "INVALID_VERSION")?;
@@ -90,6 +91,7 @@ pub(crate) fn verify_stage(manifest: &Value, trust: Value, blobs: &str, arch: &s
 }
 
 async fn stage(db: &PgPool, manifest: Value, blobs: &str, arch: &str) -> Result<Value> {
+    crate::manifest::check_settings(&manifest)?;
     let (generation, trust): (i64, Value) = sqlx::query_as("SELECT generation,trust FROM registry_authority WHERE singleton")
         .fetch_one(db).await.map_err(unavailable)?;
     let (digest,version,workloads) = verify_stage(&manifest,trust,blobs,arch)?;

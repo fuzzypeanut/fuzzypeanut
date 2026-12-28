@@ -126,7 +126,7 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 | ID | Platform | Open |
 | --- | --- | --- |
 | S-1 | Schema, conformance fixtures and Registry tests | Applications declare their settings |
-| S-2 | The installer preflight refuses an omission with `--require-settings` | Refusal by default, once every first-party application has a declaration |
+| S-2 | The Registry refuses a new package without a declaration on every admission route. A package admitted earlier can still be enabled, upgraded and rolled back | Merge once Contacts declares its settings and the suite pins seven declaring releases |
 | S-3 | Contract, fixtures and generated SDK types | Applications run the fixtures. Removal of application configuration v1 follows S-2 |
 | S-4 | Core settings are stored and enforced in Authorization and Identity | Applications |
 | S-5 | Three separate grants, checked by Authorization and by the Gateway on every request | Applications check them in the service too |
@@ -145,7 +145,7 @@ Sharing a file, calendar or address book is a permission on that item and stays 
 
 - [Settings v1 combining rules and shared SDK vectors](../../contracts/settings/README.md) implement the pure three-level resolution part of S-12 and S-15. Application adoption and S-2 are separate acceptance gates; this PRD stays in `Todo/` until they are met.
 
-- S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption and the later S-2 omission refusal remain open.
+- S-1 declaration validation uses the [manifest schema](../../contracts/plugin-manifest.schema.json), [shared examples](../../contracts/fixtures/settings-declarations.json), structural checks in `contracts/conformance/validate.py` and Registry tests in `settings_declaration_tests`. Application adoption remains open. S-2 refuses an omission when a new package is admitted.
 
 - S-3, S-7 and S-12 use [shared override write checks](../../contracts/settings/README.md#checking-an-override-write) for declared scopes, inherited locks and resets. Application adoption and transactional enforcement remain open.
 
@@ -184,17 +184,18 @@ For S-7 and S-15, a member whose saved number falls outside a tightened range ca
 | --- | --- | --- |
 | Override lock | Only an explicitly declared level with a lower level can lock an override. An inherited lock remains visible to the last level. | Gateway checks organization and server documents, write requests and diagnostics. Shell checks stored and inherited drafts. |
 
-### Adoption preflight (S-2)
+### Refusal at admission (S-2)
 
 | Requirement | Acceptance | Verification |
 | --- | --- | --- |
-| Rehearse declaration enforcement on the signed suite | A strict preflight must fail on a missing declaration, accept an explicit empty array, and still check trust, signatures, SDK compatibility and artifacts. Ordinary installs remain compatible until all seven applications adopt settings. | Signed Registry conformance fixtures and the installer preflight option |
+| Refuse a new package without a declaration | Upload, command line, source review, source fetch and preflight refuse a missing declaration, store nothing, accept an explicit empty array, and still check trust, signatures, SDK compatibility and artifacts. | Signed Registry conformance fixtures; the source installation suite |
+| Keep packages admitted earlier | A stored package without a declaration can still be installed, disabled, enabled, upgraded to a declaring release and rolled back to. | The source installation suite |
 
 ### Local integration evidence and release gates
 
 | Requirements | Local evidence | Remaining verification |
 | --- | --- | --- |
-| S-1, S-2 | Registry validates declarations. To check a signed suite before rollout, append `--require-settings` to the normal `fp.sh preflight` command with a Registry image supporting the option. | The pinned Contacts release at `b7e5032` has no declaration. Rehearse all seven signed releases together before enforcing the check by default or retiring application configuration v1. |
+| S-1, S-2 | Registry validates declarations and refuses a new package without one with `SETTINGS_DECLARATION_REQUIRED`: upload, command line, source review and fetch, and `fp.sh preflight`. | The pinned Contacts release at `b7e5032` has no declaration. Install all seven signed releases together before merging the refusal or retiring application configuration v1. |
 | S-3 to S-5, S-11 | Gateway unit tests, Authorization service conformance, and Compose and Helm settings policy checks cover route permissions and organization isolation. The first installation administrator receives three separate grants. | Verify each application's storage and enforcement. Provision organization administrators with explicit organization and diagnosis grants. A role name alone confers no access. |
 | S-6 to S-9, S-13, S-14 | Signed Shell browser scenarios cover personal and managed settings, lock propagation, workspace changes, diagnostic recording and paginated member history. Audit service conformance checks ledger access. | Confirm the proposed S-9 scope with the owner before release. The inheritance preview reads saved server values. Verify the preview in the actual second-organization provisioning flow. |
 | S-10 | Applications own the read path for requests and background work. | Measure propagation within five seconds in each service, including background consumers. |
