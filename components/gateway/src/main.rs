@@ -699,11 +699,17 @@ const IDLE_LIMIT: Duration = Duration::from_secs(30);
 type Confirmed = watch::Sender<Option<Instant>>;
 
 impl Transfer {
+    /// Drops what the client has not received. A client that has the whole answer may already use the connection for
+    /// its next request.
+    fn reset(&self, confirmed: &Confirmed) {
+        if let Some(refusal) = self.refusal.as_ref().filter(|_| !confirmed.is_closed()) { refusal.reset(); }
+    }
+
     async fn renew(&mut self, confirmed: &Confirmed) -> Result<()> {
         self.confirmed = match recheck(self.confirmed, || self.authority.check(&self.binding)).await {
             Ok(next) => next,
             Err(ended) => {
-                if let Some(refusal) = &self.refusal { refusal.reset(); }
+                self.reset(confirmed);
                 return Err(ended);
             }
         };
@@ -738,7 +744,11 @@ impl Transfer {
                 biased;
                 _ = tokio::time::sleep_until(self.confirmed.due) => self.renew(confirmed).await?,
                 done = &mut client => return Ok(done),
-                _ = tokio::time::sleep_until(idle) => return Err(StatusCode::REQUEST_TIMEOUT),
+                _ = tokio::time::sleep_until(idle) => {
+                    // Nobody checks the authority after this, so the client must not go on reading.
+                    self.reset(confirmed);
+                    return Err(StatusCode::REQUEST_TIMEOUT);
+                }
             }
         }
     }
@@ -1232,6 +1242,62 @@ mod tests {
             let after: usize = arrivals.iter().filter(|(at, _)| *at > withdrawn).map(|(_, size)| size).sum();
             (arrivals.last().unwrap().0.saturating_duration_since(withdrawn), after, end)
         }).await.unwrap()
+    }
+
+    /// A download with a refusal that nobody has connected to a socket.
+    fn unconnected(upstream: reqwest::Body, valid: bool, delay: u64) -> (Body, connection::Refusal) {
+        let refusal = connection::Refusal::default();
+        let authority = Authority::Slow(Arc::new(AtomicBool::new(valid)), Arc::new(delay.into()));
+        (stream_body(Transfer { authority, binding: Value::Null, upstream: axum::http::Response::new(upstream).into(),
+            confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: Some(refusal.clone()),
+            _slots: Vec::new() }), refusal)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_is_reset_when_its_transfer_ends() {
+        let endless = stream::repeat_with(|| Ok::<_, io::Error>(Bytes::from_static(&[7; 1024])));
+        let (_body, refusal) = unconnected(reqwest::Body::wrap_stream(endless), true, 0);
+        tokio::time::sleep(IDLE_LIMIT - Duration::from_secs(1)).await;
+        assert!(!refusal.is_reset());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(refusal.is_reset());
+    }
+
+    /// The client has the whole first answer and sends its second request while a check of the first is still running.
+    #[tokio::test]
+    async fn a_late_refusal_leaves_the_next_request_of_the_connection_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let router = Router::new().fallback(|request: Request| async move {
+            let (parts, _) = request.into_parts();
+            if parts.uri.path() == "/second" {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                return Body::from("answered");
+            }
+            // The check begins after 1 s and refuses after 1.8 s.
+            let transfer = Transfer { authority: Authority::Slow(Arc::new(AtomicBool::new(false)), Arc::new(800.into())),
+                binding: Value::Null, upstream: axum::http::Response::new("whole").into(),
+                confirmed: Confirmation::new(Instant::now()), buffered: Bytes::new(), refusal: refusal(&parts), _slots: Vec::new() };
+            assert!(transfer.refusal.is_some());
+            let body = stream_body(transfer).into_data_stream();
+            // The end of the answer leaves after 1.3 s, like that of an answer that waited for its client.
+            Body::from_stream(stream::unfold((body, false), |(mut body, started)| async move {
+                if started { tokio::time::sleep(Duration::from_millis(1300)).await; }
+                body.next().await.map(|chunk| (chunk, (body, true)))
+            }))
+        });
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(axum_server::from_tcp(listener).unwrap().acceptor(connection::Connections).serve(router.into_make_service()));
+        let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut received = Vec::new();
+        for (path, end) in [("/first", "0\r\n\r\n"), ("/second", "answered")] {
+            client.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+            received.clear();
+            while !received.ends_with(end.as_bytes()) {
+                assert!(client.read_buf(&mut received).await.unwrap() > 0, "{path}: {}", String::from_utf8_lossy(&received));
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

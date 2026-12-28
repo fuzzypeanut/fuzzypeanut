@@ -31,7 +31,7 @@ The five seconds promise the following, counted from the commit of the withdrawa
 
 - **New requests** are checked one by one, so each request that begins after the commit is refused.
 - **Open downloads, uploads and streams** are checked again every second. The Gateway passes on nothing while a check is due or running. A check that had begun before the commit can still allow data for up to about two seconds after it.
-- **Short replies**, such as those for calendar and contacts devices, are collected within two seconds (at most 4 MiB) and then sent whole, without another check.
+- **Short replies**, such as those for calendar and contacts devices, are collected within two seconds (at most 4 MiB) and then sent whole, without another check. The same holds for the end of a longer answer once it is in the Gateway's buffers, up to a few hundred KiB. For a small file that can be the whole file.
 - **The end.** A refusal ends the transfer at once. When the checks get no answer, the transfer ends 4.5 seconds after the last successful check began.
 - **Data that waits in the Gateway** at that moment is dropped. Over HTTP/1.1 the connection is reset. Over HTTP/2, which shares a connection between responses, the kernel's queue of at most 128 KiB and small buffers in the Gateway can still be sent. A slow client can receive the last of them after the five seconds.
 - **Not covered:** data that has left the Gateway, in the network or on the person's device. A slow client can still read it later. No withdrawal takes back what a person has already received.

@@ -11,7 +11,7 @@ use std::{
     future::{Ready, ready},
     io,
     pin::Pin,
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, Once, atomic::{AtomicBool, Ordering}},
     task::{Context, Poll},
     time::Duration,
 };
@@ -29,7 +29,7 @@ struct State {
 }
 
 /// Ends one connection at once. Every request carries that of its connection as an extension.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Refusal(Arc<State>);
 
 impl Refusal {
@@ -38,6 +38,9 @@ impl Refusal {
         self.0.refused.store(true, Ordering::Release);
         self.0.task.wake();
     }
+
+    #[cfg(test)]
+    pub(crate) fn is_reset(&self) -> bool { self.0.refused.load(Ordering::Acquire) }
 }
 
 #[derive(Clone)]
@@ -51,8 +54,11 @@ impl<S> Accept<TcpStream, S> for Connections {
     fn accept(&self, stream: TcpStream, service: S) -> Self::Future {
         let state = Arc::new(State::default());
         let service = Extension(Refusal(state.clone())).layer(service);
-        ready(SockRef::from(&stream).set_tcp_notsent_lowat(UNSENT_LIMIT)
-            .map(|()| (Connection { stream, state }, service)))
+        if let Err(error) = SockRef::from(&stream).set_tcp_notsent_lowat(UNSENT_LIMIT) {
+            static REPORTED: Once = Once::new();
+            REPORTED.call_once(|| eprintln!("Gateway cannot limit the unsent data of a connection: {error}"));
+        }
+        ready(Ok((Connection { stream, state }, service)))
     }
 }
 
