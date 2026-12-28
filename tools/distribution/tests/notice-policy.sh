@@ -16,6 +16,8 @@ for expression in ("GPL-3.0-only", "MIT AND GPL-2.0-only", "SEE LICENSE IN LICEN
                    "UNLICENSED", "MPL-2.0", "(MIT AND (ISC AND AGPL-3.0-only))"):
     assert not satisfies(expression, accepted), expression
 print("license expression policy: ok")'
+docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" \
+    node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --test /tools/notices.test.mjs
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 if log=$(bash tools/distribution/notices.sh tools/distribution/tests/notice-policy seeded amd64 "$out" 2>&1); then

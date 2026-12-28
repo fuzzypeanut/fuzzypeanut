@@ -3,8 +3,8 @@
 Usage: python3 -I assemble.py --artifact NAME --policy about.toml INPUT OUTPUT
 
 INPUT holds what notices.sh collected. For a Rust binary: cargo-about.json, cargo-tree.txt, the Rust standard
-library notice and the musl package copyright. For a frontend bundle: npm-modules.json (the packages rendered into
-the bundle) and npm-licenses.json (license-checker-rseidelsohn output for exactly those packages).
+library notice and the musl package copyright. For a frontend bundle: npm-modules.json (vite-modules.mjs: the packages
+in the bundle with their license texts and the notices in their sources).
 OUTPUT receives LICENSE, NOTICE, THIRD-PARTY-NOTICES.txt, the toolchain notices and components.cdx.json, a
 CycloneDX inventory of the same third-party components for the image SBOM. For a frontend it also receives
 FRONTEND-NOTICES.txt, the notices of the module alone, which module-notices.py puts inside a signed package's module.
@@ -130,14 +130,13 @@ def rust(inputs, policy, errors):
     return components, texts, mpl, toolchain
 
 
-def standard_text(inputs, declared, manifest, accepted):
+def standard_text(inputs, declared, author, accepted):
     """The SPDX standard text of the accepted option of a package that ships no license file, with its author."""
     options = [o.strip("() ") for o in re.split(r"\s+OR\s+", declared)]
     chosen = next((o for o in options if o in accepted), None)
     source = inputs / "spdx" / f"{chosen}.json"
     if chosen is None or not source.is_file():
         return None
-    author = manifest.get("author")
     author = author.get("name") if isinstance(author, dict) else author
     return (f"The package ships no license file. It declares {declared} in package.json"
             + (f"; its author is {author}" if author else "") + f". The SPDX standard text of {chosen} follows.\n\n"
@@ -145,23 +144,12 @@ def standard_text(inputs, declared, manifest, accepted):
 
 
 def npm(inputs, policy, errors):
-    modules = json.loads((inputs / "npm-modules.json").read_text())
-    checked = json.loads((inputs / "npm-licenses.json").read_text())
-    components, grouped, notices, seen = [], {}, [], set()
-    for module in modules:
-        name, version = module["name"], module["version"]
+    components, grouped, comments = [], {}, []
+    for module in json.loads((inputs / "npm-modules.json").read_text()):
+        name, version, declared, text = module["name"], module["version"], module.get("license"), module["text"]
         key = f"{name}@{version}"
-        if key in seen:
-            continue
-        seen.add(key)
-        manifest = json.loads((Path(module["path"]) / "package.json").read_text())
-        declared = manifest.get("license")
         if isinstance(declared, dict):
             declared = declared.get("type")
-        found = checked.get(key, {})
-        if not declared:
-            guess = found.get("licenses")
-            declared = guess if isinstance(guess, str) and not guess.endswith("*") and guess != "UNKNOWN" else None
         if not declared:
             errors.append(f"npm package {key} declares no license")
             continue
@@ -173,11 +161,9 @@ def npm(inputs, policy, errors):
         if not approved:
             errors.append(f"npm package {key} is licensed {declared}, which is outside the approved policy")
             continue
-        license_file = found.get("licenseFile")
-        if license_file and not Path(license_file).name.lower().startswith("readme"):
-            text = Path(license_file).read_text(errors="replace")
-        else:
-            text = standard_text(inputs, declared, manifest, policy["accepted"])
+        if not text:
+            author = json.loads((Path(module["path"]) / "package.json").read_text()).get("author")
+            text = standard_text(inputs, declared, author, policy["accepted"])
             if text is None:
                 errors.append(f"npm package {key} ({declared}) ships no license file")
                 continue
@@ -188,11 +174,11 @@ def npm(inputs, policy, errors):
         grouped.setdefault(text.strip(), (set(), []))
         grouped[text.strip()][0].add(declared)
         grouped[text.strip()][1].append(f"{name} {version}")
-        for notice in notice_files(module["path"]):
-            notices.append(section(f"NOTICE of {name} {version} ({notice.name})", [f"{name} {version}"],
-                                   notice.read_text(errors="replace")))
+        if module["comments"]:
+            comments.append(section(f"Notices in the source of {name} {version}", [f"{name} {version}"],
+                                    "\n\n".join(module["comments"])))
     texts = [section(" / ".join(sorted(names)), sorted(users), text) for text, (names, users) in grouped.items()]
-    return components, texts + notices
+    return components, texts + comments
 
 
 def main():
