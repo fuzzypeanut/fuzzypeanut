@@ -12,7 +12,7 @@
 # signature verifies. To verify this file or the bundle yourself, save the key below as publisher.pem and run, for
 # each file:
 #   openssl pkeyutl -verify -rawin -pubin -inkey publisher.pem -sigfile FILE.sig -in FILE
-# The key's fingerprint is published in INSTALL.md and tools/installer/official-release.json.
+# The key's fingerprint is published in the repository, in tools/installer/official-release.json.
 set -euo pipefail
 umask 077
 release=@FP_RELEASE_VERSION@

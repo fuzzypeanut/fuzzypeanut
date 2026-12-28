@@ -10,12 +10,15 @@
 #   FP_TEST_REFUSALS     optional: an HTTPS base URL serving the refusal trees tampered-suite/, other-installer/,
 #                        other-index/, other-channel/, other-source/ (A-28, A-33; only the dry-run has the test key that signs other-installer) and
 #                        revoked-version/, an index that revokes the pinned versions (A-45, PRD 0040 R-11)
-#   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release), update-tampered/ and
-#                        update-other-installer/: update, its refusals and rollback (A-50 to A-52; pull requests)
+#   FP_TEST_UPDATE       optional: an HTTPS base URL serving update/ (a later release, signed with the other key this one
+#                        trusts and no longer committing this one's), update-tampered/, update-other-installer/ and
+#                        update-older/ (this release, signed with the later one's key): update, its refusals and rollback (A-50 to A-52; pull requests)
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
-set -euo pipefail
+set -Eeuo pipefail
+# Names the check that ended the run: most are bare tests, which fail without a message.
+trap 'printf "FAIL release-smoke.sh line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 harness=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 url=${FP_RELEASE_URL:?Set FP_RELEASE_URL to the served release tree}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -41,7 +44,7 @@ browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$state:/state" -v "$evidence:/evidence" \
         -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # On Helm the Shells are ClusterIP Services, reached through suite.sh forward, which follows only the Pods that exist
 # when it starts, so it restarts whenever they may have changed. Compose publishes the Shells itself.
@@ -187,7 +190,22 @@ done
 while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
-[[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
+# The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
+# key, R-11), each active for org.fuzzypeanut.
+trusts_keys_of() {
+    local committed trusted
+    committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
+        "$1/tools/installer/official-release.json")
+    trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
+        jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
+    [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
+        { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
+}
+# The release can commit several keys (R-11). All that the installation trusts belong to the official publisher.
+publishers=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '[.[].publisher] | unique[]')
+[[ "$publishers" == org.fuzzypeanut ]] ||
+    { echo "the installation trusts keys of other publishers than org.fuzzypeanut: $publishers" >&2; exit 1; }
+trusts_keys_of "$installer"
 
 # A tag can move between verification and Compose startup. Check both the requested
 # reference and the actual image of each service, including both sign-in endpoints.
@@ -281,7 +299,7 @@ online
 pass "A-14 / A-29$(on_helm ' / A-34') ($target): with container egress rejected, stop, start, backup and restore succeeded with no image pulled, and the applications open"
 
 # A-50 to A-53 (pull requests): update to a later release and roll back. FP_TEST_UPDATE serves update/ (the later
-# release), update-tampered/ and update-other-installer/.
+# release), update-tampered/, update-other-installer/ and update-older/.
 if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     project=${FP_PROJECT:-fuzzypeanut}
     # Every container and volume of the installation with its identity and start time, as in upgrade.sh; on Helm also
@@ -312,17 +330,6 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
     }
-    # The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
-    # key, R-11), each active for org.fuzzypeanut.
-    trusts_keys_of() {
-        local committed trusted
-        committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
-            "$1/tools/installer/official-release.json")
-        trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
-            jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
-        [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
-            { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
-    }
     # SUITE's update against TREE is refused with EXPECTED and changes nothing.
     update_refused() {
         local tree=$1 expected=$2 runner=$3 before status=0
@@ -333,6 +340,15 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
             grep -q 'Nothing was changed' "$work/update-refused.log" || { echo "update from $tree was not refused" >&2; exit 1; }
         [[ "$(snapshot)" == "$before" && ! -e "$FP_HOME/update-in-progress" ]] ||
             { echo "the refused update from $tree changed the installation" >&2; exit 1; }
+    }
+    registry_sql() {
+        local command='PGPASSWORD="$(cat /run/fp/admin-password)" psql -X -U postgres -d fp_registry -v ON_ERROR_STOP=1 -Atc "$1"'
+        if [[ "$target" == helm ]]; then
+            kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c "$command" sh "$1"
+        else
+            docker exec "$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+                --filter label=com.docker.compose.service=postgres)" sh -c "$command" sh "$1"
+        fi
     }
     later_url=${FP_TEST_UPDATE}update/
     later=$(curl -fsS "${later_url}suite.json" | jq -er .version)
@@ -360,6 +376,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     pass "A-52 ($target): update refused a tampered suite.json of $later and one naming another installer, unpacking nothing and changing nothing"
 
     started=$(date +%s)
+    journal=$(registry_sql 'SELECT max(id) FROM registry_journal')
     # This dry-run update reuses the image digests. The old tag keeps the correct
     # digest available even when the next tag happens to point at a different image.
     docker image tag "fuzzypeanut-identity:$version" "fuzzypeanut-fp-auth:$later"
@@ -377,8 +394,20 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         [[ "$pinned" != "$(grep "^$app " "$work/versions-before" | cut -d' ' -f2)" ]] || { echo "$app was not updated" >&2; exit 1; }
     done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$FP_HOME/verified-plan/plan.json")
     later_suite=$later_installer/tools/installer/suite.sh
-    # The later release commits an overlap publisher key in the pull-request dry-run (R-11); the update trusts it.
+    # The later release commits a further publisher key and drops the one that signed the installed release (R-11).
     trusts_keys_of "$later_installer"
+    # PRD 0095 R-17: the Registry trusted the new key before the first application was withdrawn, and revoked the old one
+    # only after the last was active again.
+    order=$(registry_sql "SELECT string_agg(action, ' ' ORDER BY id) FROM registry_journal
+        WHERE id > $journal AND action IN ('trust', 'uninstall-retained')")
+    [[ "$order" == "trust$(printf ' uninstall-retained%.0s' {1..7}) trust" ]] ||
+        { echo "the publisher keys changed in the wrong order: $order" >&2; exit 1; }
+    [[ "$(registry_sql "SELECT (SELECT max(recorded_at) FROM registry_journal WHERE action='trust') > max(activated_at) AND count(*) >= 7
+        FROM registry_runtime_activation")" == t ]] || { echo 'a publisher key was revoked before every application was active' >&2; exit 1; }
+    dropped=$(jq -r .publisher.keyId "$installer/tools/installer/official-release.json")
+    [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked ]] ||
+        { echo "the dropped publisher key $dropped is not revoked" >&2; exit 1; }
+    pass "PRD 0095 A-12 ($target): update trusted the new publisher key first, replaced all seven applications, and only then revoked $dropped, which signed the installed release"
     suite=$later_suite
     healthy
     browser signin
@@ -387,7 +416,7 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     pass "A-50 ($target): update from $version to $later in $(( $(date +%s) - started )) s handed over to $later's verified installer, which runs every platform image by $later's suite.json digest and each application at its pinned version, building nothing; the Registry trusts exactly its committed publisher keys, the added overlap key included; the seeded data is intact and the seven applications open"
     FP_RELEASE_URL=$later_url bash "$later_suite" update >"$work/update-again.out"
     grep -q "Already up to date ($later)" "$work/update-again.out"
-    update_refused "$url" "$url offers release $version, older than the installed $later" "$later_suite"
+    update_refused "${FP_TEST_UPDATE}update-older/" "${FP_TEST_UPDATE}update-older/ offers release $version, older than the installed $later" "$later_suite"
     runs_release "$later"
     pass "A-52 ($target): update to the earlier $version was refused as a downgrade and changed nothing; rerunning update changed nothing"
 
@@ -414,12 +443,95 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     browser apps
     pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
     suite=$installer/tools/installer/suite.sh
+
+    # PRD 0095 R-20 (A-17): the administrator disabled Contacts, which Calendar requires. On Compose only, like the next
+    # step: the shared steps are the same. The statement is that of the Shell's Disable.
+    if [[ "$target" == compose ]]; then
+        bash "$suite" backup "$work/before-disabled"
+        organization=$(registry_sql 'SELECT organization FROM registry_organization')
+        [[ "$(registry_sql "SELECT outcome FROM registry_organization o, registry_withdraw_plugin(
+            o.organization, 'org.fuzzypeanut.contacts', o.generation, 'release-smoke', NULL)")" == SAVED ]]
+        FP_RELEASE_URL=$later_url bash "$suite" update 2>&1 | tee "$work/disabled.out"
+        grep -q "Updated to $later" "$work/disabled.out"
+        grep -q 'contacts stays disabled' "$work/disabled.out"
+        grep -q 'calendar is now disabled, because an application that it requires is' "$work/disabled.out"
+        runs_release "$later"
+        trusts_keys_of "$later_installer"
+        [[ "$(registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_eligible_activation")" == \
+            'org.fuzzypeanut.documents org.fuzzypeanut.files org.fuzzypeanut.mail org.fuzzypeanut.presentations org.fuzzypeanut.spreadsheets' ]] ||
+            { echo 'the update did not leave exactly Contacts and Calendar disabled' >&2; exit 1; }
+        # What the Shell offers to enable: the new release's packages, signed with the key that is trusted now.
+        [[ "$(registry_sql "SELECT string_agg(plugin||' '||digest||' '||(SELECT trust->(manifest->'integrity'->>'keyId')->>'status'
+                FROM registry_authority), ' ' ORDER BY plugin) FROM registry_native_release_candidates('$organization', 'enable')")" == \
+            "$(jq -r '[.activation[] | select(.application == ("calendar", "contacts"))] | sort_by(.application)[] |
+                "org.fuzzypeanut.\(.application) \(.digest) active"' "$FP_HOME/verified-plan/plan.json" | paste -sd' ')" ]] ||
+            { echo 'Contacts and Calendar cannot be enabled at the new release' >&2; exit 1; }
+        # The administrator enables both, the provider first: the controller starts the new release on the kept data.
+        healthy
+        browser signin
+        browser enable contacts
+        browser enable calendar
+        for app in contacts calendar; do
+            [[ "$(registry_sql "SELECT candidate FROM registry_active WHERE plugin='org.fuzzypeanut.$app'")" == \
+                "$(jq -r --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$FP_HOME/verified-plan/plan.json")" ]] ||
+                { echo "$app does not run the package of $later" >&2; exit 1; }
+        done
+        browser verify
+        browser apps
+        bash "$later_suite" rollback
+        runs_release "$version"
+        [[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.calendar'")" == 1 ]] ||
+            { echo 'the rollback did not enable Calendar again' >&2; exit 1; }
+        [[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.contacts'")" == 0 ]] ||
+            { echo 'the rollback enabled Contacts' >&2; exit 1; }
+        bash "$suite" restore "$work/before-disabled" --replace-data
+        healthy
+        pass "PRD 0095 A-17 ($target): with Contacts disabled, the update to $later succeeded, left Contacts and Calendar, which requires it, disabled, and offers both to be enabled at $later's packages; the administrator enabled both in the Shell, and they run with their data; rollback enabled Calendar again and left Contacts disabled"
+    fi
+
+    # PRD 0095 R-18 (A-13): the key that signed the installed release is stolen, and an administrator revokes it. On
+    # Compose only: the steps are shared, and A-50 runs the same queries on Helm. The statements are those of
+    # registry_browser_change_trust, which the Shell calls (components/registry/tests/source_admin.py).
+    if [[ "$target" == compose ]]; then
+        registry_sql "BEGIN;
+            UPDATE registry_authority SET generation=generation+1, trust=jsonb_set(trust, ARRAY['$dropped','status'], '\"revoked\"');
+            SELECT registry_carry_trust_forward(generation-1, generation, trust) FROM registry_authority;
+            INSERT INTO registry_journal(operator, action, subject)
+                SELECT 'release-smoke', 'publisher-revoke', generation||' $dropped org.fuzzypeanut org.fuzzypeanut -' FROM registry_authority;
+            COMMIT" >/dev/null
+        [[ "$(registry_sql 'SELECT count(*) FROM registry_eligible_activation')" == 0 ]] ||
+            { echo 'an application signed with the revoked key is still active' >&2; exit 1; }
+        # The documented way out: the newer release's install.sh, whose key the operator checked, runs its own update.
+        curl -fsSL "${later_url}install.sh" | FP_RELEASE_URL=$later_url FP_INSTALLER_DIR="$later_installer" bash -s update 2>&1 |
+            tee "$work/emergency.out"
+        grep -q "Updated to $later" "$work/emergency.out"
+        runs_release "$later"
+        trusts_keys_of "$later_installer"
+        [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked &&
+           "$(registry_sql 'SELECT count(*) FROM registry_eligible_activation')" == 7 ]] ||
+            { echo 'the emergency update did not restore the seven applications without the revoked key' >&2; exit 1; }
+        suite=$later_suite
+        healthy
+        browser signin
+        browser verify
+        browser apps
+        pass "PRD 0095 A-13 ($target): after $dropped was revoked, which withdrew all seven applications, the install.sh of $later updated the installation; the applications open with their data and $dropped stays revoked"
+        before=$(snapshot)
+        status=0
+        bash "$suite" rollback >"$work/rollback-refused.out" 2>&1 || status=$?
+        cat "$work/rollback-refused.out"
+        [[ $status != 0 && "$(snapshot)" == "$before" ]] &&
+            grep -q "Refused: the publisher key $dropped, which signed $version, was revoked.*Nothing was changed" "$work/rollback-refused.out"
+        pass "PRD 0095 A-14 ($target): rollback to $version, signed with the revoked key, was refused and changed nothing"
+        installed_suite=$suite
+        suite=$installer/tools/installer/suite.sh
+    fi
 fi
 
 # A-15 / A-30 / A-35: a mirror, installed with nothing else reachable.
 mirror=$work/mirror
 bash "$suite" mirror "$mirror" "$arch"
-bash "$suite" remove --delete-data
+bash "${installed_suite:-$suite}" remove --delete-data
 # The tree server and stand-in registry stop, so nothing but the mirror can serve the release.
 [[ -z "${FP_TEST_SERVERS:-}" ]] || docker stop ${FP_TEST_SERVERS} >/dev/null
 mapfile -t images < <(docker image ls --format '{{.Repository}} {{.ID}}' |
