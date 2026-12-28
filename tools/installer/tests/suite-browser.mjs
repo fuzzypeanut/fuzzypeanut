@@ -1,9 +1,10 @@
 // Complete-suite installation check through the real Shells with synthetic accounts.
-// Phases: enroll | signin | settings | apps | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
+// Phases: enroll | signin | settings | apps | accessibility | members | actions | actions_withdraw | carddav | webdav | webdav_revoke | external | seed | verify | recover
 //   | plugin | reinstall_retained | reinstall_purge | reinstall_fresh
 //   replaced APP  disable and re-enable an application upgraded by the installer, after signin
 //   enroll  native enrollment of the first administrator with the installer's one-time invitation
 //   signin  password and authenticator sign-in to the workspace Shell
+//   accessibility  the machine-checkable accessibility gates of PRD 0061 (accessibility.mjs); needs the members phase
 //   settings  fresh-install server appearance through the administrative and workspace origins
 //   apps    every application mounts in the workspace and answers its live API through the Gateway
 //   members an account the administrator creates and adds to `members` in the Administrative Shell opens every
@@ -1834,6 +1835,8 @@ try {
     pass('the administrator disabled and re-enabled the installer replacement for ' + name)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
+  } else if (phase === 'accessibility') {
+    await (await import('./accessibility.mjs')).accessibility({browser, context, tab, signIn, api, origin, admin, organization, pass})
   } else if (phase === 'actions') {
     await contextualActions(false)
   } else if (phase === 'actions_withdraw') {

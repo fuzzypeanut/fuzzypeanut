@@ -54,6 +54,7 @@
 
 | Package | License | Scope | Components |
 | --- | --- | --- | --- |
+| axe-core 4.14.1 | MPL-2.0 | dev-only | shell |
 | crypto-glue 0.2.3 | MPL-2.0 | shipped | fp-auth |
 | cssparser 0.38.0 | MPL-2.0 | shipped | mail |
 | dompurify 3.5.1 | (MPL-2.0 OR Apache-2.0) | runtime | documents,presentations |

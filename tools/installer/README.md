@@ -16,6 +16,7 @@
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+| `tests/accessibility.mjs`, `tests/accessibility-known.json` | The `accessibility` phase of `suite-browser.mjs` (PRD 0061): WCAG 2.2 A and AA rules of axe-core, keyboard, focus, 320-pixel reflow, forced colors and reduced motion in both Shells and all seven applications. The list of known findings can only shrink. It does not replace the owner's screen-reader review |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
 | `tests/replicas.sh`, `tests/replicas.py` | Revocation, recovery and replica loss with three replicas on a disposable K3s node (`installer.yml` `helm-replicas`) |
 | `tests/replacement.sh` | Replacement of all seven applications by the releases of another checkout, on a disposable K3s node; run by hand |
