@@ -22,14 +22,14 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use std::path::Path;
 
-const MAX_REVISION: i64 = 9_007_199_254_740_991;
+pub(crate) const MAX_REVISION: i64 = 9_007_199_254_740_991;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Command {
-    organization: String,
-    actor: String,
-    change: Option<Value>,
+pub(crate) struct Command {
+    pub(crate) organization: String,
+    pub(crate) actor: String,
+    pub(crate) change: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -183,22 +183,22 @@ fn publishers(trust: &Value) -> Value {
     Value::Array(keys)
 }
 
-fn invalid(code: &str) -> Response {
+pub(crate) fn invalid(code: &str) -> Response {
     reply(StatusCode::BAD_REQUEST, json!({"code": code}))
 }
 
-fn denied() -> Response {
+pub(crate) fn denied() -> Response {
     reply(StatusCode::FORBIDDEN, json!({"code": "ACCESS_DENIED"}))
 }
 
-fn unavailable() -> Response {
+pub(crate) fn unavailable() -> Response {
     reply(
         StatusCode::SERVICE_UNAVAILABLE,
         json!({"code": "CATALOG_UNAVAILABLE"}),
     )
 }
 
-fn outcome(result: Value) -> Response {
+pub(crate) fn outcome(result: Value) -> Response {
     match result["code"].as_str() {
         Some("ACCESS_DENIED") => denied(),
         Some("INVALID_REQUEST") => invalid("INVALID_REQUEST"),
@@ -208,7 +208,7 @@ fn outcome(result: Value) -> Response {
 }
 
 /// The command and its signer when the proof was issued for exactly these bytes and this kind of request.
-async fn signed(
+pub(crate) async fn signed(
     db: &PgPool,
     headers: &HeaderMap,
     bytes: &Bytes,

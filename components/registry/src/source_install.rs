@@ -585,7 +585,7 @@ fn approval_inputs(manifest: &Value, command: &Value) -> Option<Value> {
 }
 
 /// The intent plan of a staged source installation, built like the Shell install's from the current state.
-fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
+fn plan(org: &str, request: &str, state: &Value, selections: &catalog::Selections) -> Result<Value> {
     let manifest = state["manifest"].clone();
     let trust = state["trust"].clone();
     let (Some(plugin), Some(candidate), Some(arch)) =
@@ -607,7 +607,7 @@ fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
     let (Some(generation), Some(trust_generation)) = (state["generation"].as_i64(), state["trustGeneration"].as_i64())
         else { return Err("CATALOG_UNAVAILABLE") };
     catalog::install_plan(org, request, plugin, candidate, arch, generation + 1, trust_generation, manifest,
-        state["workloads"].clone(), approval, trust, active)
+        state["workloads"].clone(), approval, trust, active, selections)
 }
 
 async fn refuse_install(db: &PgPool, org: &str, request: &str, code: &str) {
@@ -628,7 +628,8 @@ async fn continue_install(db: &PgPool, org: &str, request: &str) {
             Some(code) => return refuse_install(db, org, request, code).await,
             None => {}
         }
-        let plan = match plan(org, request, &state) {
+        let Ok(selections) = catalog::provider_selections(db, org).await else { return };
+        let plan = match plan(org, request, &state, &selections) {
             Ok(plan) => plan,
             Err("CATALOG_UNAVAILABLE") => return,
             Err(code) => return refuse_install(db, org, request, code).await,
@@ -719,13 +720,38 @@ pub(crate) fn matches_unattended(manifest: &Value, approval: &Approval) -> bool 
         && approval.inputs == approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}))
 }
 
+/// The inputs MANIFEST declares beyond an earlier approval, as KIND:NAME (egress or secret). Every input approved
+/// before must be declared again with the same binding.
+fn new_inputs(declared: Option<&Value>, approved: Option<&Value>) -> Result<BTreeSet<String>> {
+    let bindings = |inputs: Option<&Value>| -> BTreeMap<String, Value> {
+        [("egress", "egress"), ("secret", "secrets")].into_iter().flat_map(|(kind, field)| inputs
+            .and_then(|inputs| inputs[field].as_object()).into_iter().flatten()
+            .map(move |(name, binding)| (format!("{kind}:{name}"), binding.clone()))).collect()
+    };
+    let (declared, approved) = (bindings(declared), bindings(approved));
+    if approved.iter().any(|(name, binding)| declared.get(name) != Some(binding)) { return Err("APPROVAL_REQUIRED"); }
+    Ok(declared.into_keys().filter(|name| !approved.contains_key(name)).collect())
+}
+
 /// Preflight uses only the portion of the old approval still requested. In
 /// particular, a new mandatory permission cannot be discovered after retirement.
-pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval) -> Result<()> {
-    let (grants, ..) = unattended(manifest);
+/// ACCEPTED is what the operator approved for this replacement: exactly the inputs
+/// the release declares beyond the old approval. Otherwise those are named on standard error.
+pub(crate) fn check_replacement(manifest: &Value, mut approval: Approval, accepted: &BTreeSet<String>) -> Result<()> {
+    let (grants, _, egress, secrets) = unattended(manifest);
     approval.grants.retain(|grant| grants.contains(grant));
+    let declared = approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}));
+    let new = new_inputs(declared.as_ref(), approval.inputs.as_ref())?;
+    // An approval without an input record was provisioned by an operator, not by the platform.
+    let recorded = approval.inputs.is_some() || declared.is_none();
+    // Nothing is approved here: the declared inputs complete the approval only to check the rest of it.
+    approval.inputs = declared;
     catalog::check_grants(manifest, &approval)?;
-    if !matches_unattended(manifest, &approval) { return Err("APPROVAL_REQUIRED"); }
+    if !recorded || !matches_unattended(manifest, &approval) { return Err("APPROVAL_REQUIRED"); }
+    if new != *accepted {
+        for input in &new { eprintln!("{}:{input}", manifest["id"].as_str().unwrap_or_default()); }
+        return Err("INPUTS_UNAPPROVED");
+    }
     Ok(())
 }
 
@@ -1000,11 +1026,43 @@ mod tests {
         let mut release = json!({"version":"1.1.0","permissions":{"requests":[
             {"id":"read","optional":false},{"id":"write","optional":false}
         ]}});
-        assert_eq!(check_replacement(&release, prior()), Err("GRANT_REQUIRED"));
+        let none = BTreeSet::new();
+        assert_eq!(check_replacement(&release, prior(), &none), Err("GRANT_REQUIRED"));
         release["permissions"]["requests"][1]["optional"] = json!(true);
-        assert_eq!(check_replacement(&release, prior()), Ok(()));
+        assert_eq!(check_replacement(&release, prior(), &none), Ok(()));
         release["frontend"] = json!({"digest":"module"});
-        assert_eq!(check_replacement(&release, prior()), Err("FRONTEND_UNAPPROVED"));
+        assert_eq!(check_replacement(&release, prior(), &none), Err("FRONTEND_UNAPPROVED"));
+    }
+
+    #[test]
+    fn a_replacement_needs_the_exact_new_inputs_approved() {
+        let release = json!({"id":"org.example.notes","services":[{"id":"api","storage":{"database":true},
+            "secretRefs":["token","oauth"],"egressProfiles":["mail","migration"]}]});
+        let prior = |inputs| Approval { grants: BTreeSet::new(), frontend: false, inputs };
+        let before = || Some(json!({"egress":{"mail":"mail"},"secrets":{"token":"operator"}}));
+        let accepted = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<_>>();
+        let new = ["egress:migration", "secret:oauth"];
+        assert_eq!(check_replacement(&release, prior(before()), &accepted(&new)), Ok(()));
+        // Nothing, part of the list, an unknown entry beside it, and an input approved before.
+        for wrong in [&[][..], &new[..1], &["egress:migration", "secret:oauth", "secret:other"],
+            &["egress:migration", "secret:oauth", "secret:token"]]
+        {
+            assert_eq!(check_replacement(&release, prior(before()), &accepted(wrong)), Err("INPUTS_UNAPPROVED"));
+        }
+        // An approval without an input record.
+        assert_eq!(check_replacement(&release, prior(None), &accepted(&new)), Err("APPROVAL_REQUIRED"));
+        // An earlier binding that changed or is no longer declared cannot be approved this way.
+        for changed in [json!({"egress":{"mail":"other"},"secrets":{"token":"operator"}}),
+            json!({"egress":{"mail":"mail"},"secrets":{"token":"administrator"}}),
+            json!({"egress":{"mail":"mail","old":"old"},"secrets":{"token":"operator"}})]
+        {
+            assert_eq!(check_replacement(&release, prior(Some(changed)), &accepted(&new)), Err("APPROVAL_REQUIRED"));
+        }
+        // An unchanged declaration takes no list.
+        let same = || Some(json!({"egress":{"mail":"mail","migration":"migration"},
+            "secrets":{"token":"operator","oauth":"operator"}}));
+        assert_eq!(check_replacement(&release, prior(same()), &accepted(&[])), Ok(()));
+        assert_eq!(check_replacement(&release, prior(same()), &accepted(&new)), Err("INPUTS_UNAPPROVED"));
     }
 
     #[test]

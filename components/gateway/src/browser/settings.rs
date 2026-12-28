@@ -59,7 +59,7 @@ impl Scope {
     async fn target_at(&self, route: &CandidateRoute, method: Method, path: String) -> Result<Target> {
         if !canonical_path(&path) { return Err(DENIED); }
         let access = Access { app: self.app.clone(), org: self.organization.clone(),
-            handle: self.handle.clone(), method, path };
+            handle: self.handle.clone(), method, path, capability: None };
         let binding = timeout(CHECK_TIMEOUT, access.route()).await.map_err(|_| UNAVAILABLE)??;
         if binding["route"]["pluginId"] != route.plugin_id || binding["destination"]["candidate"] != route.candidate {
             return Err(DENIED);

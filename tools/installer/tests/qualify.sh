@@ -29,7 +29,7 @@ source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
+        -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 # The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
@@ -92,6 +92,8 @@ cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
 pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
+source tools/installer/tests/registry-outage.sh
+registry_outage
 bash "$suite" status | tee -a "$results"
 # Admin reaches application workloads for settings. Its HTTPS listener must stay
 # on ingress even though it now shares a private network with the workloads.
@@ -172,7 +174,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -v "$work/external:/ou
 docker run -d --name "$external_server" --network "${FP_PROJECT:-fuzzypeanut}_files-external" --network-alias household-s3 \
     --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 256m \
     -v "$work/external:/tls:ro" -v "$work/external-data:/data" --entrypoint sh \
-    versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5 -ec \
+    versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 -ec \
     'export ROOT_ACCESS_KEY="$(cat /tls/access)" ROOT_SECRET_KEY="$(cat /tls/secret)"
      exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key --quiet posix /data' >/dev/null
 jq -n --rawfile ca "$work/external/ca.crt" --rawfile access "$work/external/access" --rawfile secret "$work/external/secret" \
@@ -189,6 +191,9 @@ pass 'the external folder content is in the approved bucket under its prefix'
 docker rm -f "$external_server" >/dev/null
 browser seed
 browser verify
+# PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
+browser_script=foundation-applications.mjs browser accounts
+browser_script=foundation-applications.mjs browser caldav
 
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
