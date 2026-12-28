@@ -14,7 +14,7 @@ PRDs 0001–0005, architecture and security contracts, verification records and 
 
 - Manual screen-reader verification is mandatory for release. Preserve keyboard, responsive widths, typography and zoom, theme, density, forced colors, reduced motion and broader accessibility requirements plus automated regressions.
 - Qualify native ARM64, complete deployment resource evidence, production failure and recovery, downstream Gateway/Shell/cache/subscription revocation, and the full production deployment and security gates on the applicable Compose and Helm targets.
-- Retain production vulnerability remediation and digest-scoped security obligations. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
+- Retain production vulnerability remediation and digest-scoped security obligations. The [register](../../docs/infrastructure-findings.md) lists the open findings of the infrastructure images by digest, and CI refuses unlisted ones; accepting any needs the owner. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
 
 ## Third-party notices and license bundles (owner direction, 2026-12-08)
 
@@ -28,16 +28,44 @@ Every binary release is blocked until each published artifact carries its own no
 | N-4 | MPL-2.0 components include their source-availability statement. OFL fonts include their license and copyright notices. |
 | N-5 | The release fails if any component in an artifact has an undeclared license, a license outside the approved policy ([docs/licenses](../../docs/licenses/README.md#dependency-licensing-policy)), or a missing notice. |
 
+### Where each artifact stands (2026-12-28)
+
+| Artifact | N-1 to N-5 |
+| --- | --- |
+| Container images | Met by `tools/distribution/notices.sh` and `describe_image.py` in every `Container candidates` and `Release` run ([PRD 0040](0040-official-container-distribution.md#increment-1-notice-bundles-and-sbom-coverage)). The bundle is in the image and attached to it as a referrer. |
+| Frontend modules and signed plugin packages | The package serves one `main.js`. The release puts the module's notices inside it, generated with the image's bundle, and refuses a module without them (`tools/distribution/module-notices.py`). The bundle attached to the application's image also has them. Code vendored inside an npm package is covered by the notices in its sources and, for a pre-built file, by a reviewed text for that exact version in `tools/distribution/notices/licenses`; the build fails when a source map names a package without one. **Limit:** vendored code without a comment, a source map or a dependency entry cannot be detected. |
+| SDK packages and the design system | They contain only FuzzyPeanut sources and code compiled from them, and declare third-party packages as dependencies. The `sdk` job checks `LICENSE` and `NOTICE` in each package. Publishing them needs the owner (PRD 0052 D-3). |
+| Helm charts | They contain only FuzzyPeanut files. The `Release` dry-run packages every chart from the signed installer and checks `LICENSE` and `NOTICE`. |
+
+The first real release still has to show the published copies ([PRD 0040](0040-official-container-distribution.md) A-4). Third-party infrastructure images are referenced by digest and not rebuilt.
+
 ## Verification status
 
 Automated browser accessibility checks, live AMD64 Compose and Restricted K3s slices, and emulated ARM64 passed. Manual screen-reader, native ARM64 and full production qualification remain open. [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
+
+### Acceptance by item (AMD64, 2026-12-28)
+
+Hosted jobs are those of the `Complete-suite installer`, `Small-host installer qualification` and `Release` workflows. All of them passed at `416319b`.
+
+| Item | Evidence | Still open |
+| --- | --- | --- |
+| Accessibility | Shell: forced colors, reduced motion and five widths in `shell-browser` | Automated checks of the applications. Manual screen-reader review (owner). |
+| Native ARM64 | None claimed | All of it, after 1.0 |
+| Deployment resources | The suite installs, runs, backs up and restores with Docker capped at 4 GiB (`install-4gib`). [Six members in each of three editors](../../docs/verification-prd-0061-application.md#sustained-office-collaboration) and [three replicas](../../docs/verification-prd-0061-platform.md) are measured. | Office figures with the merged editors |
+| Failure and recovery | Loss of each service replica and of PostgreSQL (`helm-replicas`); Docker daemon restart (`clean-install`); backup, removal, restore and administrator recovery (`clean-install`, `helm`); update and rollback (`upgrade`, `release-install`) | Restart of the K3s node |
+| Revocation downstream | Gateway routes, sessions, device credentials, open transfers and delegated proofs on every replica within five seconds (`helm-replicas`). An open Shell page loses a disabled application's actions within five seconds without a reload (`clean-install`, `helm`). The services keep no shared cache and no broker subscription, so there is none to revoke; adding one reopens this item. | None on AMD64 |
+| Workload credentials | The older fixtures projected these credentials themselves. The installer does not: the controller issues each workload's certificate and readiness key from the installation's workload CA, binds them to its execution, and replaces them on restart, update and rollback (PRD 0031 increment 3; `clean-install`, `helm`, `release-install`). | None on AMD64 |
+| Vulnerabilities | Every first-party image is scanned and refused with a high or critical finding (`Release`) | Disposition of infrastructure images; [VersityGW](../../docs/licenses/versitygw.md#decision-for-the-owner) (owner) |
+| Notices | See N-1 to N-5 above | The published copies, at the first real release |
+| Production approval | | Owner |
 
 ### Who clears what remains
 
 - **Platform gates run on 2026-12-27 (AMD64):** recovery and revocation with three replicas, the OIDC browser cases on Restricted K3s, seven-application replacement parity on Restricted K3s, and the VersityGW and Presentations advisory reviews ([record](../../docs/verification-prd-0061-platform.md)). They are no longer open engineering work. VersityGW needs an [owner decision](../../docs/licenses/versitygw.md#decision-for-the-owner).
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
-- **Engineering, still open:** sustained Office collaboration, and shared-calendar CalDAV writes on signed Compose and K3s.
+- **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a restart of the K3s node.
+- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is merged but not pinned ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version on Restricted K3s too.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 
@@ -47,7 +75,7 @@ These were left open when their PRDs moved to Done. Each is a release gate, not 
 | --- | --- |
 | [0005](../Done/0005-conformance-plugin.md), [0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md) Contacts | Release accessibility and security qualification of Contacts and CardDAV. Cross-adapter uninstall is documented with its remedy ([Registry](../../components/registry/README.md#uninstall-after-moving-between-compose-and-kubernetes)); no open work. |
 | [0006](../Done/0006-initial-administrator-recovery.md) administrator recovery | Measured with three replicas on 2026-12-27 (AR-4, [record](../../docs/verification-prd-0061-platform.md#recovery-and-revocation-with-three-replicas)). The chart and Compose still run one replica of each platform service. No open work. |
-| [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Signed Compose and Restricted K3s qualification of shared-calendar CalDAV writes. Production, recovery, accessibility and security qualification. |
+| [0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md) Calendar | Shared-calendar CalDAV writes passed on signed Compose and Restricted K3s on 2026-12-28 ([record](../../docs/verification-prd-0061-application.md#shared-calendar-caldav-writes)). Still open: production, recovery, accessibility and security qualification. |
 | [0013](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0013-files-native.md) Files | ARM64 measurements. VersityGW was upgraded to 1.12.0; its remaining advisories and GPL-2.0 base packages need an owner decision ([review](../../docs/licenses/versitygw.md)). |
 | [0014-3](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0014-3-documents-collaboration.md) Documents | The collaboration performance follow-up: p50, p95 and p99, correctness, CPU, memory and storage growth under longer mixed editing with more editors and larger documents. Public redistribution notices and provenance ([LICENSING](https://github.com/fuzzypeanut/documents/blob/8a8831d430ca78feb6031080da60c88a04ff9696/LICENSING.md)). |
 | [0015-3](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0015-3-spreadsheets-collaboration.md) Spreadsheets | Sustained collaboration with representative large workbooks, ARM64 and public redistribution. |

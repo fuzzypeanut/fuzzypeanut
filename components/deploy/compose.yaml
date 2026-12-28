@@ -10,13 +10,17 @@ x-workload: &workload
 services:
   postgres:
     <<: *workload
-    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     hostname: postgres
     tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777", "/var/run/postgresql:rw,nosuid,nodev,noexec,mode=1777"]
     user: "999:999"
-    # One PostgreSQL serves every service and application database. 768 MiB leaves room for the source-installed
-    # applications' and plugins' connections; the 4 GiB small-host qualification caps the whole installation.
-    mem_limit: 768m
+    # One PostgreSQL serves every service and application database, so running out of memory stops all of them for a
+    # crash recovery. With 768 MiB the kernel killed it when 18 members edited in three applications. This is a limit,
+    # not a reservation; the 4 GiB small-host qualification caps the whole installation.
+    mem_limit: 1536m
+    # Every Shell confirms its applications each two seconds. With one CPU, 18 active members exhausted it.
+    # Docker refuses a limit above the host's CPUs; suite.sh sets 1 on a one-CPU host.
+    cpus: ${FP_POSTGRES_CPUS:-2}
     command: ["postgres","-c","config_file=/etc/fp/postgresql.conf"]
     environment:
       POSTGRES_PASSWORD_FILE: "/run/fp/admin-password"

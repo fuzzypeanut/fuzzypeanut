@@ -29,7 +29,7 @@ source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
+        -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$1" | tee -a "$results"
 }
 # The seven applications and the IN-8 Ledger plugin keep running workloads (owner decision 2026-12-12: installing
@@ -82,7 +82,7 @@ database_work() {
 source tools/installer/tests/interrupt-install.sh
 started=$(date +%s)
 for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 measure "install from a clean host, including ${#interruptions[@]} interrupted runs: $(( $(date +%s) - started )) s"
 kill "$sampler"
 peak=$(sort -n "$work/memory" | tail -1)
@@ -92,6 +92,8 @@ cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
 pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
+source tools/installer/tests/registry-outage.sh
+registry_outage
 bash "$suite" status | tee -a "$results"
 # Admin reaches application workloads for settings. Its HTTPS listener must stay
 # on ingress even though it now shares a private network with the workloads.
@@ -189,11 +191,15 @@ pass 'the external folder content is in the approved bucket under its prefix'
 docker rm -f "$external_server" >/dev/null
 browser seed
 browser verify
+# PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
+browser_script=foundation-applications.mjs browser accounts
+browser_script=foundation-applications.mjs browser caldav
 
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
 pass 'rerunning install on a finished installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
+bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 bash "$suite" stop
 bash "$suite" start
@@ -226,7 +232,7 @@ browser verify
 pass 'restore from the backup recovered the account and data on an empty installation'
 
 # Operator recovery of the first administrator after losing every browser-held factor (AR-3).
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser recover
@@ -333,7 +339,7 @@ if [[ "${FP_TEST_OFFLINE:-0}" == 1 ]]; then
     probe='import socket; socket.create_connection(("1.1.1.1", 443), timeout=5)'
     ! docker run --rm "$python_image" python -c "$probe" 2>/dev/null || { echo 'a container reached the internet' >&2; exit 1; }
     since=$(date +%s)
-    bash "$suite" install | tee "$work/offline.out"
+    run_withheld "$work/offline.out" bash "$suite" install
     grep -q 'installed with all seven applications' "$work/offline.out"
     ! docker run --rm --network "${project}_sources" "$python_image" python -c "$probe" 2>/dev/null ||
         { echo 'the fetcher network reached the internet' >&2; exit 1; }

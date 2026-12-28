@@ -1,5 +1,6 @@
 <script lang="ts">
   import {onMount} from 'svelte'
+  import {dependencyError} from './dependency-error'
   import {administration, ApiError, type InstallablePackage, type PluginInstallationCatalog,
     type PluginReleaseOperation} from '../../sdk-typescript/src/index'
   import ProviderReview from './ProviderReview.svelte'
@@ -21,6 +22,7 @@
   let pending = $state<{pkg:InstallablePackage; operation:PluginReleaseOperation; requestId:string; generation:number}>()
   let optional = $state<string[]>([])
   let frontend = $state(false)
+  let inputs = $state(false)
   let open = $state(false)
   let busy = $state(false)
   let error = $state('')
@@ -57,6 +59,7 @@
     confirmation = undefined
     optional = []
     frontend = false
+    inputs = false
     error = ''
     open = true
   }
@@ -65,7 +68,8 @@
     if (!pending || busy) return
     const {pkg,operation,requestId,generation} = pending
     confirmation ??= {candidate:pkg.candidate,architecture:pkg.architecture,frontend,
-      grants:[...(pkg.permissions ?? []).filter(item=>!item.optional).map(item=>item.id),...optional]}
+      grants:[...(pkg.permissions ?? []).filter(item=>!item.optional).map(item=>item.id),...optional],
+      ...(pkg.newInputs?.length ? {approvedInputs:pkg.newInputs.map(item=>`${item.kind}:${item.name}`)} : {})}
     busy = true
     error = ''
     try {
@@ -80,7 +84,7 @@
       if (failure instanceof ApiError && [400,401,403,409,428].includes(failure.status)) {
         open = false
         pending = undefined
-        error = 'The release change was rejected. Review the available packages.'
+        error = dependencyError(failure.code) ?? 'The release change was rejected. Review the available packages.'
         await load()
       } else error = 'The release change could not be confirmed. Retry the same request.'
     } finally { busy = false }
@@ -114,7 +118,23 @@
     <p>{labels[pending.operation]} {pending.pkg.name} {pending.pkg.version}?</p>
     <p>Publisher <strong>{pending.pkg.publisher}</strong>{pending.pkg.activeVersion ? ` · Current release ${pending.pkg.activeVersion}` : ''}</p>
     {#if pending.operation !== 'install'}
-      <p>The plugin keeps its data, and the network access and secrets approved for its earlier release.</p>
+      <p>The plugin keeps its data, and the network access and secrets approved for its earlier release{pending.pkg.newInputs?.length ? ' that this release still uses' : ''}.</p>
+    {/if}
+    {#if pending.pkg.newInputs?.length}
+      <fieldset disabled={busy || !!confirmation}>
+        <legend>New in this release</legend>
+        <p>An update brought this release while the plugin was disabled. It also asks for:</p>
+        {#each pending.pkg.newInputs as item (`${item.kind}:${item.name}`)}
+          {#if item.kind === 'egress'}
+            <p>Network access: outbound profile <code>{item.name}</code>, bound to the operator profile <code>{item.binding}</code></p>
+          {:else}
+            <p>Secret <code>{item.name}</code>: {item.binding === 'generated' ? 'generated during deployment' : item.binding === 'operator' ? 'supplied by the operator' : 'entered by an administrator'}</p>
+          {/if}
+        {/each}
+        <label class="consent"><input type="checkbox" bind:checked={inputs}>
+          <span>Allow this network access and these secrets</span>
+        </label>
+      </fieldset>
     {/if}
     <Reselection capabilities={pending.pkg.reselection} />
     <details>
@@ -149,7 +169,7 @@
     {/if}
     {#if error}<Status kind="error">{error}</Status>{/if}
     <div class="fp-actions">
-      <Button primary onclick={confirm} disabled={busy || (pending.pkg.frontend && !frontend)}>{confirmations[pending.operation]}</Button>
+      <Button primary onclick={confirm} disabled={busy || (pending.pkg.frontend && !frontend) || (!!pending.pkg.newInputs?.length && !inputs)}>{confirmations[pending.operation]}</Button>
     </div>
     </div>
   {/if}

@@ -3,11 +3,13 @@
 # hosted CI runner. Installs from this checkout through the local source, enrolls the administrator in Chromium through
 # suite.sh forward, opens all seven applications, installs the IN-8 Ledger plugin from a second local source in the
 # Shells only, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster binding, an
-# interrupted update, update and rollback across a chart change, backup, removal and restore with synthetic data, and
-# operator recovery of the first administrator, while a foreign Deployment and Service in fp-workloads must survive
-# every one of them. Destroys the node and installation it creates.
+# interrupted update, update and rollback across a chart change, backup, an update with a disabled application that is
+# enabled afterwards, removal and restore with synthetic data, and operator recovery of the first administrator, while a
+# foreign Deployment and Service in fp-workloads must survive every one of them. Destroys the node and installation it
+# creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+source tools/installer/tests/provider-update.sh
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
 evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
 browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
@@ -24,7 +26,7 @@ source tools/installer/tests/browser.sh
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -e FP_TEST_MAIL_PASSWORD -v "$work:/state" -v "$evidence:/evidence" \
-        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
+        -v "$PWD/tools/installer/tests/${browser_script:-suite-browser.mjs}:/fixture-test/test.mjs:ro" -- \
         /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # suite.sh forward follows the Services' current Pods only from when it starts, so restart it after Pods change.
@@ -68,9 +70,14 @@ postgres_evidence() {
     measure "PostgreSQL container $1: $(kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='restarts {.status.containerStatuses[0].restartCount}, last termination {.status.containerStatuses[0].lastState.terminated.reason}, limit {.spec.containers[0].resources.limits.memory}')"
     kubectl -n fuzzypeanut-system logs statefulset/postgres 2>&1 | grep -A3 -E 'terminated by signal|out of memory' >>"$evidence/postgres-crashes.txt" || true
 }
+registry_sql() {
+    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
+}
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
     docker rm -f fp-ci-mailserver >/dev/null 2>&1 || true
+    if declare -F migration_cleanup >/dev/null; then migration_cleanup; fi
     [[ ! -d "$work/newer" ]] || git worktree remove --force "$work/newer" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -86,7 +93,7 @@ for stage in "${interruptions[@]}"; do interrupt_install "$stage"; done
 request=$(cat "$FP_HOME/state/request/spreadsheets")
 [[ -n "$request" ]]
 started=$(date +%s)
-bash "$suite" install | tee "$work/install.out"
+run_withheld "$work/install.out" bash "$suite" install
 [[ "$(cat "$FP_HOME/state/request/spreadsheets")" == "$request" ]]
 pass "Helm resumed all ${#interruptions[@]} interrupted stages and reused the submitted Spreadsheets request"
 measure "Helm final resume after interrupted installs: $(( $(date +%s) - started )) s"
@@ -127,6 +134,8 @@ agent=system:serviceaccount:fuzzypeanut-system:controller
 [[ "$(kubectl --as="$agent" -n fp-workloads auth can-i update networkpolicies || true)" == no ]]
 pass 'both namespaces enforce Restricted Pod Security, seven workloads run in fp-workloads, and the controller cannot read Secrets or change NetworkPolicies'
 
+source tools/installer/tests/registry-outage.sh
+registry_outage
 forward
 bash "$suite" health
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
@@ -230,11 +239,15 @@ bash tools/installer/tests/webdav-sync.sh "$work" | tee -a "$results"
 browser webdav_revoke
 browser seed
 browser verify
+# PRD 0012-4: shared-calendar CalDAV writes through the Gateway with connected-device passwords of six new members.
+browser_script=foundation-applications.mjs browser accounts
+browser_script=foundation-applications.mjs browser caldav
 
 bash "$suite" install | tee "$work/rerun.out"
 grep -q 'already installed' "$work/rerun.out"
 pass 'rerunning install on a finished Helm installation changed nothing'
 bash tools/installer/tests/check-suite-dependencies.sh "fuzzypeanut-registry:$(cat "$FP_HOME/tag")" "$FP_HOME/runtime/operator"
+bash tools/installer/tests/check-office-packages.sh "$FP_HOME/runtime/operator"
 
 bash "$suite" stop
 [[ -z $(kubectl -n fuzzypeanut-system get pods -l app.kubernetes.io/part-of=fuzzypeanut --field-selector=status.phase=Running -o name) ]]
@@ -332,13 +345,12 @@ old=$(git rev-parse --short=12 HEAD)
 git worktree add --detach "$work/newer" HEAD >/dev/null
 sed -i 's|^  name: {{ .name }}$|  name: {{ .name }}\n  annotations: {fuzzypeanut.io/qualification: newer-chart}|' \
     "$work/newer/components/deploy/helm/suite/templates/_helpers.tpl"
-# Bump the provider alone. The updater must retain and restore its unchanged required consumer too.
+# Bump Contacts and Files together and restore their four unchanged consumers.
 manifest="$work/newer/compat/suite.json"
-jq '(.components[] | select(.id == "org.fuzzypeanut.contacts") | .version) |=
-    (split(".") | .[-1] |= (tonumber + 1 | tostring) | join("."))' "$manifest" >"$work/suite.json"
+bump_providers "$manifest" >"$work/suite.json"
 cp "$work/suite.json" "$manifest"
 git -C "$work/newer" -c user.name=qualification -c user.email=qualification@invalid \
-    commit -q -sam 'Qualification of a chart change and Contacts replacement with Calendar installed'
+    commit -q -sam 'Qualification of a chart change and Contacts and Files replacement with four consumers installed'
 new=$(git -C "$work/newer" rev-parse --short=12 HEAD)
 marker() { kubectl -n fuzzypeanut-system get deployment identity -o jsonpath='{.metadata.annotations.fuzzypeanut\.io/qualification}'; }
 [[ -z "$(marker)" ]]
@@ -354,7 +366,7 @@ grep -q 'Retired the affected applications and retained their data' "$work/inter
 kill -KILL -- "-$updater"
 wait "$updater" 2>/dev/null || true
 [[ -f "$FP_HOME/update-in-progress" ]]
-pass "killed update $old -> $new after Calendar and Contacts were retired"
+pass "killed update $old -> $new after providers and required consumers were retired"
 if bash "$work/newer/$suite" update >"$work/recovery.out" 2>&1; then cat "$work/recovery.out"; exit 1; fi
 cat "$work/recovery.out" | tee -a "$results"
 [[ $(cat "$FP_HOME/tag") == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
@@ -369,7 +381,7 @@ pass 'the next update rolled the interrupted update back to the earlier revision
 bash "$suite" status >/dev/null
 mail_fence=$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")
 [[ -n "$mail_fence" ]]
-calendar_digest=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")
+consumer_digests=$(consumer_packages)
 started=$(date +%s)
 bash "$work/newer/$suite" update | tee "$work/update.out"
 measure "Helm update $old -> $new: $(( $(date +%s) - started )) s"
@@ -380,10 +392,7 @@ browser signin
 browser apps
 bash "$work/newer/$suite" status >/dev/null
 [[ "$(sed -n '1p;3p' "$FP_HOME/state/workload-mail")" == "$mail_fence" ]]
-[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/calendar.json")" == "$calendar_digest" ]]
-grep -q '^    contacts -> ' "$work/update.out"
-grep -q '^    calendar -> ' "$work/update.out"
-[[ $(grep -c '^    [a-z]* -> ' "$work/update.out") == 2 ]]
+check_provider_update "$work/update.out" "$consumer_digests"
 browser replaced calendar
 browser verify
 pass "update to $new applied its chart and kept the account and data, and every application opens"
@@ -398,6 +407,18 @@ browser verify
 foreign_intact
 pass "rollback restored $old with that revision's own chart and the account and data from before the update"
 
+# PRD 0055: newly declared inputs and Contacts' access to import sources, on the chart.
+data_intact() {
+    forward
+    bash "$1" health
+    browser signin
+    browser verify
+    foreign_intact
+}
+# shellcheck source=tools/installer/tests/contacts-migration-update.sh
+source tools/installer/tests/contacts-migration-update.sh
+contacts_migration_update "$suite"
+
 bash "$suite" backup "$work/backup"
 [[ $(stat -c %a "$work/backup") == 700 ]]
 for file in "$work"/backup/*; do [[ $(stat -c %a "$file") == 600 ]]; done
@@ -405,6 +426,49 @@ pass 'the Helm installation backed up to a 0700 directory of 0600 files'
 jq -e --arg mail "fp-generated-$(scope_hash org.fuzzypeanut.mail)" --arg ledger "fp-generated-$(scope_hash net.example.ledger)" \
     'map(.name) | index($mail) != null and index($ledger) != null' "$work/backup/generated-secrets.json" >/dev/null
 pass 'the backup carries the controller-generated Secrets of Mail and Ledger, which exist only in the cluster'
+
+# PRD 0095 R-20: the administrator disables Contacts, which Calendar requires, before the update that replaces Contacts.
+# On Kubernetes, enabling it afterwards also needs the new release's image in the node. Calendar has no new release here,
+# so it stays enabled and serves again with Contacts; release-smoke.sh covers an update of both. The removal and restore
+# below return to the backup above.
+serving() {
+    registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_serving_activation WHERE plugin LIKE 'org.fuzzypeanut.%'"
+}
+enabled() { registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_approval WHERE plugin LIKE 'org.fuzzypeanut.%'"; }
+others='org.fuzzypeanut.documents org.fuzzypeanut.files org.fuzzypeanut.mail org.fuzzypeanut.presentations org.fuzzypeanut.spreadsheets'
+earlier_contacts=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/contacts.json")
+browser disable contacts
+bash "$work/newer/$suite" update 2>&1 | tee "$work/disabled.out"
+[[ $(cat "$FP_HOME/tag") == "$new" ]]
+grep -q 'contacts stays disabled' "$work/disabled.out"
+[[ "$(enabled)" == "org.fuzzypeanut.calendar $others" && "$(serving)" == "$others" ]] ||
+    { printf 'After the update, enabled: %s; serving: %s\n' "$(enabled)" "$(serving)" >&2; exit 1; }
+forward
+browser signin
+browser enable contacts
+for app in contacts calendar; do
+    package=$(jq -er .version.version "$FP_HOME/runtime/operator/source-entries/$app.json")
+    [[ "$(registry_sql "SELECT c.manifest->>'version' FROM registry_active a JOIN registry_candidate c ON c.digest=a.candidate AND c.architecture=a.architecture
+        WHERE a.organization='household' AND a.plugin='org.fuzzypeanut.$app'")" == "$package" ]] ||
+        { echo "$app does not run $package, the version of $new" >&2; exit 1; }
+done
+[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/contacts.json")" != "$earlier_contacts" ]]
+workloads_running 'after enabling Contacts at the new release'
+[[ "$(serving)" == "org.fuzzypeanut.calendar org.fuzzypeanut.contacts $others" ]] ||
+    { echo "After enabling Contacts, serving: $(serving)" >&2; exit 1; }
+bash "$work/newer/$suite" health
+bash "$work/newer/$suite" status | tee "$work/status-enabled.out"
+for app in contacts calendar; do grep -Eq "^$app +1/1 ready$" "$work/status-enabled.out"; done
+browser apps
+browser verify
+foreign_intact
+pass "PRD 0095 A-17 (helm): with Contacts disabled, the update to $new succeeded and did not switch it on; the administrator then enabled its new release in the Shell, and Calendar, which requires it, served again, both with their data"
+bash "$work/newer/$suite" rollback
+[[ $(cat "$FP_HOME/tag") == "$old" ]]
+[[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.contacts'")" == 0 ]] ||
+    { echo 'The rollback enabled Contacts.' >&2; exit 1; }
+pass "PRD 0095 A-17 (helm): rollback to $old left Contacts disabled"
+
 postgres_evidence 'before remove'
 bash "$suite" remove --delete-data | tee "$work/remove.out"
 [[ ! -e "$FP_HOME" ]]
@@ -432,7 +496,7 @@ kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --repli
 selector="app.kubernetes.io/name in ($(IFS=,; echo "${recovery_services[*]}"))"
 for _ in $(seq 1 180); do [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]] && break; sleep 1; done
 [[ -z "$(kubectl -n fuzzypeanut-system get pods -l "$selector" -o name)" ]]
-bash "$suite" recover-administrator | tee "$work/recover.out"
+run_withheld "$work/recover.out" bash "$suite" recover-administrator
 grep -q 'The first administrator is contained' "$work/recover.out"
 kubectl -n fuzzypeanut-system scale deployment "${recovery_services[@]}" --replicas=1 >/dev/null
 for service in "${recovery_services[@]}"; do
@@ -448,10 +512,6 @@ browser verify
 # It needs the re-enrolled administrator, so it runs before the recovery reruns (which contain the administrator
 # again). Only the two providers' Pods may be replaced; the Shell Pod and the Contacts Pod and activation must stay as
 # they were.
-registry_sql() {
-    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
-        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
-}
 pods() {
     kubectl -n "$1" get pods --field-selector=status.phase=Running -o json |
         jq -r --arg prefix "$2" '.items[] | select(.metadata.name | startswith($prefix)) | "\(.metadata.uid) \(.status.startTime)"' | sort

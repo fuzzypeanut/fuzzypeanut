@@ -1056,7 +1056,7 @@ paths:
         schema: {type: string, maxLength: 128}
     get:
       operationId: readPluginAdministrationCatalog
-      description: Returns approved plugin digests and the current organization catalog generation.
+      description: Returns approved plugin digests, required dependents and the current organization catalog generation.
       responses:
         '200':
           description: Approved plugins in the selected organization
@@ -1078,6 +1078,20 @@ paths:
                         publisher: {type: string}
                         candidate: {type: string}
                         architecture: {enum: [amd64, arm64]}
+                        requiredBy:
+                          description: Other approved plugin IDs that require this plugin directly or transitively in this organization and architecture. Optional dependencies are excluded.
+                          type: array
+                          uniqueItems: true
+                          items: {type: string}
+                        disabledDependents:
+                          description: Disabled plugins that require this plugin directly. They block its uninstallation until they are uninstalled.
+                          type: array
+                          items:
+                            type: object
+                            required: [pluginId]
+                            properties:
+                              pluginId: {type: string}
+                              name: {type: string}
         '401': {description: Browser session required}
         '403': {description: Current organization authority or Registry admission required}
         '404': {description: Unavailable on this origin}
@@ -1204,6 +1218,16 @@ paths:
                         # A signed service declares `audit: true` (PRD 0031 Q2); the review says the release writes to the
                         # organization audit log.
                         audit: {type: boolean}
+                        newInputs:
+                          type: array
+                          description: Only for enabling a plugin whose release an update replaced. What the new release declares beyond the earlier approval, with the operator's binding.
+                          items:
+                            type: object
+                            required: [kind, name, binding]
+                            properties:
+                              kind: {enum: [egress, secret]}
+                              name: {type: string}
+                              binding: {type: string}
                   installations:
                     type: array
                     items:
@@ -1238,6 +1262,11 @@ paths:
                 architecture: {enum: [amd64, arm64]}
                 grants: {type: array, uniqueItems: true, items: {type: string}}
                 frontend: {type: boolean}
+                approvedInputs:
+                  type: array
+                  description: Only for enabling. Exactly the newInputs of the reviewed package, each as KIND:NAME. Otherwise the change is refused with INPUTS_UNAPPROVED.
+                  uniqueItems: true
+                  items: {type: string, pattern: '^(egress|secret):.+$'}
       responses: &plugin_release_change_responses
         '200':
           description: Fenced installation request accepted
@@ -1329,6 +1358,15 @@ paths:
                           properties:
                             requestId: {type: string, format: uuid}
                             generation: {type: integer, minimum: 1}
+                        dependents:
+                          description: Plugins, approved or disabled, that require this plugin directly. They block its uninstallation until they are uninstalled.
+                          type: array
+                          items:
+                            type: object
+                            required: [pluginId]
+                            properties:
+                              pluginId: {type: string}
+                              name: {type: string}
         '403': {description: Organization uninstall permission required}
         '404': {description: Uninstall unavailable on this origin}
         '503': {description: Catalog authority unavailable}

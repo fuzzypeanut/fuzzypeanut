@@ -24,8 +24,8 @@ A client on another device needs an installation it can reach: install with `FP_
 - [ ] CalDAV with Apple Calendar. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 - [ ] CalDAV with DAVx5. [PRD 0012-4](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md).
 - [ ] Mail against public providers (for example Gmail and Outlook with app passwords): connect, sync, send, receive. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-06; record in [Mail verification](https://github.com/fuzzypeanut/mail/blob/main/VERIFICATION.md).
-- [ ] Documents: open the exported DOCX files in Microsoft Word and record fidelity changes, with the Word version and platform. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md).
-- [ ] Spreadsheets: open the exported XLSX files in Microsoft Excel and record fidelity changes, with the Excel version and platform. [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md).
+- [ ] Documents: open the exported DOCX files in Microsoft Word and record fidelity changes, with the Word version and platform. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md).
+- [ ] Spreadsheets: open the exported XLSX files in Microsoft Excel and record fidelity changes, with the Excel version and platform. [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Presentations: open the PPTX exports in Microsoft PowerPoint and record fidelity changes. [PRD 0016-4](https://github.com/fuzzypeanut/presentations/blob/main/prds/Done/0016-4-presentations-office-interoperability.md).
 - [ ] WebDAV for Files with Windows Explorer, macOS Finder and GNOME Files at `https://<app host>/dav/webdav/`, with an application password from **Connected devices** in Files: mount, browse, upload a large file, edit a file (a new revision appears in Files), rename, move, delete (the item goes to the trash), and revocation (the next request fails). Record client version and platform. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) D-3; record in [Files verification](https://github.com/fuzzypeanut/files/blob/main/VERIFICATION.md#prd-0048-traceability-webdav-and-desktop-sync).
 - [ ] Files external storage with a real S3-compatible provider (for example Backblaze B2 or Wasabi): approve it with `suite.sh files-external-storage` on an installation made with `FP_FILES_EXTERNAL_STORAGE=1`, create an external folder, upload, download and preview a large file, add a revision, delete a file permanently (its objects leave the bucket), and delete the folder. Record the provider, region and Files version. [PRD 0048](https://github.com/fuzzypeanut/files/blob/main/prds/Done/0048-files-interoperability.md) E-18; record in [Files verification](https://github.com/fuzzypeanut/files/blob/main/VERIFICATION.md#prd-0048-increment-2-traceability-external-storage).
@@ -46,14 +46,28 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 - [ ] Accept the Contacts CardDAV protocol conformance results. [PRD 0005-3](https://github.com/fuzzypeanut/contacts/blob/main/prds/Done/0005-3-contacts-carddav-protocol-conformance.md).
 - [ ] Approve the drafts [PRD 0041](../prds/Done/0041-external-identity-provider.md) (answer its questions for the owner), [PRD 0042](../prds/Done/0042-cross-app-contextual-actions.md) and [PRD 0052](../prds/Todo/0052-component-repositories.md) (decisions D-2, D-4 and D-5).
 - [ ] Authorize publishing the SDKs and design system, and choose where (crates.io and npm, or GitHub Packages). [PRD 0052](../prds/Todo/0052-component-repositories.md) D-3, [PRD 0021](../prds/Done/0021-sdk-contract-completion.md).
-- [ ] Answer what "keep their documents in Files" means for data ownership. [PRD 0043](../prds/Todo/0043-office-editors-require-files.md).
-- [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Todo/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Todo/0050-spreadsheets-office-fidelity.md).
+- [ ] Confirm or replace the provisional data-ownership answer: each editor keeps its content and grants, and Files stores references. [PRD 0043](../prds/Done/0043-office-editors-require-files.md).
+- [ ] Lift the Office feature freeze when Documents and Spreadsheets fidelity work should start. [PRD 0049](https://github.com/fuzzypeanut/documents/blob/main/prds/Done/0049-documents-office-fidelity.md), [PRD 0050](https://github.com/fuzzypeanut/spreadsheets/blob/main/prds/Done/0050-spreadsheets-office-fidelity.md).
 - [ ] Register Google and Microsoft OAuth clients, or decide not to. [PRD 0046](https://github.com/fuzzypeanut/mail/blob/main/prds/Done/0046-mail-automation-and-collaboration.md) M4-03 and [PRD 0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md).
+- [ ] *Release.* Decide on the open high and critical findings of the PostgreSQL, Python and ORAS images. Recommended: accept them until fixed images exist, at most until 2027-03-31, and until then approve only trusted plugins. [Findings and options](infrastructure-findings.md#decision-for-the-owner).
 - [ ] Approve production release once every gate of [PRD 0061](../prds/Todo/0061-foundation-release-qualification.md) has passed.
 
 ## One-time GitHub setup for PRD 0040
 
 From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.md#owner-actions-manual). Run them in `bash` as `trollboy`; an agent must not.
+
+Before you start:
+
+- **Account.** `gh` acts as its active account, whatever Git uses. Run `gh auth switch --user trollboy` first, and check it with `gh api user --jq .login`. With another account these commands fail with 404 or 403.
+- **One directory.** Generate the keys and commit their public halves in the same new worktree, because the second step reads the two `.pub` files there. In your checkout: `git fetch origin && git worktree add -b release-keys ../release-keys origin/main && cd ../release-keys`. Commit only `tools/installer/official-release.json`, with `git commit -s`.
+- **Generate the keys once.** A second run replaces both secrets, and the public halves must then be committed again.
+- **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
+- **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
+- **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
+- **A re-signing cannot serve an untested release.** `publish` moves `source:dev` before the smoke test, so the re-signing compares it with the release that Pages serves, and fails if they differ. Then repair or re-run the `release-smoke` jobs of the latest published release; the index that Pages serves stays valid until its 30 days are over.
+- **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`. They must: signed out of order, an index could go back to an older serial, which installations refuse. A later merge can replace a waiting re-signing. That is harmless once you approve its release, which signs a new index.
+- **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
+- **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
 
 - [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
 
@@ -74,7 +88,8 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
     secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
     openssl genpkey -algorithm ED25519 \
       | tee >(openssl pkey -pubout -out "release-$name.pub") \
-      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+      echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
   done
   sleep 1
   for name in publisher index; do
@@ -97,13 +112,13 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys have merged; until then merges to `main` skip the release jobs:
+- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.

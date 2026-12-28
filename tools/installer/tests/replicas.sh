@@ -37,6 +37,8 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 fail() { printf 'FAIL %s\n' "$*" | tee -a "$results" >&2; exit 1; }
 # shellcheck source=tools/installer/tests/browser.sh
 source tools/installer/tests/browser.sh
+# shellcheck source=tools/installer/tests/withhold.sh
+source tools/installer/tests/withhold.sh
 browser() {
     browser_run -e FP_APP_ORIGIN="https://fp-app.localhost:$app_port" -e FP_ADMIN_ORIGIN="https://fp-admin.localhost:$admin_port" \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
@@ -61,6 +63,9 @@ cleanup() {
     if [[ $status != 0 ]]; then
         # The node is removed below, so keep what explains the failure. The logs hold no credentials by design.
         { docker exec "$node" kubectl get pods -A -o wide
+          # Why PostgreSQL's container ended before, such as OOMKilled, and its last lines.
+          docker exec "$node" kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].lastState}{"\n"}'
+          docker exec "$node" kubectl -n fuzzypeanut-system logs postgres-0 --previous --tail 30
           docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
               echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
         } >"$evidence/diagnostics.txt" 2>&1 || true
@@ -79,7 +84,7 @@ sql() {
 }
 now() { date +%s.%N; }
 
-bash "$suite" install
+run_withheld "$work/install.out" bash "$suite" install
 forward
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
@@ -194,7 +199,21 @@ refusals() {
 
 browser signin
 configure_observer
-connections "with $replicas replicas of each service, idle"
+# PostgreSQL's memory: now, and its highest since the container started, which counts file cache.
+database() {
+    connections "$1"
+    measure "PostgreSQL memory $1: $(platform exec statefulset/postgres -- sh -c '
+        limit=$(cat /sys/fs/cgroup/memory.max); [ "$limit" = max ] || limit="$((limit / 1048576)) MiB"
+        used=$(awk "\$1 == \"anon\" || \$1 == \"shmem\" { sum += \$2 } END { print int(sum / 1048576) }" /sys/fs/cgroup/memory.stat)
+        echo "$used MiB in use, peak $(($(cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB, limit $limit"')"
+}
+# Running out of memory would show only as an outage that the clients recover from.
+unplanned_restarts() {
+    local restarts
+    restarts=$(platform get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].restartCount}')
+    [[ "$restarts" == 0 ]] || fail "PostgreSQL restarted $restarts times $1"
+}
+database "with $replicas replicas of each service, idle"
 
 # 1. A member loses one permission by policy; the rest of the member's access must stay.
 sql fp_authorization "SELECT snapshot FROM organization_policy WHERE organization_id='household'" >"$work/policy.json"
@@ -277,7 +296,8 @@ for service in "${services[@]}"; do
     platform rollout status "deployment/$service" --timeout=300s >/dev/null
     sleep 10
 done
-connections 'under load'
+database "with $replicas replicas of each service, under load"
+unplanned_restarts 'before its planned loss'
 events+=("loss of PostgreSQL=$(now)")
 platform delete pod postgres-0 --grace-period=0 --force >/dev/null 2>&1
 platform rollout status statefulset/postgres --timeout=300s >/dev/null
@@ -289,5 +309,6 @@ observe verify /state/load.json | tee -a "$results"
 # kubectl port-forward stays with one Pod, which may have been the stopped one. forward waits until both Shells answer.
 forward
 browser verify
+unplanned_restarts 'after its planned loss'
 pass 'clients kept or regained service after the loss of one replica of each service and of PostgreSQL; no failure was reported as a denial, and no acknowledged write was lost or repeated'
 echo "PASS multi-replica recovery and revocation on Restricted K3s, $replicas replicas" | tee -a "$results"

@@ -12,7 +12,7 @@
   function applicationIcon(pluginId: string) {
     return Object.hasOwn(applicationIcons, pluginId) ? applicationIcons[pluginId as keyof typeof applicationIcons] : 'applications'
   }
-  import { mount as mountComponent, onMount, unmount as unmountComponent, untrack } from 'svelte'
+  import { mount as mountComponent, onMount, tick, unmount as unmountComponent, untrack } from 'svelte'
   import ContextualActions from './ContextualActions.svelte'
   import {actionsFor, prepareDispatch, providersFor, type ActionCatalog} from './contextual-actions'
   import ApplicationNavigation from './ApplicationNavigation.svelte'
@@ -59,6 +59,8 @@
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
+  import {importApplication} from './application-module'
+  import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
   type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'providers' | 'accounts' | 'account' | 'components' | 'audit'
@@ -168,7 +170,7 @@
         selectDensity(localStorage.getItem('fp.density') ?? 'standard', false)
       } catch { /* Device defaults are optional. */ }
     })
-    if (!actor || !org || methods?.administration) return
+    if (!actor || !org || administration) return
     const controller = new AbortController()
     appearanceScope = controller
     personalLoading = true
@@ -219,6 +221,9 @@
   let code = $state('')
   let recovery = $state(false)
   let methods = $state<AuthenticationMethods>()
+  // The effects below read this and not `methods`. Opening Account fetches the sign-in choices again, and the new
+  // object would restart them: preferences would be read again, and a save under way would be lost.
+  const administration = $derived(methods?.administration === true)
   const signInProviders = $derived(methods?.providers ?? [])
   let providerRevision = $state(0)
 
@@ -235,7 +240,7 @@
     const org = organization
     const actor = session?.actorId
     policy = undefined
-    if (!org || !actor || methods?.administration) return
+    if (!org || !actor || administration) return
     return watchAppearance(org, value => {policy = value})
   })
 
@@ -361,6 +366,12 @@
     changeOrganization(next)
     closeMobileNavigation()
   }
+  // The teardown of applications that were open.
+  let closing: Promise<unknown> = Promise.resolve()
+  /** The caller has already withdrawn the application; its teardown may still store unsaved edits. */
+  function reloadPage() {
+    void reloadWhenClosed(tick().then(() => closing), () => window.location.reload())
+  }
   function changeOrganization(next: string) {
     if (next === organization) return
     organization = next
@@ -368,7 +379,7 @@
     auditCursor = 0
     auditFilter = {}
     try { sessionStorage.setItem('fp.organization', next) } catch { /* preference is optional */ }
-    if (loaded.size) window.location.reload()
+    if (loaded.size) reloadPage()
   }
   async function load(signal?: AbortSignal) {
     phase = 'loading'
@@ -481,7 +492,7 @@
     actionCatalog = noActions
     catalogOrganization = ''
     catalogStatus = 'loading'
-    if (!session || !selected || methods?.administration) return
+    if (!session || !selected || administration) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshApplications() {
@@ -496,7 +507,7 @@
       } else {
         catalog = []
         actionCatalog = noActions
-        if (refresh.status === 'reload') { window.location.reload(); return }
+        if (refresh.status === 'reload') { reloadPage(); return }
         if (refresh.failure instanceof ApiError && refresh.failure.status === 401) session = undefined
         catalogStatus = 'unavailable'
       }
@@ -514,7 +525,7 @@
     auditAllowed = false
     audit = undefined
     auditError = false
-    if (!org || !session || !methods?.administration) { auditVerified = ''; return }
+    if (!org || !session || !administration) { auditVerified = ''; return }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     async function refreshAudit() {
@@ -637,7 +648,7 @@
     async function loadModule() {
       try {
         loaded.set(plugin!, digest!)
-        const module = await import(/* @vite-ignore */ uri) as ApplicationModule
+        const module = await importApplication(uri, controller.signal) as ApplicationModule
         if (controller.signal.aborted) return
         if (typeof module.mount !== 'function') throw new TypeError('Missing mount export')
         const handle = await module.mount(host, {
@@ -693,7 +704,7 @@
     return () => {
       controller.abort()
       host.remove()
-      if (mounted) void Promise.resolve().then(() => mounted?.unmount()).catch(() => {})
+      if (mounted) closing = Promise.allSettled([closing, Promise.resolve().then(() => mounted?.unmount())])
     }
   })
 
@@ -783,17 +794,20 @@
     error = ''
     notice = ''
     enrollment = false
+    let reloading = false
     try {
       await localSession.logout()
-      if (loaded.size) { window.location.reload(); return }
+      // The session has ended. Closing the application, which may store a last draft, only delays the reload.
+      reloading = loaded.size > 0
       session = undefined
       organizations = []
       organizationLabels = {}
       singleOrganization = false
       organization = ''
       view = methods?.administration ? 'overview' : 'workspace'
+      if (reloading) reloadPage()
     } catch { error = 'Sign-out could not be confirmed. Try again.' }
-    finally { busy = false }
+    finally { busy = reloading }
   }
 </script>
 

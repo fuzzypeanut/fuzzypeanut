@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 repo=$PWD
-image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 pass() { printf 'PASS %s\n' "$*"; }
@@ -81,7 +81,7 @@ installer() {
      # The Registry's revoked publisher keys (suite.sh); rollback-trust.sh checks how they are read.
      revoked_publishers() { [[ "$revoked_keys" != unreadable ]] && printf '%s\n' "$revoked_keys"; }
      # shellcheck disable=SC1090
-     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
+     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p; /^refuse_unfinished_restore() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
      source tools/installer/release.sh
      "$@")

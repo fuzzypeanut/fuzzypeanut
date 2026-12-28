@@ -204,6 +204,11 @@ chart_values() {
         --set sources.enabled=true --set-string sources.localStorage=2Gi --set-string "installation=$FP_INSTALLATION")
     # Private mail servers the operator approved with suite.sh mail-servers: their networks and ports.
     [[ ! -s "$state/mail-egress.json" ]] || chart_args+=(--set-json "mailPrivateServers=$(cat "$state/mail-egress.json")")
+    # Contacts' direct imports, switched with suite.sh contacts-migration-access, and the pinned addresses the operator
+    # approved with suite.sh contacts-migration.
+    chart_args+=(--set "contactsMigration.enabled=$([[ "$FP_CONTACTS_MIGRATION" == 1 ]] && echo true || echo false)")
+    [[ ! -s "$state/contacts-migration-egress.json" ]] ||
+        chart_args+=(--set-json "contactsMigration.pinned=$(cat "$state/contacts-migration-egress.json")")
     # PRD 0041: FP_IDENTITY=oidc runs the two OIDC adapters (oidc-app, oidc-admin) instead of fp-auth and admin-auth,
     # with egress only to the approved address of the issuer's host.
     chart_args+=(--set-string "identity.provider=$FP_IDENTITY")
@@ -447,7 +452,8 @@ start_platform() {
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
     platform_ready
 }
-# Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
+# Identity, Authorization and both sign-in services answer /health/ready from inside the platform namespace within
+# SECONDS (suite.sh, ready_check).
 platform_ready() {
     local spec pull=IfNotPresent
     sync_runtime operator
@@ -458,12 +464,12 @@ platform_ready() {
     fi
     spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg pull "$pull" \
         --arg script "$ready_check" --argjson base "$pod_security" \
-        --argjson security "$container_security" '$base + {
+        --argjson security "$container_security" --arg seconds "${1:-180}" '$base + {
         containers: [{name: "ready", image: $image, imagePullPolicy: $pull, securityContext: $security,
-            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
+            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", $seconds, "identity", "authorization", $ARGS.positional[]],
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
-        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')
-    run_pod "$spec" >/dev/null || fail 'Identity or Authorization did not become ready. See suite.sh status.'
+        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}' --args -- "${auth_services[@]}")
+    run_pod "$spec" >/dev/null || fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 # Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
 # then the applications, then the platform, object storage and PostgreSQL.

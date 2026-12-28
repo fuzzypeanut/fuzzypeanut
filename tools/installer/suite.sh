@@ -4,7 +4,8 @@
 #   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data [--ignore-revocations]
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
-#            | files-external-storage FILE
+#            | files-external-storage FILE | contacts-migration FILE | contacts-migration-access on|off
+#            | update [--approve-input PLUGIN:egress|secret:NAME ...]
 #            | sync-sources | remove [--delete-data] | build-images | mirror DIRECTORY [ARCH...]
 #
 # Configuration (environment, all optional):
@@ -26,6 +27,9 @@
 #   FP_MAIL_PUBLIC_HOSTS=1        allow Mail to reach public IMAP/SMTP hosts (default: no outbound mail)
 #   FP_FILES_EXTERNAL_STORAGE=1   let Files reach the external storage an operator approves with files-external-storage
 #                                 (default: no outbound storage traffic; INSTALL.md, "External storage for Files")
+#   FP_CONTACTS_MIGRATION=1       let Contacts reach the import sources an operator approves with contacts-migration
+#                                 (default: none). Read at the first install only; afterwards contacts-migration-access
+#                                 changes it (INSTALL.md, "Direct imports into Contacts")
 #   FP_CARGO_JOBS    parallel Rust compiler jobs          default 2 (Cargo caches are shared; see rust-build.awk)
 #   FP_BUILD_CACHE   BuildKit cache backend for image builds, such as type=gha in GitHub Actions; each image
 #                    reads and writes its own scope. Needs the containerd image store, like signing.        default none
@@ -47,8 +51,8 @@
 #   FP_OIDC_CA_FILE  the certificate authority of the provider's TLS certificate    default: the public web roots
 #   FP_OIDC_STEP_UP_ACR  an acr value the provider must report for appointing an administrator (Compose) default: none
 #   FP_COMPOSE_OVERRIDE  extra Compose file, for example explicit subnets on a host whose Docker address
-#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET and FP_FILES_EXTERNAL_SUBNET give the egress
-#                    networks their subnets
+#                    pools are exhausted; FP_MAIL_SUBNET, FP_CALENDAR_SUBNET, FP_FILES_EXTERNAL_SUBNET and
+#                    FP_CONTACTS_MIGRATION_SUBNET give the egress networks their subnets
 #
 # Every stage records its completion under FP_HOME/state, so rerunning install after an interruption resumes and
 # rerunning it on a finished installation changes nothing. Secrets stay in FP_HOME/runtime with private
@@ -79,8 +83,8 @@ case "$fp_source" in
 esac
 source_name=local
 [[ "$fp_source" == local ]] || source_name=official
-python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+python_image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
 
 home=${FP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fuzzypeanut}
 [[ "$home" == /* ]] || { echo 'FP_HOME must be an absolute path.' >&2; exit 2; }
@@ -91,8 +95,11 @@ project=${FP_PROJECT:-fuzzypeanut}
 # The installation's settings are fixed by its first run; later commands read them back.
 # PRD 0041: the identity provider is chosen once, at installation, and never switched in place.
 requested_identity=${FP_IDENTITY:-}
+requested_migration=${FP_CONTACTS_MIGRATION:-}
 settings="$home/settings"
 if [[ -f "$settings" ]]; then
+    # Settings saved before this one existed mean off, whatever the environment says.
+    FP_CONTACTS_MIGRATION=0
     # shellcheck disable=SC1090
     source "$settings"
 else
@@ -114,6 +121,11 @@ FP_IDENTITY=${FP_IDENTITY:-fp_auth}
 [[ -z "$requested_identity" || "$requested_identity" == "$FP_IDENTITY" ]] || { echo "This installation uses \
 FP_IDENTITY=$FP_IDENTITY; the identity provider cannot be switched in place (INSTALL.md, \"Using an external identity \
 provider\"). Nothing was changed." >&2; exit 2; }
+FP_CONTACTS_MIGRATION=${FP_CONTACTS_MIGRATION:-0}
+[[ "$FP_CONTACTS_MIGRATION" =~ ^[01]$ ]] || { echo 'FP_CONTACTS_MIGRATION must be 0 or 1.' >&2; exit 2; }
+[[ -z "$requested_migration" || "$requested_migration" == "$FP_CONTACTS_MIGRATION" ]] || { echo "This installation uses \
+FP_CONTACTS_MIGRATION=$FP_CONTACTS_MIGRATION. Change it with suite.sh contacts-migration-access on|off. Nothing was \
+changed." >&2; exit 2; }
 [[ "$FP_TARGET" =~ ^(compose|helm)$ ]] || { echo 'FP_TARGET must be compose or helm.' >&2; exit 2; }
 [[ "$FP_ORGANIZATION" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo 'FP_ORGANIZATION must be a lowercase identifier.' >&2; exit 2; }
 for value in "$FP_APP_HOST" "$FP_ADMIN_HOST"; do
@@ -166,6 +178,8 @@ dc() (
         release_compose_images <"$home/verified-plan/plan.json" >"$images" || fail 'Cannot resolve the verified Compose images.'
         pinned=(-f "$images")
     fi
+    # Docker refuses a CPU limit above the host's CPUs.
+    if [[ -z "${FP_POSTGRES_CPUS:-}" && "$(docker info --format '{{.NCPU}}')" == 1 ]]; then export FP_POSTGRES_CPUS=1; fi
     docker compose --progress quiet -p "$project" -f components/deploy/compose.yaml -f components/deploy/owner-dev.compose.yaml \
         -f components/deploy/owner-dev-sharing.compose.yaml -f "$installer/compose.yaml" \
         ${auth_overlay:+-f "$auth_overlay"} \
@@ -185,6 +199,54 @@ sources() { operator fetcher registry catalog "$@"; }
 configure() {
     docker run --rm --network none -e FP_MAIL_PUBLIC_HOSTS -e FP_TARGET -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" python -B /configure.py "$@"
+}
+# Saves FP_CONTACTS_MIGRATION=VALUE in the installation's settings, replacing or adding that one line.
+save_contacts_migration() {
+    { sed '/^FP_CONTACTS_MIGRATION=/d' "$settings" && printf 'FP_CONTACTS_MIGRATION=%q\n' "$1"; } >"$settings.partial"
+    chmod --reference="$settings" "$settings.partial"
+    mv "$settings.partial" "$settings"
+    FP_CONTACTS_MIGRATION=$1
+}
+# Compose: the network of Contacts' contacts-migration egress profile, internal unless the operator allowed imports.
+# A network of the other kind is replaced. Contacts' container is removed with it, because the controller refuses a
+# kept container whose networks differ from the approved ones; reconciling creates it again.
+contacts_migration_network() {
+    local name="${project}_contacts-migration" internal=true host='' other options=()
+    if [[ "$FP_CONTACTS_MIGRATION" == 1 ]]; then internal=false; else options=(--internal); fi
+    [[ "$(docker network inspect "$name" --format '{{.Internal}}' 2>/dev/null)" != "$internal" ]] || return 0
+    [[ ! -f "$state/workload-contacts" ]] || host=$(sed -n 2p "$state/workload-contacts")
+    if docker network inspect "$name" >/dev/null 2>&1; then
+        other=$(docker network inspect "$name" --format '{{range .Containers}}{{println .Name}}{{end}}' | grep -vx "$host" | grep . || true)
+        [[ -z "$other" ]] || fail "Another container uses the network $name: $other. Stop it first."
+        stop_workload contacts
+    fi
+    # Also after an interruption between the two: the container may still name the earlier network.
+    if [[ -n "$host" ]] && docker inspect "$host" --format '{{json .NetworkSettings.Networks}}' 2>/dev/null |
+        jq -e --arg name "$name" 'has($name)' >/dev/null; then
+        docker rm -f "$host" >/dev/null
+    fi
+    if docker network inspect "$name" >/dev/null 2>&1; then docker network rm "$name" >/dev/null; fi
+    [[ -z "${FP_CONTACTS_MIGRATION_SUBNET:-}" ]] || options+=(--subnet "$FP_CONTACTS_MIGRATION_SUBNET")
+    docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "$name" >/dev/null
+}
+# Whether the installation Contacts runs has both import inputs approved, as the controller sees it.
+contacts_migration_approved() {
+    local fence request handoff
+    { read -r fence; read -r _; read -r request; } <"$state/workload-contacts"
+    handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence") ||
+        fail 'The platform did not answer. Nothing was changed.'
+    jq -e '
+        .inputs.egress["contacts-migration"] == "contacts-migration" and
+        .inputs.secrets["contacts-migration-oauth"] == "operator"' <<<"$handoff" >/dev/null
+}
+# Starts Contacts again with its current inputs and network.
+start_contacts() {
+    local fence host request
+    { read -r fence; read -r host; read -r request; } <"$state/workload-contacts"
+    sync_inputs
+    controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" >/dev/null ||
+        fail 'Contacts did not restart. See suite.sh status.'
+    workload_ready "$host" || fail 'Contacts did not become ready. See suite.sh status.'
 }
 certificates() {
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/certificates.py:/certificates.py:ro" \
@@ -548,6 +610,7 @@ start_platform() {
         [[ "$name" == files-external && -n "${FP_FILES_EXTERNAL_SUBNET:-}" ]] && options+=(--subnet "$FP_FILES_EXTERNAL_SUBNET")
         docker network create "${options[@]}" --label "com.fuzzypeanut.installation=$project" "${project}_$name" >/dev/null
     done
+    contacts_migration_network
     # An installation made by an earlier release receives the Identity scopes this release grants.
     docker run --rm --network none -v "$FP_SECRETS_DIR:/owner" \
         -v "$checkout/components/deploy/owner-dev-secrets.py:/generate.py:ro" "$python_image" python -B /generate.py upgrade-trust
@@ -561,13 +624,13 @@ start_platform() {
     platform_ready
 }
 
-# A restarted Identity or Authorization accepts connections before it can serve. Wait until both answer
-# /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
-# The check runs in Python with the CA file as its first argument and the service names after it.
+# A restarted service accepts connections before it can serve. Wait until Identity, Authorization and both sign-in
+# services answer /health/ready (their database works) so nothing that follows, such as enrollment, races their startup.
+# The check runs in Python with the CA file, the seconds to wait and the service names as its arguments.
 ready_check='
 import ssl, sys, time, urllib.request
 context = ssl.create_default_context(cafile=sys.argv[1])
-pending, deadline = sys.argv[2:], time.monotonic() + 180
+pending, deadline = sys.argv[3:], time.monotonic() + int(sys.argv[2])
 while pending and time.monotonic() < deadline:
     for name in list(pending):
         try:
@@ -577,17 +640,19 @@ while pending and time.monotonic() < deadline:
             pass
     if pending: time.sleep(2)
 sys.exit(("not ready: " + " ".join(pending)) if pending else 0)'
+# platform_ready [SECONDS]: how long to wait, 180 by default.
 platform_ready() {
     docker run --rm --network "${project}_postgres" -v "$FP_SECRETS_DIR/operator/ca.crt:/ca.crt:ro" "$python_image" \
-        python -B -c "$ready_check" /ca.crt identity authorization >&2 ||
-        fail 'Identity or Authorization did not become ready. See suite.sh status.'
+        python -B -c "$ready_check" /ca.crt "${1:-180}" identity authorization "${auth_services[@]}" >&2 ||
+        fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 
 approve_inputs() {
     configure approvals "$FP_ORGANIZATION" "$(docker network inspect "${project}_mail" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_storage" --format '{{.Id}}')" \
         "$(docker network inspect "${project}_calendar" --format '{{.Id}}')" \
-        "$(docker network inspect "${project}_files-external" --format '{{.Id}}')"
+        "$(docker network inspect "${project}_files-external" --format '{{.Id}}')" \
+        "$(docker network inspect "${project}_contacts-migration" --format '{{.Id}}')"
 }
 
 # The installation's local directory source (PRD 0031 increment 7). Signs APP's build with the local
@@ -681,10 +746,11 @@ configure_source() {
 }
 
 # The operator's inputs of APP, before the controller provisions it: Files' object-storage credential, the one
-# operator-supplied secret of the defaults, and on Kubernetes each egress profile's destination document, which the
+# operator-supplied secret of the defaults, Contacts' import clients (none until contacts-migration; a release that does
+# not declare them ignores them), and on Kubernetes each egress profile's destination document, which the
 # Compose controller delivers itself.
 operator_inputs() {
-    [[ "$1" == files || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
+    [[ "$1" =~ ^(files|contacts)$ || ( "$fp_target" == kubernetes && "$1" =~ ^(mail|calendar)$ ) ]] || return 0
     configure inputs "$1" "$(controller application-scope "$FP_ORGANIZATION" "org.fuzzypeanut.$1" | tr -d '\r')" "$(id -u)"
     sync_inputs
 }
@@ -765,6 +831,7 @@ directory() {
     configure directory "$FP_ORGANIZATION" members contacts calendar mail files documents spreadsheets presentations
     platform_restart identity authorization
     platform_ready
+    ensure_applications
     mark directory
 }
 
@@ -796,6 +863,66 @@ reconcile_connected() {
     return 1
 }
 
+# Lists "REQUEST FENCE PLUGIN" of every installation whose fence may still run, as the Registry records it.
+installed_workloads() {
+    local installs
+    installs=$(registry native-installs "$FP_ORGANIZATION" "$fp_target") || return
+    jq -er '.installations | map("\(.requestId) \(.fence) \(.pluginId)") | join("\n")' <<<"$installs"
+}
+
+# Lists, in the same form, the installed applications that do not run. All of them get the same two minutes to become
+# ready. When in doubt an application counts as missing. The controller must not read the list from standard input.
+missing_applications() {
+    local installs request fence plugin handoff errors index=0
+    local -a ready=()
+    installs=$(installed_workloads) || return
+    errors=$(mktemp) || return
+    while read -r request fence plugin <&3; do
+        [[ -n "$request" ]] || continue
+        workload_ready "$(workload_host "$FP_ORGANIZATION" "$request" "$fence")" </dev/null >/dev/null 2>&1 &
+        ready+=("$!")
+    done 3<<<"$installs"
+    while read -r request fence plugin <&3; do
+        [[ -n "$request" ]] || continue
+        wait "${ready[index++]}" && continue
+        if handoff=$(controller inspect-handoff "$fp_target" "$FP_ORGANIZATION" "$request" "$fence" 2>"$errors" </dev/null); then
+            # A plugin without a service has no workload.
+            jq -e '.workloads | type == "object" and (has("api") | not)' <<<"$handoff" >/dev/null 2>&1 && continue
+        elif grep -q HANDOFF_DENIED "$errors" && installs=$(installed_workloads) &&
+            ! grep -qxF "$request $fence $plugin" <<<"$installs"; then
+            # Disabled or uninstalled since. A denial alone can also mean that the controller itself is refused.
+            continue
+        fi
+        printf '%s %s %s\n' "$request" "$fence" "$plugin"
+    done 3<<<"$installs"
+    rm -f "$errors"
+}
+application_names() { awk '!seen[$3]++ {print $3}' | sed 's/^org\.fuzzypeanut\.//' | paste -sd, - | sed 's/,/, /g'; }
+
+# The controller removes a workload when the Registry does not confirm it, also when the Registry is only away for a
+# moment. Before install or update reports success, start again what is missing. No new attempt starts after ten minutes.
+ensure_applications() {
+    local missing again='' list request fence plugin until=$((SECONDS + 600))
+    while true; do
+        missing=$(missing_applications) || fail 'The installed applications could not be listed. Run the same command again.'
+        if [[ -n "$missing" ]]; then
+            (( SECONDS < until )) || break
+            say "Starting again: $(application_names <<<"$missing")"
+            list=$missing again+=$missing$'\n'
+        elif [[ -n "$again" ]]; then
+            # On Kubernetes the controller records a workload as running only once its Pod is ready.
+            list=$again again=''
+        else
+            return 0
+        fi
+        while read -r request fence plugin <&3; do
+            [[ -z "$request" ]] || reconcile_connected "$request" "$fence" || true
+        done 3< <(sort -u <<<"$list")
+    done
+    platform_logs registry controller
+    fail "Installed but not running: $(application_names <<<"$missing"). See suite.sh status, then run the same command again."
+}
+
 # Starts the default applications, then every other plugin installed from a source (in the Administrative Shell)
 # whose fence may still run, so that start and restore bring back the whole installation. On Kubernetes the
 # controller records a workload running only once its Pod is ready, and a recreated workload has new keys, which the
@@ -816,14 +943,14 @@ reconcile_applications() {
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$app" >&2
         fi
     done
-    while read -r request fence plugin; do
+    while read -r request fence plugin <&3; do
         [[ -n "$request" && -z "${seen[$request]:-}" ]] || continue
         if reconcile_connected "$request" "$fence"; then
             started+=("$request $fence $plugin")
         else
             printf 'Warning: %s did not reconcile. See suite.sh status.\n' "$plugin" >&2
         fi
-    done < <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
+    done 3< <(registry native-installs "$FP_ORGANIZATION" "$fp_target" |
         jq -r '.installations[] | "\(.requestId) \(.fence) \(.pluginId)"')
     for entry in "${started[@]}"; do
         read -r request fence plugin approved <<<"$entry"
@@ -986,6 +1113,15 @@ carry_revocations() {
     say "Kept these publisher keys revoked: $(jq -r 'keys | join(", ")' "$home/revoked-publishers.json")"
 }
 
+# A restore that did not finish left incomplete data, which may lack publisher keys that were revoked. Nothing starts on it.
+refuse_unfinished_restore() {
+    [[ -f "$home/.restoring" ]] || return 0
+    if [[ "$(cat "$home/.restoring")" == rollback ]]; then
+        fail 'A rollback did not finish, so the data is incomplete. Run rollback again.'
+    fi
+    fail 'A restore did not finish, so the data is incomplete. Run restore again, with the same or another backup.'
+}
+
 # Before restore stops anything: refuses if a publisher key that was revoked for good would be trusted again with the
 # database of backup SOURCE (PRD 0095 R-19).
 check_restored_trust() {
@@ -1138,14 +1274,16 @@ restore() {
     say "Restoring $source"
     record_revocations
     teardown
+    # What an unfinished restore leaves is incomplete. Only a rollback has recorded the revocations before.
+    if [[ "${3:-}" == --rolling-back ]]; then echo rollback; else echo restore; fi >"$home/.restoring"
     reset_data
-    : >"$home/.restoring"
     docker run --rm --network none -v "$home:/home" -v "$source/installation.tar.gz:/installation.tar.gz:ro" \
         --entrypoint sh "$postgres_image" -ec \
         'rm -rf /home/runtime /home/state /home/settings /home/tag
          ! tar tzf /installation.tar.gz verified-plan >/dev/null 2>&1 || rm -rf /home/verified-plan
          tar xzpf /installation.tar.gz --same-owner -C /home'
 
+    FP_CONTACTS_MIGRATION=0
     # shellcheck disable=SC1091
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
@@ -1237,14 +1375,39 @@ refuse_selections() {
       *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
     esac
 }
+# Inputs the operator approved for this update with --approve-input PLUGIN:KIND:NAME.
+approved_inputs=()
+parse_update() {
+    while (($#)); do
+        [[ "$1" == --approve-input && "${2:-}" =~ ^[a-z0-9]+([.-][a-z0-9]+)*:(egress|secret):[a-z0-9]+(-[a-z0-9]+)*$ ]] ||
+            fail 'Usage: suite.sh update [--approve-input PLUGIN:egress|secret:NAME ...]. Nothing was changed.'
+        [[ " ${approved_inputs[*]} " != *" $2 "* ]] || fail "$2 is approved twice. Nothing was changed."
+        approved_inputs+=("$2")
+        shift 2
+    done
+}
+# The KIND:NAME of each approved input of PLUGIN, one on each line.
+inputs_of() {
+    local input
+    for input in "${approved_inputs[@]}"; do
+        [[ "${input%%:*}" != "$1" ]] || printf '%s\n' "${input#*:}"
+    done
+}
+# An update never approves an input by itself. NEEDED is what to approve; update prints it after rolling back.
+refuse_inputs() {
+    if (($#)); then printf '%s\n' "$@"; fi >"$home/.unapproved-inputs"
+    fail 'The approved inputs are not exactly those the new releases declare for the first time. No applications have been retired.'
+}
+
 # Stateful releases cannot be upgraded in place. Stage the whole affected group
 # before withdrawing anything, retire consumers first, then install in suite order. PRD 0095 R-20: a disabled application stays
 # disabled and is enabled later at the new release. An application whose new release requires one that does not run
 # could not be installed; it did not run before either, unless that requirement is new, and becomes disabled too.
 replace_applications() {
     local plan=$1 plugin app previous original request fence generation attempt retirement outcome checked
+    local errors input accepted unapproved=
     local -A staged=() approved=() off=()
-    local -a retiring=() disabled=() held=() selected=()
+    local -a retiring=() disabled=() held=() selected=() needed=()
     generation=$(jq -er '.generation' <<<"$plan")
     while read -r plugin previous original <&3; do
         app=${plugin#org.fuzzypeanut.}
@@ -1260,18 +1423,41 @@ replace_applications() {
         # Of two packages with one version, enabling it takes the one that the new release pins.
         stage_application "$app" '' ''
     done 3< <(jq -r '.disabled[].pluginId' <<<"$plan")
+    errors=$(mktemp)
     # Providers come first in apps, so a consumer sees whether its provider will run.
     for app in "${apps[@]}"; do
         [[ -n "${approved[$app]:-}" ]] || continue
         plugin="org.fuzzypeanut.$app"
-        checked=$(registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation") ||
-            fail "$app $(source_version "$app") cannot be installed with the existing approval. No applications have been retired."
+        # Inputs this release newly declares are named on standard error unless the operator approved exactly those.
+        accepted=$(inputs_of "$plugin")
+        if ! checked=$(registry check-replacement "$FP_ORGANIZATION" "$plugin" "${staged[$app]}" "$(architecture)" "$generation" \
+            "$(jq -Rnc '[inputs | select(. != "")]' <<<"$accepted")" 2>"$errors"); then
+            grep -q INPUTS_UNAPPROVED "$errors" || {
+                cat "$errors" >&2
+                fail "$app $(source_version "$app") cannot be installed with the existing approval. No applications have been retired."
+            }
+            unapproved=1
+            accepted=$(sed -n "s/^${plugin//./\\.}:\(\(egress\|secret\):[a-z0-9-]*\)\r\{0,1\}$/\1/p" "$errors")
+        fi
+        while read -r input; do
+            [[ -z "$input" ]] || needed+=("$plugin:$input")
+        done <<<"$accepted"
+        # The update is refused below; what the application requires is unknown.
+        [[ -z "$unapproved" ]] || continue
         [[ "$(jq '.missing | length' <<<"$checked")" == 0 ]] || off[$plugin]=1
         while read -r original; do
             [[ -z "${off[$original]:-}" ]] || off[$plugin]=1
         done < <(jq -r '.requires[]' <<<"$checked")
         [[ -z "${off[$plugin]:-}" ]] || held+=("$app")
     done
+    rm -f "$errors"
+    # Only an application that runs has an approval to complete. One that is disabled is reviewed when it is enabled.
+    for input in "${approved_inputs[@]}"; do
+        app=${input%%:*}
+        app=${app#org.fuzzypeanut.}
+        [[ -n "${approved[$app]:-}" ]] || unapproved=1
+    done
+    [[ -z "$unapproved" ]] || refuse_inputs "${needed[@]}"
     for app in "${retiring[@]}" "${disabled[@]}"; do
         operator_inputs "$app"
         prepare_image "$app"
@@ -1351,6 +1537,8 @@ update() {
         rollback_update
         fail 'Rolled back the interrupted update. Run update again.'
     fi
+    refuse_unfinished_restore
+    rm -f "$home/.unapproved-inputs"
     old=$(cat "$home/tag")
     new=$(installer_revision)
     [[ "$old" != "$new" ]] || { echo "Already up to date ($new)."; return; }
@@ -1411,7 +1599,6 @@ update() {
         operator audit audit migrate >/dev/null
         registry migrate >/dev/null
         printf '%s\n' "$new" >"$home/tag"
-        rm -f "$home/.restoring"
         start_platform
         # These fences still authorize the previous builds until their replacements are approved.
         reconcile_applications "$old"
@@ -1461,8 +1648,12 @@ update() {
         fi
         secure_sources
         configure_source
-        if (( ${#changed[@]} )); then replace_applications "$replacements"; fi
-        # Only now does nothing depend on a key that the new release no longer commits.
+        if (( ${#changed[@]} )); then
+            replace_applications "$replacements"
+        elif (( ${#approved_inputs[@]} )); then
+            refuse_inputs
+        fi
+        # Only now does nothing depend on a key that the new release no longer commits. A refused input stops before this.
         [[ "$fp_source" != release ]] || release_trust revoke
         rm -f "$state/directory"
         directory
@@ -1473,7 +1664,9 @@ update() {
         echo 'The update failed; stopping it and restoring the installation from before it.' >&2
         quiesce
         rollback_update
-        fail "Update to $new failed and was rolled back to $old. Nothing was lost."
+        echo "Error: Update to $new failed and was rolled back to $old. Nothing was lost." >&2
+        unapproved_notice "$new"
+        exit 1
     fi
     mv -f "$home/update-in-progress" "$home/last-update"
     echo "Updated to $new. The backup from before the update is $target; suite.sh rollback returns to it."
@@ -1488,6 +1681,24 @@ record_revocations() {
     mv "$home/revoked-publishers.json.partial" "$home/revoked-publishers.json"
 }
 
+# After a refusal of the approved inputs: what to review, and the command that approves it. The command names this
+# installer, because an installer from before --approve-input drops the option when it hands over to this one.
+unapproved_notice() {
+    local input command="bash $checkout/$installer/suite.sh update"
+    [[ -f "$home/.unapproved-inputs" ]] || return 0
+    if [[ -s "$home/.unapproved-inputs" ]]; then
+        printf '\nRelease %s declares these inputs for the first time. INSTALL.md says what each one allows:\n\n' "$1" >&2
+        while read -r input; do
+            printf '  %s\n' "$input" >&2
+            command+=" --approve-input $input"
+        done <"$home/.unapproved-inputs"
+        printf '\nAn update never approves them by itself. To approve exactly these and update, run:\n\n  %s\n' "$command" >&2
+    else
+        printf '\nRelease %s needs no approval of a new input for the applications that run. Those that a disabled application declares are reviewed when an administrator enables it. To update, run:\n\n  %s\n' "$1" "$command" >&2
+    fi
+    rm -f "$home/.unapproved-inputs"
+}
+
 # Return to the installation from before the last (or an unfinished) update. Data changed since that update is lost.
 # Whether the backup can be restored (readable, of the earlier revision, its images present, that revision's
 # installer available) is checked before anything is stopped, so a refused rollback leaves what runs untouched.
@@ -1495,12 +1706,14 @@ record_revocations() {
 # is trusted again, because the earlier release's applications need it. A key that was revoked for good stays revoked;
 # if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
 # --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
+# The same holds after an unfinished restore of another backup, whose database can lack the keys, the journal or both.
 rollback_update() {
-    local carried='' record old new target tooling signer named trusted revoked='{}' status=0 revocations=$home/revoked-publishers.json
+    local carried='' unfinished='' record old new target tooling signer named trusted requested=1 revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
     read -r old new target <<<"$record"
+    [[ ! -f "$home/update-in-progress" ]] || requested=0
     if [[ -d "$target" ]]; then
         check_backup "$target" "$old"
         action=(restore "$target" --replace-data --rolling-back)
@@ -1512,17 +1725,31 @@ rollback_update() {
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
     fi
+    # Of rollback itself, the record tells what was revoked; of restore, nothing does. A mark that says neither counts as
+    # restore.
+    if [[ -f "$home/.restoring" ]]; then
+        unfinished=restore
+        [[ "$(cat "$home/.restoring")" != rollback ]] || unfinished=rollback
+    fi
+    # Starting it would run on incomplete data, whatever the operator accepts about the revocations.
+    [[ -z "$unfinished" || ${action[0]} == restore ]] ||
+        fail 'A restore did not finish, so the data is incomplete, and the update stopped before it had a backup to return to. Nothing was started. Run restore with a complete backup.'
     if [[ "${1:-}" == --ignore-revocations ]]; then
         rm -f "$revocations"
+        carried='{}'  # so that it can be run again if it is interrupted
         echo 'Warning: publisher keys revoked since the update started are trusted again. Revoke them again in the Administrative Shell, under Publishers.' >&2
-    elif [[ "$(cat "$home/tag")" != "$old" ]]; then
-        # The update stopped the platform before its backup, and writes the new tag before it starts it again, so
-        # nothing was revoked while the tag is still the old one. A rollback that stopped halfway left its record, which
-        # stands alone only if the data is gone or a restore of it did not finish: otherwise the platform may have run
-        # since, and an administrator may have revoked another key.
+    elif [[ ${action[0]} == start ]]; then
+        # No data is replaced, so no key returns.
+        [[ -f "$revocations" ]] || carried='{}'
+    elif [[ "$unfinished" == restore ]]; then
+        fail "An earlier restore did not finish, so the Registry's database can be incomplete, and a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
+    else
+        # Read even while the tag is still the old one: an earlier rollback, or a restore in between, may have started
+        # the platform, and an administrator may have revoked a key since. For the same reason the record of an earlier
+        # rollback stands alone only if the data is gone or that rollback did not finish.
         if revoked=$(revoked_publishers compromised "$new"); then
             [[ ! -f "$revocations" ]] || revoked=$(jq -c --slurpfile earlier "$revocations" '$earlier[0] + .' <<<"$revoked")
-        elif [[ -f "$revocations" ]] && { [[ -f "$home/.restoring" ]] || ! database_exists; }; then
+        elif [[ -f "$revocations" ]] && { [[ "$unfinished" == rollback ]] || ! database_exists; }; then
             revoked=$(cat "$revocations")
         else
             fail "The Registry's database cannot be read, so a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
@@ -1553,7 +1780,7 @@ rollback_update() {
         record_revocations
         teardown
         # An earlier installer's restore does not record that it deletes the data.
-        [[ ${action[0]} != restore ]] || : >"$home/.restoring"
+        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/$installer/suite.sh" "${action[@]}" || status=$?
@@ -1571,7 +1798,7 @@ rollback_update() {
         }
         record_revocations
         teardown
-        [[ ${action[0]} != restore ]] || : >"$home/.restoring"
+        [[ ${action[0]} != restore ]] || echo rollback >"$home/.restoring"
         # The earlier start refuses while an update is recorded as unfinished; here it changed nothing but stopping.
         [[ ${action[0]} != start ]] || rm -f "$home/update-in-progress"
         env -u FP_SUITE_TAG bash "$tooling/checkout/$installer/suite.sh" "${action[@]}" || status=$?
@@ -1591,6 +1818,8 @@ rollback_update() {
     fi
     rm -f "$home/update-in-progress" "$home/last-update" "$revocations" "$home/.restoring"
     echo "Rolled back to $old."
+    # PRD 0095 R-13. The rollback of a failed update loses nothing, and says so itself.
+    [[ "$requested" != 1 ]] || echo 'Changes made after that update are lost: this is the data from before it.'
 }
 
 show_status() {
@@ -1620,13 +1849,16 @@ check_shells() {
     done
 }
 
-# Waits until HOST, a running application workload, reports healthy.
+# Waits until HOST, a running application workload, reports healthy. One that is missing or stopped cannot.
 workload_ready() {
-    local attempt
+    local attempt workload
     for attempt in $(seq 1 60); do
-        [[ $(docker inspect "$1" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}') =~ ^(healthy|running)$ ]] &&
-            return 0
-        sleep 2
+        workload=$(docker inspect "$1" --format '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}') || return 1
+        case $workload in
+          running|'running healthy') return 0 ;;
+          running*|created|restarting*) sleep 2 ;;
+          *) return 1 ;;
+        esac
     done
     return 1
 }
@@ -1641,7 +1873,8 @@ remove_installation() {
     if [[ "${1:-}" == --delete-data ]]; then
         [[ -f "$settings" && "$home" != "$HOME" && "$home" != / ]] || fail "$home does not look like an installation directory."
         dc down --volumes --remove-orphans >/dev/null
-        docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" >/dev/null 2>&1 || true
+        docker network rm "${project}_mail" "${project}_calendar" "${project}_files-external" \
+            "${project}_contacts-migration" >/dev/null 2>&1 || true
         docker run --rm --network none -v "$(dirname "$home"):/parent" --entrypoint sh "$postgres_image" -ec \
             'rm -rf "/parent/$1"' sh "$(basename "$home")"
         echo 'Removed the installation and deleted all of its data.'
@@ -1675,9 +1908,10 @@ case "${1:-}" in
     [[ -f "$state/directory" ]] || identity_preflight
     install -d -m 700 "$home"
     if [[ ! -f "$settings" ]]; then
-        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
+        printf 'FP_ORGANIZATION=%q\nFP_APP_HOST=%q\nFP_ADMIN_HOST=%q\nFP_APP_PORT=%q\nFP_ADMIN_PORT=%q\nFP_BIND=%q\nFP_MAIL_PUBLIC_HOSTS=%q\nFP_FILES_EXTERNAL_STORAGE=%q\nFP_COMPOSE_OVERRIDE=%q\nFP_MAIL_SUBNET=%q\nFP_CALENDAR_SUBNET=%q\nFP_FILES_EXTERNAL_SUBNET=%q\nFP_CONTACTS_MIGRATION=%q\nFP_CONTACTS_MIGRATION_SUBNET=%q\nFP_TARGET=%q\nFP_CTR=%q\nFP_POD_CIDR=%q\nFP_IDENTITY=%q\nFP_OIDC_ISSUER=%q\nFP_OIDC_CLIENT_ID=%q\nFP_OIDC_EGRESS=%q\nFP_OIDC_STEP_UP_ACR=%q\n' \
             "$FP_ORGANIZATION" "$FP_APP_HOST" "$FP_ADMIN_HOST" "$FP_APP_PORT" "$FP_ADMIN_PORT" "$FP_BIND" "$FP_MAIL_PUBLIC_HOSTS" "$FP_FILES_EXTERNAL_STORAGE" \
-            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
+            "${FP_COMPOSE_OVERRIDE:-}" "${FP_MAIL_SUBNET:-}" "${FP_CALENDAR_SUBNET:-}" "${FP_FILES_EXTERNAL_SUBNET:-}" \
+            "$FP_CONTACTS_MIGRATION" "${FP_CONTACTS_MIGRATION_SUBNET:-}" "$FP_TARGET" "$FP_CTR" "$FP_POD_CIDR" \
             "$FP_IDENTITY" "$FP_OIDC_ISSUER" "$FP_OIDC_CLIENT_ID" "$FP_OIDC_EGRESS" "$FP_OIDC_STEP_UP_ACR" >"$settings"
     fi
     [[ -f "$home/tag" ]] || printf '%s\n' "$FP_SUITE_TAG" >"$home/tag"
@@ -1706,7 +1940,7 @@ case "${1:-}" in
     [[ ! -f "$home/update-in-progress" ]] ||
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
-    rm -f "$home/.restoring"  # the data that now runs can hold later revocations
+    refuse_unfinished_restore
     start_platform
     reconcile_applications
     echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"
@@ -1722,6 +1956,13 @@ case "${1:-}" in
     ;;
   health)
     check_shells
+    # The Shells answer without asking the services behind them.
+    platform_ready 15
+    echo 'Identity, Authorization and sign-in are ready.'
+    stopped=$(missing_applications) || fail 'The installed applications could not be listed.'
+    [[ -z "$stopped" ]] ||
+        fail "Installed but not running: $(application_names <<<"$stopped"). To start them: bash tools/installer/suite.sh start"
+    echo 'Every installed application is running.'
     certificates check 14 >/dev/null ||
         echo 'Warning: a certificate expires within 14 days. Run: bash tools/installer/suite.sh reissue-certificates' >&2
     ;;
@@ -1779,6 +2020,54 @@ case "${1:-}" in
     workload_ready "$host" || fail 'Files did not become ready. See suite.sh status.'
     echo 'Files restarted with the approved external storage.'
     ;;
+  contacts-migration)
+    # Approve the sources Contacts may import from and their OAuth clients (INSTALL.md, "Direct imports into Contacts"),
+    # replacing any earlier ones, then restart Contacts so it loads them.
+    [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
+    [[ -f "${2:-}" ]] || fail 'Usage: suite.sh contacts-migration FILE'
+    follow_workloads
+    contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
+    scope=$(controller application-scope "$FP_ORGANIZATION" org.fuzzypeanut.contacts | tr -d '\r')
+    pinned=$(docker run --rm -i --network none -e FP_TARGET -e FP_ORGANIZATION -e FP_APP_HOST -e FP_APP_PORT \
+        -v "$FP_SECRETS_DIR:/owner" -v "$checkout/$installer/configure.py:/configure.py:ro" "$python_image" \
+        python -B /configure.py contacts-migration "$scope" "$(id -u)" <"$2")
+    if [[ "$fp_target" == kubernetes ]]; then
+        # The chart reads the pinned addresses from state on every later release.
+        printf '%s\n' "$pinned" >"$state/contacts-migration-egress.json.partial"
+        mv "$state/contacts-migration-egress.json.partial" "$state/contacts-migration-egress.json"
+        release true
+    fi
+    stop_workload contacts
+    start_contacts
+    echo 'Contacts restarted with the approved import sources.'
+    [[ "$FP_CONTACTS_MIGRATION" == 1 ]] ||
+        echo 'Contacts cannot reach them yet. To allow it, run: bash tools/installer/suite.sh contacts-migration-access on'
+    ;;
+  contacts-migration-access)
+    # Allow or end Contacts' network access to the approved import sources, and save the choice for every later start,
+    # update and release. Safe to repeat, also after an interruption.
+    [[ "${2:-}" =~ ^(on|off)$ ]] || fail 'Usage: suite.sh contacts-migration-access on|off'
+    [[ ! -f "$home/update-in-progress" ]] || fail 'An update did not finish. Run update or rollback first. Nothing was changed.'
+    [[ -f "$state/workload-contacts" ]] || fail 'Contacts is not installed. Run install first.'
+    follow_workloads
+    contacts_migration_approved || fail 'Contacts has no approved import inputs yet. Nothing was changed.'
+    save_contacts_migration "$([[ "$2" == on ]] && echo 1 || echo 0)"
+    if [[ "$fp_target" == kubernetes ]]; then
+        release true
+        # A new Pod, so that a connection opened before does not outlive the policy.
+        stop_workload contacts
+    else
+        contacts_migration_network
+        approve_inputs
+        refresh_controller
+    fi
+    start_contacts
+    if [[ "$2" == on ]]; then
+        echo 'Contacts may reach the import sources approved with suite.sh contacts-migration FILE.'
+    else
+        echo 'Contacts can no longer reach any import source. The approved sources stay on file.'
+    fi
+    ;;
   sync-sources)
     # A local directory source an operator added below FP_HOME/runtime/sources becomes file:///sources/NAME/ in the
     # Administrative Shell. Compose reads that directory directly; Kubernetes reads a copy in the cluster.
@@ -1799,7 +2088,11 @@ case "${1:-}" in
     release_mirror "$@"
     ;;
   forward) forward ;;
-  update) if [[ "$fp_source" == release ]]; then release_update; else update; fi ;;
+  update)
+    shift
+    parse_update "$@"
+    if [[ "$fp_source" == release ]]; then release_update; else update; fi
+    ;;
   rollback) rollback_update "${2:-}" ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" "${4:-}" ;;
@@ -1871,5 +2164,5 @@ If it expires, run recover-administrator again.
 EOF
     ;;
   remove) remove_installation "${2:-}" ;;
-  *) sed -n '2,6p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac

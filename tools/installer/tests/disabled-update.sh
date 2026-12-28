@@ -8,11 +8,12 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 extract() { sed -n "/^$1() {\$/,/^}\$/p" tools/installer/suite.sh; }
 # shellcheck disable=SC1090
-source <(for name in mark stage_application refuse_selections replace_applications; do extract "$name"; done
+source <(for name in mark stage_application inputs_of refuse_inputs refuse_selections replace_applications; do extract "$name"; done
     grep '^mark() ' tools/installer/suite.sh; grep '^apps=(' tools/installer/suite.sh)
-declare -F mark stage_application refuse_selections replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
+declare -F mark stage_application inputs_of refuse_inputs refuse_selections replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
 # shellcheck disable=SC2034
-FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state
+FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state home=$work
+approved_inputs=()
 say() { printf '%s\n' "$*"; [[ "$1" != 'This update switches off'* ]] || echo "announced ${1#*: }" >>"$work/log"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 architecture() { echo amd64; }
@@ -126,3 +127,9 @@ STALE_GENERATION|changed during the update
 CATALOG_UNAVAILABLE|could not be checked
 CASES
 echo 'PASS each refusal of the provider check stops the update before anything is retired, with its own reason'
+# --approve-input completes the approval of an application that runs. A disabled one has none.
+approved_inputs=(org.fuzzypeanut.contacts:egress:contacts-migration)
+echo files >"$work/running"
+if (run files contacts '') 2>"$work/err"; then echo 'FAIL an input of a disabled application was approved' >&2; exit 1; fi
+[[ ! -s "$work/log" ]] && grep -q 'No applications have been retired' "$work/err" || { cat "$work/log" "$work/err" >&2; exit 1; }
+echo 'PASS an approved input of a disabled application is refused before anything is retired'

@@ -63,7 +63,7 @@ Each merge to `main` produces one signed, verifiable development release, includ
 
 ## Owner actions (manual)
 
-An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040).
+An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040), with notes to read before the first one.
 
 1. **Create the `release` environment, restricted to `main`, with yourself as required reviewer.**
 
@@ -84,7 +84,8 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
      secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
      openssl genpkey -algorithm ED25519 \
        | tee >(openssl pkey -pubout -out "release-$name.pub") \
-       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+       echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
    done
    sleep 1
    for name in publisher index; do     # print each public key's fingerprint
@@ -104,8 +105,8 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
 
    The `publish` job refuses to sign until the committed public parts equal the secrets' (`release-keys.py check`).
 4. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
-5. **Turn the release path on** once the PR of action 3 has merged: `gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut`. Until then, merges to `main` skip the release jobs instead of failing them. To pause releases, `gh variable delete FP_RELEASE_ENABLED --repo fuzzypeanut/fuzzypeanut`.
-6. **Approve the first publish.** The next release run waits for your review: open the run in Actions and choose Review deployments.
+5. **Turn the release path on** once the PR of action 3 and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269), which puts the license texts of the browser code into the signed packages, have merged: `gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut`. Until then, merges to `main` skip the release jobs instead of failing them. To pause releases, `gh variable delete FP_RELEASE_ENABLED --repo fuzzypeanut/fuzzypeanut`.
+6. **Start and approve the first publish.** Start it with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`; only the first run needs the option. It waits for your review: open the run in Actions and choose Review deployments.
 7. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
 8. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
 
@@ -209,17 +210,17 @@ Status: implemented in PR #94. `Container candidates` run 49177199113 passed: al
 **Generator.** One script, `tools/distribution/notices.sh SOURCE COMPONENT ARCH OUTPUT [VITE_CONFIG...]`, serves every image; `build-image.sh` calls it with the image's row of `images.tsv`, whose new fourth column names the Vite builds whose output the image or its application package ships. Every step runs in a digest-pinned container.
 
 - **Rust.** cargo-about 0.9.3 (release binary, SHA-256 pinned) resolves the crates compiled for `<arch>-unknown-linux-musl` from `Cargo.lock`, applies the policy in `tools/distribution/notices/about.toml` and supplies the license texts. `cargo tree -e normal --target` lists the same graph independently; the two must be equal. The Rust standard library notice (`COPYRIGHT-library.html`) comes from the toolchain image the Dockerfile builds with, and the musl copyright from that image's Debian `musl` package, at the version the Dockerfile pins.
-- **npm.** The component's own Vite builds run from its lock file with one read-only plugin (`notices/vite-modules.mjs`) that records each module rendered into the bundle, stylesheets included, so the fonts that Presentations embeds are covered. A package that ships a pre-built bundle with its dependencies inside (exceljs, jszip, html2canvas) is recognized because none of its runtime dependencies is rendered separately; its runtime dependency closure from `package-lock.json` is listed as embedded in it. license-checker-rseidelsohn (locked in `notices/package-lock.json`) locates the license and NOTICE files. A package that ships no license file gets the SPDX standard text of its declared license from spdx-license-list, with its package.json author.
+- **npm.** The component's own Vite builds run from its lock file with one read-only plugin (`notices/vite-modules.mjs`) that records each module rendered into the bundle, stylesheets included, so the fonts that Presentations embeds are covered. A package that ships a pre-built bundle with its dependencies inside (jszip, html2canvas) is covered by `notices/licenses/PACKAGE-VERSION.txt`, reviewed for that exact version; the build fails when its source map names a package the file does not. Without a source map, its runtime dependency closure from `package-lock.json` is listed as embedded in it. `notices/notices.mjs` collects the license and NOTICE files and the copyright comments in the sources; the applications carry the same file as a Vite plugin. A package that ships no license file gets the SPDX standard text of its declared license from spdx-license-list, with its package.json author.
 - **Assembly and policy.** `notices/assemble.py` applies the same `accepted` list to npm license expressions (one approved option of an `OR` suffices), writes `THIRD-PARTY-NOTICES.txt` (component list, MPL-2.0 source locations, license texts grouped by text, NOTICE files), copies `LICENSE` and `NOTICE`, and writes `components.cdx.json`, a CycloneDX inventory of the same components.
 - **Image.** `build-image.sh` appends `COPY --from=fp-notices / /usr/share/licenses/fuzzypeanut/<image>/` to the final stage of a disposable Dockerfile copy. The runtime images stay `scratch`, with files added and no tooling. Application images carry the notices of their frontend module too, because the signed package's frontend is a single signed `main.js` that cannot hold another file; increment 3 also publishes the bundle next to the package and image.
 
 **SBOM coverage finding.** The BuildKit SBOM scanner (`docker/buildkit-syft-scanner`, Syft 1.57.2) sees no Rust crate in a statically linked binary without `cargo auditable` data, and no npm package in a Vite bundle, which has no `package.json`. The existing runtime-image SBOMs confirm it: `docs/evidence/prd-0002/rust/*-runtime.spdx.json.gz`, `prd-0003/handoff/*.runtime.spdx.json.gz` and `prd-0004/runtime.spdx.json.gz` contain only the image itself, and crates appeared only when `Cargo.lock` was scanned separately. The scanner enables Syft's `sbom-cataloger`, which reads SBOM documents found in the image. The embedded `components.cdx.json` therefore fills the gap from the same inputs as the notices (N-3), and `describe_image.py` fails when the SBOM's Cargo and npm packages differ from the bundles'. Trivy also reads embedded CycloneDX files, so the candidate scan now covers those crates and packages.
 
-**License findings.** No crate or bundled npm package is outside the policy apart from the documented MPL-2.0 exceptions (WebAuthn crates in fp-auth, `cssparser` and `dtoa-short` in Mail). Dual-licensed components use their approved option (`jszip`, `dompurify`, `rgbcolor`). `ical` 0.11.0 declares only a license file and is clarified by checksum. `isarray` 1.0.0 (inside the pre-built jszip and exceljs bundles) and `saxes` 5.0.1 (inside exceljs) ship no license file and receive the standard MIT and ISC texts.
+**License findings.** No crate or bundled npm package is outside the policy apart from the documented MPL-2.0 exceptions (WebAuthn crates in fp-auth, `cssparser` and `dtoa-short` in Mail). Dual-licensed components use their approved option (`jszip`, `dompurify`, `rgbcolor`). `ical` 0.11.0 declares only a license file and is clarified by checksum. `isarray` 1.0.0 (inside the pre-built jszip bundle) and `saxes` 5.0.1 (used by exceljs) ship no license file and receive the standard MIT and ISC texts.
 
 | Requirement | Implementation | Acceptance |
 | --- | --- | --- |
-| N-1 Notice content | `notices.sh`, cargo-about, `vite-modules.mjs`, license-checker-rseidelsohn, `assemble.py` | A-1 |
+| N-1 Notice content | `notices.sh`, cargo-about, `vite-modules.mjs`, `notices.mjs`, `assemble.py` | A-1 |
 | N-2 Inside the artifact, published next to it | `build-image.sh` `COPY` into `/usr/share/licenses/fuzzypeanut/<image>/`; `<image>.notices.tar` beside the OCI archive; referrer in increment 3 | A-1, A-17, A-4 |
 | N-3 Locked graph and built artifact; SBOM from the same inputs | `Cargo.lock` with target filtering checked against `cargo tree`; modules rendered by the real Vite builds; `components.cdx.json` read by the BuildKit scanner | A-1, A-2 |
 | N-4 MPL-2.0 and OFL notices | MPL-2.0 source locations in `THIRD-PARTY-NOTICES.txt`; Fontsource `LICENSE` files | A-16 |

@@ -16,7 +16,9 @@
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
-set -euo pipefail
+set -Eeuo pipefail
+# Names the check that ended the run: most are bare tests, which fail without a message.
+trap 'printf "FAIL release-smoke.sh line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 harness=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 url=${FP_RELEASE_URL:?Set FP_RELEASE_URL to the served release tree}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -35,12 +37,14 @@ pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
 on_helm() { if [[ "$target" == helm ]]; then printf '%s' "$1"; fi; }
 # shellcheck source=tools/installer/tests/browser.sh
 source "$harness/browser.sh"
+# shellcheck source=tools/installer/tests/withhold.sh
+source "$harness/withhold.sh"
 state=$work/browser
 browser() {
     browser_run -e FP_APP_ORIGIN=https://fp-app.localhost:8443 -e FP_ADMIN_ORIGIN=https://fp-admin.localhost:8444 \
         -e FP_ORGANIZATION=household -v "$state:/state" -v "$evidence:/evidence" \
         -v "$harness/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
-        /fixture-test/test.mjs "$1" | tee -a "$results"
+        /fixture-test/test.mjs "$@" | tee -a "$results"
 }
 # On Helm the Shells are ClusterIP Services, reached through suite.sh forward, which follows only the Pods that exist
 # when it starts, so it restarts whenever they may have changed. Compose publishes the Shells itself.
@@ -130,7 +134,7 @@ if [[ -n "${FP_TEST_REFUSALS:-}" ]]; then
         local variant=$1 expected=$2 status=0
         curl -fsSL "${url}install.sh" | FP_RELEASE_URL="$FP_TEST_REFUSALS$variant/" FP_HOME="$work/refused-$variant" \
             FP_INSTALLER_DIR="$work/refused-installer" bash >"$work/$variant.log" 2>&1 || status=$?
-        cat "$work/$variant.log"
+        withhold <"$work/$variant.log"
         [[ $status != 0 ]] && grep -q "Refused: $expected" "$work/$variant.log" || { echo "$variant was not refused" >&2; exit 1; }
         [[ ! -e "$work/refused-$variant/runtime" && ! -e "$work/refused-$variant/state/initialized" ]]
         cluster_untouched || { echo "$variant changed the cluster" >&2; exit 1; }
@@ -170,7 +174,8 @@ fi
 installer=$work/installer
 suite=$installer/tools/installer/suite.sh
 started=$(date +%s)
-curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash 2>&1 | tee "$work/install.out"
+install_line() { curl -fsSL "${url}install.sh" | FP_INSTALLER_DIR="$installer" bash; }
+run_withheld "$work/install.out" install_line
 grep -q 'development release, not for production' "$work/install.out"
 grep -q 'Linux AMD64 (x86-64) only; ARM64 is not supported yet' "$work/install.out"
 grep -q 'installed with all seven applications' "$work/install.out"
@@ -185,7 +190,22 @@ done
 while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
-[[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
+# The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
+# key, R-11), each active for org.fuzzypeanut.
+trusts_keys_of() {
+    local committed trusted
+    committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
+        "$1/tools/installer/official-release.json")
+    trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
+        jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
+    [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
+        { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
+}
+# The release can commit several keys (R-11). All that the installation trusts belong to the official publisher.
+publishers=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '[.[].publisher] | unique[]')
+[[ "$publishers" == org.fuzzypeanut ]] ||
+    { echo "the installation trusts keys of other publishers than org.fuzzypeanut: $publishers" >&2; exit 1; }
+trusts_keys_of "$installer"
 
 # A tag can move between verification and Compose startup. Check both the requested
 # reference and the actual image of each service, including both sign-in endpoints.
@@ -309,17 +329,6 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         while read -r app pinned; do
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
-    }
-    # The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
-    # key, R-11), each active for org.fuzzypeanut.
-    trusts_keys_of() {
-        local committed trusted
-        committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
-            "$1/tools/installer/official-release.json")
-        trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
-            jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
-        [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
-            { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
     }
     # SUITE's update against TREE is refused with EXPECTED and changes nothing.
     update_refused() {
@@ -542,8 +551,8 @@ mkdir "$work/no-network"
 printf '#!/bin/sh\necho "curl $*" >>%q\nexit 7\n' "$work/curl.log" >"$work/no-network/curl"
 chmod 0755 "$work/no-network/curl"
 since=$(date +%s)
-PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" FP_INSTALLER_DIR="$work/installer-mirror" \
-    bash "$mirror/install.sh" 2>&1 | tee "$work/mirror.out"
+run_withheld "$work/mirror.out" env PATH="$work/no-network:$PATH" FP_MIRROR="$mirror" \
+    FP_INSTALLER_DIR="$work/installer-mirror" bash "$mirror/install.sh"
 grep -q 'installed with all seven applications' "$work/mirror.out"
 [[ ! -s "$work/curl.log" ]] || { cat "$work/curl.log" >&2; exit 1; }
 no_pulls "$since"
