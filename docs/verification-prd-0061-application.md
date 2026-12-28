@@ -13,7 +13,11 @@ later, such as personal settings (PRD 0071), were not part of the runs.
 
 ## Shared-calendar CalDAV writes
 
-Passed on both targets through the Gateway, with connected-device passwords of six members:
+**The gate closes with a passing hosted run whose output is committed here.** Since 2026-12-28 the `clean-install` and `helm`
+jobs run these checks on each change, on a named commit. The local runs of 2026-12-27 passed on both targets, but on a
+platform built from uncommitted changes, so no commit can be named for them and they do not close the gate by themselves.
+
+Checked through the Gateway, with connected-device passwords of six members:
 
 - No grant, Availability, Limited and Full cannot create, update or delete, and the stored event is unchanged.
 - An Editor creates, updates and deletes. A write without `If-Match` gets 428 and a stale one 412.
@@ -124,12 +128,14 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 ## Remaining limits
 
 - The encrypted draft is written just after each edit, within 0.1 s for 99 of 100 edits and 0.5 s at most in the two runs that measured it (4,477 edits). A
-  crash of the browser in that time loses the edit. The Shell waits for the write before it reloads a page. Browser
+  crash of the browser in that time loses the edit. The Shell waits for the write, up to one second, before it reloads a page, also at sign-out. Browser
   encryption is asynchronous, so a synchronous write would need an unencrypted draft.
 - An edit made before the editor has ever obtained its draft key has no draft. The editor looks for a draft for up to 120
   seconds while the service is away, and the gate waits 125 seconds for the offer.
 - The Registry now holds up to four PostgreSQL connections for each replica instead of two. With three replicas that is up
-  to six more. The [platform gates](https://github.com/fuzzypeanut/fuzzypeanut/pull/262) measured 84 of 100 in use, so more replicas need a higher limit.
+  to six more. The [platform gates](verification-prd-0061-platform.md#recovery-and-revocation-with-three-replicas) measured
+  87 of 100 in use with the smaller pool, so about 93 were expected with this one, and PostgreSQL keeps three for its
+  administrator. The limit is now 200. The hosted `helm-replicas` job records the number in use.
 - PostgreSQL may use two CPUs on Compose. On a one-CPU host the installer sets `FP_POSTGRES_CPUS=1`; set it yourself when you
   use `components/deploy/compose.yaml` directly. One CPU did not carry this load.
 - Every request consumes a one-time proof, which Identity commits to PostgreSQL. On the shared test host one disk flush
