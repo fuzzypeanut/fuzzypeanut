@@ -1882,7 +1882,29 @@ try {
       return response.json()
     }
     await showNavigation(page)
+    // The first read fails, with its transport retry. The next one misses the application, whose check was too slow.
+    let early = 0
+    await page.route(appSettings+'server', route => ++early <= 2 ? route.abort('internetdisconnected')
+      : early === 3 ? route.fulfill({json:{applications:[],unavailable:true}}) : route.continue())
     await nav.getByRole('button', {name:'Server settings', exact:true}).click()
+    const earlyPanel = page.getByRole('region',{name:'Application settings',exact:true})
+    await earlyPanel.getByText('Some application settings are unavailable. Trying again…',{exact:true}).waitFor()
+    assert.equal(await earlyPanel.getByRole('status').count(),0)
+    const typing = page.getByLabel('Member account ID')
+    await typing.fill('not sent yet')
+    await earlyPanel.getByRole('button',{name:'Calendar settings',exact:true}).waitFor()
+    await earlyPanel.getByRole('status').filter({hasText:'All application settings are available again.'}).waitFor()
+    assert.equal(early,4)
+    assert.equal(await typing.inputValue(),'not sent yet')
+    assert.ok(await typing.evaluate(input => input === document.activeElement))
+    await typing.fill('')
+    // An application that starts serving while the page stays open appears without a visit to another page.
+    await page.unroute(appSettings+'server')
+    await page.route(appSettings+'server', route => route.fulfill({json:{applications:[],unavailable:false}}))
+    await earlyPanel.waitFor({state:'detached',timeout:30000})
+    await page.unroute(appSettings+'server')
+    await earlyPanel.getByRole('button',{name:'Calendar settings',exact:true}).waitFor({timeout:30000})
+    console.log('PASS an open settings page finds a missing application by itself, says so once and keeps focus and unsaved input')
     await page.getByText('No server theme is set.').waitFor()
     const days = appId+'.days'
     const tags = appId+'.tags'
