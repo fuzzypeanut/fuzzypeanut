@@ -296,8 +296,15 @@ async fn approve(db: &PgPool, org: &str, digest: &str, arch: &str, expected: i64
     Ok(json!({"generation":generation,"trustGeneration":trust_generation}))
 }
 
-/// The provider an administrator selected for each capability of an organization (PRD 0054).
-pub(crate) type Selections = BTreeMap<String, String>;
+/// The provider release an administrator selected for each capability of an organization (PRD 0054).
+pub(crate) type Selections = BTreeMap<String, Selected>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Selected {
+    plugin_id: String,
+    candidate: String,
+}
 
 pub(crate) async fn provider_selections<'a, E>(db: E, org: &str) -> Result<Selections>
 where E: sqlx::Executor<'a, Database = Postgres>
@@ -308,9 +315,12 @@ where E: sqlx::Executor<'a, Database = Postgres>
 }
 
 /// The capability of `provider` that may bind to `wanted`: its own, or once selected, the one it declares to
-/// implement it. A selection excludes every other provider.
-fn bindable<'a>(provider: &'a Value, wanted: &str, selections: &Selections) -> impl Iterator<Item = &'a Value> {
-    let selected = selections.get(wanted).map(|plugin| provider["id"] == plugin.as_str());
+/// implement it. A selection excludes every other provider and every other release of the selected one.
+fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Selections)
+    -> impl Iterator<Item = &'a Value>
+{
+    let selected = selections.get(wanted)
+        .map(|chosen| provider["id"] == chosen.plugin_id.as_str() && digest == chosen.candidate);
     let implementing: BTreeSet<&str> = items(&provider["providerDeclarations"])
         .filter(|declaration| selected == Some(true) && declaration["implements"] == wanted)
         .filter_map(|declaration| declaration["capability"].as_str()).collect();
@@ -327,7 +337,7 @@ fn resolve_capabilities(manifest: &Value, active: &[(String, Value)], selections
         let id = consumed["id"].as_str().ok_or("INVALID_MANIFEST")?;
         let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
         for (digest, provider) in active {
-            for offered in bindable(provider, id, selections) {
+            for offered in bindable(digest, provider, id, selections) {
                 let version = semver::Version::parse(offered["version"].as_str().ok_or("INVALID_MANIFEST")?)
                     .map_err(|_| "INVALID_VERSION")?;
                 if version::matches(range,&version)?

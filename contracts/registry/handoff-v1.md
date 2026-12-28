@@ -185,8 +185,8 @@ for calls addressed to a capability. The request is `organization`,
 `registry:resolve-capability` with `request` equal to the capability and
 `fence` equal to `v<major>`, and needs the same route-lookup admission as route
 resolution. The response is `pluginId`, `candidate`, `version` and `path` of
-the one offer that binds. When an administrator selected a provider, only that
-provider binds; otherwise only the package that owns the ID does. No match
+the one offer that binds. When an administrator selected a provider, only the
+selected release binds; otherwise only the package that owns the ID does. No match
 returns 404 `CAPABILITY_UNAVAILABLE`, more than one 409
 `CAPABILITY_AMBIGUOUS`. The Gateway resolves and authorizes the request below
 `path` through route resolution and checks plugin, candidate and prefix.

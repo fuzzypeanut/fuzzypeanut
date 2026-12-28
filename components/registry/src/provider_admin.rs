@@ -72,7 +72,7 @@ fn bound<'a>(state: &'a Value, capability: &'a str) -> impl Iterator<Item = &'a 
     let selected = &state["selections"][capability];
     of(&state["offers"], capability).filter(move |offer| match selected {
         Value::Null => offer["native"] == true,
-        plugin => offer["pluginId"] == *plugin,
+        chosen => offer["pluginId"] == chosen["pluginId"] && offer["candidate"] == chosen["candidate"],
     })
 }
 
@@ -99,7 +99,7 @@ fn view(state: &Value) -> Value {
             json!({"pluginId": consumer["pluginId"], "name": consumer["name"], "range": consumer["range"],
                 "required": consumer["required"], "status": status})
         }).collect();
-        json!({"capability": capability, "selected": state["selections"][capability], "providers": providers,
+        json!({"capability": capability, "selected": state["selections"][capability]["pluginId"], "providers": providers,
             "consumers": consumers})
     }).collect();
     json!({"revision": state["revision"], "capabilities": capabilities, "history": state["history"]})
@@ -108,15 +108,15 @@ fn view(state: &Value) -> Value {
 /// Whether every approved consumer of the capability accepts the version the change would bind: the named offer's, or
 /// after a reset that of the approved package owning the capability. With neither, nothing binds and nothing conflicts.
 ///
-/// This reads state from before the change's transaction. A consumer or release approved in between is not seen, which
-/// leaves what approving it just after the change would leave: bindings are matched again on every read, so an optional
-/// consumer reports `incompatible` and binds nothing. The transaction itself refuses required consumers and stale pins.
+/// The state must be read under `registry_lock_providers`, in the transaction of the change. A consumer approved after
+/// that is matched when a binding is read: an optional one that does not fit reports `incompatible` and binds nothing.
 fn compatible(state: &Value, change: &Change) -> bool {
     let (plugin, version) = if change.operation == "reset" {
         (&Value::Null, &state["natives"][&change.capability])
     } else {
         of(&state["offers"], &change.capability)
-            .find(|offer| offer["pluginId"].as_str() == change.plugin_id.as_deref())
+            .find(|offer| offer["pluginId"].as_str() == change.plugin_id.as_deref()
+                && offer["candidate"].as_str() == change.candidate.as_deref())
             .map_or((&Value::Null, &Value::Null), |offer| (&offer["pluginId"], &offer["version"]))
     };
     version.is_null() || of(&state["consumers"], &change.capability)
@@ -129,10 +129,23 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
         Ok(signed) => signed,
         Err(response) => return response,
     };
+    // A change is checked and written in one transaction that holds the organization's catalog lock from before the read.
+    let Ok(mut tx) = db.begin().await else { return unavailable() };
+    if command.change.is_some() {
+        let locked: Result<bool, _> =
+            sqlx::query_scalar("SELECT registry_lock_providers($1,$2,$3,$4,to_timestamp($5::bigint))")
+                .bind(&command.organization).bind(&signer.issuer).bind(&signer.key_id).bind(&signer.public_key)
+                .bind(expiry).fetch_one(&mut *tx).await;
+        match locked {
+            Ok(true) => {}
+            Ok(false) => return denied(),
+            Err(_) => return unavailable(),
+        }
+    }
     let state: Result<Option<Value>, _> =
         sqlx::query_scalar("SELECT registry_browser_providers($1,$2,$3,$4,to_timestamp($5::bigint))")
             .bind(&command.organization).bind(&signer.issuer).bind(&signer.key_id).bind(&signer.public_key)
-            .bind(expiry).fetch_one(&db).await;
+            .bind(expiry).fetch_one(&mut *tx).await;
     let state = match state {
         Ok(Some(state)) => state,
         Ok(None) => return denied(),
@@ -155,8 +168,10 @@ pub async fn administration(State(db): State<PgPool>, headers: HeaderMap, bytes:
             to_timestamp($10::bigint))")
         .bind(&command.organization).bind(&command.actor).bind(&change.request_id).bind(change.revision)
         .bind(&stored).bind(&change.code).bind(&signer.issuer).bind(&signer.key_id).bind(&signer.public_key)
-        .bind(expiry).fetch_one(&db).await;
-    result.map_or_else(|_| unavailable(), outcome)
+        .bind(expiry).fetch_one(&mut *tx).await;
+    let Ok(result) = result else { return unavailable() };
+    if tx.commit().await.is_err() { return unavailable(); }
+    outcome(result)
 }
 
 #[derive(Deserialize)]
@@ -224,10 +239,14 @@ mod tests {
     fn state(selected: Value) -> Value {
         json!({"revision":3,"capabilities":[STORE],"selections":selected,"history":[],
             "offers":[
-                {"capability":STORE,"pluginId":"org.example.files","version":"1.0.0","native":true},
-                {"capability":STORE,"pluginId":"net.other.store","version":"2.0.0","native":false}],
+                {"capability":STORE,"pluginId":"org.example.files","candidate":"sha256:a","version":"1.0.0","native":true},
+                {"capability":STORE,"pluginId":"net.other.store","candidate":"sha256:a","version":"2.0.0","native":false}],
             "consumers":[
                 {"capability":STORE,"pluginId":"org.example.notes","range":">=1.0.0 <2.0.0","serving":true,"required":false}]})
+    }
+
+    fn chosen(plugin: &str, candidate: &str) -> Value {
+        json!({STORE:{"pluginId":plugin,"candidate":candidate}})
     }
 
     fn change(operation: &str, plugin: Option<&str>) -> Change {
@@ -241,12 +260,18 @@ mod tests {
         assert_eq!(native["capabilities"][0]["providers"][0]["active"], true);
         assert_eq!(native["capabilities"][0]["providers"][1]["active"], false);
         assert_eq!(native["capabilities"][0]["consumers"][0]["status"], "available");
-        let switched = view(&state(json!({STORE:"net.other.store"})));
+        let switched = view(&state(chosen("net.other.store", "sha256:a")));
+        assert_eq!(switched["capabilities"][0]["selected"], "net.other.store");
         assert_eq!(switched["capabilities"][0]["providers"][0]["active"], false);
         assert_eq!(switched["capabilities"][0]["consumers"][0]["status"], "incompatible");
-        // A selected provider that is gone leaves the capability unavailable; the native offer does not return.
-        let gone = view(&state(json!({STORE:"net.absent.store"})));
-        assert_eq!(gone["capabilities"][0]["consumers"][0]["status"], "unavailable");
+        // A selected provider that is gone, or runs another release than the selected one, leaves the capability
+        // unavailable; the native offer does not return.
+        for selection in [chosen("net.absent.store", "sha256:a"), chosen("net.other.store", "sha256:b")] {
+            let gone = view(&state(selection));
+            assert_eq!(gone["capabilities"][0]["providers"][0]["active"], false);
+            assert_eq!(gone["capabilities"][0]["providers"][1]["active"], false);
+            assert_eq!(gone["capabilities"][0]["consumers"][0]["status"], "unavailable");
+        }
     }
 
     #[test]
@@ -257,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_reset_must_satisfy_every_consumer_with_the_approved_native_release() {
-        let mut selected = state(json!({STORE:"net.other.store"}));
+        let mut selected = state(chosen("net.other.store", "sha256:a"));
         // The owner is not approved: the reset binds nothing.
         assert!(compatible(&selected, &change("reset", None)));
         selected["natives"] = json!({STORE:"1.4.0"});

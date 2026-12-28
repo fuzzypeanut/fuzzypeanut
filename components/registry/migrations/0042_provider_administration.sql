@@ -2,7 +2,8 @@
 -- provider declaration may also state that an offer implements another package's capability. That claim binds
 -- nothing. An administrator holding platform.providers.manage selects the provider of a capability for one
 -- organization, and only the selected provider then binds. Without a selection the native offer binds, as before.
--- A selected provider that stops serving leaves the capability unavailable. Nothing falls back silently.
+-- A selection names the tested release. When that provider changes release or stops serving, the capability is
+-- unavailable until an administrator tests and selects the current release. Nothing falls back silently.
 
 CREATE TABLE registry_provider_state (
     organization text PRIMARY KEY,
@@ -12,6 +13,7 @@ CREATE TABLE registry_provider_selection (
     organization text NOT NULL,
     capability text NOT NULL,
     plugin text NOT NULL,
+    candidate text NOT NULL,
     actor uuid NOT NULL,
     selected_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (organization,capability)
@@ -64,11 +66,11 @@ WHERE offered.value->>'route'=route.value->>'routeId' AND route.value->'methods'
   AND offer.capability IS NOT NULL;
 REVOKE ALL ON registry_provider_offers FROM PUBLIC,fp_registry_runtime;
 
--- The offers that may bind: the selected provider's, or the native one when nothing is selected.
+-- The offers that may bind: the selected release's, or the native one when nothing is selected.
 CREATE VIEW registry_bound_offers AS
 SELECT o.* FROM registry_provider_offers o
 LEFT JOIN registry_provider_selection s ON s.organization=o.organization AND s.capability=o.capability
-WHERE CASE WHEN s.plugin IS NULL THEN o.native ELSE s.plugin=o.plugin END;
+WHERE CASE WHEN s.plugin IS NULL THEN o.native ELSE s.plugin=o.plugin AND s.candidate=o.candidate END;
 REVOKE ALL ON registry_bound_offers FROM PUBLIC;
 GRANT SELECT ON registry_bound_offers TO fp_registry_runtime;
 
@@ -118,7 +120,7 @@ BEGIN
         SELECT FROM jsonb_each(NEW.snapshot->'bindings') binding
         LEFT JOIN registry_provider_selection s ON s.organization=NEW.organization AND s.capability=binding.key
         WHERE CASE WHEN s.plugin IS NULL THEN NOT starts_with(binding.key,(binding.value->>'plugin')||'.')
-            ELSE s.plugin<>binding.value->>'plugin' END
+            ELSE (s.plugin,s.candidate) IS DISTINCT FROM (binding.value->>'plugin',binding.value->>'candidate') END
     ) THEN RAISE EXCEPTION 'capability provider selection changed'; END IF;
     RETURN NEW;
 END;
@@ -129,7 +131,8 @@ CREATE TRIGGER registry_check_provider_bindings BEFORE INSERT ON registry_intent
 
 CREATE FUNCTION registry_provider_selections(org text) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
-    SELECT coalesce(jsonb_object_agg(capability,plugin),'{}'::jsonb) FROM registry_provider_selection WHERE organization=org
+    SELECT coalesce(jsonb_object_agg(capability,jsonb_build_object('pluginId',plugin,'candidate',candidate)),'{}'::jsonb)
+    FROM registry_provider_selection WHERE organization=org
 $$;
 
 -- The migration mode of what PLUGIN last ran for CAPABILITY in ORG, by declaration. NULL when it declares none.
@@ -216,8 +219,22 @@ BEGIN
 END;
 $$;
 
+-- Takes the lock every approval and intent of ORG takes. The service then reads the providers, compares contract ranges
+-- and calls registry_browser_change_provider in the same transaction, so no consumer can be approved in between.
+CREATE FUNCTION registry_lock_providers(org text, signing_issuer text, signing_key text, signing_pem text,
+    deadline timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    IF NOT registry_trust_admin_signer(org,signing_issuer,signing_key,signing_pem,deadline) THEN RETURN false; END IF;
+    INSERT INTO registry_organization VALUES (org,0) ON CONFLICT DO NOTHING;
+    PERFORM FROM registry_organization WHERE organization=org FOR UPDATE;
+    RETURN true;
+END;
+$$;
+
 -- change: {operation: test|select|reset, capability, and for test and select pluginId and candidate}. The Registry
--- service has already compared contract ranges. result_code is the outcome of the Gateway's connection test.
+-- service compares contract ranges under registry_lock_providers first. result_code is the outcome of the Gateway's
+-- connection test.
 CREATE FUNCTION registry_browser_change_provider(org text, actor_id uuid, request uuid, expected bigint, change jsonb,
     result_code text, signing_issuer text, signing_key text, signing_pem text, deadline timestamptz) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -226,6 +243,7 @@ DECLARE
     wanted text := change->>'capability';
     offer registry_provider_offers%ROWTYPE;
     previous text;
+    previous_candidate text;
     replay jsonb;
     revised bigint;
 BEGIN
@@ -237,13 +255,13 @@ BEGIN
     END IF;
     replay := registry_trust_admin_replay(org,request,actor_id,change);
     IF replay IS NOT NULL THEN RETURN replay; END IF;
-    -- The lock every approval and intent of this organization takes.
+    -- Already held after registry_lock_providers.
     INSERT INTO registry_organization VALUES (org,0) ON CONFLICT DO NOTHING;
     PERFORM FROM registry_organization WHERE organization=org FOR UPDATE;
     INSERT INTO registry_provider_state VALUES (org,0) ON CONFLICT DO NOTHING;
     PERFORM FROM registry_provider_state WHERE organization=org AND revision=expected FOR UPDATE;
     IF NOT FOUND THEN RETURN jsonb_build_object('code','STALE_GENERATION'); END IF;
-    SELECT plugin INTO previous FROM registry_provider_selection WHERE organization=org AND capability=wanted;
+    SELECT plugin,candidate INTO previous,previous_candidate FROM registry_provider_selection WHERE organization=org AND capability=wanted;
     IF operation<>'reset' THEN
         SELECT * INTO offer FROM registry_provider_offers o WHERE o.organization=org AND o.capability=wanted
             AND o.plugin=change->>'pluginId' AND o.candidate=change->>'candidate' LIMIT 1;
@@ -256,7 +274,7 @@ BEGIN
                 code=excluded.code,actor=excluded.actor,tested_at=clock_timestamp();
     ELSE
         IF operation='reset' AND previous IS NULL OR operation='select'
-            AND (previous=offer.plugin OR previous IS NULL AND offer.native) THEN
+            AND (previous=offer.plugin AND previous_candidate=offer.candidate OR previous IS NULL AND offer.native) THEN
             RETURN jsonb_build_object('code','PROVIDER_UNCHANGED');
         END IF;
         -- A required consumer keeps the provider pinned at its activation.
@@ -288,10 +306,10 @@ BEGIN
         IF operation='reset' OR offer.native THEN
             DELETE FROM registry_provider_selection WHERE organization=org AND capability=wanted;
         ELSE
-            INSERT INTO registry_provider_selection (organization,capability,plugin,actor)
-                VALUES (org,wanted,offer.plugin,actor_id)
-                ON CONFLICT (organization,capability) DO UPDATE SET plugin=excluded.plugin,actor=excluded.actor,
-                    selected_at=clock_timestamp();
+            INSERT INTO registry_provider_selection (organization,capability,plugin,candidate,actor)
+                VALUES (org,wanted,offer.plugin,offer.candidate,actor_id)
+                ON CONFLICT (organization,capability) DO UPDATE SET plugin=excluded.plugin,
+                    candidate=excluded.candidate,actor=excluded.actor,selected_at=clock_timestamp();
         END IF;
     END IF;
     UPDATE registry_provider_state SET revision=revision+1 WHERE organization=org RETURNING revision INTO revised;
@@ -308,8 +326,10 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION registry_provider_selections(text),
+    registry_lock_providers(text,text,text,text,timestamptz),
     registry_browser_providers(text,text,text,text,timestamptz),
     registry_browser_change_provider(text,uuid,uuid,bigint,jsonb,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION registry_provider_selections(text),
+    registry_lock_providers(text,text,text,text,timestamptz),
     registry_browser_providers(text,text,text,text,timestamptz),
     registry_browser_change_provider(text,uuid,uuid,bigint,jsonb,text,text,text,text,timestamptz) TO fp_registry_runtime;

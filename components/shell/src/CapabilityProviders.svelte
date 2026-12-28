@@ -23,7 +23,7 @@
   const codes: Record<string, string> = {
     STALE_GENERATION: 'The providers changed meanwhile. Review the current state and try again.',
     PROVIDER_UNAVAILABLE: 'This provider release is no longer active.',
-    PROVIDER_UNCHANGED: 'This provider is already in use.',
+    PROVIDER_UNCHANGED: 'This provider release is already selected.',
     PROVIDER_IN_USE: 'A plugin requires this capability from its current provider. Disable that plugin, change the provider, then enable the plugin again.',
     CONSUMER_INCOMPATIBLE: 'At least one plugin does not accept the version this provider offers.',
     SCOPE_UNSUPPORTED: 'This provider cannot be selected for a single organization.',
@@ -143,7 +143,9 @@
       <h2><code>{capability.capability}</code></h2>
       <p>{capability.selected ? 'An administrator selected the provider.' : 'The plugin that owns this capability provides it.'}
         {#if capability.selected && !capability.providers.some(provider => provider.active)}
-          The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}</p>
+          {#if capability.providers.some(provider => provider.pluginId === capability.selected)}
+            The selected provider <code>{capability.selected}</code> now runs another release, so the capability is unavailable. Test the connection to this release and select it, or use another provider.
+          {:else}The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}{/if}</p>
       <Table caption={`Providers of ${capability.capability}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
         rows={capability.providers}>
         {#snippet row(provider)}
@@ -186,7 +188,7 @@
           <th scope="row">{operations[change.operation]}{change.operation === 'test' ? (change.code ? ', failed' : ', passed') : ''}</th>
           <td><code>{change.capability}</code></td>
           <td>{#if change.pluginId}<code>{change.pluginId}</code>{/if}
-            {#if change.operation !== 'test' && change.previous}<br>Replaced <code>{change.previous}</code>{/if}</td>
+            {#if change.operation !== 'test' && change.previous && change.previous !== change.pluginId}<br>Replaced <code>{change.previous}</code>{/if}</td>
           <td><code>{change.actorId}</code></td>
           <td>{new Date(change.occurredAt).toLocaleString()}</td>
         {/snippet}

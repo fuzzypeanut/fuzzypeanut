@@ -90,7 +90,9 @@ The catalog test uses PostgreSQL, signed packages and fixture activations. It ex
 
 A package always advertises capabilities under its own namespace. A provider declaration may add `implements`, the ID of one capability that belongs to another package. The Registry refuses an ID in the package's own namespace (`NAMESPACE_VIOLATION`) a second claim of the same ID, and a second declaration for one offered capability (both `DUPLICATE_ID`).
 
-`implements` is a signed claim. It grants nothing and changes no binding. An administrator who holds `platform.providers.manage` selects the provider for one organization in **Capability providers** in the administrative Shell. Without a selection, only the package that owns the ID provides it. With one, only the selected package does. If the selected package stops serving, the capability is unavailable. The platform does not return to the owner's package on its own.
+`implements` is a signed claim. It grants nothing and changes no binding. An administrator who holds `platform.providers.manage` selects the provider for one organization in **Capability providers** in the administrative Shell. Without a selection, only the package that owns the ID provides it. With one, only the selected release of the selected package does. If that release stops serving, the capability is unavailable. The platform does not return to the owner's package on its own.
+
+A selection names one release. An upgrade or a rollback of the selected package makes the capability unavailable until an administrator tests the release that now serves and selects it, under all the conditions below. Returning to the release that is still selected restores the binding without a new selection.
 
 The Registry accepts a selection when all of these hold:
 
@@ -102,9 +104,9 @@ The Registry accepts a selection when all of these hold:
 
 Returning to the owner's package (a reset) needs no connection test and no `organization` scope. The conditions on consumer versions, stored data and required consumers apply to it as well, for the owner's approved release. That release may have been upgraded while another provider was selected. If it now holds data or offers a version that a consumer does not accept, the reset is refused. An administrator then has two ways on: select another provider, or disable the owner's plugin, reset, and enable the plugin again after reviewing it.
 
-Versions are compared when the change is made. A consumer or release approved at the same moment, or later, is not refused. It is matched again whenever a binding is read, so an optional consumer with an unsuitable range gets no provider and shows as incompatible.
+The Registry checks all conditions and stores the change in one transaction that holds the organization's catalog lock, so no consumer or release can be approved in between. A consumer approved later is not refused. It is matched whenever a binding is read, so an optional consumer with an unsuitable range gets no provider and shows as incompatible.
 
-The connection test resolves the provider's route, connects to its workload and has Identity verify the workload's answer to a new challenge. It calls no provider operation. It does not show that the provider behaves correctly, so run the capability's conformance suite before you publish.
+The connection test resolves the provider's route, connects to its workload and has Identity verify the workload's answer to a new challenge. It calls no provider operation. A release without a route fails the test. A pass does not show that the provider behaves correctly, so run the capability's conformance suite before you publish.
 
 ### Calling a capability instead of a plugin
 

@@ -11,6 +11,7 @@ import json
 import os
 import ssl
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -334,6 +335,69 @@ try:
     activate(provider(OWNER, "1.0.0", "4.0.0"))
     assert bound() == OWNER and optional() == {OWNER: "1.0.0"}
     print("PASS a reset to a stateful or incompatible owner is refused until that owner is disabled")
+
+    # A consumer approved while a selection waits is part of what the selection is checked against. The approval holds
+    # the organization's lock, as every approval does.
+    withdraw(MIRROR)
+    confirmed, _ = activate(provider(MIRROR, "1.2.0", "6.0.0", implements=CAPABILITY))
+    assert change("test", MIRROR, confirmed)[0] == 200
+    fitting, = sql("SELECT candidate FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, CONSUMER))[0]
+    narrow = signed(consumer(True, "4.0.0", ">=1.0.0 <1.2.0"))
+    before = listing()["revision"]
+    answers = []
+    with connect(urls["migration"]) as db:
+        db.execute("SELECT FROM registry_organization WHERE organization=%s FOR UPDATE", (ORG,))
+        selecting = threading.Thread(target=lambda: answers.append(change("select", MIRROR, confirmed, revision=before)))
+        selecting.start()
+        for _ in range(30):
+            if sql("SELECT pid FROM pg_locks WHERE NOT granted"):
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("the selection did not wait for the approval")
+        db.execute("UPDATE registry_approval SET candidate=%s WHERE organization=%s AND plugin=%s", (narrow, ORG, CONSUMER))
+    selecting.join()
+    assert answers == [(409, {"code": "CONSUMER_INCOMPATIBLE"})], answers
+    assert listing()["revision"] == before and bound() == OWNER
+    sql("UPDATE registry_approval SET candidate=%s WHERE organization=%s AND plugin=%s", (fitting, ORG, CONSUMER))
+    assert change("select", MIRROR, confirmed)[0] == 200
+    assert bound() == MIRROR
+    print("PASS a selection is checked against a consumer release approved while it waited")
+
+    # The selection names a release. Each other release of the selected provider needs its own test and conditions.
+    for version, code, limits in (("7.0.0", "SCOPE_UNSUPPORTED", {"scopes": ["installation"]}),
+                                  ("8.0.0", "STATEFUL_MIGRATION_REQUIRED", stateful)):
+        withdraw(MIRROR)
+        newer, _ = activate(provider(MIRROR, "1.2.0", version, implements=CAPABILITY, **limits))
+        assert bound() == (404, "CAPABILITY_UNAVAILABLE") and optional() == {}
+        state = {item["capability"]: item for item in listing()["capabilities"]}[CAPABILITY]
+        assert state["selected"] == MIRROR and not any(item["active"] for item in state["providers"])
+        assert change("test", MIRROR, newer)[0] == 200
+        refused(code, "select", MIRROR, newer)
+        assert bound() == (404, "CAPABILITY_UNAVAILABLE")
+    withdraw(MIRROR)
+    upgraded, _ = activate(provider(MIRROR, "1.3.0", "9.0.0", implements=CAPABILITY))
+    assert bound() == (404, "CAPABILITY_UNAVAILABLE") and optional() == {}
+    refused("TEST_REQUIRED", "select", MIRROR, upgraded)
+    # A required consumer cannot be planned against a release nobody selected.
+    withdraw(CONSUMER)
+    digest, generation = approve(consumer(False, "5.0.0"))
+    catalog("intent", ORG, digest, "amd64", generation, "install-" + uuid.uuid4().hex, error="DEPENDENCY_MISSING")
+    withdraw(CONSUMER)
+    activate(consumer(True, "3.0.0"))
+    assert change("test", MIRROR, upgraded)[0] == 200
+    assert change("select", MIRROR, upgraded)[0] == 200
+    refused("PROVIDER_UNCHANGED", "select", MIRROR, upgraded)
+    assert bound() == MIRROR and optional() == {MIRROR: "1.3.0"}
+    # Rolling back is a change of release too.
+    withdraw(MIRROR)
+    assert activate(provider(MIRROR, "1.2.0", "6.0.0", implements=CAPABILITY))[0] == confirmed
+    assert bound() == (404, "CAPABILITY_UNAVAILABLE") and optional() == {}
+    refused("TEST_REQUIRED", "select", MIRROR, confirmed)
+    assert change("test", MIRROR, confirmed)[0] == 200
+    assert change("select", MIRROR, confirmed)[0] == 200
+    assert bound() == MIRROR and optional() == {MIRROR: "1.2.0"}
+    print("PASS an upgrade or rollback of the selected provider binds nothing until that release is tested and selected")
 finally:
     registry.terminate()
     registry.wait()

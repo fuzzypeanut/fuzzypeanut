@@ -82,6 +82,20 @@ pub(crate) fn change(input: &[u8], revision: i64, request_id: &str) -> Result<Va
     Ok(change)
 }
 
+/// The route a test connects to, from the Registry's provider list. A release that is not listed fails the test: it may
+/// be offered again before the Registry records the outcome, and an unreached provider must never count as passed. The
+/// Registry still refuses a release it does not offer and answers a replay from its receipt.
+fn target(state: &Value, change: &mut Value) -> Option<String> {
+    let path = state["capabilities"].as_array().into_iter().flatten()
+        .filter(|item| item["capability"] == change["capability"])
+        .flat_map(|item| item["providers"].as_array().into_iter().flatten())
+        .find(|provider| provider["pluginId"] == change["pluginId"] && provider["candidate"] == change["candidate"])
+        .and_then(|provider| provider["path"].as_str())
+        .filter(|path| canonical_path(path)).map(str::to_owned);
+    if path.is_none() { change["code"] = json!("ROUTE_UNAVAILABLE"); }
+    path
+}
+
 /// Runs the connection test a change asks for and adds its failure code. The test resolves the provider's route,
 /// connects with the platform's client identity and has Identity verify the workload's answer to a new challenge.
 /// It calls no provider operation, so it proves reachability and identity, not the provider's behaviour.
@@ -97,14 +111,8 @@ pub(crate) async fn tested(app: &Arc<App>, organization: &str, actor: &str, mut 
     let state = bounded_json_reply(registry.client
         .post(registry.url("/internal/v1/registry/providers/administration", None)).bearer_auth(proof)
         .header(header::CONTENT_TYPE, "application/json").body(body), 200 * 1024).await?;
-    let path = state["capabilities"].as_array().into_iter().flatten()
-        .filter(|item| item["capability"] == change["capability"])
-        .flat_map(|item| item["providers"].as_array().into_iter().flatten())
-        .find(|provider| provider["pluginId"] == change["pluginId"] && provider["candidate"] == change["candidate"])
-        .and_then(|provider| provider["path"].as_str());
-    // The Registry refuses a provider that is no longer offered, or replays an earlier receipt.
-    let Some(path) = path.filter(|path| canonical_path(path)) else { return Ok(change) };
-    let access = Access { app: app.clone(), org: organization.into(), method: Method::GET, path: path.into(),
+    let Some(path) = target(&state, &mut change) else { return Ok(change) };
+    let access = Access { app: app.clone(), org: organization.into(), method: Method::GET, path,
         handle: String::new(), capability: None };
     let code = match timeout(CHECK_TIMEOUT, access.route()).await {
         Ok(Ok(binding)) if binding["route"]["pluginId"] == change["pluginId"]
@@ -153,6 +161,23 @@ mod tests {
             let mut other = binding.clone();
             *other.pointer_mut(pointer).unwrap() = json!(value);
             assert!(!bound.serves(&other), "{pointer}");
+        }
+    }
+
+    #[test]
+    fn a_test_without_a_route_is_a_failed_test() {
+        let state = json!({"capabilities":[{"capability":"org.example.store","providers":[
+            {"pluginId":"org.example","candidate":"sha256:a","path":"/api/v1/plugins/org.example"},
+            {"pluginId":"org.other","candidate":"sha256:a","path":"/api/v1/../secret"}]}]});
+        let test = |plugin: &str, candidate: &str| json!({"operation":"test","capability":"org.example.store",
+            "pluginId":plugin,"candidate":candidate});
+        let mut listed = test("org.example", "sha256:a");
+        assert_eq!(target(&state, &mut listed).as_deref(), Some("/api/v1/plugins/org.example"));
+        assert_eq!(listed.get("code"), None);
+        for (plugin, candidate) in [("org.example", "sha256:b"), ("org.absent", "sha256:a"), ("org.other", "sha256:a")] {
+            let mut missing = test(plugin, candidate);
+            assert_eq!(target(&state, &mut missing), None);
+            assert_eq!(missing["code"], "ROUTE_UNAVAILABLE", "{plugin} {candidate}");
         }
     }
 

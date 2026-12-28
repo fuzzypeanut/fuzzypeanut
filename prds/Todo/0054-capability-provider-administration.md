@@ -18,11 +18,11 @@ ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifec
 | --- | --- | --- | --- |
 | P-1 | Provider-independent SDK contracts and capability status | Done | `capabilityAvailability` and `capabilityPath` in all three SDKs with shared vectors (`sdk` job) |
 | P-2 | Configuration | Done for providers with a native settings route | The workspace lists the settings route of an infrastructure provider and the administrative page points to it |
-| P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies |
-| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced by the Registry. The database transaction enforces serving, test, scope, stored data, required consumers and revision. The service compares version ranges just before it. A consumer approved in between ends as if approved just after: it is matched again on every read and gets no provider |
+| P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies. A release without a route is recorded as a failed test |
+| P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced by the Registry. One transaction holds the organization's catalog lock while it reads the consumers, compares version ranges, enforces serving, test, scope, stored data, required consumers and revision, and stores the change. `provider_admin.py` approves an incompatible consumer release while a selection waits: the selection is refused |
 | P-5 | Limitations | Done | Signed limits in the source review, the admitted release review and the provider page |
 | P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change |
-| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A stateful replacement is refused |
+| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A selection names the tested release: an upgrade or rollback of the provider binds nothing until that release is tested and selected. A stateful replacement is refused |
 | P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
 | P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
 | P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
@@ -43,6 +43,16 @@ This PRD stays in Todo for P-11 only.
 | `run-browser.sh` modes optional bindings, contextual actions, source trust, source install, plugin disablement and uninstall, server settings | Passed |
 | `tools/installer/test-settings-policy.sh` | Passed for Compose and Helm grants |
 
+### Verification, 2026-12-28, AMD64
+
+Run after the Registry checks a change under its catalog lock, a selection names its release, and a test without a route fails.
+
+| Command | Result |
+| --- | --- |
+| `qualify-ci.sh unit gateway` and `unit registry` | 52 and 65 passed. The new Gateway test fails when the failure code is left out |
+| `components/registry/tests/run-sources.sh` | Passed, with two new cases in `provider_admin.py`: a consumer release approved while a selection waits, and upgrades and rollbacks of the selected provider that change scope, migration or version |
+| `generate_sdk.py` | 11 generated files unchanged |
+
 The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
 
 ### Provisional decisions
@@ -51,10 +61,10 @@ Taken without an owner answer. Each is the restrictive choice.
 
 1. A package states `implements` in its signed declaration, and an administrator's selection makes it bind. A claim alone binds nothing. This resolves the trusted binding policy that the replacement evidence below called for.
 2. The selection is per organization. Installation-wide, namespace and integration selection are not offered.
-3. A selected provider that stops serving leaves the capability unavailable. There is no fallback.
+3. A selected provider that stops serving, or runs another release than the selected one, leaves the capability unavailable. There is no fallback.
 4. A provider that does not declare its migration type is treated as stateful and is refused.
 5. A connection test counts for one hour and only for the tested release. It proves reachability and identity, not behavior.
-6. While an approved plugin requires the capability, the provider cannot change. The operator disables that plugin first.
+6. While an approved plugin requires the capability, neither the provider nor its selected release can change. The operator disables that plugin first. An upgrade of a selected provider therefore interrupts a plugin that requires it until it is enabled again.
 7. A reset meets the same stored-data and version conditions, for the owner's approved release. The way out of a refusal is to disable that plugin, reset, and enable it again after review.
 8. Members need permission for the new provider's route. A selection grants no access.
 9. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
