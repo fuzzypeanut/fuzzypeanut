@@ -101,6 +101,8 @@ All extracted application changes and application-specific regression tests land
 
 [0061](Todo/0061-foundation-release-qualification.md) Foundation release qualification collects the production gates for the suite. It does not wait for the optional work in sections E and F. Nothing is exposed publicly before it passes.
 
+[0095](Todo/0095-stable-releases.md) Stable releases is a proposal for version 1.0 and the stable channel, with provisional answers to its owner decisions. Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
+
 ### E. Mail hosting (optional)
 
 [0058](Todo/0058-integrated-mail-hosting.md) Self-hosted mail is the charter. Inventory and planning may proceed; native hosting implementation starts after Mail's 0052 R-7 and applicable 0062–0067 prerequisites, exclusively in the Mail repository, and [0072](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md) must be complete, including its open owner questions, before 0073. The [compatibility dispositions](https://github.com/fuzzypeanut/mail/blob/main/prds/Todo/0072-mail-baseline-and-parity-contract.md#owner-compatibility-decision-register) are confirmed.
@@ -135,10 +137,11 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 
 ### F. Later
 
-1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope comes before 0054, which uses it.
+1. [0060](Todo/0060-ai-roadmap.md) AI roadmap. Its AI-08 scope includes the shared AI interaction that was P-11 of 0054.
 2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
 3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses 0054.
 4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
+5. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
 
 ## Renumbering (2026-12-13)
 

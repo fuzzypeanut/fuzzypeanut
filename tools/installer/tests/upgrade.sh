@@ -9,7 +9,9 @@
 #      installation's index key was replaced: the update configures the new index key's fingerprint (PRD 0040 R-11);
 #   4. rollback and restore refuse before stopping or deleting anything when an image they need is missing or the
 #      backup belongs to another revision, leaving the running installation and its data untouched;
-#   5. rollback returns to the earlier revision with its data.
+#   5. rollback returns to the earlier revision with its data;
+#   6. PRD 0055: an update that declares new application inputs needs them approved, and Contacts reaches import
+#      sources only while the operator allows it (contacts-migration-update.sh).
 #
 #   FP_HOME=... FP_TEST_BROWSER_IMAGE=... upgrade.sh BASE_REVISION|providers
 #
@@ -311,6 +313,18 @@ bash "$earlier/tools/installer/suite.sh" health
 browser "$earlier" signin
 verify_all "$earlier"
 pass "rollback returned the installation to $old with the account and data from before the update"
+
+# 6. Newly declared inputs, from the earlier revision again.
+data_intact() {
+    local checkout=${1%/tools/installer/suite.sh}
+    bash "$1" health
+    browser "$checkout" signin
+    verify_all "$checkout"
+}
+# shellcheck source=tools/installer/tests/contacts-migration-update.sh
+source tools/installer/tests/contacts-migration-update.sh
+trap 'migration_cleanup; git worktree remove --force "$earlier" >/dev/null 2>&1 || true; git worktree remove --force "$target" >/dev/null 2>&1 || true' EXIT
+contacts_migration_update "$earlier/tools/installer/suite.sh"
 if [[ "$current" == "$target" ]]; then
     echo "REBASELINED complete-suite upgrade, failure, interruption and rollback qualification ($rebaseline)" | tee -a "$results"
 else

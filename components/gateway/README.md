@@ -47,9 +47,22 @@ Forwarded requests carry a short-lived route-scoped delegation for
 and enforce their own resource permissions. The gateway drops browser
 cookies and caller-supplied identity headers.
 
+A path `/api/v1/capabilities/{capability}/v{major}/...` names a capability
+instead of a plugin (PRD 0054). The gateway asks the Registry which provider
+the organization binds, appends the rest of the path to that provider's
+offered route and then resolves, authorizes and delegates as for a direct
+call. The binding is resolved again at every recheck, so a provider change
+ends open streams. A route nested below the offered one is refused.
+
+The Administration origin serves `/api/v1/admin/capability-providers` to
+holders of `platform.providers.manage`. For a connection test the gateway
+resolves the provider's route, connects with its client identity and has
+Identity verify the workload's readiness proof. It calls no provider operation.
+
 For an active HTTP/SSE response, the gateway repeats authoritative checks
 on a one-second schedule and stops forwarding while a check is pending.
-Checks time out after two seconds. An unsent queue slot is bounded and
+A check without an answer within two seconds is repeated until 4.5 seconds after the
+last confirmed one; a refusal ends the stream at once. An unsent queue slot is bounded and
 expired chunks are discarded. Closing the stream stops future releases
 through that path. Bytes already handed to the transport can still arrive,
 and bytes already delivered cannot be recalled. This component currently

@@ -3126,6 +3126,22 @@ try {
   await page.getByText('Signed fixture module in org-household').waitFor({state:'detached'})
   await calendar.click()
   await page.getByText('Signed fixture module in org-household').waitFor()
+  // Sign-out reloads the page once the application has stored its last draft, and does not wait for one that hangs.
+  // The logout answer is simulated, so the session stays valid and the reloaded page opens the application again.
+  const signOutPath = origin + '/api/v1/auth/local/logout'
+  await page.route(signOutPath, route => route.fulfill({json:{}}))
+  for (const [draft, left] of [['slow', 'stored'], ['hangs', 'hangs']]) {
+    await page.evaluate(value => sessionStorage.setItem('fixture.draft', value), draft)
+    await showNavigation(page)
+    const reloaded = page.waitForEvent('load', {timeout:5000})
+    await page.getByRole('button', {name:'Sign out',exact:true}).click()
+    await reloaded
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture.draft')), left)
+    await page.evaluate(() => sessionStorage.removeItem('fixture.draft'))
+    await page.getByText('Signed fixture module in org-household').waitFor()
+  }
+  await page.unroute(signOutPath)
+  console.log('PASS sign-out waits for the application to store its last draft, and a draft that hangs does not stop it')
   if (process.env.FP_TEST_OPTIONAL_BINDINGS === '1') {
     const optional = page.getByText('Fixture provider available', {exact:true})
     await optional.waitFor()

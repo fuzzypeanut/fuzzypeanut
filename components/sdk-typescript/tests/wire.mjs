@@ -33,6 +33,38 @@ test('rejects path escapes and preserves typed API errors', async () => {
     error.requestId === 'request-1')
 })
 
+test('capability paths match the shared contract', async () => {
+  const {capabilityPath} = await import('../dist/index.js')
+  for (const {capability, major, suffix, path} of fixture.capabilityPathCases) {
+    if (path === null) assert.throws(() => capabilityPath(capability, major, suffix), TypeError)
+    else assert.equal(capabilityPath(capability, major, suffix), path)
+  }
+})
+
+test('a provider change binds the tenant, reviewed revision and retry key', async () => {
+  const {administration} = await import('../dist/index.js')
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/v1/admin/capability-providers')
+    assert.equal(options.method, 'PUT')
+    assert.equal(options.headers.get('X-FP-Organization'), 'org-household')
+    assert.equal(options.headers.get('If-Match'), '"4"')
+    assert.equal(options.headers.get('Idempotency-Key'), 'fixture-retry')
+    assert.deepEqual(JSON.parse(options.body), {operation: 'reset', capability: 'org.example.files.store'})
+    return Response.json({revision: 5})
+  }
+  assert.deepEqual(await administration.changeCapabilityProvider('org-household',
+    {operation: 'reset', capability: 'org.example.files.store'}, 4, 'fixture-retry'), {revision: 5})
+})
+
+test('capability availability matches the shared contract', async () => {
+  const {capabilityAvailability} = await import('../dist/index.js')
+  for (const {reports,expected} of fixture.availabilityCases) {
+    const effective = reports.map(availability => ({capability: 'search', availability}))
+    effective.push({capability: 'other', availability: 'unavailable'})
+    assert.equal(capabilityAvailability('search', effective), expected ?? undefined)
+  }
+})
+
 test('optional capability decisions match the shared contract', async () => {
   const {allowsOptionalContribution} = await import('../dist/index.js')
   for (const {required,effective,allowed} of fixture.optionalCapabilityCases) {
@@ -260,7 +292,7 @@ test('managed settings mutations expose unknown outcomes without an automatic re
 test('generated clients cover every in-scope operation', async () => {
   const sdk = await import('../dist/index.js')
   const counts = {
-    shell: 89,
+    shell: 91,
     appearance: 9,
     pluginSettings: 9,
     pluginConfigurationContract: 2
@@ -489,6 +521,48 @@ test('settings limit writes and impact match the shared vectors', async () => {
   for (const proposal of [NaN, {max: Infinity}, true]) {
     assert.throws(() => settings.limitConflict({}, proposal), RangeError)
   }
+})
+
+test('Work with AI follows exact optional bindings and releases each contribution', async () => {
+  const {registerWorkWithAI, aiCapabilities} = await import('../dist/index.js')
+  const contract = readFileSync(new URL('../../../contracts/ai/v1.md', import.meta.url), 'utf8')
+  assert.deepEqual(aiCapabilities, [...new Set(contract.match(/fp\.ai\.[a-z-]+/g))])
+  const host = new AbortController()
+  const required = {'fp.ai.translation':'1.0.0', 'fp.ai.ocr':'1.0.0'}
+  const signals = []
+  const show = (label, signal) => { assert.equal(label, 'Work with AI'); signals.push(signal) }
+  let notify, removed = 0
+  const context = {signal:host.signal, subscribeOptionalCapabilities(listener) {
+    notify = listener
+    listener({})
+    return () => { removed++ }
+  }}
+  registerWorkWithAI({signal:host.signal}, required, show)()
+  registerWorkWithAI(context, {}, show)()
+  registerWorkWithAI(context, {'fp.ai.unknown':'1.0.0'}, show)()
+  assert.equal(notify, undefined)
+  const dispose = registerWorkWithAI(context, required, show)
+  notify({'fp.ai.translation':'1.0.0'})
+  notify({...required, 'fp.ai.ocr':'2.0.0'})
+  assert.equal(signals.length, 0)
+  notify(required)
+  notify({...required, other:'1.0.0'})
+  assert.equal(signals.length, 1)
+  assert.equal(signals[0].aborted, false)
+  notify({})
+  assert.equal(signals[0].aborted, true)
+  notify(required)
+  dispose()
+  dispose()
+  notify(required)
+  assert.equal(signals[1].aborted, true)
+  assert.equal(removed, 1)
+  registerWorkWithAI(context, required, show)
+  notify(required)
+  host.abort()
+  assert.equal(signals.length, 3)
+  assert.equal(signals[2].aborted, true)
+  assert.equal(removed, 2)
 })
 
 test('settings override writes match the shared vectors', async () => {
