@@ -567,7 +567,7 @@ pass 'a shared database is dropped only after every organization that installed 
 node="$project-k3s"
 kube() { docker exec -i "$node" kubectl "$@"; }
 docker network create "$node" >/dev/null
-docker run -d --privileged --name "$node" --network "$node" \
+docker run -d --privileged --restart on-failure:3 --name "$node" --network "$node" \
     rancher/k3s@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65 server \
     --disable traefik --disable servicelb --disable metrics-server >/dev/null
 for _ in $(seq 1 90); do

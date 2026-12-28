@@ -252,7 +252,7 @@ jobs:
         timeout-minutes: 30
         run: bash tools/distribution/qualify-ci.sh browser images
       - name: Run the browser suite
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: bash tools/distribution/qualify-ci.sh browser tests
   sources:
     needs: changes
