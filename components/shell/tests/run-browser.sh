@@ -14,7 +14,8 @@ service="$project-authorities"
 dex="$project-dex"
 k3s=
 oidc="${FP_TEST_OIDC_IMAGE:-fuzzypeanut-oidc-wrapper:retention}"
-compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml "$@"; }
+# FP_TEST_COMPOSE_OVERRIDE: an extra Compose file, such as explicit subnets on a host whose address pools are exhausted.
+compose() { docker compose -p "$project" -f components/deploy/compose.yaml -f components/deploy/tests/compose.test.yaml ${FP_TEST_COMPOSE_OVERRIDE:+-f "$FP_TEST_COMPOSE_OVERRIDE"} "$@"; }
 cleanup() {
     if [[ -n "$k3s" ]]; then
         docker rm -fv "$k3s" >/dev/null 2>&1 || true
