@@ -55,6 +55,19 @@ Owner-dev runs from its dedicated checkout ([owner-dev operations](../components
 
 From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.md#owner-actions-manual). Run them in `bash` as `trollboy`; an agent must not.
 
+Before you start:
+
+- **Account.** `gh` acts as its active account, whatever Git uses. Run `gh auth switch --user trollboy` first, and check it with `gh api user --jq .login`. With another account these commands fail with 404 or 403.
+- **One directory.** Generate the keys and commit their public halves in the same new worktree, because the second step reads the two `.pub` files there. In your checkout: `git fetch origin && git worktree add -b release-keys ../release-keys origin/main && cd ../release-keys`. Commit only `tools/installer/official-release.json`, with `git commit -s`.
+- **Generate the keys once.** A second run replaces both secrets, and the public halves must then be committed again.
+- **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
+- **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
+- **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
+- **A re-signing cannot serve an untested release.** `publish` moves `source:dev` before the smoke test, so the re-signing compares it with the release that Pages serves, and fails if they differ. Then repair or re-run the `release-smoke` jobs of the latest published release; the index that Pages serves stays valid until its 30 days are over.
+- **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`. They must: signed out of order, an index could go back to an older serial, which installations refuse. A later merge can replace a waiting re-signing. That is harmless once you approve its release, which signs a new index.
+- **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
+- **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
+
 - [ ] Create the `release` environment, restricted to `main`, with yourself as required reviewer:
 
   ```bash
@@ -74,7 +87,8 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
     secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
     openssl genpkey -algorithm ED25519 \
       | tee >(openssl pkey -pubout -out "release-$name.pub") \
-      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+      | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+      echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
   done
   sleep 1
   for name in publisher index; do
@@ -97,13 +111,13 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow
   ```
 
-- [ ] Turn the release path on, once the public keys have merged; until then merges to `main` skip the release jobs:
+- [ ] Turn the release path on, once the public keys **and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269)** have merged. Without #269 the signed packages lack the license texts of their browser code. Until the variable is set, merges to `main` skip the release jobs:
 
   ```bash
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.

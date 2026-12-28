@@ -227,8 +227,10 @@ class Address(unittest.TestCase):
         self.assertEqual(official["channel"], "development")
         self.assertEqual(official["source"]["url"], "https://fuzzypeanut.github.io/fuzzypeanut/dev/")
         workflow = (REPOSITORY / ".github/workflows/release.yml").read_text()
-        self.assertIn(f"URL: {official['source']['url']}\n", workflow)
-        self.assertEqual(workflow.count('"$RUNNER_TEMP/pages/dev"'), 2)
+        # The pages job checks each served tree below the root of the site; publish and resign compare their own /dev/.
+        self.assertIn(f"URL: {official['source']['url'].removesuffix('dev/')}\n", workflow)
+        self.assertIn("for tree in dev stable; do\n", workflow)
+        self.assertEqual(workflow.count('"$RUNNER_TEMP/site/pages/dev"'), 2)
 
 
 if __name__ == "__main__":

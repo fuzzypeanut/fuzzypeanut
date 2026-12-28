@@ -782,11 +782,13 @@ try:
         assert status == 200, view
         return view["generation"], [item for item in view["packages"] if item["pluginId"] == name]
 
-    def enable(name):
+    def enable(name, *approved):
         generation, [item] = enabling(name)
         request = str(uuid.uuid4())
         change = {"candidate": item["candidate"], "architecture": "amd64", "generation": generation, "requestId": request,
                   "grants": [permission["id"] for permission in item["permissions"]], "frontend": item["frontend"]}
+        if approved:
+            change["approvedInputs"] = list(approved)
         reply = post("catalog/install", {"operation": "enable", "change": change}, "catalog-install", ORG)
         return request, reply
 
@@ -820,8 +822,15 @@ try:
     assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id)), \
         "the update does not switch a disabled application on"
     assert offer(reader_id)["disabled"] is True
-    assert [item["version"] for item in enabling(reader_id)[1]] == ["1.0.2"]
-    request, reply = enable(reader_id)
+    [reviewed] = enabling(reader_id)[1]
+    assert (reviewed["version"], reviewed["newInputs"]) == \
+        ("1.0.2", [{"kind": "secret", "name": "api-token", "binding": "operator"}]), reviewed
+    # The new release's secret is approved by name, and only that. A refusal approves nothing.
+    for wrong in ([], ["secret:other"], ["egress:api-token"], ["secret:api-token", "egress:other"]):
+        assert enable(reader_id, *wrong)[1] == (409, {"code": "INPUTS_UNAPPROVED"}), wrong
+    assert enable(reader_id, "api-token")[1] == (400, {"code": "INVALID_REQUEST"})
+    assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id))
+    request, reply = enable(reader_id, "secret:api-token")
     assert reply == (200, {"requestId": request, "accepted": True}), reply
     activate(request)
     assert executable(request)
@@ -830,7 +839,8 @@ try:
     assert sql("SELECT snapshot->'inputs' FROM registry_intent WHERE organization=%s AND request_id=%s", (ORG, request)) == \
         [({"egress": {}, "secrets": {"api-token": "operator"}},)]
     print("PASS after the publisher key of a disabled application was revoked, an update replaces the provider that it "
-          "requires; the disabled application stays disabled and is enabled at the new release, signed with the new key; "
+          "requires; the disabled application stays disabled and is enabled at the new release, signed with the new key, "
+          "once the administrator has approved the secret that this release declares for the first time; "
           "an uninstalled one and one that was never installed are skipped")
 
     # The other way round: with its required provider disabled, a consumer cannot be installed again.
@@ -842,7 +852,9 @@ try:
     disable(reader_id)
     assert enable(reader_id)[1] == (409, {"code": "DEPENDENCY_MISSING"})
     # Without a replacement, and after a later activation replaced the recorded one, enabling starts the last release.
+    # Its inputs were approved before, so none is new.
     for name in (vault_id, reader_id):
+        assert enabling(name)[1][0]["newInputs"] == []
         request, reply = enable(name)
         assert reply == (200, {"requestId": request, "accepted": True}), reply
         activate(request)

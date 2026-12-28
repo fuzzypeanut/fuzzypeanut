@@ -90,7 +90,6 @@ All three wait for official publication under 0040, which needs the owner. Indep
 | 3 | [0068](https://github.com/fuzzypeanut/files/blob/main/prds/Todo/0068-files-settings-levels.md) Files: settings levels | 0066 |
 | 4 | [0070](https://github.com/fuzzypeanut/calendar/blob/main/prds/Todo/0070-calendar-settings-levels.md) Calendar: settings levels | 0066 |
 | 5 | [0043](Todo/0043-office-editors-require-files.md) Office editors require Files | The owner's answer on data ownership |
-| 6 | [0053](Todo/0053-ecosystem-follow-ons.md) Developer, installation and distribution scopes, INST-01 first | 0043 for INST-01 |
 
 All extracted application changes and application-specific regression tests land only in their authoritative standalone repository. The former internal copies are removed (0052 R-7). Platform integration tests consume installed standalone artifacts; compatibility bugs receive regression tests in the repositories whose contracts are involved, not duplicate implementations.
 
@@ -102,7 +101,7 @@ All extracted application changes and application-specific regression tests land
 
 [0061](Todo/0061-foundation-release-qualification.md) Foundation release qualification collects the production gates for the suite. It does not wait for the optional work in sections E and F. Nothing is exposed publicly before it passes.
 
-[0095](Todo/0095-stable-releases.md) Stable releases is a proposal for version 1.0 and the stable channel, with provisional answers to its owner decisions. Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
+[0095](Todo/0095-stable-releases.md) Stable releases brings version 1.0 and the stable channel. The owner confirmed its decisions S-1 to S-9 on 2026-12-28. Before 1.0.0, sections A and B and the settings PRDs 0069 and 0071 of section C must be finished (S-7). Its first piece belongs before the first publication under 0040. The 1.0.0 release itself waits for the 0061 gates and the owner's production approval.
 
 ### E. Mail hosting (optional)
 
@@ -143,6 +142,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses 0054.
 4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
 5. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
+6. [0053](Todo/0053-ecosystem-follow-ons.md) The other developer, installation and distribution scopes, INST-01 first (needs 0043). They wait until after 1.0.0 (0095 S-7).
 
 ## Renumbering (2026-12-13)
 

@@ -1,0 +1,23 @@
+{
+  "channel": "stable",
+  "notice": "stable release",
+  "namespace": "org.fuzzypeanut",
+  "registry": "ghcr.io/fuzzypeanut",
+  "source": {
+    "url": "https://fuzzypeanut.github.io/fuzzypeanut/stable/",
+    "name": "fuzzypeanut-stable",
+    "hosts": [
+      "pkg-containers.githubusercontent.com"
+    ],
+    "expiresDays": 30,
+    "indexKeyId": "org.fuzzypeanut.stable-index-1",
+    "indexKeyFingerprint": "UNSET-owner-actions-2-and-3"
+  },
+  "publisher": {
+    "keyId": "org.fuzzypeanut.stable-release-1",
+    "publicKey": "UNSET-owner-actions-2-and-3",
+    "fingerprint": "UNSET-owner-actions-2-and-3"
+  },
+  "overlapPublishers": [],
+  "revokedPublishers": []
+}

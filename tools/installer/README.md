@@ -10,6 +10,7 @@
 | `compose.yaml` | Compose overlay: locally built images, restart policy, configurable ports and bind address, object storage |
 | `components.sh` | Fetches fp-auth (override `FP_COMPONENT_DIR_FP_AUTH`), Contacts, Files, Mail, Calendar, Documents, Spreadsheets and Presentations from their own repositories at the commits pinned in `compat/suite.json` (PRD 0052 R-6), or uses a contributor's checkout in `FP_COMPONENT_DIR_<APP>`. `suite.sh` and the release scripts build and package them from there, not from `components/` |
 | `rust-build.awk` | Limits Rust jobs to `FP_CARGO_JOBS` (replacing a Dockerfile's own setting) and shares the Cargo caches between images |
+| `official-release-stable.json` | The same for the stable channel (PRD 0095 R-4), whose releases are signed with keys of their own; placeholders until they exist. It is not part of a development installer |
 | `official-release.json` | The official source URL, namespace and the public parts of the release keys (PRD 0040); placeholders until the owner's keys exist |
 | `install.sh.in` | Template of each release's signed `install.sh` bootstrap, which verifies and unpacks the signed installer bundle, from the release URL or a mirror |
 | `release.sh`, `release.py` | The release path (PRD 0040 increments 4 and 5): fetch, verify and load the installer's own release by digest (into Docker, and with `FP_TARGET=helm` also into the cluster node under each digest reference), the official local directory source and publisher trust, and `suite.sh mirror` |
