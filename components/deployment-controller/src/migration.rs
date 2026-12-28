@@ -93,7 +93,7 @@ impl Job {
                 "ReadonlyRootfs":true,"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges:true"],
                 "NanoCpus":u64::from(self.workload.cpu_millis)*1_000_000,
                 "Memory":u64::from(self.workload.memory_mib)*1_048_576,"PidsLimit":128,
-                "NetworkMode":network,"RestartPolicy":{"Name":"no"},
+                "LogConfig":crate::executor::log_limits(),"NetworkMode":network,"RestartPolicy":{"Name":"no"},
                 "Mounts":[{"Type":"bind","Source":directory,"Target":MOUNT,"ReadOnly":true,
                     "BindOptions":{"Propagation":"rprivate"}}]
             }
@@ -446,6 +446,10 @@ mod tests {
         assert_eq!(host["ReadonlyRootfs"], true);
         assert_eq!(host["CapDrop"], json!(["ALL"]));
         assert_eq!(host["SecurityOpt"], json!(["no-new-privileges:true"]));
+        assert_eq!(
+            host["LogConfig"],
+            json!({"Type":"json-file","Config":{"max-size":"10m","max-file":"3"}})
+        );
         assert_eq!(
             host["Mounts"],
             json!([{"Type":"bind","Source":"/inputs/fp-migrate-c","Target":"/run/fp/migration",

@@ -372,6 +372,7 @@ echo "MEASURE Compose reconcile including controller startup: ${elapsed} ms"
 object=$(docker ps -q --filter "label=fuzzypeanut.io/execution=$owner")
 test -n "$object"
 docker inspect --format '{{.Config.Image}} {{.HostConfig.NetworkMode}} {{json .Mounts}} {{json .HostConfig.PortBindings}}' "$object"
+docker inspect "$object" | jq -e '.[0].HostConfig.LogConfig == {Type: "json-file", Config: {"max-size": "10m", "max-file": "3"}}'
 if [[ "$profile" == connected ]]; then
     docker inspect "$object" | jq -e --arg id "$connected_network" --arg image "$image" '
       .[0] | .Config.Image == $image and (.HostConfig.PortBindings // {} | length == 0)

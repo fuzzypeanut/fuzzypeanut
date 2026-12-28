@@ -300,7 +300,7 @@ bash tools/installer/suite.sh status    # platform services and each application
 bash tools/installer/suite.sh health    # TLS-verified checks of both Shells and certificate expiry
 ```
 
-Docker keeps the last 30 MB of the log of each platform service: three files of 10 MB. The installed applications use the settings of your Docker daemon, which keeps the whole log by default. To limit them too, set `log-opts` in the daemon's configuration. On Kubernetes, the kubelet rotates the logs.
+Docker keeps the last 30 MB of the log of each platform service and application: three files of 10 MB. An application container that was created before this limit existed keeps its old log settings until the application is installed or updated again. On a host that uses another log driver than `json-file`, set the `logging` of the platform services in a file named by `FP_COMPOSE_OVERRIDE`; application containers always use `json-file`. On Kubernetes, the kubelet rotates the logs.
 
 If you change the database password of a platform service by hand, restart that service. It reads its credential file only when it starts. Its open connections continue to work with the old password for up to 30 minutes, and new ones fail.
 
