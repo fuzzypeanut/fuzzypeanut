@@ -8,6 +8,16 @@ FuzzyPeanut is a **development preview**. Production release is blocked, and sec
 
 There are no supported releases yet. Security fixes are applied to `main`.
 
+From the first stable release, 1.0.0, on:
+
+| Version | Security fixes |
+| --- | --- |
+| The latest stable release | Yes, as a new stable release |
+| Any earlier stable release | No. Update to the latest one with `suite.sh update` |
+| Development releases (`-dev.N`) | No. They are for testing only |
+
+Stable releases support Linux AMD64 (x86-64) only until [#246](https://github.com/fuzzypeanut/fuzzypeanut/issues/246) ends.
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities **privately** through GitHub's [private vulnerability reporting](https://github.com/fuzzypeanut/fuzzypeanut/security/advisories/new) for this repository. Do not open public issues, discussions or pull requests for security problems.
