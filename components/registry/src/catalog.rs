@@ -322,20 +322,33 @@ pub(crate) fn reselection<'a>(selections: &'a Selections, plugin: &str, candidat
 }
 
 /// Whether a group update would leave a plugin without a capability it requires, because an administrator selected
-/// another release of the provider than the one that runs afterwards. RELEASES are the packages after the update by
-/// plugin, CHANGED the plugins it installs.
+/// another release of the provider than the one that runs afterwards, or one that offers a version outside the plugin's
+/// range. RELEASES are the packages after the update by plugin, CHANGED the plugins it installs or switches off.
 fn check_selections(releases: &BTreeMap<String, (String, Value)>, changed: &BTreeSet<String>, selections: &Selections)
     -> Result<()>
 {
     for (capability, chosen) in selections {
-        if releases.get(&chosen.plugin_id).is_some_and(|(digest, _)| *digest == chosen.candidate) { continue; }
+        let running = releases.get(&chosen.plugin_id).filter(|(digest, _)| *digest == chosen.candidate);
         for (plugin, (_, manifest)) in releases {
-            if *plugin != chosen.plugin_id && (changed.contains(plugin) || changed.contains(&chosen.plugin_id))
-                && items(&manifest["capabilities"]["consumed"])
-                    .any(|consumed| consumed["id"] == capability.as_str() && consumed["optional"] != true)
+            if *plugin == chosen.plugin_id || !changed.contains(plugin) && !changed.contains(&chosen.plugin_id) { continue; }
+            for consumed in items(&manifest["capabilities"]["consumed"])
+                .filter(|consumed| consumed["id"] == capability.as_str() && consumed["optional"] != true)
             {
-                eprintln!("{plugin} requires {capability}, and {} was selected for it in another release", chosen.plugin_id);
-                return Err("PROVIDER_RESELECTION_REQUIRED");
+                let Some((digest, provider)) = running else {
+                    eprintln!("{plugin} requires {capability}, and {} was selected for it in another release", chosen.plugin_id);
+                    return Err("PROVIDER_RESELECTION_REQUIRED");
+                };
+                let range = consumed["range"].as_str().ok_or("INVALID_MANIFEST")?;
+                let mut suitable = false;
+                for offered in bindable(digest, provider, capability, selections) {
+                    let version = semver::Version::parse(offered["version"].as_str().ok_or("INVALID_MANIFEST")?)
+                        .map_err(|_| "INVALID_VERSION")?;
+                    suitable |= version::matches(range, &version)?;
+                }
+                if !suitable {
+                    eprintln!("{plugin} requires {capability} {range}, which the selected {} does not offer", chosen.plugin_id);
+                    return Err("CONSUMER_INCOMPATIBLE");
+                }
             }
         }
     }
@@ -779,7 +792,8 @@ async fn replace_disabled(db: &PgPool, org: &str, plugin: &str, digest: &str, ar
     Ok(json!({"candidate":digest}))
 }
 
-/// Checks a whole group update, STAGED as PLUGIN=DIGEST, against the provider selections before anything is retired.
+/// Checks a whole group update, STAGED as PLUGIN=DIGEST, against the provider selections before anything is retired. PLUGIN=
+/// without a digest is a plugin that the update switches off.
 /// check-replacement sees one package at a time. The read grants no authority.
 async fn check_replacement_selections(db: &PgPool, org: &str, arch: &str, expected: i64, staged: &[&str]) -> Result<Value> {
     id(org)?;
@@ -793,6 +807,11 @@ async fn check_replacement_selections(db: &PgPool, org: &str, arch: &str, expect
     let mut changed = BTreeSet::new();
     for item in staged {
         let (plugin, digest) = item.split_once('=').ok_or("INVALID_REQUEST")?;
+        if digest.is_empty() {
+            releases.remove(plugin);
+            changed.insert(plugin.to_owned());
+            continue;
+        }
         let (owner, manifest, _) = candidate(&mut tx, digest, arch).await?;
         if owner != plugin { return Err("CANDIDATE_UNKNOWN"); }
         releases.insert(owner.clone(), (digest.to_owned(), manifest));

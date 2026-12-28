@@ -109,6 +109,35 @@ try {
   assert.deepEqual(await consumerState(), before)
   console.log('PASS the approved switch reached another package at the same address with the consumer release and activation unchanged')
 
+  // Both upgrade dialogs say what an upgrade of the selected provider interrupts. Only the two lists are fixed answers
+  // here; provider_admin.py checks that the Registry reports the capabilities.
+  const release = {pluginId:mirror, name:'Fixture mirror', publisher:'org.fuzzypeanut', version:'9.0.0', reselection:[capability]}
+  for (const [entry, path, title, listing] of [
+    ['Manage plugins', '/api/v1/admin/plugins/upgrade', 'Review plugin release change', {generation:1, installations:[],
+      packages:[{...release, candidate:'sha256:' + 'a'.repeat(64), activeVersion:'1.0.0', providers:[],
+        architecture:'amd64', permissions:[], frontend:false}]}],
+    ['Available plugins', '/api/v1/admin/plugins/available', 'Review plugin upgrade', {revision:1, sources:[], requests:[],
+      plugins:[{...release, source:'fixture', trusted:true, architectures:['amd64'], installedVersion:'1.0.0',
+        installedRevoked:false, operation:'upgrade'}]}],
+  ]) {
+    await page.route(origin + path, route => route.request().method() === 'GET' ? route.fulfill({json:listing})
+      : route.fulfill({status:409, json:{code:'REVIEW_REQUIRED'}}))
+    await nav.getByRole('button', {name:entry, exact:true}).click()
+    await page.getByRole('button', {name:'Upgrade Fixture mirror 9.0.0', exact:true}).click()
+    const review = page.getByRole('dialog', {name:title})
+    const notice = review.getByRole('status').filter({hasText:'This plugin is the selected provider of'})
+    await notice.waitFor()
+    assert.equal((await notice.innerText()).replace(/\s+/g, ' ').trim(), `This plugin is the selected provider of ${capability}, in ` +
+      'another release. With this release the capability is unavailable until you test the release and select it under ' +
+      'Capability providers. If a plugin requires it, that plugin must be disabled first.')
+    await page.keyboard.press('Escape')
+    await review.waitFor({state:'hidden'})
+    await page.unroute(origin + path)
+  }
+  await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
+  await row('Fixture mirror').getByText('(in use)').waitFor()
+  console.log('PASS both upgrade dialogs name the capability that an upgrade of its selected provider makes unavailable')
+
   // Native configuration: the workspace lists the provider's settings route, but not through the capability.
   const applications = (await (await read('/api/v1/registry/contributions')).json()).applications
   const settings = `/api/v1/plugins/${mirror}/settings`

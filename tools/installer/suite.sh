@@ -1224,6 +1224,19 @@ stage_application() {
     [[ "$previous" != "$version" || "${staged[$app]}" == "$original" ]] ||
         fail "$app: the signed package changed without a new version."
 }
+# Says why check-replacement-selections refused: OUTPUT is what it printed, with the applications concerned.
+refuse_selections() {
+    printf '%s\n' "$1" >&2
+    case "$1" in
+      *PROVIDER_RESELECTION_REQUIRED*)
+        fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.' ;;
+      *CONSUMER_INCOMPATIBLE*)
+        fail 'An application requires another version of a capability than its selected provider offers. Disable that application and update. Then select a provider with a suitable version under Capability providers, or return to the default provider, and enable the application. No applications have been retired.' ;;
+      *STALE_GENERATION*)
+        fail 'The installed applications or their approvals changed during the update. Run update again. No applications have been retired.' ;;
+      *) fail 'The selected capability providers could not be checked. No applications have been retired.' ;;
+    esac
+}
 # Stateful releases cannot be upgraded in place. Stage the whole affected group
 # before withdrawing anything, retire consumers first, then install in suite order. PRD 0095 R-20: a disabled application stays
 # disabled and is enabled later at the new release. An application whose new release requires one that does not run
@@ -1265,10 +1278,14 @@ replace_applications() {
     done
     (( ${#held[@]} == 0 )) ||
         say "This update switches off: ${held[*]}. Each requires an application that does not run"
-    # The packages together: a provider selected in its old release would leave an application that requires it without one.
-    for app in "${retiring[@]}"; do selected+=("org.fuzzypeanut.$app=${staged[$app]}"); done
-    registry check-replacement-selections "$FP_ORGANIZATION" "$(architecture)" "$generation" "${selected[@]}" >/dev/null ||
-        fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.'
+    # All packages together. An application that is switched off is listed without a package: it neither requires nor
+    # provides anything after the update.
+    for app in "${retiring[@]}"; do
+        plugin="org.fuzzypeanut.$app"
+        if [[ -z "${off[$plugin]:-}" ]]; then selected+=("$plugin=${staged[$app]}"); else selected+=("$plugin="); fi
+    done
+    checked=$(registry check-replacement-selections "$FP_ORGANIZATION" "$(architecture)" "$generation" "${selected[@]}" 2>&1) ||
+        refuse_selections "$checked"
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")

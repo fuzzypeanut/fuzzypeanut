@@ -57,7 +57,9 @@ After the follow-up to the review (migration 0044):
 
 | Command | Result |
 | --- | --- |
-| `components/registry/tests/run-sources.sh` without its offline and installation phases | Passed, with new cases in `provider_admin.py`: the upgrade notice, the group check, device lookup, Audit targets, and rollback, uninstall and purge after a stateful upgrade |
+| `components/registry/tests/run-sources.sh` | Passed, with new cases in `provider_admin.py`: the upgrade notice, the group check with releases and version ranges, device lookup, Audit targets, and rollback, uninstall and purge after a stateful upgrade |
+| `tools/installer/tests/disabled-update.sh` | Passed: the installer checks all packages together before it retires anything, and prints the reason of each refusal |
+| `run-browser.sh` with `FP_TEST_ADMIN_SHELL=1 FP_TEST_PROVIDER_SWITCH=1` | Passed, with the notice in both upgrade dialogs |
 | `generate_sdk.py` and the Shell's web build stage | Passed |
 
 The providers in these tests are synthetic workloads. No real alternative provider has been qualified.

@@ -421,8 +421,15 @@ try:
     group((MIRROR, newer))
     group((CONSUMER, requiring))
     group((MIRROR, newer), (CONSUMER, requiring), error="PROVIDER_RESELECTION_REQUIRED")
+    # MIRROR's selected release offers 1.2.0. Only a required range counts, and only of a package that will run.
+    ahead = signed(consumer(False, "7.0.0", wanted=">=2.0.0 <3.0.0"))
+    group((CONSUMER, ahead), error="CONSUMER_INCOMPATIBLE")
+    group((MIRROR, confirmed), (CONSUMER, ahead), error="CONSUMER_INCOMPATIBLE")
+    group((CONSUMER, signed(consumer(True, "8.0.0", wanted=">=2.0.0 <3.0.0"))))
     withdraw(CONSUMER)
     activate(consumer(False, "5.0.0"))
+    group((MIRROR, newer), (CONSUMER, ""))
+    group((MIRROR, ""), error="PROVIDER_RESELECTION_REQUIRED")
     group((MIRROR, newer), error="PROVIDER_RESELECTION_REQUIRED")
     group((MIRROR, confirmed), (CONSUMER, requiring))
     group((MIRROR, confirmed), generation=0, error="STALE_GENERATION")
@@ -448,8 +455,8 @@ try:
             manifest.pop("providerDeclarations")
         return manifest
 
-    def choose(operation, plugin=None, candidate=None, error=None):
-        status, reply = administer({"operation": operation, "capability": BOOKS + ".cards", "requestId": str(uuid.uuid4()),
+    def choose(operation, plugin=None, candidate=None, error=None, capability=BOOKS + ".cards"):
+        status, reply = administer({"operation": operation, "capability": capability, "requestId": str(uuid.uuid4()),
             "revision": listing()["revision"], **({"pluginId": plugin, "candidate": candidate} if plugin else {})})
         assert (status, reply.get("code")) == ((409, error) if error else (200, None)), reply
 
@@ -463,6 +470,12 @@ try:
     choose("select", SHELF, shelf)
     assert device() == SHELF
     activate(cards(BOOKS))
+    assert device() == SHELF
+    # A selection for another capability with the same last word is not the protocol's: no application provides it.
+    absent, other = "net.absent.thing.cards", "net.switch.other"
+    unrelated, _ = activate(cards(other, implements=absent))
+    choose("test", other, unrelated, capability=absent)
+    choose("select", other, unrelated, capability=absent)
     assert device() == SHELF
     withdraw(SHELF)
     activate(cards(SHELF, "2.0.0", implements=BOOKS + ".cards"))

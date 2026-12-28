@@ -96,9 +96,15 @@ END;
 $$;
 
 -- As in 0039, for the device protocols (handoff 1.14), but an administrator's selection decides here as it does for
--- registry_bound_offers. NATIVE is whether PLUGIN owns CAPABILITY. Without a selection only applications answer.
+-- registry_bound_offers. OWNER is the application that owns CAPABILITY by its signed manifest. A provider selected for a
+-- capability of which the Registry knows no such application does not answer.
 CREATE OR REPLACE VIEW registry_capability_providers AS
-SELECT o.organization, o.plugin, o.candidate, o.capability, o.version, o.path, o.native
+SELECT o.organization, o.plugin, o.candidate, o.capability, o.version, o.path, owner.plugin AS owner
 FROM registry_bound_offers o
-JOIN registry_candidate package ON package.digest=o.candidate AND package.architecture=o.architecture
-WHERE NOT o.native OR package.manifest->>'category'='application';
+JOIN LATERAL (
+    SELECT DISTINCT package.plugin FROM registry_candidate package
+    WHERE package.manifest->>'category'='application' AND CASE WHEN o.native
+        THEN package.digest=o.candidate AND package.architecture=o.architecture
+        ELSE starts_with(o.capability,package.plugin||'.')
+            AND package.manifest->'capabilities'->'provided' @> jsonb_build_array(jsonb_build_object('id',o.capability)) END
+) owner ON true;

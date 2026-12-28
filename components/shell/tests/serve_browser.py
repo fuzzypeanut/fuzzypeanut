@@ -95,7 +95,7 @@ def configure_browser(folder, origin):
         config["registryCatalogKey"] = {"issuer":"fixture-registry-admin","keyId":"default","privateKeyFile":str(private)}
         if os.environ.get("FP_TEST_PLUGIN_UNINSTALL") == "1":
             config["registryUninstallTarget"] = "compose"
-        if os.environ.get("FP_TEST_PLUGIN_ADMISSION") == "1" or os.environ.get("FP_TEST_SOURCE_INSTALL") == "1":
+        if any(os.environ.get(flag) == "1" for flag in ("FP_TEST_PLUGIN_ADMISSION", "FP_TEST_SOURCE_INSTALL", "FP_TEST_PROVIDER_SWITCH")):
             config["registryPackageAdmission"] = True
     (folder/"gateway.json").write_text(json.dumps(config))
     return trust
@@ -596,7 +596,7 @@ def run_browser(folder, stack, login, password, seed, recovery, actor, local_pro
         # The workspace Gateway beside the administrative one, with no administration key. Both use this host, so the
         # browser's host-only session cookie reaches both ports.
         workspace = json.loads((folder/"gateway.json").read_text())
-        for name in ("administrationOnly","applicationOrigin","registryCatalogKey"):
+        for name in ("administrationOnly","applicationOrigin","registryCatalogKey","registryPackageAdmission"):
             workspace.pop(name, None)
         workspace["publicOrigin"] = "https://localhost:8452"
         (folder/"workspace-gateway.json").write_text(json.dumps(workspace))

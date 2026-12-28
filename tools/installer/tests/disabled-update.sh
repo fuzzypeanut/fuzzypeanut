@@ -8,9 +8,9 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 extract() { sed -n "/^$1() {\$/,/^}\$/p" tools/installer/suite.sh; }
 # shellcheck disable=SC1090
-source <(for name in mark stage_application replace_applications; do extract "$name"; done
+source <(for name in mark stage_application refuse_selections replace_applications; do extract "$name"; done
     grep '^mark() ' tools/installer/suite.sh; grep '^apps=(' tools/installer/suite.sh)
-declare -F mark stage_application replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
+declare -F mark stage_application refuse_selections replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
 # shellcheck disable=SC2034
 FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state
 say() { printf '%s\n' "$*"; [[ "$1" != 'This update switches off'* ]] || echo "announced ${1#*: }" >>"$work/log"; }
@@ -36,6 +36,12 @@ registry() {
         printf '%s\n' ${requires[$app]:-} | jq -Rnc --arg running "$(paste -sd' ' "$work/running")" '
             [inputs | select(. != "") | "org.fuzzypeanut." + .] as $requires |
             {requires: $requires, missing: ($requires - ($running | split(" ") | map("org.fuzzypeanut." + .)))}' ;;
+      check-replacement-selections)
+        # PRD 0054: once, with every package, after the announcement and before anything is retired.
+        ! grep -q '^revoke' "$work/log" || { echo 'checked after a retirement' >&2; return 1; }
+        [[ "$1 $2" == 'amd64 1' ]] || return 1
+        printf '%s\n' "${*:3}" >>"$work/checked"
+        [[ -z "${refusal:-}" ]] || { printf 'detail\n%s\n' "$refusal" >&2; return 1; } ;;
       revoke-approval) echo "revoke $app" >>"$work/log"; echo "{\"generation\":$(( $2 + 1 ))}" ;;
       uninstall-retain)
         [[ "${*: -1}" == --replacing ]] || return 1
@@ -51,6 +57,7 @@ run() {
     rm -rf "$state"; mkdir -p "$state/active"
     for app in "${apps[@]}"; do echo 1.0.0 >"$state/active/$app"; done
     : >"$work/log"
+    : >"$work/checked"
     [[ -f "$work/running" ]] || return 1
     plan=$(jq -nc --arg retire "$1" --arg disabled "$2" --arg absent "$3" '
         def ids: split(" ") | map(select(. != "") | "org.fuzzypeanut." + .);
@@ -98,3 +105,24 @@ run '' 'contacts calendar' mail
 expect 'an update that only changes applications that do not run succeeds' \
     'disabled contacts gets new-contacts;disabled calendar gets new-calendar' 'contacts mail calendar '
 grep -q 'mail is not installed and was skipped' "$work/out"
+
+# PRD 0054: the packages are checked together against the selected capability providers.
+requires=([calendar]=contacts)
+printf 'files\ncalendar\n' >"$work/running"
+run 'calendar files' contacts ''
+[[ "$(cat "$work/checked")" == 'org.fuzzypeanut.calendar= org.fuzzypeanut.files=new-files' ]] ||
+    { echo "FAIL provider check got: $(cat "$work/checked")" >&2; exit 1; }
+echo 'PASS the provider check gets each package that will run and each application that is switched off'
+requires=()
+echo files >"$work/running"
+while IFS='|' read -r refusal text; do
+    if (run files '' '') 2>"$work/refused"; then echo "FAIL $refusal did not stop the update" >&2; exit 1; fi
+    [[ ! -s "$work/log" ]] && grep -qx detail "$work/refused" && grep -q "$text.*No applications have been retired" "$work/refused" ||
+        { echo "FAIL $refusal" >&2; cat "$work/log" "$work/refused" >&2; exit 1; }
+done <<'CASES'
+PROVIDER_RESELECTION_REQUIRED|whose selected provider changes release
+CONSUMER_INCOMPATIBLE|requires another version of a capability
+STALE_GENERATION|changed during the update
+CATALOG_UNAVAILABLE|could not be checked
+CASES
+echo 'PASS each refusal of the provider check stops the update before anything is retired, with its own reason'
