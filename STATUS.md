@@ -261,7 +261,7 @@ under the browser's privacy, attendee and reminder rules. Events stay under the
 calendar owner and Audit names the editor. The CI service suite now also runs
 the interchange, subscription and CalDAV modes, and passed
 ([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)). Signed Compose and Restricted K3s
-qualification passed on 2026-12-27 ([record](docs/verification-prd-0061-application.md)).
+qualification passed on 2026-12-28 ([record](docs/verification-prd-0061-application.md)).
 Owner-dev rollout remains open; dev.13 stays the active signed release.
 [Slice acceptance](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md#shared-calendar-caldav-writes-slice)
 
