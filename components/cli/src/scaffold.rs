@@ -114,6 +114,24 @@ fn year() -> Result<i64> {
     }
 }
 
+/// Jinja2's filter: ASCII only, with the HTML characters escaped. MiniJinja's own leaves other characters as they are.
+fn tojson(value: &minijinja::Value) -> std::result::Result<minijinja::Value, minijinja::Error> {
+    let json = serde_json::to_string(value).map_err(|error| {
+        minijinja::Error::new(minijinja::ErrorKind::BadSerialization, error.to_string())
+    })?;
+    let mut escaped = String::with_capacity(json.len());
+    for character in json.chars() {
+        if (' '..='~').contains(&character) && !"<>&'".contains(character) {
+            escaped.push(character);
+        } else {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                escaped.push_str(&format!("{}u{unit:04x}", '\\'));
+            }
+        }
+    }
+    Ok(minijinja::Value::from_safe_string(escaped))
+}
+
 struct Renderer {
     environment: minijinja::Environment<'static>,
     year: String,
@@ -124,6 +142,7 @@ impl Renderer {
         let mut environment = minijinja::Environment::new();
         environment.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         environment.set_keep_trailing_newline(true);
+        environment.add_filter("tojson", tojson);
         Ok(Self { environment, year: year()?.to_string() })
     }
 

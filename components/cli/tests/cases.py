@@ -11,9 +11,9 @@ import tempfile
 
 FP, REGISTRY, TEMPLATES = "/fp/fp", "/fp/fp-registry", Path("/templates")
 LANGUAGES = ("rust", "typescript", "python")
-AWKWARD = {"plugin_name": "Team Notes & <Tags>", "plugin_slug": "team-notes", "publisher": "io.github.someone",
+AWKWARD = {"plugin_name": "Équipe's Notes & <Tags> 🥜", "plugin_slug": "team-notes", "publisher": "io.github.someone",
            "github_owner": "Some-One", "license": "MIT", "author": "A. O'Neil <a@example.invalid>",
-           "description": 'Notes with "quotes", <tags> & backslashes \\ for the team'}
+           "description": 'Notes with "quotes", <tags> & backslashes \\ for the équipe 🥜'}
 work = Path(tempfile.mkdtemp())
 
 
