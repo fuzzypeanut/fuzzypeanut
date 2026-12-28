@@ -447,7 +447,8 @@ start_platform() {
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
     platform_ready
 }
-# Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
+# Identity, Authorization and both sign-in services answer /health/ready from inside the platform namespace within
+# SECONDS (suite.sh, ready_check).
 platform_ready() {
     local spec pull=IfNotPresent
     sync_runtime operator
@@ -458,12 +459,12 @@ platform_ready() {
     fi
     spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg pull "$pull" \
         --arg script "$ready_check" --argjson base "$pod_security" \
-        --argjson security "$container_security" '$base + {
+        --argjson security "$container_security" --arg seconds "${1:-180}" '$base + {
         containers: [{name: "ready", image: $image, imagePullPolicy: $pull, securityContext: $security,
-            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
+            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", $seconds, "identity", "authorization", $ARGS.positional[]],
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
-        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')
-    run_pod "$spec" >/dev/null || fail 'Identity or Authorization did not become ready. See suite.sh status.'
+        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}' --args -- "${auth_services[@]}")
+    run_pod "$spec" >/dev/null || fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 # Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
 # then the applications, then the platform, object storage and PostgreSQL.

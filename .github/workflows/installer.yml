@@ -72,6 +72,8 @@ jobs:
           bash tools/installer/tests/rollback-trust.sh
           # PRD 0095 R-20: an update neither fails on an application that is disabled or uninstalled nor enables it.
           bash tools/installer/tests/disabled-update.sh
+          # The installer waits for the sign-in services too, and health names a service that is not ready.
+          bash tools/installer/tests/sign-in-ready.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
