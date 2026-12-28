@@ -1,31 +1,37 @@
 # shellcheck shell=bash disable=SC2154
 # Shared by the disposable Compose and Helm qualification drivers. The caller supplies work, suite, FP_HOME, pass() and,
 # on Compose, service_container() and python_image.
-# The controller removes a workload that a silent Registry does not confirm (fail closed). The outage is made during
-# a pass over Contacts; health must then name it, and a rerun of the unfinished install must start it again.
+# A pass over Contacts during a Registry outage fails and leaves it running. Then its workload is removed; health must
+# name it, and a rerun of the unfinished install must start it again.
 registry_outage() {
-    local request fence host principal registry status=0
+    local request fence host principal registry before after status=0
     { read -r fence; read -r host; read -r request; read -r principal; } <"$FP_HOME/state/workload-contacts"
     if [[ ${FP_TARGET:-compose} == helm ]]; then
+        before=$(kubectl -n fp-workloads get "deployment/$host" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}')
         kubectl -n fuzzypeanut-system scale deployment/registry --replicas=0 >/dev/null
         kubectl -n fuzzypeanut-system wait --for=delete pod -l app.kubernetes.io/name=registry --timeout=90s >/dev/null
         kubectl -n fuzzypeanut-system exec deploy/controller -- /usr/local/bin/fp-deployment-controller reconcile-connected \
             kubernetes household "$request" "$fence" >"$work/outage" 2>&1 || status=$?
+        after=$(kubectl -n fp-workloads get "deployment/$host" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}')
         kubectl -n fuzzypeanut-system scale deployment/registry --replicas=1 >/dev/null
         kubectl -n fuzzypeanut-system rollout status deployment/registry --timeout=120s >/dev/null
-        kubectl -n fp-workloads wait --for=delete "deployment/$host" --timeout=60s >/dev/null
+        kubectl -n fp-workloads delete "deployment/$host" --cascade=foreground --timeout=60s >/dev/null
     else
+        before=$(docker inspect "$host" --format '{{.Id}} {{.State.StartedAt}}')
         registry=$(service_container registry)
         docker pause "$registry" >/dev/null
         docker exec "$(service_container controller)" /usr/local/bin/fp-deployment-controller reconcile-connected \
             compose household "$request" "$fence" >"$work/outage" 2>&1 || status=$?
         docker unpause "$registry" >/dev/null
-        ! docker inspect "$host" >/dev/null 2>&1 || { echo 'Contacts still has a container' >&2; exit 1; }
+        after=$(docker inspect "$host" --format '{{.Id}} {{.State.StartedAt}}')
+        docker rm -f "$host" >/dev/null
     fi
     [[ $status != 0 ]] && grep -q HANDOFF_UNAVAILABLE "$work/outage" || { cat "$work/outage" >&2; exit 1; }
+    [[ -n "$before" && "$after" == "$before" ]] || { echo "Contacts did not go on running: $before, now $after" >&2; exit 1; }
+    pass 'an application goes on running while the Registry does not answer'
     if bash "$suite" health >"$work/outage" 2>&1; then cat "$work/outage" >&2; exit 1; fi
     grep -q 'Installed but not running: contacts\. To start them: ' "$work/outage" || { cat "$work/outage" >&2; exit 1; }
-    pass 'after a Registry outage health fails and names the application that is not running'
+    pass 'health fails and names the application that is not running'
     rm "$FP_HOME/state/directory"
     bash "$suite" install >"$work/outage" 2>&1 || { cat "$work/outage" >&2; exit 1; }
     grep -q 'Starting again: contacts' "$work/outage" || { cat "$work/outage" >&2; exit 1; }
@@ -35,7 +41,7 @@ registry_outage() {
     # Earlier controllers left a bundle without the database URL. A start must repair it and keep the other settings.
     # Contacts refuses settings that it does not know, so the test adds none.
     docker stop "$host" >/dev/null
-    local before after edit='import json, os, sys
+    local edit='import json, os, sys
 os.chdir("/bundle")
 settings = json.load(open("application.json"))
 assert settings.pop("databaseUrl").startswith("postgresql://")

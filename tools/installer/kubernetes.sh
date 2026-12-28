@@ -550,18 +550,7 @@ node_reference() {
 # The controller records a workload running only when its Pod is ready, which comes after reconcile creates it; once
 # it is, reconcile again so the Registry sees it running (activation and routing require that).
 observe_running() {
-    local attempt
-    for attempt in 1 2 3; do
-        # Without an answer from the Registry the controller removes the workload. A workload that is gone is brought
-        # back; one that exists and is not ready is a failure.
-        if workload_ready "$1" "${@:4}"; then
-            if controller reconcile-connected "$fp_target" "$FP_ORGANIZATION" "$2" "$3" >/dev/null; then return 0; fi
-        elif kubectl -n "$workloads" get "deployment/$1" >/dev/null 2>&1; then
-            return 1
-        fi
-        reconcile_connected "$2" "$3" || return
-    done
-    return 1
+    workload_ready "$1" "${@:4}" && reconcile_connected "$2" "$3"
 }
 # Stops every workload of this installation; reconcile creates them again from their approved definitions, and the
 # controller enrolls each anew.
