@@ -12,7 +12,8 @@ The public parts are committed in `tools/installer/official-release.json`. `publ
 Rules:
 
 - **A key ID is never reused.** An installation's Registry keeps every publisher key it ever trusted under its key ID and can only mark it revoked. The next publisher key is `org.fuzzypeanut.release-2`, then `-3`, and the next index key is `org.fuzzypeanut.index-2`.
-- **Two publisher secrets.** The publish and re-sign jobs read both publisher secrets and sign with the one whose public key is the committed `publisher` (`tools/distribution/write-keys.sh`). The run log names the secret it used. During a rotation the new key waits in the secret not in use, so no private key is ever kept outside the environment.
+- **The weekly re-signing gets only the index key**, which cannot sign a package or a suite (PRD 0095 R-10).
+- **Two publisher secrets.** The publish job reads both publisher secrets and signs with the one whose public key is the committed `publisher` (`tools/distribution/write-keys.sh`). The run log names the secret it used. During a rotation the new key waits in the secret not in use, so no private key is ever kept outside the environment.
 - **Nothing publishes with a key that does not match.** Until the commit that names a new key has merged, every publish is refused before anything is signed (`release-keys.py check`, A-23).
 
 Run the commands in `bash` as `trollboy`. The private keys exist only in the pipe into `gh secret set`; only public halves reach the disk. Make the commits in a worktree on a new branch and open a PR, as for any change. This helper runs the key tool in a container:

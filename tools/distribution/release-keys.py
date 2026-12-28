@@ -2,6 +2,7 @@
 
   fill OFFICIAL PUBLISHER_KEY INDEX_KEY    write the keys' public parts into OFFICIAL (the owner's follow-up commit)
   check OFFICIAL PUBLISHER_KEY INDEX_KEY   fail unless the keys' public parts equal OFFICIAL's signing keys
+  check-index OFFICIAL INDEX_KEY           the same for the index key alone, which the weekly re-signing holds
   pem OFFICIAL                             print the signing publisher public key as PEM
   trust OFFICIAL                           print the Registry trust file: every committed publisher key, active
   fingerprint OFFICIAL                     print the index key fingerprint
@@ -139,6 +140,12 @@ def check(official, publisher_key, index_key):
     print(f"publisher {parts['fingerprint']}\nindex {parts['indexKeyFingerprint']}")
 
 
+def check_index(official, index_key):
+    document, _ = committed(official)
+    if sha256(raw_public(index_key)).hexdigest() != document["source"]["indexKeyFingerprint"]:
+        raise SystemExit("The index signing key does not match the fingerprint committed in official-release.json")
+
+
 def pem(official):
     _, raw = committed(official)
     body = base64.b64encode(PREFIX + raw).decode()
@@ -215,7 +222,7 @@ def select(official, first, second):
     print(matching[0])
 
 
-COMMANDS = {"fill": (fill, 3), "check": (check, 3), "pem": (pem, 1), "trust": (trust, 1),
+COMMANDS = {"fill": (fill, 3), "check": (check, 3), "check-index": (check_index, 2), "pem": (pem, 1), "trust": (trust, 1),
             "fingerprint": (fingerprint, 1), "add-publisher": (add_publisher, 3), "sign-with": (sign_with, 2),
             "remove-publisher": (remove_publisher, 2), "revoke-publisher": (revoke_publisher, 2),
             "index-key": (index_key, 3), "select": (select, 3)}

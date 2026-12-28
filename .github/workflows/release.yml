@@ -199,9 +199,12 @@ jobs:
           grep 'already exists with another digest' "$RUNNER_TEMP/conflict.err"
       - name: Re-sign the published index without rebuilding (weekly path)
         env:
-          FP_RELEASE_KEYS: ${{ runner.temp }}/test-keys
+          FP_RELEASE_KEYS: ${{ runner.temp }}/resign-keys
           FP_PLAIN_HTTP: '1'
         run: |
+          # As the weekly job: with the index key and no publisher key (PRD 0095 R-10).
+          INDEX_KEY=$(cat "$RUNNER_TEMP/test-keys/index/index.key") bash tools/distribution/write-keys.sh --index-only "$FP_RELEASE_KEYS"
+          bash tools/distribution/tests/resign.sh "localhost:5000/fuzzypeanut/registry@$(awk '$1 == "registry" { print $3 }' "$RUNNER_TEMP/release/images.txt")"
           bash tools/distribution/release.sh resign localhost:5001/fuzzypeanut "$((GITHUB_RUN_NUMBER + 1))" \
             "$RUNNER_TEMP/official.json" "$RUNNER_TEMP/resigned"
           cmp "$RUNNER_TEMP/release/site/suite.json" "$RUNNER_TEMP/resigned/site/suite.json"
@@ -567,13 +570,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Write the release keys
+      # The index key alone: re-signing never needs a key that can sign a package (PRD 0095 R-10).
+      - name: Write the index key
         env:
-          PUBLISHER_KEY: ${{ secrets.FP_RELEASE_PUBLISHER_KEY }}
-          # R-11: during a publisher key rotation the new key waits here; the committed signing key picks the secret.
-          PUBLISHER_KEY_NEXT: ${{ secrets.FP_RELEASE_PUBLISHER_KEY_NEXT }}
           INDEX_KEY: ${{ secrets.FP_RELEASE_INDEX_KEY }}
-        run: bash tools/distribution/write-keys.sh tools/installer/official-release.json "$RUNNER_TEMP/keys"
+        run: bash tools/distribution/write-keys.sh --index-only "$RUNNER_TEMP/keys"
       # A private, file-based Docker client configuration holds the GHCR credential; it is removed with the keys.
       - name: Sign in to GHCR
         env:

@@ -151,6 +151,43 @@ refused 'The Registry cannot be asked which publisher keys were revoked' \
 revoked_keys='{}'
 pass 'development: an update signed with a publisher key revoked on this installation is refused'
 
+# PRD 0095 R-12, A-16: the oldest supported stable release, 1.0.0, is offered a release that skips one. Its own
+# release_update verifies the newer release and hands over to that release's installer, here a stand-in that records the
+# call. Updating the data itself needs whole releases: release-smoke.sh does that for one pair of releases.
+offer() { # VERSION KEY: a stable tree of VERSION, signed with KEY
+    local tree=$work/tree-stable-$1 bundle=$work/bundle-$1
+    mkdir -p "$bundle/tools/installer" "$tree"
+    echo "$1" >"$bundle/tools/installer/RELEASE"
+    printf 'echo "INSTALLER %s RUNS $* (FP_SUITE_TAG=${FP_SUITE_TAG:-unset})"\n' "$1" >"$bundle/tools/installer/suite.sh"
+    tar -czf "$tree/fuzzypeanut-installer.tar.gz" -C "$bundle" tools
+    jq --arg version "$1" --arg bundle "sha256:$(sha256sum "$tree/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" \
+        '.version = $version | .installer["fuzzypeanut-installer.tar.gz"] = $bundle' "$work/tree-stable/suite.json" >"$tree/suite.json"
+    sign "$2" "$tree"
+}
+offer 1.2.0 stable
+output=$(FP_SUITE_TAG=1.0.0 installer stable "$work/tree-stable-1.2.0" amd64 1.0.0 release_update)
+[[ "$output" == *'INSTALLER 1.2.0 RUNS update (FP_SUITE_TAG=unset)'* && "$(cat "$work/1.2.0/tools/installer/RELEASE")" == 1.2.0 ]] ||
+    { printf '%s\n' "$output" >&2; exit 1; }
+pass 'stable: 1.0.0 updates directly to 1.2.0, with the installer of 1.2.0'
+
+# The publisher key was rotated in two steps since: 1.0.0 commits the new key as its overlap key, or does not know it.
+py openssl genpkey -algorithm ED25519 -out "$work/keys/rotated-publisher.key"
+offer 1.3.0 rotated
+refused 'is not a release signed by the FuzzyPeanut publisher key' \
+    stable "$work/tree-stable-1.3.0" amd64 1.0.0 release_update
+[[ ! -e "$work/1.3.0" ]]
+cp "$work/stable/tools/installer/official-release.json" "$work/official.saved"
+py python -B "$repo/tools/distribution/release-keys.py" add-publisher "$work/stable/tools/installer/official-release.json" \
+    "$work/keys/rotated-publisher.key" org.fuzzypeanut.stable-release-2
+output=$(installer stable "$work/tree-stable-1.3.0" amd64 1.0.0 release_update)
+[[ "$output" == *'INSTALLER 1.3.0 RUNS update'* ]] || { printf '%s\n' "$output" >&2; exit 1; }
+cp "$work/official.saved" "$work/stable/tools/installer/official-release.json"
+pass 'stable: 1.0.0 updates to a release signed with a rotated key only if it carries that key, and otherwise changes nothing'
+
+# The stable tree of 1.0.0 is older than what this installation runs, and is refused.
+refused 'older than the installed 1.2.0' stable "$work/tree-stable" amd64 1.2.0 release_update
+pass 'stable: a tree that goes back to an older release is refused'
+
 # suite.sh itself, with stand-ins for Docker and the cluster tools, on both targets. Loading or running anything fails.
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'SH'
@@ -235,16 +272,14 @@ for target in compose helm; do
 done
 
 # The release tools make only development releases, whatever keys they are given, and stop before they read one.
+# Re-signing an existing stable index is another matter (tools/distribution/tests/resign.sh).
 mkdir -p "$work/no-keys"
-for command in stage resign; do
-    status=0
-    if [[ $command == stage ]]; then arguments=("$work/no-keys" 1); else arguments=(localhost:1/none 1); fi
-    output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh "$command" "${arguments[@]}" \
-        "$work/stable/tools/installer/official-release.json" "$work/out-$command" 2>&1) || status=$?
-    [[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-$command")" ]] ||
-        { printf '%s\n' "$output" >&2; exit 1; }
-done
-pass 'release.sh stage and resign refuse a stable release description before they read a key'
+status=0
+output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh stage "$work/no-keys" 1 \
+    "$work/stable/tools/installer/official-release.json" "$work/out-stage" 2>&1) || status=$?
+[[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-stage")" ]] ||
+    { printf '%s\n' "$output" >&2; exit 1; }
+pass 'release.sh stage refuses a stable release description before it reads a key'
 
 # A-10: install.sh on a simulated aarch64 host, with a curl that records any call.
 for tool in curl tar openssl; do printf '#!/bin/sh\necho "%s $*" >>%q\nexit 7\n' "$tool" "$work/called" >"$work/bin/$tool"; done
