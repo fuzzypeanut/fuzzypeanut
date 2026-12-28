@@ -140,6 +140,7 @@ This follows the stage graph in Mail's [parity matrix](https://github.com/fuzzyp
 2. [0054](Todo/0054-capability-provider-administration.md) Capability provider administration
 3. [0055](https://github.com/fuzzypeanut/contacts/blob/main/prds/Todo/0055-contacts-provider-migration.md) Contacts migration. It reuses 0054.
 4. [0059](Todo/0059-provider-roadmap.md) Provider roadmap
+5. [0096](Todo/0096-developer-cli.md) Plugin developer command line, split out of 0053 (DX-01). Its offline first slice depends on nothing.
 
 ## Renumbering (2026-12-13)
 
