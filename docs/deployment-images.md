@@ -1,5 +1,7 @@
 # PRD 0001 runtime image selection
 
+> **History.** The digests, counts and scans below are those of PRD 0001. See the [current register](infrastructure-findings.md).
+
 See [immutable scan references](../components/deploy/security/scan-images.json), [raw and normalized evidence](evidence/prd-0001), and the [disposition register](vulnerability-disposition-prd-0001.md). Selected pins reduce raw matches from 440/27 to 416/18 and normalized package groups from 361/21 to 339/12. Counts below are High/Critical for the same vulnerability database and Linux amd64. “Normalized” counts unique image/package/version/advisory groups after explicit alias deduplication. Counts measure scanner findings, with vendor and runtime review tracked separately.
 
 | Candidate | SPDX packages | Raw H/C | Normalized H/C | Selection and tradeoff |

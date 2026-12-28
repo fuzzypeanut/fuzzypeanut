@@ -47,7 +47,7 @@ print("Delivered 2 synthetic messages to owner@example.test")'
 
 install_mail() {
     local request=${1:-mail-native-dev2} version=${2:-1.0.0-dev.2}
-    local postgres_image=postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    local postgres_image=postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     local actor image artifact container candidate generation fence principal owner host scope attempt key
     [[ -f "$FP_SECRETS_DIR/bootstrap-complete" && -f "$FP_SECRETS_DIR/app/client.pem" && ! -f "$FP_SECRETS_DIR/mail-complete" ]]
     actor=$(jq -er '.members | keys | if length == 1 then .[0] else error("one bootstrap owner required") end' "$FP_SECRETS_DIR/operator/policy.json")

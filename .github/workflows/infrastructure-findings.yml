@@ -1,0 +1,38 @@
+# PRD 0061: high and critical findings of the third-party images that an installation runs. The register,
+# docs/infrastructure-findings.tsv, lists the known ones; every one of them is open.
+name: Infrastructure findings
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 6 * * 2'
+  pull_request:
+    paths:
+      - '.github/workflows/infrastructure-findings.yml'
+      - 'docs/infrastructure-findings.tsv'
+      - 'tools/distribution/scan-infrastructure.sh'
+      - 'tools/distribution/tests/scan-infrastructure.sh'
+      - 'tools/installer/*'
+      - 'components/deploy/compose.yaml'
+      - 'components/deploy/helm/suite/values.yaml'
+concurrency:
+  group: infrastructure-findings-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check that unlisted findings and unpinned images are refused
+        run: bash tools/distribution/tests/scan-infrastructure.sh
+      # The same reviewed Trivy digest and threshold as container-candidates.yml.
+      - name: Compare the pinned images with the register
+        env:
+          FP_TRIVY_IMAGE: ${{ vars.FP_TRIVY_IMAGE || 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36' }}
+        run: |
+          set -o pipefail
+          bash tools/distribution/scan-infrastructure.sh | tee -a "$GITHUB_STEP_SUMMARY"

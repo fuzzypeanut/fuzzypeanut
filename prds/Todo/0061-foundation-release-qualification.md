@@ -14,7 +14,7 @@ PRDs 0001–0005, architecture and security contracts, verification records and 
 
 - Manual screen-reader verification is mandatory for release. Preserve keyboard, responsive widths, typography and zoom, theme, density, forced colors, reduced motion and broader accessibility requirements plus automated regressions.
 - Qualify native ARM64, complete deployment resource evidence, production failure and recovery, downstream Gateway/Shell/cache/subscription revocation, and the full production deployment and security gates on the applicable Compose and Helm targets.
-- Retain production vulnerability remediation and digest-scoped security obligations. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
+- Retain production vulnerability remediation and digest-scoped security obligations. The [register](../../docs/infrastructure-findings.md) lists the open findings of the infrastructure images by digest, and CI refuses unlisted ones; accepting any needs the owner. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
 
 ## Third-party notices and license bundles (owner direction, 2026-12-08)
 
@@ -27,6 +27,17 @@ Every binary release is blocked until each published artifact carries its own no
 | N-3 | Generation comes from the locked dependency graph and the built artifact, not from hand-maintained lists. The SPDX SBOM and the notice bundle come from the same inputs. |
 | N-4 | MPL-2.0 components include their source-availability statement. OFL fonts include their license and copyright notices. |
 | N-5 | The release fails if any component in an artifact has an undeclared license, a license outside the approved policy ([docs/licenses](../../docs/licenses/README.md#dependency-licensing-policy)), or a missing notice. |
+
+### Where each artifact stands (2026-12-28)
+
+| Artifact | N-1 to N-5 |
+| --- | --- |
+| Container images | Met by `tools/distribution/notices.sh` and `describe_image.py` in every `Container candidates` and `Release` run ([PRD 0040](0040-official-container-distribution.md#increment-1-notice-bundles-and-sbom-coverage)). The bundle is in the image and attached to it as a referrer. |
+| Frontend modules and signed plugin packages | The package serves one `main.js`. The release puts the module's notices inside it, generated with the image's bundle, and refuses a module without them (`tools/distribution/module-notices.py`). The bundle attached to the application's image also has them. Code vendored inside an npm package is covered by the notices in its sources and, for a pre-built file, by a reviewed text for that exact version in `tools/distribution/notices/licenses`; the build fails when a source map names a package without one. **Limit:** vendored code without a comment, a source map or a dependency entry cannot be detected. |
+| SDK packages and the design system | They contain only FuzzyPeanut sources and code compiled from them, and declare third-party packages as dependencies. The `sdk` job checks `LICENSE` and `NOTICE` in each package. Publishing them needs the owner (PRD 0052 D-3). |
+| Helm charts | They contain only FuzzyPeanut files. The `Release` dry-run packages every chart from the signed installer and checks `LICENSE` and `NOTICE`. |
+
+The first real release still has to show the published copies ([PRD 0040](0040-official-container-distribution.md) A-4). Third-party infrastructure images are referenced by digest and not rebuilt.
 
 ## Verification status
 
@@ -54,7 +65,7 @@ Hosted jobs are those of the `Complete-suite installer`, `Small-host installer q
 - **Owner:** the [owner checklist](../../docs/owner-checklist.md) (screen-reader reviews, client and Office interoperability, signed owner-dev releases, acceptances), vulnerability and licence exceptions, and production approval.
 - **Blocked by the pre-1.0 pause:** every ARM64 gate.
 - **Engineering, still open:** sustained Office collaboration with the merged and pinned editors, and a restart of the K3s node.
-- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors.
+- **Application gates:** shared-calendar CalDAV writes (0012-4) passed on signed Compose and Restricted K3s in the hosted `clean-install` and `helm` jobs on 2026-12-28 (AMD64), which run them on each change. Sustained collaboration in Documents, Spreadsheets and Presentations passed with unmerged editor fixes and a provisional load, on both with an earlier version and on Compose with all but the last fix ([record](../../docs/verification-prd-0061-application.md)). It stays open for 0014-3, 0015-3 and 0016 until it passes again with the merged and pinned editors. Presenter and audience windows passed on Compose on 2026-12-28 with the Presentations fix, which is merged but not pinned ([record](../../docs/verification-prd-0061-application.md#presenter-and-audience-windows)). That gate of 0016 stays open until the test passes with the pinned version on Restricted K3s too.
 
 ## Gates moved here from closed PRDs (2026-12-13)
 

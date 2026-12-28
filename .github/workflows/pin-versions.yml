@@ -1,0 +1,24 @@
+name: Application pin versions
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/pin-versions.yml'
+      - 'compat/suite.json'
+      - 'tools/distribution/check-pin-versions.sh'
+      - 'tools/distribution/tests/pin-versions.sh'
+concurrency:
+  group: pin-versions-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  pin-versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/distribution/tests/pin-versions.sh
+      - run: bash tools/distribution/check-pin-versions.sh

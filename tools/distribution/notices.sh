@@ -8,8 +8,8 @@
 # Rust: cargo-about resolves the crates compiled for the target from Cargo.lock and applies the policy in
 # notices/about.toml; `cargo tree` independently lists the same graph, and the two must agree. The Rust standard
 # library notice and the musl package copyright come from the toolchain image the Dockerfile builds with.
-# npm: the component's own Vite builds run from its lock file with a read-only plugin that records each module
-# rendered into the bundle (notices/vite-modules.mjs); license-checker-rseidelsohn locates their license files. A
+# npm: the component's own Vite builds run from its lock file with a read-only plugin (notices/vite-modules.mjs) that
+# lists the packages in the bundle and their license texts, including code vendored inside a package (notices.mjs). A
 # package that ships no license file gets the SPDX standard text of its declared license (spdx-license-list), with
 # the author from its package.json, as cargo-about does for crates.
 # assemble.py applies the policy, writes the notices and a CycloneDX inventory of the same components, which the
@@ -113,13 +113,6 @@ if [[ $# -gt 0 ]]; then
         mkdir /tmp/tool && cp /tools/package.json /tools/package-lock.json /tmp/tool/
         npm ci --prefix /tmp/tool --ignore-scripts --no-audit --no-fund --loglevel=error
         cp -r /tmp/tool/node_modules/spdx-license-list/licenses /out/spdx
-        packages=$(node -e "console.log(require(\"/out/npm-modules.json\").map(p => p.name + \"@\" + p.version).join(\";\"))")
-        if [ -n "$packages" ]; then
-            node --no-deprecation /tmp/tool/node_modules/license-checker-rseidelsohn/bin/license-checker-rseidelsohn \
-                --start . --json --includePackages "$packages" --out /out/npm-licenses.json
-        else
-            echo "{}" >/out/npm-licenses.json
-        fi
     ' sh "$@"
 fi
 
