@@ -13,7 +13,7 @@ source <(for name in mark stage_application replace_applications; do extract "$n
 declare -F mark stage_application replace_applications >/dev/null || { echo 'FAIL functions not found' >&2; exit 1; }
 # shellcheck disable=SC2034
 FP_ORGANIZATION=org fp_target=compose source_name=official state=$work/state
-say() { printf '%s\n' "$*"; }
+say() { printf '%s\n' "$*"; [[ "$1" != 'This update switches off'* ]] || echo "announced ${1#*: }" >>"$work/log"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 architecture() { echo amd64; }
 source_version() { echo 2.0.0; }
@@ -75,7 +75,7 @@ grep -q 'contacts stays disabled. Enable 2.0.0' "$work/out"
 printf 'files\ncalendar\n' >"$work/running"
 run 'calendar files' contacts ''
 expect 'an application whose required provider is disabled becomes disabled too, and nothing is installed for it' \
-    'revoke calendar;revoke files;uninstall files;disabled contacts gets new-contacts;disabled calendar gets new-calendar;install files' 'contacts calendar '
+    'announced calendar. Each requires an application that does not run;revoke calendar;revoke files;uninstall files;disabled contacts gets new-contacts;disabled calendar gets new-calendar;install files' 'contacts calendar '
 grep -q 'calendar is now disabled, because an application that it requires is' "$work/out"
 
 # The Office editors of the earlier release did not require Files; those of the new one do.
@@ -83,11 +83,11 @@ requires=([documents]=files [spreadsheets]=files [presentations]=files)
 printf '%s\n' documents spreadsheets presentations contacts >"$work/running"
 run 'documents spreadsheets presentations contacts' files ''
 expect 'a requirement that is new in this release disables its consumers too, because they could not run' \
-    'revoke documents;revoke spreadsheets;revoke presentations;revoke contacts;uninstall contacts;disabled files gets new-files;disabled documents gets new-documents;disabled spreadsheets gets new-spreadsheets;disabled presentations gets new-presentations;install contacts' \
+    'announced documents spreadsheets presentations. Each requires an application that does not run;revoke documents;revoke spreadsheets;revoke presentations;revoke contacts;uninstall contacts;disabled files gets new-files;disabled documents gets new-documents;disabled spreadsheets gets new-spreadsheets;disabled presentations gets new-presentations;install contacts' \
     'files documents spreadsheets presentations '
 run 'documents contacts' '' files
 expect 'the same holds if the required application is uninstalled' \
-    'revoke documents;revoke contacts;uninstall contacts;disabled documents gets new-documents;install contacts' 'files documents '
+    'announced documents. Each requires an application that does not run;revoke documents;revoke contacts;uninstall contacts;disabled documents gets new-documents;install contacts' 'files documents '
 
 echo files >"$work/running"
 run files documents ''
