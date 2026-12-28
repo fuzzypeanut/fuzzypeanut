@@ -18,6 +18,8 @@ for expression in ("GPL-3.0-only", "MIT AND GPL-2.0-only", "SEE LICENSE IN LICEN
 print("license expression policy: ok")'
 docker run --rm --network none -v "$PWD/tools/distribution/notices:/tools:ro" \
     node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 node --test /tools/notices.test.mjs
+# The Shell's build puts its notices in its script with the same code (components/shell/Dockerfile sees only the Shell).
+cmp tools/distribution/notices/notices.mjs components/shell/notices.mjs
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 if log=$(bash tools/distribution/notices.sh tools/distribution/tests/notice-policy seeded amd64 "$out" 2>&1); then
