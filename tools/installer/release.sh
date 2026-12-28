@@ -27,6 +27,9 @@
 # bundle in FP_HOME/installers, so rollback restores the pre-update backup with the earlier release's own installer.
 official=$installer/official-release.json
 release_version=$(cat "$installer/RELEASE")
+# The one channel this installer belongs to (PRD 0095 R-4). It refuses a suite, an index and an installation of the other.
+release_channel=$(jq -er .channel "$official")
+release_notice=$(jq -er .notice "$official")
 official_registry=$(jq -er .registry "$official")
 image_registry=${FP_IMAGE_REGISTRY:-$official_registry}
 # ORAS 1.5.0, as in the release workflow (tools/distribution/release.sh): anonymous fetches by digest.
@@ -243,17 +246,39 @@ release_helper() {
     release_load "$(loaded_name docker.io/library/python "$top")" docker.io/library/python "$top" "$(architecture)"
 }
 
+# plan.sh's verdict on a suite.json: STATUS 3 is a release with a good signature that this installer cannot use, for
+# the reason in OUTPUT (another channel, or a platform the release does not support).
+release_refused() {
+    local status=$1 output=$2 outcome=$3
+    [[ "$status" != 3 ]] ||
+        fail "Refused: the release at $tree cannot be used here. $(sed -n 's/^Suite plan rejected: //p' "$output"). $outcome"
+    cat "$output" >&2
+    fail "Refused: suite.json from $tree is not a release signed by the FuzzyPeanut publisher key. $outcome"
+}
+
+# Fails unless the index INDEX, whose signature the Registry has verified, is this installer's own source. The Registry
+# knows an index only by its key; its signed name says which channel it is of.
+release_check_source() {
+    local expected offered
+    expected=$(jq -er .source.name "$official")
+    offered=$(jq -r .source.name "$1")
+    [[ "$offered" == "$expected" ]] ||
+        fail "Refused: the source index from $tree is $offered, but this installer belongs to $expected. Nothing was installed."
+}
+
 # Fails unless suite.json, verified with the publisher key, is this installer's own release: its version and
 # installer bundle digest. Leaves the verified plan for ARCH in the store.
 release_verify() {
-    local arch=$1 bundle=$checkout/fuzzypeanut-installer.tar.gz version
+    local arch=$1 bundle=$checkout/fuzzypeanut-installer.tar.gz version status=0
     release_keys pem >"$store/publisher.pem" ||
         fail "This installer's official-release.json holds no publisher key. Nothing was installed."
     for name in suite.json suite.sig; do
         tree_get "$name" "$store/$name" || fail "Could not fetch $name from $tree. Nothing was installed."
     done
-    bash "$installer/plan.sh" "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" >"$store/plan-$arch.json" ||
-        fail "Refused: suite.json from $tree is not a release signed by the FuzzyPeanut publisher key. Nothing was installed."
+    bash "$installer/plan.sh" "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" --channel "$release_channel" \
+        >"$store/plan-$arch.json" 2>"$store/plan.refusal" || status=$?
+    [[ $status == 0 ]] || release_refused "$status" "$store/plan.refusal" 'Nothing was installed.'
+    rm -f "$store/plan.refusal"
     version=$(jq -r .version "$store/suite.json")
     [[ "$version" == "$release_version" ]] ||
         fail "Refused: $tree offers release $version, but this installer belongs to $release_version. Use that release's own install.sh. Nothing was installed."
@@ -303,11 +328,12 @@ release_check_package() {
 release_fetch() {
     local prepared=$1 arch name reference plugin version entry summary fingerprint
     arch=$(architecture)
-    say "Fetching FuzzyPeanut $release_version (development release, not for production) from $tree"
+    say "Fetching FuzzyPeanut $release_version ($release_notice) from $tree"
+    [[ "$(cat "$installer/ARCHITECTURES")" != amd64 ]] || echo '    Linux AMD64 (x86-64) only; ARM64 is not supported yet.'
     install -d -m 700 "$store" "$store/blobs" "$store/blobs/sha256"
     [[ -z "${FP_MIRROR:-}" ]] || release_helper
     release_verify "$arch"
-    bash "$installer/fp.sh" prepare "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" "$prepared" >/dev/null ||
+    bash "$installer/fp.sh" prepare "$store/suite.json" "$store/suite.sig" "$store/publisher.pem" "$arch" "$prepared" "$release_channel" >/dev/null ||
         fail 'Refused: this installation already took another release. Nothing was changed.'
     plan=$prepared/verified-plan/plan.json
     install -d -m 700 "$home/installers" "$home/installers/$release_version"
@@ -327,6 +353,7 @@ release_fetch() {
     # VERSION_REVOKED for a pinned version the publisher revoked.
     summary=$(verify_index) ||
         fail "Refused: the source index from $tree is not signed by the official index key, or has expired ($(cat "$store/index.refusal")). Nothing was installed."
+    release_check_source "$store/index.json"
     release_keys trust >"$store/trust.json" || fail 'Refused: invalid release publisher trust.'
     local selection raw
     local -a manifests=()
@@ -501,11 +528,12 @@ release_unpack() {
 # verified suite.json names, is unpacked beside this installer in a directory named by its version, and that
 # installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
 release_update() {
-    local installed offered work name target key verified
+    local installed offered work name target key verified status
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
     installed=$(cat "$home/tag")
+    refuse_other_channel
     work=$(mktemp -d)
     # shellcheck disable=SC2064
     trap "rm -rf -- '$work'" EXIT
@@ -518,10 +546,14 @@ release_update() {
     done
     verified=
     for key in "$work"/keys/publisher-*.pem; do
-        if bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" >/dev/null 2>&1; then
+        status=0
+        bash "$installer/plan.sh" "$work/suite.json" "$work/suite.sig" "$key" "$(architecture)" --channel "$release_channel" \
+            >/dev/null 2>"$work/plan.refusal" || status=$?
+        if [[ $status == 0 ]]; then
             verified=$key
             break
         fi
+        [[ $status != 3 ]] || release_refused 3 "$work/plan.refusal" 'Nothing was changed.'
     done
     [[ -n "$verified" ]] ||
         fail "Refused: suite.json from $tree is not a release signed by the FuzzyPeanut publisher key. Nothing was changed."

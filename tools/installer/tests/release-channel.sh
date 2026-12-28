@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# The released installer's channel and platform refusals (PRD 0095 R-4, R-16; A-3, A-10), without images, a registry or
+# release keys: disposable installer bundles of each channel with test-only keys, real plan.sh and release-keys.py runs
+# and the functions of release.sh. release.yml repeats the refusals with a whole dry-run release.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+repo=$PWD
+image=python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+pass() { printf 'PASS %s\n' "$*"; }
+py() { docker run -i --rm --network none --user "$(id -u):$(id -g)" -v "$repo:$repo:ro" -v "$work:$work" "$image" "$@"; }
+
+# WORK/CHANNEL is an unpacked installer bundle; WORK/tree-CHANNEL serves its own release. The stable release and its keys
+# exist only here.
+mkdir "$work/keys"
+for channel in development stable; do
+    mkdir -p "$work/$channel/tools/distribution" "$work/tree-$channel"
+    cp -r tools/installer "$work/$channel/tools/installer"
+    cp tools/distribution/release-keys.py "$work/$channel/tools/distribution/"
+    echo amd64 >"$work/$channel/tools/installer/ARCHITECTURES"
+    printf 'bundle of %s\n' "$channel" >"$work/$channel/fuzzypeanut-installer.tar.gz"
+    official=$work/$channel/tools/installer/official-release.json
+    if [[ $channel == stable ]]; then
+        version=1.0.0
+        jq '.channel = "stable" | .notice = "stable release" | .source.name = "fuzzypeanut-stable" |
+            .source.indexKeyId = "org.fuzzypeanut.stable-index-1" | .publisher.keyId = "org.fuzzypeanut.stable-release-1"' \
+            tools/installer/official-release.json >"$official"
+    else
+        version=0.1.0-dev.7
+    fi
+    echo "$version" >"$work/$channel/tools/installer/RELEASE"
+    for key in publisher index; do py openssl genpkey -algorithm ED25519 -out "$work/keys/$channel-$key.key"; done
+    py python -B "$repo/tools/distribution/release-keys.py" fill "$official" "$work/keys/$channel-publisher.key" "$work/keys/$channel-index.key"
+    jq -n --slurpfile official "$official" '{source: {name: $official[0].source.name}}' >"$work/tree-$channel/index.json"
+    py python -B - "$channel" "$version" "sha256:$(sha256sum "$work/$channel/fuzzypeanut-installer.tar.gz" | cut -d' ' -f1)" \
+        >"$work/tree-$channel/suite.json" <<PYTHON
+import json, sys
+sys.path.insert(0, "$repo/tools/installer")
+from plan import CORE, DEPENDENCIES
+channel, version, bundle = sys.argv[1:]
+digest = "sha256:" + "a" * 64
+images = {name: f"ghcr.io/fuzzypeanut/{name}@{digest}" for name in CORE | DEPENDENCIES.keys()}
+images |= {"postgres": f"docker.io/library/postgres@{digest}", "object-storage": f"docker.io/versity/versitygw@{digest}"}
+suite = {"schemaVersion": 1, "version": version, "channel": channel, "revision": "c" * 40,
+         "installer": {"fuzzypeanut-installer.tar.gz": bundle, "install.sh": digest},
+         "platforms": {"amd64": {"images": images,
+                                 "packages": {app: {"version": "1.0.0", "digest": digest} for app in DEPENDENCIES}}}}
+if channel == "stable":
+    suite["candidate"] = {"version": "0.1.0-dev.7", "digest": digest}
+print(json.dumps(suite))
+PYTHON
+done
+sign() { py openssl pkeyutl -sign -rawin -inkey "$work/keys/$1-publisher.key" -in "$2/suite.json" -out "$2/suite.sig"; }
+for channel in development stable; do
+    sign "$channel" "$work/tree-$channel"
+    # The channel's own release signed with the other channel's key, and the other's release signed with this one's.
+    other=stable; [[ $channel == development ]] || other=development
+    cp -r "$work/tree-$channel" "$work/tree-$channel-foreign-key"
+    sign "$other" "$work/tree-$channel-foreign-key"
+done
+
+# Runs COMMAND of CHANNEL's release.sh against TREE, for a host of architecture ARCH, with an installation of VERSION.
+installer() {
+    local channel=$1 tree=$2 arch=$3 version=$4 bundle=$work/$1
+    shift 4
+    rm -rf "$work/home"
+    mkdir -p "$work/home/release" "$work/home/state"
+    if [[ -n "$version" ]]; then
+        touch "$work/home/state/directory"
+        echo "$version" >"$work/home/tag"
+    fi
+    (cd "$bundle"
+     # shellcheck disable=SC2034  # read by release.sh
+     home=$work/home state=$work/home/state checkout=$bundle installer=tools/installer python_image=$image FP_MIRROR=$tree
+     say() { printf '%s\n' "$*"; }
+     fail() { printf '%s\n' "$*" >&2; exit 1; }
+     architecture() { echo "$arch"; }
+     update() { echo 'UPDATE STARTED'; }
+     # shellcheck disable=SC1090
+     source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
+     # shellcheck source=tools/installer/release.sh
+     source tools/installer/release.sh
+     "$@")
+}
+refused() {
+    local expected=$1 before output status=0
+    shift
+    output=$(installer "$@" 2>&1) || status=$?
+    [[ $status == 1 && "$output" == *"$expected"* && "$output" == *'Nothing was '* && "$output" != *'UPDATE STARTED'* ]] ||
+        { printf 'Expected a refusal with: %s\nGot (%s): %s\n' "$expected" "$status" "$output" >&2; exit 1; }
+    # No refusal reaches the installation.
+    [[ ! -e "$work/home/verified-plan" && ! -e "$work/home/installers" && ! -e "$work/home/update-in-progress" ]]
+}
+
+declare -A version=([development]=0.1.0-dev.7 [stable]=1.0.0) older=([development]=0.1.0-dev.6 [stable]=1.0.0)
+declare -A name=([development]=fuzzypeanut-development-not-for-production [stable]=fuzzypeanut-stable)
+declare -A shown=([development]='This is a development release, not for production; a stable release was expected'
+    [stable]='This is a stable release; a development release was expected')
+for channel in development stable; do
+    other=stable; [[ $channel == development ]] || other=development
+    installer "$channel" "$work/tree-$channel" amd64 '' release_verify amd64
+    installer "$channel" "$work/tree-$channel" amd64 '' release_check_source "$work/tree-$channel/index.json"
+    pass "$channel: its own signed suite and index name are accepted"
+
+    refused 'is not a release signed by the FuzzyPeanut publisher key' \
+        "$channel" "$work/tree-$channel-foreign-key" amd64 '' release_verify amd64
+    refused 'is not a release signed by the FuzzyPeanut publisher key' \
+        "$channel" "$work/tree-$channel-foreign-key" amd64 "${older[$channel]}" release_update
+    pass "$channel: a release signed with the $other key is refused, on install and update"
+
+    # The other channel's suite, signed with a key this installer does trust.
+    refused "${shown[$other]}" "$channel" "$work/tree-$other-foreign-key" amd64 '' release_verify amd64
+    refused "${shown[$other]}" "$channel" "$work/tree-$other-foreign-key" amd64 "${older[$channel]}" release_update
+    pass "$channel: a $other suite is refused even when signed with the $channel key, on install and update"
+
+    refused "is ${name[$other]}, but this installer belongs to ${name[$channel]}" \
+        "$channel" "$work/tree-$other" amd64 '' release_check_source "$work/tree-$other/index.json"
+    pass "$channel: a $other index is refused by its signed name"
+
+    refused "this installation runs the $other release ${version[$other]}" \
+        "$channel" "$work/tree-$channel" amd64 "${version[$other]}" release_update
+    refused 'this installation was built from source revision 0123456789ab' \
+        "$channel" "$work/tree-$channel" amd64 0123456789ab release_update
+    pass "$channel: its installer does not update a $other or a source-built installation"
+
+    refused 'supports only Linux AMD64 (x86-64); ARM64 is not supported yet' \
+        "$channel" "$work/tree-$channel" arm64 '' release_verify arm64
+    refused 'supports only Linux AMD64 (x86-64); ARM64 is not supported yet' \
+        "$channel" "$work/tree-$channel" arm64 "${older[$channel]}" release_update
+    pass "$channel: an ARM64 host is refused, on install and update"
+done
+output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 release_update)
+[[ "$output" == *'UPDATE STARTED'* ]]
+pass 'development: an update from an earlier development release still starts'
+
+# suite.sh itself, with stand-ins for Docker and the cluster tools, on both targets. Loading or running anything fails.
+mkdir "$work/bin"
+cat >"$work/bin/docker" <<'SH'
+#!/bin/sh
+case "$*" in
+  *'.Server.Version'*) echo 28.0.0 ;;
+  *'.Server.Os'*) echo "linux/$FP_TEST_ENGINE" ;;
+  *'.Server.Arch'*) echo "$FP_TEST_ENGINE" ;;
+  *DriverStatus*) echo io.containerd.snapshotter.v1 ;;
+  info | 'compose version') ;;
+  *) exit 9 ;;
+esac
+SH
+cat >"$work/bin/kubectl" <<'SH'
+#!/bin/sh
+case "$*" in
+  *current-context*) echo fixture ;;
+  *cluster.server*) echo https://cluster.invalid:6443 ;;
+  *metadata.uid*) echo fixture-uid ;;
+  *can-i*) echo yes ;;
+  *api-resources*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' | tee "$work/bin/helm" >"$work/bin/fixture-ctr"
+chmod 0755 "$work"/bin/*
+suite() { # CHANNEL TARGET ENGINE COMMAND...
+    local bundle=$work/$1 target=$2 engine=$3
+    shift 3
+    status=0
+    output=$(PATH="$work/bin:$PATH" FP_TEST_ENGINE=$engine FP_TARGET=$target FP_CTR=fixture-ctr KUBECONFIG=$work/kubeconfig \
+        FP_HOME="$work/suite-home" FP_MIRROR="$work" bash "$bundle/tools/installer/suite.sh" "$@" 2>&1) || status=$?
+}
+contents() { (cd "$work/suite-home" && find . -type f -exec sha256sum {} + | sort; find . | sort); }
+for target in compose helm; do
+    for command in install restore mirror; do
+        rm -rf "$work/suite-home"
+        suite development "$target" arm64 "$command" "$work/mirror"
+        [[ $status == 1 && ! -e "$work/suite-home" && ! -e "$work/mirror" &&
+           "$output" == *'Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'* ]] ||
+            { printf '%s %s: %s\n' "$target" "$command" "$output" >&2; exit 1; }
+    done
+    pass "$target: install, restore and mirror on an ARM64 Docker engine are refused before FP_HOME is created"
+
+    # An installation of the other channel, or of a clone, that stopped before its plan was verified, stopped after the
+    # release stage, or is complete.
+    for channel in development stable; do
+        other=stable; [[ $channel == development ]] || other=development
+        for tag in "${version[$other]}" 0123456789ab; do
+            expected="this installation runs the $other release $tag"
+            [[ $tag == *.* ]] || expected="this installation was built from source revision $tag"
+            for stage in unverified release directory; do
+                rm -rf "$work/suite-home"
+                mkdir -p "$work/suite-home/state" "$work/suite-home/release"
+                echo "$tag" >"$work/suite-home/tag"
+                if [[ $stage != unverified ]]; then
+                    mkdir "$work/suite-home/verified-plan"
+                    echo '{}' >"$work/suite-home/verified-plan/plan.json"
+                    echo "$tag" >"$work/suite-home/state/release"
+                fi
+                [[ $stage != directory ]] || touch "$work/suite-home/state/directory"
+                before=$(contents)
+                suite "$channel" "$target" amd64 install
+                [[ $status == 1 && "$output" == *"$expected"*'Nothing was changed.'* && "$(contents)" == "$before" ]] ||
+                    { printf '%s %s over %s (%s): %s\n' "$target" "$channel" "$tag" "$stage" "$output" >&2; exit 1; }
+            done
+        done
+        # Its own channel is not refused: the run goes on to the stand-in Docker, which runs nothing.
+        rm -rf "$work/suite-home"
+        mkdir -p "$work/suite-home/state"
+        echo "${version[$channel]}" >"$work/suite-home/tag"
+        suite "$channel" "$target" amd64 install
+        [[ "$output" == *"Fetching FuzzyPeanut ${version[$channel]}"* && "$output" != *'this installation'* ]] ||
+            { printf '%s\n' "$output" >&2; exit 1; }
+        pass "$target: the $channel installer refuses an unfinished or complete $other or source-built installation and changes nothing, and resumes its own"
+    done
+done
+
+# The release tools make only development releases, whatever keys they are given, and stop before they read one.
+mkdir -p "$work/no-keys"
+for command in stage resign; do
+    status=0
+    if [[ $command == stage ]]; then arguments=("$work/no-keys" 1); else arguments=(localhost:1/none 1); fi
+    output=$(FP_RELEASE_KEYS="$work/no-keys" bash tools/distribution/release.sh "$command" "${arguments[@]}" \
+        "$work/stable/tools/installer/official-release.json" "$work/out-$command" 2>&1) || status=$?
+    [[ $status == 1 && "$output" == *'makes only development releases'* && -z "$(ls -A "$work/out-$command")" ]] ||
+        { printf '%s\n' "$output" >&2; exit 1; }
+done
+pass 'release.sh stage and resign refuse a stable release description before they read a key'
+
+# A-10: install.sh on a simulated aarch64 host, with a curl that records any call.
+for tool in curl tar openssl; do printf '#!/bin/sh\necho "%s $*" >>%q\nexit 7\n' "$tool" "$work/called" >"$work/bin/$tool"; done
+chmod 0755 "$work"/bin/*
+bootstrap() { # MACHINE NOTICE ARCHITECTURES
+    printf '#!/bin/sh\necho %s\n' "$1" >"$work/bin/uname"
+    chmod 0755 "$work/bin/uname"
+    sed -e "s/@FP_RELEASE_NOTICE@/$2/g" -e "s/@FP_RELEASE_ARCHITECTURES@/$3/g" -e 's/@FP_RELEASE_VERSION@/0.1.0-dev.7/g' \
+        -e 's|@FP_RELEASE_URL@|https://example.invalid/dev/|g' tools/installer/install.sh.in >"$work/install.sh"
+    status=0
+    output=$(PATH="$work/bin:$PATH" FP_INSTALLER_DIR="$work/unpacked" bash "$work/install.sh" 2>&1) || status=$?
+}
+notice=$(jq -er .notice tools/installer/official-release.json)
+for machine in aarch64 arm64 riscv64; do
+    bootstrap "$machine" "$notice" amd64
+    [[ $status == 1 && ! -e "$work/called" && ! -e "$work/unpacked" && "$output" == *'development release, not for production'* &&
+       "$output" == *'Linux AMD64 (x86-64) only; ARM64 is not supported yet'* && "$output" == *'Nothing was downloaded or changed'* ]] ||
+        { printf '%s\n' "$output" >&2; exit 1; }
+done
+# An AMD64 host is told the same and goes on, here to the stand-in openssl.
+bootstrap x86_64 "$notice" amd64
+[[ -s "$work/called" && "$output" == *'Linux AMD64 (x86-64) only; ARM64 is not supported yet'* ]]
+pass 'install.sh names the channel and the only platform, and refuses any other machine before it calls a tool'

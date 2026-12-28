@@ -64,6 +64,12 @@ in the job logs does not include the private fixture state.
 
 ## Release workflow
 
+The formats accept two channels (PRD 0095, provisional): development versions are `X.Y.Z-dev.N`, stable ones a plain
+`X.Y.Z` from 1.0.0, for AMD64 only and naming the development release they were promoted from. `release.sh` refuses a
+release description of any channel but `development`, so nothing here can make a stable release. Image labels name no
+channel, so that a qualified image can be promoted by digest. `suite.json`, the index's source name, `install.sh`
+and the installer's output say that a development release is not for production.
+
 During [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246), the workflow sets
 `FP_RELEASE_ARCHITECTURES=amd64` for development releases. The signed suite, image indexes and package
 metadata name only the platforms present. The installer refuses an unsupported host. Outside this explicit

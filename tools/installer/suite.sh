@@ -231,6 +231,36 @@ secure_packages() {
 architecture() { docker version --format '{{.Server.Arch}}'; }
 workload_host() { printf 'fp-%s' "$(printf '%s' "$(printf '%s' "$1/$2/$3" | sha256sum | cut -c1-32)/api" | sha256sum | cut -c1-32)"; }
 
+# What an installation's tag, or an installer's RELEASE, says it is: a development or stable release, or a build of a
+# source revision.
+release_kind() {
+    if [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]; then echo development
+    elif [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo stable
+    else echo source; fi
+}
+# Fails when FP_HOME holds an installation, finished or not, that is not of this release installer's channel (PRD 0095
+# R-4). Moving one to the other channel needs both publisher keys (R-11).
+refuse_other_channel() {
+    local tag own found
+    [[ -f "$home/tag" ]] || return 0
+    tag=$(cat "$home/tag")
+    own=$(release_kind "$(cat "$installer/RELEASE")")
+    found=$(release_kind "$tag")
+    [[ "$found" != "$own" ]] || return 0
+    [[ "$found" != source ]] ||
+        fail "Refused: this installation was built from source revision $tag, and this installer handles only $own releases. Nothing was changed."
+    fail "Refused: this installation runs the $found release $tag, and this installer handles only $own releases. Nothing was changed."
+}
+# What a release installer knows from its signed bundle, checked on both targets before anything is written.
+release_preflight() {
+    local engine
+    engine=$(architecture 2>/dev/null) ||
+        fail 'Docker Engine is required, and this account must be able to use it. See INSTALL.md, Prerequisites. Nothing was changed.'
+    [[ ",$(cat "$installer/ARCHITECTURES")," == *",$engine,"* ]] ||
+        fail 'Refused: Linux AMD64 (x86-64) only; ARM64 is not supported yet. Nothing was changed.'
+    [[ "$1" != install ]] || refuse_other_channel
+}
+
 preflight() {
     command -v docker >/dev/null || fail 'Docker Engine is required. See INSTALL.md, Prerequisites.'
     docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin is required.'
@@ -1343,6 +1373,7 @@ forward() { fail 'Docker Compose publishes both Shells itself; forward is for FP
 
 # FP_TARGET=helm replaces the Compose steps above with their Kubernetes equivalents; every stage below is shared.
 # mirror copies a release and touches no runtime, so it needs no cluster.
+if [[ "$fp_source" == release && "${1:-}" =~ ^(install|restore|mirror)$ ]]; then release_preflight "$1"; fi
 if [[ "$FP_TARGET" == helm && "${1:-}" != mirror ]]; then
     # shellcheck source=tools/installer/kubernetes.sh
     source "$installer/kubernetes.sh"
