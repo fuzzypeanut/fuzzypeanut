@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# Multi-replica recovery and revocation measurements (PRD 0061; PRD 0006 AR-4) on a disposable Restricted K3s node in
+# Docker. Installs the suite with FP_TARGET=helm, runs FP_TEST_REPLICAS (default 3) replicas of every platform service
+# that serves requests, and asks each replica directly, so one slow replica cannot hide behind the Service:
+#   1. an administrator removes a member: every replica denies the member's next request;
+#   2. an administrator disables a plugin: every Gateway replica stops serving it;
+#   3. an operator recovers the administrator's account: every replica refuses the old sessions, device credential,
+#      delegated proofs, and open downloads and uploads;
+#   4. one replica of each service, and then PostgreSQL, is lost under load: clients keep or regain service, no
+#      failure is reported as a denial, and every acknowledged write exists exactly once.
+# Times are from the authority's own journal, whose clock the node, PostgreSQL and the observer share. The limit is
+# five seconds (PRD 0002). Destroys the node and installation it creates.
+#
+#   FP_HOME=... FP_TEST_BROWSER_IMAGE=... FP_TEST_WHEELS=... replicas.sh
+# FP_TEST_WHEELS holds the wheels of components/identity/tests/requirements.lock.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
+wheels=${FP_TEST_WHEELS:?Set FP_TEST_WHEELS to the wheels of components/identity/tests/requirements.lock}
+browser_image=${FP_TEST_BROWSER_IMAGE:?Build components/shell/tests/Dockerfile and set FP_TEST_BROWSER_IMAGE}
+replicas=${FP_TEST_REPLICAS:-3}
+evidence=${FP_EVIDENCE:-$FP_HOME-evidence}
+node=${FP_TEST_NODE:-fp-ci-k3s}
+app_port=${FP_APP_PORT:-8443}
+admin_port=${FP_ADMIN_PORT:-8444}
+browser_app_port=$app_port
+browser_admin_port=$admin_port
+suite=tools/installer/suite.sh
+services=(identity authorization audit registry fp-auth admin-auth app admin)
+mkdir -p "$evidence"
+work=$(mktemp -d)
+chmod 0755 "$work"
+results="$evidence/replicas.txt"
+pass() { printf 'PASS %s\n' "$*" | tee -a "$results"; }
+measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
+fail() { printf 'FAIL %s\n' "$*" | tee -a "$results" >&2; exit 1; }
+# shellcheck source=tools/installer/tests/browser.sh
+source tools/installer/tests/browser.sh
+browser() {
+    browser_run -e FP_APP_ORIGIN="https://fp-app.localhost:$app_port" -e FP_ADMIN_ORIGIN="https://fp-admin.localhost:$admin_port" \
+        -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
+        -v "$PWD/tools/installer/tests/suite-browser.mjs:/fixture-test/test.mjs:ro" -- \
+        /fixture-test/test.mjs "$@" | tee -a "$results"
+}
+forwarder=
+forward() {
+    [[ -z "$forwarder" ]] || { kill "$forwarder" 2>/dev/null || true; wait "$forwarder" 2>/dev/null || true; }
+    bash "$suite" forward >"$work/forward.log" 2>&1 &
+    forwarder=$!
+    for _ in $(seq 1 30); do
+        curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$app_port/" &&
+            curl -sk --max-time 2 -o /dev/null "https://127.0.0.1:$admin_port/" && return
+        sleep 1
+    done
+    cat "$work/forward.log" >&2
+    return 1
+}
+cleanup() {
+    local status=$?
+    if [[ $status != 0 ]]; then
+        # The node is removed below, so keep what explains the failure. The logs hold no credentials by design.
+        { docker exec "$node" kubectl get pods -A -o wide
+          docker exec "$node" sh -c 'for pod in $(kubectl -n fuzzypeanut-system get pods -o name); do
+              echo "== $pod"; kubectl -n fuzzypeanut-system logs "$pod" --tail 60 --all-containers; done'
+        } >"$evidence/diagnostics.txt" 2>&1 || true
+    fi
+    [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
+    [[ -z "${observer:-}" ]] || docker rm -f "$observer" >/dev/null 2>&1 || true
+    docker rm -f "$node" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+bash tools/installer/tests/k3s-node.sh "$node" "$work/kubeconfig"
+export KUBECONFIG=$work/kubeconfig FP_TARGET=helm FP_CTR="docker exec -i $node ctr"
+platform() { kubectl -n fuzzypeanut-system "$@"; }
+sql() {
+    platform exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d "$0" -v ON_ERROR_STOP=1 -Atc "$1"' "$1" "$2"
+}
+now() { date +%s.%N; }
+
+bash "$suite" install
+forward
+install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+browser enroll
+browser webdav
+browser seed
+
+for service in "${services[@]}"; do platform scale deployment "$service" --replicas="$replicas" >/dev/null; done
+settled() { for service in "${services[@]}"; do platform rollout status "deployment/$service" --timeout=300s >/dev/null; done; }
+settled
+forward
+pass "$replicas replicas of ${services[*]} are ready under Restricted Pod Security"
+actor=$(cat "$FP_HOME/state/administrator")
+python_image=$(sed -n 's/^python_image=//p' "$suite")
+mkdir -m 0755 "$work/observer" "$work/python"
+docker run --rm --network none --user "$(id -u):$(id -g)" -v "$wheels:/wheels:ro" -v "$work/python:/python" \
+    "$python_image" pip install -q --no-index --find-links /wheels --target /python cryptography
+install -m 0600 "$FP_HOME/runtime/app/owner-app.key" "$work/gateway.key"
+
+# Runs replicas.py in the node's network namespace, where each Pod answers at its own address.
+observe() {
+    docker run --rm --network "container:$node" --user "$(id -u):$(id -g)" -v "$work/observer:/state" \
+        -v "$work/python:/python:ro" -e PYTHONPATH=/python -v "$work/gateway.key:/gateway.key:ro" \
+        -v "$FP_HOME/runtime/operator/ca.crt:/ca.crt:ro" -v "$PWD/tools/installer/tests/replicas.py:/replicas.py:ro" \
+        "$python_image" python /replicas.py "$@"
+}
+observer=
+observe_start() {
+    rm -f "$work/observer/stop" "$work/observer/watching"
+    observer=$(docker run -d --network "container:$node" --user "$(id -u):$(id -g)" -v "$work/observer:/state" \
+        -v "$work/python:/python:ro" -e PYTHONPATH=/python -v "$work/gateway.key:/gateway.key:ro" \
+        -v "$FP_HOME/runtime/operator/ca.crt:/ca.crt:ro" -v "$PWD/tools/installer/tests/replicas.py:/replicas.py:ro" \
+        "$python_image" python /replicas.py "$@")
+    for _ in $(seq 1 120); do
+        [[ -e "$work/observer/watching" ]] && return
+        [[ "$(docker inspect -f '{{.State.Running}}' "$observer")" == true ]] || break
+        sleep 0.5
+    done
+    docker logs "$observer" >&2
+    fail "the observer ($1) did not start"
+}
+observe_stop() {
+    touch "$work/observer/stop"
+    [[ "$(docker wait "$observer")" == 0 ]] || { docker logs "$observer" >&2; fail 'the observer failed'; }
+    docker rm "$observer" >/dev/null
+    observer=
+}
+# The Pods, Services, sessions and Contacts route the observer uses.
+configure_observer() {
+    local pods='{}' addresses service
+    for service in "${services[@]}"; do
+        addresses=$(platform get pods -l "app.kubernetes.io/name=$service" --field-selector=status.phase=Running -o json |
+            jq -c '[.items[] | select(.metadata.deletionTimestamp == null) | .status.podIP]')
+        [[ "$(jq length <<<"$addresses")" == "$replicas" ]] || fail "$service does not run $replicas replicas: $addresses"
+        pods=$(jq -c --arg service "$service" --argjson addresses "$addresses" '.[$service] = $addresses' <<<"$pods")
+    done
+    jq -n --argjson pods "$pods" --slurpfile session "$work/session.json" --slurpfile device "$work/webdav.json" \
+        --arg address "$(platform get service app -o jsonpath='{.spec.clusterIP}')" \
+        --argjson port "$(platform get service app -o jsonpath='{.spec.ports[0].port}')" \
+        --arg app "fp-app.localhost:$app_port" --arg admin "fp-admin.localhost:$admin_port" '
+        def cookie($host): $session[0].cookies[] | select(.name == "__Host-fp_session" and .domain == $host) | .value;
+        {pods: $pods, services: {app: $address}, servicePort: $port, hosts: {app: $app, admin: $admin},
+         sessions: {app: cookie("fp-app.localhost"), admin: cookie("fp-admin.localhost")},
+         device: {username: $device[0].username, password: $device[0].password}, download: "/dav/webdav/replica-download.bin",
+         route: {action: "org.fuzzypeanut.contacts.personal", resourceOwner: "org.fuzzypeanut.contacts", resourceType: "platform.route",
+                 resourceId: "personal", capabilityVersion: "1.0.0"}}' >"$work/observer/replicas.json"
+    chmod 0600 "$work/observer/replicas.json"
+}
+connections() {
+    measure "PostgreSQL connections $1: $(sql postgres "SELECT count(*) || ' of ' || current_setting('max_connections') FROM pg_stat_activity WHERE backend_type='client backend'")"
+}
+# Installs POLICY as the organization's next policy with Authorization's own operator command, in a one-off Pod of its
+# Deployment, as suite.sh does.
+install_policy() {
+    local policy=$1 revision phase pod
+    revision=$(sql fp_authorization "SELECT revision FROM organization_policy WHERE organization_id='household'")
+    pod="fp-test-policy-$revision"
+    platform create secret generic "$pod" --from-file=policy.json="$policy" >/dev/null
+    platform get deployment authorization -o json | jq -c --arg pod "$pod" --arg revision "$revision" '
+        {apiVersion: "v1", kind: "Pod", metadata: {name: $pod, labels: {"app.kubernetes.io/name": "operator",
+            "app.kubernetes.io/part-of": "fuzzypeanut"}}, spec: (.spec.template.spec
+        | .containers[0] |= (del(.readinessProbe, .livenessProbe, .startupProbe, .ports)
+            | .args = ["install-policy", "replica-test", "household", $revision, "/input/policy.json"]
+            | .env = ([.env[]? | select(.name != "FP_DATABASE_URL_FILE")]
+                + [{name: "FP_DATABASE_URL_FILE", value: "/bootstrap/authorization-url"}])
+            | .volumeMounts += [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true},
+                {name: "input", mountPath: "/input", readOnly: true}])
+        | .volumes += [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}},
+            {name: "input", secret: {secretName: $pod, defaultMode: 288}}]
+        | del(.serviceAccountName) | .automountServiceAccountToken = false | .restartPolicy = "Never")}' |
+        platform create -f - >/dev/null
+    for _ in $(seq 1 60); do
+        phase=$(platform get pod "$pod" -o jsonpath='{.status.phase}')
+        [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+        sleep 1
+    done
+    platform logs "$pod" >&2 || true
+    platform delete pod "$pod" --wait=false >/dev/null
+    platform delete secret "$pod" >/dev/null
+    [[ "$phase" == Succeeded ]] || fail "the policy operator ended: $phase"
+}
+contacts='Contacts through the Gateway'
+sessions=('browser session' "$contacts" 'WebDAV device credential' 'new delegation for the session' 'last delegated proof issued')
+report() { observe report /state/samples.json "$@" | tee -a "$results"; }
+
+browser signin
+configure_observer
+# PostgreSQL's memory: now, and its highest since the container started, which counts file cache.
+database() {
+    connections "$1"
+    measure "PostgreSQL memory $1: $(platform exec statefulset/postgres -- sh -c '
+        limit=$(cat /sys/fs/cgroup/memory.max); [ "$limit" = max ] || limit="$((limit / 1048576)) MiB"
+        used=$(awk "\$1 == \"anon\" || \$1 == \"shmem\" { sum += \$2 } END { print int(sum / 1048576) }" /sys/fs/cgroup/memory.stat)
+        echo "$used MiB in use, peak $(($(cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB, limit $limit"')"
+}
+# Running out of memory would show only as an outage that the clients recover from.
+unplanned_restarts() {
+    local restarts
+    restarts=$(platform get pod postgres-0 -o jsonpath='{.status.containerStatuses[0].restartCount}')
+    [[ "$restarts" == 0 ]] || fail "PostgreSQL restarted $restarts times $1"
+}
+database "with $replicas replicas of each service, idle"
+
+# 1. A member loses one permission by policy; the rest of the member's access must stay.
+sql fp_authorization "SELECT snapshot FROM organization_policy WHERE organization_id='household'" >"$work/policy.json"
+jq --arg actor "$actor" '.members[$actor].scopes.deny += ["org.fuzzypeanut.contacts.personal"]' "$work/policy.json" >"$work/withdrawn.json"
+jq 'del(.download)' "$work/observer/replicas.json" >"$work/observer/next.json"
+cp "$work/observer/replicas.json" "$work/with-download.json"
+mv "$work/observer/next.json" "$work/observer/replicas.json"
+observe_start watch /state/samples.json
+install_policy "$work/withdrawn.json"
+sleep 8
+observe_stop
+withdrawn=$(sql fp_authorization "SELECT extract(epoch FROM max(occurred_at)) FROM policy_operator_journal WHERE actor='replica-test'")
+echo "MEASURE policy withdrawal of Contacts from one member" | tee -a "$results"
+report "$withdrawn" 0 "$contacts" 'last delegated proof issued'
+install_policy "$work/policy.json"
+pass 'every replica denied the withdrawn permission within five seconds of its commit and kept serving everything else'
+
+# 2. An administrator disables Contacts for the organization and enables it again.
+journal=$(sql fp_registry 'SELECT coalesce(max(id),0) FROM registry_journal')
+observe_start watch /state/samples.json
+browser replaced contacts
+observe_stop
+sql fp_registry "SELECT id, extract(epoch FROM recorded_at), action, subject FROM registry_journal WHERE id>$journal ORDER BY id" |
+    tee "$evidence/registry-journal.txt"
+disabled=$(sql fp_registry "SELECT extract(epoch FROM recorded_at) FROM registry_journal WHERE id>$journal ORDER BY id LIMIT 1")
+enabled=$(sql fp_registry "SELECT extract(epoch FROM recorded_at) FROM registry_journal WHERE id>$journal ORDER BY id OFFSET 1 LIMIT 1")
+echo 'MEASURE plugin disablement of Contacts' | tee -a "$results"
+report "$disabled" "$enabled" "$contacts"
+pass 'every Gateway replica stopped serving the disabled plugin within five seconds of its commit and kept serving everything else'
+
+# 3. Recovery of the administrator's account by the operator, with one open download and upload on each Gateway replica.
+cp "$work/with-download.json" "$work/observer/replicas.json"
+head -c 201326592 /dev/zero >"$work/observer/download.bin"
+device=$(jq -r '"\(.device.username):\(.device.password)"' "$work/observer/replicas.json")
+curl -sf --cacert "$FP_HOME/runtime/operator/ca.crt" --resolve "fp-app.localhost:$app_port:127.0.0.1" -K - \
+    -T "$work/observer/download.bin" "https://fp-app.localhost:$app_port/dav/webdav/replica-download.bin" <<<"user = \"$device\""
+rm "$work/observer/download.bin"
+observe_start watch /state/samples.json
+bash "$suite" recover-administrator >/dev/null
+sleep 8
+observe_stop
+recovered=$(sql fp_identity "SELECT extract(epoch FROM max(created_at)) FROM identity_operator_journal WHERE action='issue-recovery-invitation'")
+[[ -n "$recovered" ]] || fail 'Identity recorded no recovery'
+echo 'MEASURE operator recovery of the administrator account' | tee -a "$results"
+report "$recovered" 0 "${sessions[@]}" 'open WebDAV download' 'open WebDAV upload'
+refusals=$(sql fp_identity "SELECT count(*) FROM device_credential_event WHERE action='refuse' AND occurred_at>=to_timestamp($recovered)")
+((refusals >= 1 && refusals <= 2 * replicas)) || fail "Identity recorded $refusals refusals for one open download and one upload on each replica"
+pass 'every replica refused the recovered account'"'"'s sessions, device credential, delegated proofs, open downloads and open uploads within five seconds of the commit, and none accepted them again'
+install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
+browser recover
+browser verify
+pass 'the owner re-enrolled through the replicated services with the account and data intact'
+
+# 4. Loss of one replica of each service, then of PostgreSQL, under continuous reads and writes.
+browser signin
+configure_observer
+observe absent
+pass 'no part of an interrupted upload became a file'
+observe_start load /state/load.json
+sleep 5
+events=()
+for service in "${services[@]}"; do
+    pod=$(platform get pods -l "app.kubernetes.io/name=$service" -o jsonpath='{.items[0].metadata.name}')
+    events+=("loss of one $service replica=$(now)")
+    platform delete pod "$pod" --grace-period=0 --force >/dev/null 2>&1
+    platform rollout status "deployment/$service" --timeout=300s >/dev/null
+    sleep 10
+done
+database "with $replicas replicas of each service, under load"
+unplanned_restarts 'before its planned loss'
+events+=("loss of PostgreSQL=$(now)")
+platform delete pod postgres-0 --grace-period=0 --force >/dev/null 2>&1
+platform rollout status statefulset/postgres --timeout=300s >/dev/null
+settled
+sleep 20
+observe_stop
+observe outages /state/load.json "${events[@]}" | tee -a "$results"
+observe verify /state/load.json | tee -a "$results"
+# kubectl port-forward stays with one Pod, which may have been the stopped one. forward waits until both Shells answer.
+forward
+browser verify
+unplanned_restarts 'after its planned loss'
+pass 'clients kept or regained service after the loss of one replica of each service and of PostgreSQL; no failure was reported as a denial, and no acknowledged write was lost or repeated'
+echo "PASS multi-replica recovery and revocation on Restricted K3s, $replicas replicas" | tee -a "$results"

@@ -17,6 +17,8 @@
 | `RELEASE` | Only in a release bundle: its version; its presence makes `suite.sh` take the release path |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |
+| `tests/replicas.sh`, `tests/replicas.py` | Revocation, recovery and replica loss with three replicas on a disposable K3s node (`installer.yml` `helm-replicas`) |
+| `tests/replacement.sh` | Replacement of all seven applications by the releases of another checkout, on a disposable K3s node; run by hand |
 | `tests/helm.sh`, `tests/k3s-node.sh` | Helm qualification from a clone on a disposable K3s node (`installer.yml` `helm`); `k3s-node.sh` starts the node for every K3s harness |
 | `tests/foundation-applications.sh`, `.mjs` | PRD 0061 application gates on Compose or Restricted K3s, run by hand: shared-calendar CalDAV writes, and sustained Office collaboration with six members per application ([record](../../docs/verification-prd-0061-application.md)) |
 

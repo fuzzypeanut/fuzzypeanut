@@ -1,0 +1,55 @@
+PASS the first administrator enrolled in the Administrative Shell with the installer invitation, a password and an authenticator
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS Contacts mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Calendar mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Mail mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Documents mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Spreadsheets mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Presentations mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Files mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS created synthetic records in all seven applications, including a 64 KiB file in object storage
+PASS the seeded contact, Files folder and file content (SHA-256 verified) are intact
+PASS the same calendar, document, workbook, presentation and personal Mail template are intact
+MEASURE update 751f7107d0fb -> 660f264f4fb3 with seven replacements: 855 s
+PASS all seven applications run another signed version and package in new Pods under Restricted Pod Security
+MEASURE 4 of the seven also run another server image: documents spreadsheets presentations files
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS the seeded contact, Files folder and file content (SHA-256 verified) are intact
+PASS the same calendar, document, workbook, presentation and personal Mail template are intact
+PASS Contacts mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Calendar mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Mail mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Documents mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Spreadsheets mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Presentations mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Files mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS only Administration exposes server appearance, and cross-origin, unconditional and malformed writes changed nothing
+PASS the first administrator can edit the profile and theme together under Server settings
+PASS server sign-in is administration only and retains the active provider through restriction and clear
+PASS the server lock refused a direct personal font write and preserved the saved revision and preferences
+PASS a signed server policy reached the open workspace within five seconds, exact retries replayed and conflicting writes failed
+PASS clearing the server lock restored the prior effective policy and palette control
+PASS after the replacement every record is intact, every application opens and the server appearance still governs the Shells
+PASS the administrator disabled and re-enabled the installer replacement for Contacts
+PASS the administrator disabled and re-enabled the installer replacement for Calendar
+PASS the administrator disabled and re-enabled the installer replacement for Mail
+PASS the administrator disabled and re-enabled the installer replacement for Documents
+PASS the administrator disabled and re-enabled the installer replacement for Spreadsheets
+PASS the administrator disabled and re-enabled the installer replacement for Presentations
+PASS the administrator disabled and re-enabled the installer replacement for Files
+PASS the seeded contact, Files folder and file content (SHA-256 verified) are intact
+PASS the same calendar, document, workbook, presentation and personal Mail template are intact
+PASS every replacement was disabled and re-enabled by the administrator with its records intact
+MEASURE rollback to 751f7107d0fb: 210 s
+PASS signed in to the workspace Shell with password and a fresh authenticator code
+PASS the seeded contact, Files folder and file content (SHA-256 verified) are intact
+PASS the same calendar, document, workbook, presentation and personal Mail template are intact
+PASS Contacts mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Calendar mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Mail mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Documents mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Spreadsheets mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Presentations mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS Files mounted in the workspace for the administrator and its live API answered through the Gateway
+PASS rollback restored the seven earlier releases with their records
+PASS seven-application replacement parity on Restricted K3s

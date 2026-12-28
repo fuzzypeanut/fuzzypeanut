@@ -1,4 +1,5 @@
 mod ledger;
+mod diagnosis;
 mod retention;
 mod trust;
 mod workload_keys;
@@ -52,7 +53,7 @@ async fn write(State(app): State<Shared>, headers: HeaderMap, supplied: Result<J
     let Ok(Json(event)) = supplied else {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     };
-    if !event.valid() {
+    if !event.valid() || event.application_id.is_some() || event.action == "settings.diagnosis" {
         return failure(StatusCode::BAD_REQUEST, "INVALID_REQUEST");
     }
     if claims.organization_id != event.organization_id || claims.sub != event.actor_id
@@ -334,6 +335,7 @@ async fn main() -> Result<()> {
             let app = Router::new()
                 .route("/health/live", get(|| async { Json(json!({"status":"live"})) }))
                 .route("/health/ready", get(ready))
+                .route("/internal/v1/audit/settings-diagnoses", get(diagnosis::history).post(diagnosis::record))
                 .route("/api/v1/audit/records", get(read).post(write))
                 .route("/api/v1/audit/records/export", get(export))
                 .route("/internal/v1/workload-keys", axum::routing::post(workload_keys::change))

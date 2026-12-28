@@ -110,3 +110,14 @@ export function affectedOrganizations(server: Bounds, organizations: ReadonlyMap
   }
   return affected
 }
+
+/** Check the declared scope and locks of a validated override proposal. Null clears. */
+export function canWriteOverride<T>(declared: readonly Level[], layers: Layers<OverrideLayer<T>>,
+                                    target: Level, proposal: OverrideLayer<T> | null): boolean {
+  const levels = order.filter(level => declared.includes(level))
+  for (const [index, level] of levels.entries()) {
+    if (level === target) return !proposal?.locked || index + 1 < levels.length
+    if (layers[level]?.locked) return false
+  }
+  return false
+}

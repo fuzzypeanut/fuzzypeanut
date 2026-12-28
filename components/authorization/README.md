@@ -58,8 +58,7 @@ migration 0016. The previous binary installs the policy with its operator CLI
 and saves an organization theme through HTTPS. The new binary must preserve the policy, replay receipt and journal
 through migration, a server lock, restart and removal of the lock.
 
-The public Gateway route, shared Shell controls, personal override UI and
-delivery of administrative changes to Audit remain separate work.
+Delivery of administrative changes to Audit remains separate work.
 
 ## Scoped group membership
 

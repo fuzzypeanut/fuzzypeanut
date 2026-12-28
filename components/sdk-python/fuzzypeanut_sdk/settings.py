@@ -120,3 +120,16 @@ def affected_organizations(server: Bounds, organizations: Mapping[str, Bounds]) 
     """Compute server-side impact. Authorize and confirm in the service."""
     lo, hi = _validated(server)
     return {org for org, bounds in organizations.items() if _overrides(lo, hi, _validated(bounds))}
+
+
+def can_write_override(declared: Sequence[Level], layers: Mapping[Level, Mapping[str, Any] | None],
+                       target: Level, proposal: Mapping[str, Any] | None) -> bool:
+    """Check the declared scope and locks of a validated override proposal. None clears."""
+    levels = [level for level in ORDER if level in declared]
+    for index, level in enumerate(levels):
+        if level == target:
+            return proposal is None or not proposal.get("locked", False) or index + 1 < len(levels)
+        stored = layers.get(level)
+        if stored is not None and stored.get("locked", False):
+            return False
+    return False

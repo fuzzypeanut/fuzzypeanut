@@ -485,6 +485,11 @@ start_platform() {
         done
         mark audit-writers-registry
     fi
+    if ! done_stage audit-settings-history; then
+        dc up -d --wait postgres >/dev/null
+        operator audit audit workload-key admit installer owner-app /bootstrap/owner-app.pub >/dev/null
+        mark audit-settings-history
+    fi
     # Authorization trusts the controller to bind each workload it enrolls to its plugin for the sharing directory
     # (issue #125), in a new installation and in one created before that.
     configure authorization-controller
