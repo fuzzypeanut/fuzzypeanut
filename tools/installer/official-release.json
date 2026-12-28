@@ -18,5 +18,6 @@
     "publicKey": "UNSET-owner-actions-2-and-3",
     "fingerprint": "UNSET-owner-actions-2-and-3"
   },
-  "overlapPublishers": []
+  "overlapPublishers": [],
+  "revokedPublishers": []
 }

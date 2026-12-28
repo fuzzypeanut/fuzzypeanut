@@ -43,8 +43,21 @@
 //   reinstall_fresh  after the purge, Ledger is installed again from Available plugins and serves a fresh database
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
+import {writeSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
+import {inspect} from 'node:util'
 import {chromium} from 'playwright-core'
+
+// CI logs are public. An uncaught error is printed without what the test typed (Playwright repeats it as fill("...")) and
+// without the invitation of an enrollment link. withhold-error-test.sh runs this block; both browser suites have it.
+process.on('uncaughtException', error => {
+  const text = inspect(error)
+    .replace(/fill\("[^\n]*/g, 'fill([withheld])')
+    .replace(/((?:#|%23)invitation(?:=|%3D))[^\s"'`<>)\]]+/gi, '$1[withheld]')
+  writeSync(2, text + '\n')
+  process.exit(1)
+})
+// End of the block.
 
 const origin = process.env.FP_APP_ORIGIN
 const admin = process.env.FP_ADMIN_ORIGIN
@@ -1828,10 +1841,12 @@ try {
     await selector.waitFor({timeout: 5000})
     assert.deepEqual(await (await effective()).json(), before)
     pass('clearing the server lock restored the prior effective policy and palette control')
-  } else if (phase === 'replaced') {
-    // A replacement without an install receipt can serve until its first
+  } else if (['replaced', 'disable', 'enable'].includes(phase)) {
+    // replaced does both: a replacement without an install receipt can serve until its first
     // disablement. The controller then misses cleanup and activation stalls.
-    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const app = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    assert.ok(app, `${phase} needs the short name of an application, not ${process.argv[3]}`)
+    const [name, plugin, path] = app
     const status = async () => {
       const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
         {headers: {Origin: origin, 'X-FP-Organization': organization}})
@@ -1839,30 +1854,36 @@ try {
       await response.dispose()
       return code
     }
-    assert.equal(await status(), 200)
+    if (phase === 'enable') assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
+    else assert.equal(await status(), 200)
     const releaseChange = watchReleaseChanges(tab, plugin)
     await tab.goto(admin)
     const nav = tab.getByRole('navigation', {name: 'Workspace'})
     const organizations = nav.getByRole('combobox', {name: 'Organization'})
     if (await organizations.count()) await organizations.selectOption(organization)
     await nav.getByRole('button', {name: 'Manage plugins', exact: true}).click()
-    await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
-    await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
-    await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
-    assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
-    await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
-    const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
-    await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
-    await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
-    await dialog.waitFor({state: 'hidden'})
-    if (await tab.getByText('The release change was rejected. Review the available packages.').count())
-      assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
-    const deadline = Date.now() + 180000
-    while (await status() !== 200) {
-      assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
-      await tab.waitForTimeout(1000)
+    if (phase !== 'enable') {
+      await tab.getByRole('button', {name: 'Disable ' + name, exact: true}).click()
+      await tab.getByRole('dialog', {name: 'Disable plugin'}).getByRole('button', {name: 'Confirm plugin disablement'}).click()
+      await tab.getByText('Disabled ' + name + '.', {exact: true}).waitFor()
+      assert.ok([403, 404].includes(await status()), name + ' must be unavailable while disabled')
     }
-    pass('the administrator disabled and re-enabled the installer replacement for ' + name)
+    if (phase !== 'disable') {
+      await tab.getByRole('button', {name: new RegExp('^Re-enable ' + name + ' ')}).click()
+      const dialog = tab.getByRole('dialog', {name: 'Review plugin release change'})
+      await dialog.getByLabel('Allow the signed frontend to run in the application Shell').check()
+      await dialog.getByRole('button', {name: 'Confirm re-enablement', exact: true}).click()
+      await dialog.waitFor({state: 'hidden'})
+      if (await tab.getByText('The release change was rejected. Review the available packages.').count())
+        assert.fail(`the Registry rejected re-enabling ${name}: ${await releaseChange()}`)
+      const deadline = Date.now() + 180000
+      while (await status() !== 200) {
+        assert.ok(Date.now() < deadline, name + ' did not return after re-enabling its upgraded release')
+        await tab.waitForTimeout(1000)
+      }
+    }
+    pass(phase === 'replaced' ? 'the administrator disabled and re-enabled the installer replacement for ' + name
+      : `the administrator ${phase}d ${name} in the Administrative Shell`)
   } else if (phase === 'apps') {
     await openApps(context, tab, 'administrator')
   } else if (phase === 'actions') {

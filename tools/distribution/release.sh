@@ -13,14 +13,26 @@
 #       Copy the staged images, their referrers and the source artifact to DESTINATION (ghcr.io/fuzzypeanut).
 #       Every tag is checked first; a tag that exists with another digest stops the publication before any push.
 #   resign DESTINATION N OFFICIAL OUT
-#       Re-sign DESTINATION's current source index (source:dev) with serial N and a new expiry, without rebuilding,
-#       and push it as source:dev.N; OUT/site is the new tree.
+#       Re-sign DESTINATION's current source index of OFFICIAL's channel (source:dev or source:stable) with serial N
+#       and a new expiry, without rebuilding, and push it as source:dev.N or source:stable.N; OUT/site is the new
+#       tree. Needs only the index key, which cannot sign a package or a suite (PRD 0095 R-10). With FP_SERVED_SUITE, the
+#       suite.json that the Pages site serves, it refuses any other release: one that has not passed release-smoke.
+#   pages DESTINATION DEVELOPMENT STABLE OUT
+#       Assemble the whole Pages site from DESTINATION's published trees: OUT/pages/dev from source:dev and
+#       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
+#       deployment replaces the whole site, so every one needs both (PRD 0095 R-6). Without a stable release the site
+#       holds dev alone. Needs no key.
+#   last-stable DESTINATION STABLE OUT
+#       Write the suite.json of DESTINATION's last stable release to OUT/suite.json, for FP_STABLE_SUITE below, after
+#       verifying source:stable as pages does. Before the first stable release it writes none. Needs no key.
 #
 # Environment: FP_RELEASE_KEYS, a private directory holding publisher/publisher.key and index/index.key (PKCS#8
-# PEM, mode 0600), which the caller creates and removes; no key is ever copied below OUT. FP_STAGING, the staging
+# PEM, mode 0600), which the caller creates and removes (resign: index/index.key alone); no key is ever copied below OUT. FP_STAGING, the staging
 # registry (default localhost:5000/fuzzypeanut, plain HTTP). FP_PLAIN_HTTP=1 when DESTINATION is a plain-HTTP
 # registry (dry-run only). FP_PREVIOUS_SOURCE (stage, optional): the previous release's source tree, a directory or
 # its published reference (ghcr.io/fuzzypeanut/source:dev), whose revoked versions carry forward (R-11).
+# FP_STABLE_SUITE (stage, optional): the suite.json of the last stable release, as last-stable wrote it. A release that
+# is not newer is refused (PRD 0095 R-2, R-3).
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -72,15 +84,20 @@ verify_file() {
         "-sigfile", sys.argv[2] + ".sig", "-in", sys.argv[2]], check=True, stdout=subprocess.DEVNULL)' "$1" "$2" ||
         fail "$2: the signature does not verify with the committed publisher key"
 }
+# load_keys [index]: the keys in FP_RELEASE_KEYS, or with `index` only the index key.
 load_keys() {
     keys=$(realpath "${FP_RELEASE_KEYS:?Set FP_RELEASE_KEYS to the private key directory}")
     # Only development releases are made here. Stable ones need the separate keys, gates and owner approval of PRD 0095.
-    [[ "$(jq -er .channel "$official")" == development ]] ||
+    [[ "${1:-}" == index || "$(jq -er .channel "$official")" == development ]] ||
         fail 'This script makes only development releases; the release description names another channel'
-    [[ -f "$keys/publisher/publisher.key" && -f "$keys/index/index.key" ]] || fail 'FP_RELEASE_KEYS lacks a key'
+    [[ -f "$keys/index/index.key" && ( "${1:-}" == index || -f "$keys/publisher/publisher.key" ) ]] || fail 'FP_RELEASE_KEYS lacks a key'
     mounts+=(-v "$keys:$keys:ro")
     # Refuses the committed placeholders and any key whose public part differs from the committed one (R-4, R-5).
-    py tools/distribution/release-keys.py check "$official" "$keys/publisher/publisher.key" "$keys/index/index.key"
+    if [[ "${1:-}" == index ]]; then
+        py tools/distribution/release-keys.py check-index "$official" "$keys/index/index.key"
+    else
+        py tools/distribution/release-keys.py check "$official" "$keys/publisher/publisher.key" "$keys/index/index.key"
+    fi
     py tools/distribution/release-keys.py pem "$official" >"$out/publisher.pem"
     py tools/distribution/release-keys.py trust "$official" >"$out/trust.json"
     fingerprint=$(py tools/distribution/release-keys.py fingerprint "$official")
@@ -103,7 +120,9 @@ verify_index() {
 }
 # Searches every output for the private keys themselves (A-7).
 no_key_material() {
-    ! grep -rlF -f <(grep -hE '^[A-Za-z0-9+/=]{16,}$' "$keys/publisher/publisher.key" "$keys/index/index.key") "$@" ||
+    local material
+    material=$(find "$keys" -name '*.key' -exec grep -hE '^[A-Za-z0-9+/=]{16,}$' {} +) || fail 'The release keys cannot be read'
+    ! grep -rlF -f - "$@" <<<"$material" ||
         fail 'Key material found in the release output'
 }
 # Every tag of the release, checked before anything is pushed: absent, or already this release's digest (a rerun).
@@ -283,7 +302,7 @@ stage() {
     git archive --format=tar HEAD -- tools/installer tools/distribution/release-keys.py components/deploy \
         components/deployment-controller/kubernetes/connected-admission.yaml LICENSE NOTICE \
         INSTALL.md ':(exclude)tools/installer/tests' ':(exclude)components/deploy/tests' \
-        ':(exclude)tools/installer/official-release.json' >"$out/installer.tar"
+        ':(exclude)tools/installer/official-release.json' ':(exclude)tools/installer/official-release-stable.json' >"$out/installer.tar"
     mkdir -p "$out/installer-release/tools/installer"
     cp "$official" "$out/installer-release/tools/installer/official-release.json"
     printf '%s\n' "$suite_version" >"$out/installer-release/tools/installer/RELEASE"
@@ -326,7 +345,12 @@ sys.stdout.write(text.replace("@FP_PUBLISHER_PEM@", Path(pem).read_text().strip(
           platforms: (to_entries | map({key: $names[.key], value: {
             infrastructure: {postgres: $postgres, "object-storage": $storage}, packages: .value}}) | from_entries)}' \
         "${receipts[@]}" >"$out/suite-inputs.json"
-    py tools/distribution/assemble-suite.py "${scope[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
+    local -a after=()
+    if [[ -n "${FP_STABLE_SUITE:-}" ]]; then
+        cp "$FP_STABLE_SUITE" "$out/stable-suite.json"
+        after=(--after "$out/stable-suite.json")
+    fi
+    py tools/distribution/assemble-suite.py "${scope[@]}" "${after[@]}" "$out/suite-inputs.json" "$artifacts" >"$out/site/suite.json"
     bash tools/distribution/sign-suite-candidate.sh "$out/site/suite.json" "$keys/publisher/publisher.key" >"$out/site/suite.sig"
     for arch in "${architectures[@]}"; do
         bash tools/installer/plan.sh "$out/site/suite.json" "$out/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
@@ -391,15 +415,21 @@ resign() {
     mounts+=(-v "$official:$official:ro" -v "$out:$out")
     destination_http=()
     [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
-    load_keys
-    local digest serial arch
-    say "Re-signing $destination/source:dev with serial $n"
+    load_keys index
+    local digest serial arch channel tag
+    channel=$(jq -er .channel "$official")
+    tag=stable
+    [[ "$channel" == stable ]] || tag=dev
+    say "Re-signing $destination/source:$tag with serial $n"
     mkdir "$out/pulled"
-    (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:dev" >/dev/null)
-    [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail 'source:dev holds no source tree'
+    (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
+    [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail "source:$tag holds no source tree"
+    # The Pages site only ever serves a release that passed release-smoke, but source:dev moves before that test.
+    [[ -z "${FP_SERVED_SUITE:-}" ]] || cmp -s "$FP_SERVED_SUITE" "$out/pulled/site/suite.json" ||
+        fail "source:$tag is not the release that the Pages site serves, so it has not passed release-smoke. Nothing was signed"
     # The published release's own Registry, from its verified suite.json, signs and verifies the new index.
     arch=$(docker version --format '{{.Server.Arch}}')
-    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel development >/dev/null
+    bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel "$channel" >/dev/null
     registry_image=$(jq -er --arg arch "$arch" '.platforms[$arch].images.registry' "$out/pulled/site/suite.json")
     registry_image=$destination/${registry_image#"$official_registry/"}
     docker pull -q "$registry_image" >/dev/null
@@ -411,17 +441,117 @@ resign() {
     verify_index "$out/site/index.json" "$n"
     no_key_material "$out"
     printf '    serial %s -> %s\n' "$serial" "$n"
-    guard "$destination/source:dev.$n" none || fail "source:dev.$n already exists"
+    guard "$destination/source:$tag.$n" none || fail "source:$tag.$n already exists"
     chmod -R a+rX "$out/site"
     (cd "$out" && oras push "${destination_http[@]}" --artifact-type application/vnd.fuzzypeanut.source.v1 \
-        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: development release, not for production" \
-        "$destination/source:dev.$n" site >/dev/null)
-    digest=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:dev.$n" | jq -er .digest)
-    oras tag "${destination_http[@]}" "$destination/source:dev.$n" dev >/dev/null
-    check_pushed "$destination/source:dev" "$digest" "${destination_http[@]}"
+        --annotation "org.opencontainers.image.description=FuzzyPeanut source index: $(jq -er .notice "$official")" \
+        "$destination/source:$tag.$n" site >/dev/null)
+    digest=$(oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$tag.$n" | jq -er .digest)
+    oras tag "${destination_http[@]}" "$destination/source:$tag.$n" "$tag" >/dev/null
+    check_pushed "$destination/source:$tag" "$digest" "${destination_http[@]}"
+}
+
+# Whether DESTINATION has a source tree of the channel TAG (dev or stable). A registry that answers "denied" may only
+# have forgotten this caller, so that counts as absent only while the other channel is unreadable as well: nothing was
+# published yet.
+tree_exists() {
+    local tag=$1 other=dev
+    [[ "$tag" == stable ]] || other=stable
+    oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$tag" >/dev/null 2>"$out/tree.err" && return 0
+    [[ "$(cat "$out/tree.err")" =~ (not\ found|MANIFEST_UNKNOWN|NOT_FOUND|NAME_UNKNOWN|DENIED|denied) ]] ||
+        fail "$destination/source:$tag: $(cat "$out/tree.err")"
+    [[ "$(cat "$out/tree.err")" =~ (DENIED|denied) ]] || return 1
+    ! oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$other" >/dev/null 2>&1 ||
+        fail "$destination/source:$tag cannot be read, although source:$other can: $(cat "$out/tree.err")"
+    [[ "${FP_FIRST_PUBLICATION:-0}" == 1 ]] ||
+        fail "$destination/source cannot be read: $(cat "$out/tree.err"). Only if nothing was ever published there, set FP_FIRST_PUBLICATION=1"
+    return 1
+}
+# Copies the published tree of OFFICIAL's channel to TARGET, after checking it against the public keys in OFFICIAL.
+# An expired index passes with a warning: refusing it would keep the other channel from being deployed.
+fetch_tree() {
+    local official=$1 target=$2 channel tag=stable pulled site arch image file blob
+    channel=$(jq -er .channel "$official")
+    [[ "$channel" == stable ]] || tag=dev
+    pulled=$out/pulled-$tag site=$out/pulled-$tag/site
+    mounts+=(-v "$official:$official:ro")
+    mkdir "$pulled"
+    (cd "$pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
+    [[ -s "$site/index.json" && -s "$site/suite.json" ]] || fail "source:$tag holds no source tree"
+    py tools/distribution/release-keys.py pem "$official" >"$out/$tag.pem"
+    fingerprint=$(py tools/distribution/release-keys.py fingerprint "$official")
+    arch=$(docker version --format '{{.Server.Arch}}')
+    bash tools/installer/plan.sh "$site/suite.json" "$site/suite.sig" "$out/$tag.pem" "$arch" --channel "$channel" >/dev/null ||
+        fail "source:$tag: suite.json is not a signed $channel suite"
+    for file in fuzzypeanut-installer.tar.gz install.sh; do
+        [[ "$(digest_of "$site/$file")" == "$(jq -er --arg file "$file" '.installer[$file]' "$site/suite.json")" ]] ||
+            fail "source:$tag: suite.json does not name this $file"
+        verify_file "$out/$tag.pem" "$site/$file"
+    done
+    image=$(jq -er --arg arch "$arch" '.platforms[$arch].images.registry' "$site/suite.json")
+    registry_image=$destination/${image#"$official_registry/"}
+    docker pull -q "$registry_image" >/dev/null
+    registry_tool -v "$site/index.json:/index.json:ro" "$registry_image" verify-index /index.json "$fingerprint" --local >/dev/null ||
+        fail "source:$tag: the index does not verify with the committed index key"
+    [[ "$(jq -r .source.name "$site/index.json")" == "$(jq -er .source.name "$official")" ]] ||
+        fail "source:$tag holds the index of another source"
+    [[ "$(date -u -d "$(jq -er .source.expiresAt "$site/index.json")" +%s)" -gt "$(date +%s)" ]] ||
+        say "Warning: the $channel index has expired; re-sign it"
+    for file in "$site"/blobs/sha256/*; do
+        [[ "$(digest_of "$file")" == "sha256:${file##*/}" ]] || fail "source:$tag: blob ${file##*/} has another digest"
+    done
+    jq -er '.plugins[].versions[] | .manifest.digest, .frontend[].digest' "$site/index.json" >"$out/$tag.blobs"
+    while read -r blob; do
+        [[ -f "$site/blobs/sha256/${blob#sha256:}" ]] || fail "source:$tag lacks the listed blob $blob"
+    done <"$out/$tag.blobs"
+    mv "$site" "$target"
+}
+# published_trees DESTINATION OUT: what pages and last-stable need.
+published_trees() {
+    destination=$1
+    mkdir -p "$2"
+    out=$(realpath "$2")
+    mounts+=(-v "$out:$out")
+    destination_http=()
+    [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || destination_http=(--plain-http)
+}
+pages() {
+    [[ $# == 4 ]] || fail 'Usage: release.sh pages DESTINATION DEVELOPMENT STABLE OUT'
+    local development stable
+    development=$(realpath "$2") stable=$(realpath "$3")
+    [[ "$(jq -er .channel "$development") $(jq -er .channel "$stable")" == 'development stable' ]] ||
+        fail 'Name the development release description, then the stable one'
+    published_trees "$1" "$4"
+    [[ ! -e "$out/pages" ]] || fail "$out already holds a site"
+    mkdir "$out/pages"
+    tree_exists dev || fail "$destination has no development release"
+    fetch_tree "$development" "$out/pages/dev"
+    if tree_exists stable; then
+        fetch_tree "$stable" "$out/pages/stable"
+    else
+        say "There is no stable release at $destination yet; the site holds /dev/ alone"
+    fi
+    chmod -R a+rX "$out/pages"
+}
+
+last_stable() {
+    [[ $# == 3 ]] || fail 'Usage: release.sh last-stable DESTINATION STABLE OUT'
+    local stable
+    stable=$(realpath "$2")
+    [[ "$(jq -er .channel "$stable")" == stable ]] || fail 'Name the stable release description'
+    published_trees "$1" "$3"
+    [[ ! -e "$out/suite.json" && ! -e "$out/stable" ]] || fail "$out already holds a stable release"
+    if ! tree_exists stable; then
+        say "There is no stable release at $destination yet; nothing to compare the versions with"
+        return 0
+    fi
+    fetch_tree "$stable" "$out/stable"
+    cp "$out/stable/suite.json" "$out/suite.json"
+    say "The last stable release is $(jq -er .version "$out/suite.json")"
 }
 
 case "${1:-}" in
-    stage | publish | resign) command=$1; shift; "$command" "$@" ;;
-    *) sed -n '2,23p' "$0" >&2; exit 2 ;;
+    stage | publish | resign | pages) command=$1; shift; "$command" "$@" ;;
+    last-stable) shift; last_stable "$@" ;;
+    *) sed -n '2,/^# Environment: /p' "$0" | sed '$d' >&2; exit 2 ;;
 esac
