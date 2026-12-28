@@ -32,6 +32,8 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 browser_app_port=$FP_APP_PORT browser_admin_port=$FP_ADMIN_PORT
 # shellcheck source=tools/installer/tests/browser.sh
 source tools/installer/tests/browser.sh
+# shellcheck source=tools/installer/tests/withhold.sh
+source tools/installer/tests/withhold.sh
 browser() {
     local script=$1
     shift
@@ -121,7 +123,7 @@ sizes() {
     done
 }
 
-bash "$suite" install >"$evidence/install.log" 2>&1 || { tail -40 "$evidence/install.log" >&2; exit 1; }
+run_withheld "$work/install.out" bash "$suite" install >"$evidence/install.log" 2>&1 || { tail -40 "$evidence/install.log" >&2; exit 1; }
 forward
 if [[ ! -s "$work/members.json" ]]; then
     if [[ ! -s "$work/account.json" ]]; then

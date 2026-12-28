@@ -16,6 +16,7 @@
 | `kubernetes.sh` | The `FP_TARGET=helm` runtime: the suite chart, Secrets, operator Pods and node images, from a clone or a release |
 | `RELEASE`, `ARCHITECTURES` | Only in a release bundle: its version, whose presence makes `suite.sh` take the release path, and the platforms it was built for |
 | `tests/qualify.sh`, `tests/suite-browser.mjs` | Clean-host qualification run by `.github/workflows/installer.yml` |
+| `tests/withhold.sh`, `tests/withhold-test.sh` | Keeps the one-time invitation that `install` and `recover-administrator` end with out of public CI logs; its test runs in `installer.yml` `preflight` |
 | `tests/contacts-migration.sh`, `test-contacts-migration.py` | Contacts' import inputs without an installation (PRD 0055): file validation, the chart's policy, the saved setting, the network and the approval of new inputs, run by `installer.yml` `preflight` |
 | `tests/contacts-migration-update.sh` | The same on an installation, called by `tests/upgrade.sh` (Compose) and `tests/helm.sh`: refused and approved update, access on and off, restore and rollback |
 | `tests/release-smoke.sh`, `tests/serve-release.sh` | Release-installer qualification on Compose and, with `FP_TARGET=helm`, on Restricted K3s, run by `.github/workflows/release.yml` (`release-install`, `release-smoke`) |

@@ -37,6 +37,8 @@ measure() { printf 'MEASURE %s\n' "$*" | tee -a "$results"; }
 fail() { printf 'FAIL %s\n' "$*" | tee -a "$results" >&2; exit 1; }
 # shellcheck source=tools/installer/tests/browser.sh
 source tools/installer/tests/browser.sh
+# shellcheck source=tools/installer/tests/withhold.sh
+source tools/installer/tests/withhold.sh
 browser() {
     browser_run -e FP_APP_ORIGIN="https://fp-app.localhost:$app_port" -e FP_ADMIN_ORIGIN="https://fp-admin.localhost:$admin_port" \
         -e FP_ORGANIZATION=household -v "$work:/state" -v "$evidence:/evidence" \
@@ -79,7 +81,7 @@ sql() {
 }
 now() { date +%s.%N; }
 
-bash "$suite" install
+run_withheld "$work/install.out" bash "$suite" install
 forward
 install -m 0600 "$FP_HOME/runtime/credentials/enrollment-invitation" "$work/enrollment-invitation"
 browser enroll
