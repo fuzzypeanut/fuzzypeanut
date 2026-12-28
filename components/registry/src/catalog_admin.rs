@@ -30,6 +30,9 @@ struct InstallChange {
     frontend: bool,
     #[serde(default,skip_serializing_if="Option::is_none")]
     inputs: Option<Value>,
+    /// Enabling a plugin that an update replaced: the inputs its new release declares, as KIND:NAME, approved here.
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    approved_inputs: Option<Vec<String>>,
 }
 
 pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes: Bytes) -> Response {
@@ -53,6 +56,9 @@ pub async fn install_package(State(db): State<PgPool>, headers: HeaderMap, bytes
             || !matches!(change.architecture.as_str(),"amd64"|"arm64")
             || !uuid(&change.request_id) || !(0..9_007_199_254_740_991).contains(&change.generation)
             || change.grants.len()>512 || change.grants.iter().any(|grant| id(grant).is_err())
+            || change.approved_inputs.as_ref().is_some_and(|inputs| operation!="enable" || inputs.len()>512
+                || inputs.iter().any(|input| input.split_once(':').is_none_or(|(kind,name)|
+                    !matches!(kind,"egress" | "secret") || name.is_empty() || name.len()>128)))
         { return invalid(); }
     }
     let hash = digest(&SHA256,&bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect();

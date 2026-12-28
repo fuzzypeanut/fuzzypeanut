@@ -1672,7 +1672,7 @@ unapproved_notice() {
         done <"$home/.unapproved-inputs"
         printf '\nAn update never approves them by itself. To approve exactly these and update, run:\n\n  %s\n' "$command" >&2
     else
-        printf '\nRelease %s declares no new input. To update, run:\n\n  %s\n' "$1" "$command" >&2
+        printf '\nRelease %s needs no approval of a new input for the applications that run. Those that a disabled application declares are reviewed when an administrator enables it. To update, run:\n\n  %s\n' "$1" "$command" >&2
     fi
     rm -f "$home/.unapproved-inputs"
 }
