@@ -68,7 +68,7 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: {{ $service.memory }}
+              memory: {{ $service.memoryRequest | default $service.memory }}
             limits:
               cpu: {{ $service.cpu | quote }}
               memory: {{ $service.memory }}

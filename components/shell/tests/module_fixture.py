@@ -112,6 +112,12 @@ export async function mount(container, context) {
     const count = Number(sessionStorage.getItem('fixture.unmounts') ?? '0');
     sessionStorage.setItem('fixture.unmounts', String(count + 1));
     container.replaceChildren();
+    const draft = sessionStorage.getItem('fixture.draft');
+    if (draft === 'hangs') return new Promise(() => {});
+    if (draft === 'slow') return new Promise(resolve => setTimeout(() => {
+      sessionStorage.setItem('fixture.draft', 'stored');
+      resolve();
+    }, 400));
   }};
 }
 """

@@ -1,5 +1,7 @@
 # FuzzyPeanut v2 status
 
+Contacts PRD 0055 platform part: the installer can approve and open Contacts' direct imports (`contacts-migration`, `contacts-migration-access`), and `update` asks the operator to approve newly declared inputs ([provisional decision](docs/decisions.md#approval-of-newly-declared-inputs-on-update-provisional-2026-12-27)). No published Contacts release declares the inputs yet. `bash tools/installer/tests/contacts-migration.sh` and `bash tools/distribution/qualify-ci.sh unit registry` passed on AMD64. Qualification on complete Compose and Helm installations is open.
+
 PRD 0066 S-9 [member access history](contracts/settings/README.md#settings-diagnosis-history-0066-s-9) passed local Audit, SDK, signed Chromium and Compose and Helm settings policy checks. It is a proposed owner decision pending confirmation before release.
 
 PRD 0066 [integrated platform settings](contracts/settings/README.md#integrated-platform-checks) passed local AMD64 SDK qualification and signed Chromium checks for managed and personal settings. Standalone adoption, omission refusal and hosted qualification are still open.
@@ -261,8 +263,9 @@ grants, direct or through a live group, create, update and delete over CalDAV
 under the browser's privacy, attendee and reminder rules. Events stay under the
 calendar owner and Audit names the editor. The CI service suite now also runs
 the interchange, subscription and CalDAV modes, and passed
-([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)). Signing, owner-dev rollout and signed Compose and Restricted
-K3s qualification remain open; dev.13 stays the active signed release.
+([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/48507516997/job/149017066166)). Signed Compose and Restricted K3s
+qualification passed on 2026-12-28 ([record](docs/verification-prd-0061-application.md)).
+Owner-dev rollout remains open; dev.13 stays the active signed release.
 [Slice acceptance](https://github.com/fuzzypeanut/calendar/blob/main/prds/Done/0012-4-calendar-interoperate.md#shared-calendar-caldav-writes-slice)
 
 ### Native Presentations collaboration and Office interchange
