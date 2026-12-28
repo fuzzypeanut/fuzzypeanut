@@ -47,8 +47,21 @@
 //   reinstall_fresh  after the purge, Ledger is installed again from Available plugins and serves a fresh database
 import assert from 'node:assert/strict'
 import {createHash, createHmac, randomBytes, randomUUID} from 'node:crypto'
+import {writeSync} from 'node:fs'
 import {readFile, writeFile} from 'node:fs/promises'
+import {inspect} from 'node:util'
 import {chromium} from 'playwright-core'
+
+// CI logs are public. An uncaught error is printed without what the test typed (Playwright repeats it as fill("...")) and
+// without the invitation of an enrollment link. withhold-error-test.sh runs this block; both browser suites have it.
+process.on('uncaughtException', error => {
+  const text = inspect(error)
+    .replace(/fill\("[^\n]*/g, 'fill([withheld])')
+    .replace(/((?:#|%23)invitation(?:=|%3D))[^\s"'`<>)\]]+/gi, '$1[withheld]')
+  writeSync(2, text + '\n')
+  process.exit(1)
+})
+// End of the block.
 
 const origin = process.env.FP_APP_ORIGIN
 const admin = process.env.FP_ADMIN_ORIGIN
