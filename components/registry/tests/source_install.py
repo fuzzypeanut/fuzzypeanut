@@ -53,9 +53,10 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False):
+def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
+            key_id=KEY_ID):
     def mutate(manifest):
-        manifest["integrity"]["keyId"] = KEY_ID
+        manifest["integrity"]["keyId"] = key_id
         manifest["dependencies"] = list(dependencies)
         if provider:
             declaration = json.loads((s.FIXTURES / "provider-declaration.json").read_text()
@@ -576,15 +577,18 @@ try:
     # Issue #124: an uninstalled plugin is installed again from the Available view, after a retained uninstall (the
     # reinstall reattaches the data its provisioned database kept) and after a completed purge (a fresh installation).
     # The earlier intents stay as history. A confirmed purge still holds the plugin until its receipt is verified.
-    def uninstall(plugin, request):
+    def cleaned(plugin):
         # TEST ADAPTER (not the deployment controller): records that the controller removed the workload of every
-        # fence of the plugin on Compose, as it reports after a disablement, so that the retained uninstall completes.
+        # fence of the plugin on Compose, as it reports after a disablement.
         sql("INSERT INTO registry_execution_observation (organization,request_id,target,state) "
             "SELECT f.organization,f.request_id,'compose','cleaned' FROM registry_execution_fence f "
             "JOIN registry_intent i USING (organization,request_id) WHERE i.organization=%s AND i.plugin=%s "
             "ON CONFLICT (organization,request_id,target) DO UPDATE SET state='cleaned'", (ORG, plugin))
+
+    def uninstall(plugin, request, *options):
+        cleaned(plugin)
         generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
-        assert s.catalog("uninstall-retain", ORG, plugin, request, "compose", generation) == \
+        assert s.catalog("uninstall-retain", ORG, plugin, request, "compose", generation, *options) == \
             {"state": "uninstalled", "data": "retained"}
 
     def reinstall(refused=False):
@@ -790,10 +794,200 @@ try:
     assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
     print("PASS a refused refresh keeps the previous verified index and shows its code")
 
+    # PRD 0095 R-18: an administrator revoked the publisher key in the Shell because it was stolen. Every application it
+    # signed is withdrawn at once. The installer must still be able to replace them with packages signed with a new
+    # key, and the revoked key must stay revoked.
+    def operator_install(item, *options, error=None):
+        request = str(uuid.uuid4())
+        s.catalog("source-install", ORG, ACTOR, "fixture-install-admin", "default", request, SOURCE,
+                  item.manifest["id"], item.version, "amd64", *options, error=error)
+        if error:
+            return None
+        state = until(lambda: next((found for found in [s.catalog("source-install-status", ORG, request)]
+                                    if found["state"] in ("pending", "refused")), None), "the operator's installation")
+        assert state["state"] == "pending", state
+        activate(request)
+        return request
+
+    def change_trust(change):
+        generation, trust = sql("SELECT generation,trust FROM registry_authority")[0]
+        path = WORK / "trust.json"
+        path.write_text(json.dumps(change(trust)))
+        s.catalog("trust", generation, path)
+
+    def replacement(*plugins, error=None):
+        return s.catalog("replacement-plan", ORG, "compose", "amd64", *plugins, error=error)
+
+    new_key = Ed25519PrivateKey.generate()
+    needs_vault = [{"id": "org.example.vault", "range": ">=1.0.0 <2.0.0", "optional": False}]
+    vault = package("org.example.vault", "1.0.0")
+    vault_reader = package("org.example.vaultreader", "1.0.0", dependencies=needs_vault)
+    vault2 = package("org.example.vault", "1.0.1", key=new_key, key_id="org.example.install-key-2")
+    vault_reader2 = package("org.example.vaultreader", "1.0.1", dependencies=needs_vault, key=new_key,
+                            key_id="org.example.install-key-2")
+    write_index([vault, vault_reader, vault2, vault_reader2], serial=4)
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.vaultreader"), "the fourth index", timeout=240)
+    installed = {item.manifest["id"]: operator_install(item) for item in (vault, vault_reader)}
+    order = ["org.example.vaultreader", "org.example.vault"]
+    serving = replacement("org.example.vault")
+    assert [(item["pluginId"], item.get("withdrawn", False)) for item in serving["retire"]] == [(name, False) for name in order]
+    # An application that does not run for any other reason is still not replaced.
+    sql("UPDATE registry_execution_observation SET state='quarantined' WHERE organization=%s AND request_id=%s",
+        (ORG, installed["org.example.vault"]))
+    replacement("org.example.vault", error="ACTIVATION_REQUIRED")
+    sql("UPDATE registry_execution_observation SET state='running' WHERE organization=%s AND request_id=%s",
+        (ORG, installed["org.example.vault"]))
+
+    change_trust(lambda trust: dict(trust, **{KEY_ID: dict(trust[KEY_ID], status="revoked")}))
+    assert not any(executable(request) for request in installed.values()), "a revoked key withdraws what it signed"
+    change_trust(lambda trust: dict(trust, **{"org.example.install-key-2": s.trust_entry(new_key)}))
+    plan = replacement("org.example.vault")
+    assert plan["retire"] == [dict(item, withdrawn=True) for item in serving["retire"]], plan
+    grants = {item["pluginId"]: json.dumps(item["grants"]) for item in plan["retire"]}
+    revision = plan["generation"]
+    staged = {}
+    for item in (vault2, vault_reader2):
+        name, fetch = item.manifest["id"], str(uuid.uuid4())
+        s.catalog("source-fetch", SOURCE, name, item.version, "amd64", fetch)
+        staged[name] = s.wait_job(SOURCE, name, item.version, fetch)["candidate"]
+        s.catalog("check-replacement", ORG, name, staged[name], "amd64", revision)
+    # The withdrawn package itself is no replacement: the Registry refuses its key.
+    s.catalog("check-replacement", ORG, "org.example.vault", vault.candidate, "amd64", revision,
+              error="PUBLISHER_UNTRUSTED")
+    for name in order:
+        revision = s.catalog("revoke-approval", ORG, name, revision)["generation"]
+        uninstall(name, f"replace-{name}")
+    for item in (vault2, vault_reader2):
+        name = item.manifest["id"]
+        installed[name] = operator_install(item, "--replacement", staged[name], grants[name])
+    assert all(executable(request) for request in installed.values())
+    assert sql("SELECT trust->%s->>'status' FROM registry_authority", (KEY_ID,)) == [("revoked",)]
+    assert [(item["version"], item["withdrawn"]) for item in replacement("org.example.vault")["retire"]] == \
+        [("1.0.1", False)] * 2
+    print("PASS applications withdrawn by revoking their publisher key are replaced, consumers included, with packages "
+          "signed with a new key; the revoked key stays revoked, and an application that stopped for another reason is refused")
+
+    # PRD 0095 R-20: an update changes the version of applications that an administrator disabled, uninstalled or never
+    # installed. It must neither fail nor switch them on, and a disabled one must be enabled at the new release. That
+    # also holds in the emergency of R-18, when the publisher key of the earlier release was revoked after the disablement.
+    third_key = Ed25519PrivateKey.generate()
+    third = {"key": third_key, "key_id": "org.example.install-key-3"}
+    vault3 = package("org.example.vault", "1.0.2", **third)
+    vault_reader3 = package("org.example.vaultreader", "1.0.2", dependencies=needs_vault, secrets=["api-token"], **third)
+    vault_early = package("org.example.vault", "0.9.0", **third)
+    write_index([vault, vault_reader, vault2, vault_reader2, vault_early, vault3, vault_reader3], serial=5)
+    change_trust(lambda trust: dict(trust, **{"org.example.install-key-3": s.trust_entry(third_key)}))
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.vaultreader")["version"] == "1.0.2", "the fifth index", timeout=240)
+
+    def disable(name):
+        generation = sql("SELECT generation FROM registry_organization WHERE organization=%s", (ORG,))[0][0]
+        revision = s.catalog("revoke-approval", ORG, name, generation)["generation"]
+        cleaned(name)
+        return revision
+
+    def stage(item):
+        fetch = str(uuid.uuid4())
+        s.catalog("source-fetch", SOURCE, item.manifest["id"], item.version, "amd64", fetch)
+        return s.wait_job(SOURCE, item.manifest["id"], item.version, fetch)["candidate"]
+
+    def enabling(name):
+        status, view = post("catalog/install", {"operation": "enable"}, "catalog-install", ORG)
+        assert status == 200, view
+        return view["generation"], [item for item in view["packages"] if item["pluginId"] == name]
+
+    def enable(name, *approved):
+        generation, [item] = enabling(name)
+        request = str(uuid.uuid4())
+        change = {"candidate": item["candidate"], "architecture": "amd64", "generation": generation, "requestId": request,
+                  "grants": [permission["id"] for permission in item["permissions"]], "frontend": item["frontend"]}
+        if approved:
+            change["approvedInputs"] = list(approved)
+        reply = post("catalog/install", {"operation": "enable", "change": change}, "catalog-install", ORG)
+        return request, reply
+
+    reader_id, vault_id = order
+    revision = disable(reader_id)
+    ordinary = replacement(reader_id, vault_id, dependent, "org.example.never")
+    change_trust(lambda trust: dict(trust, **{"org.example.install-key-2":
+                                              dict(trust["org.example.install-key-2"], status="revoked")}))
+    assert enable(reader_id)[1] == (409, {"code": "PUBLISHER_UNTRUSTED"})
+    plan = replacement(reader_id, vault_id, dependent, "org.example.never")
+    assert [(item["pluginId"], item["withdrawn"]) for item in ordinary["retire"] + plan["retire"]] == \
+        [(vault_id, False), (vault_id, True)], plan
+    assert ordinary["disabled"] == plan["disabled"] and ordinary["absent"] == plan["absent"], (ordinary, plan)
+    assert plan["disabled"] == [{"pluginId": reader_id, "version": "1.0.1", "candidate": vault_reader2.candidate}], plan
+    assert (plan["absent"], plan["generation"]) == ([dependent, "org.example.never"], revision), plan
+    for item in (vault3, vault_reader3, vault_early):
+        assert stage(item) == item.candidate
+    assert s.catalog("check-replacement", ORG, vault_id, vault3.candidate, "amd64", revision) == \
+        {"candidate": vault3.candidate, "requires": [], "missing": []}
+    s.catalog("replace-disabled", ORG, vault_id, vault3.candidate, "amd64", error="DISABLE_REQUIRED")
+    s.catalog("replace-disabled", ORG, dependent, vault3.candidate, "amd64", error="OPERATION_UNKNOWN")
+    s.catalog("replace-disabled", ORG, reader_id, vault3.candidate, "amd64", error="CANDIDATE_UNKNOWN")
+    assert s.catalog("replace-disabled", ORG, reader_id, vault_reader3.candidate, "amd64") == \
+        {"candidate": vault_reader3.candidate}
+    # The disabled consumer requires the provider, which this update replaces.
+    grants = {item["pluginId"]: json.dumps(item["grants"]) for item in plan["retire"]}
+    revision = s.catalog("revoke-approval", ORG, vault_id, revision)["generation"]
+    s.catalog("uninstall-retain", ORG, vault_id, "update-vault", "compose", revision, error="DEPENDENCY_IN_USE")
+    uninstall(vault_id, "update-vault", "--replacing")
+    operator_install(vault3, "--replacement", vault3.candidate, grants[vault_id])
+    assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id)), \
+        "the update does not switch a disabled application on"
+    assert offer(reader_id)["disabled"] is True
+    [reviewed] = enabling(reader_id)[1]
+    assert (reviewed["version"], reviewed["newInputs"]) == \
+        ("1.0.2", [{"kind": "secret", "name": "api-token", "binding": "operator"}]), reviewed
+    # The new release's secret is approved by name, and only that. A refusal approves nothing.
+    for wrong in ([], ["secret:other"], ["egress:api-token"], ["secret:api-token", "egress:other"]):
+        assert enable(reader_id, *wrong)[1] == (409, {"code": "INPUTS_UNAPPROVED"}), wrong
+    assert enable(reader_id, "api-token")[1] == (400, {"code": "INVALID_REQUEST"})
+    assert not sql("SELECT 1 FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id))
+    request, reply = enable(reader_id, "secret:api-token")
+    assert reply == (200, {"requestId": request, "accepted": True}), reply
+    activate(request)
+    assert executable(request)
+    assert sql("SELECT candidate,inputs FROM registry_approval WHERE organization=%s AND plugin=%s", (ORG, reader_id)) == \
+        [(vault_reader3.candidate, {"egress": {}, "secrets": {"api-token": "operator"}})]
+    assert sql("SELECT snapshot->'inputs' FROM registry_intent WHERE organization=%s AND request_id=%s", (ORG, request)) == \
+        [({"egress": {}, "secrets": {"api-token": "operator"}},)]
+    print("PASS after the publisher key of a disabled application was revoked, an update replaces the provider that it "
+          "requires; the disabled application stays disabled and is enabled at the new release, signed with the new key, "
+          "once the administrator has approved the secret that this release declares for the first time; "
+          "an uninstalled one and one that was never installed are skipped")
+
+    # The other way round: with its required provider disabled, a consumer cannot be installed again.
+    revision = disable(vault_id)
+    assert s.catalog("check-replacement", ORG, reader_id, vault_reader3.candidate, "amd64", revision) == \
+        {"candidate": vault_reader3.candidate, "requires": [vault_id], "missing": [vault_id]}
+    s.catalog("replace-disabled", ORG, vault_id, vault_early.candidate, "amd64", error="INCOMPATIBLE_UPGRADE")
+    s.catalog("replace-disabled", ORG, vault_id, vault2.candidate, "amd64", error="PUBLISHER_UNTRUSTED")
+    disable(reader_id)
+    assert enable(reader_id)[1] == (409, {"code": "DEPENDENCY_MISSING"})
+    # Without a replacement, and after a later activation replaced the recorded one, enabling starts the last release.
+    # Its inputs were approved before, so none is new.
+    for name in (vault_id, reader_id):
+        assert enabling(name)[1][0]["newInputs"] == []
+        request, reply = enable(name)
+        assert reply == (200, {"requestId": request, "accepted": True}), reply
+        activate(request)
+        assert executable(request)
+    disable(reader_id)
+    assert [item["version"] for item in enabling(reader_id)[1]] == ["1.0.2"]
+    uninstall(reader_id, "remove-reader")
+    assert enabling(reader_id)[1] == [] and replacement(reader_id)["absent"] == [reader_id]
+    s.catalog("replace-disabled", ORG, reader_id, vault_reader3.candidate, "amd64", error="OPERATION_UNKNOWN")
+    print("PASS a consumer names the disabled provider it misses; an older or untrusted release never replaces a disabled "
+          "one; provider and consumer are enabled in order, and an uninstalled application is not enabled")
+
     # The runtime role reaches the new tables only through the functions.
     with connect(s.urls["runtime"]) as db:
         for table in ("registry_source_install", "registry_pending_input", "registry_source_manifest",
-                      "registry_source_refresh"):
+                      "registry_source_refresh", "registry_disabled_replacement"):
             try:
                 db.execute(f"SELECT 1 FROM {table}")
                 raise AssertionError(f"runtime role read {table}")

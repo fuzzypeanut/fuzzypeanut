@@ -407,24 +407,32 @@ release_py() {
         "$python_image" python -B /release.py "$@"
 }
 
-# The digest of the Registry trust file release_py trust writes (root-owned, so read in a container).
-trust_digest() {
-    docker run --rm --network none -v "$FP_SECRETS_DIR/operator:/operator:ro" "$python_image" \
-        sh -c 'sha256sum /operator/publisher-trust.json 2>/dev/null || true'
+# Brings the Registry's publisher trust to this release's committed keys in one of two steps, for update (PRD 0095
+# R-17): `add` trusts them beside the ones the installation trusts already, and `revoke`, once nothing runs that an
+# old key signed, revokes the ones this release no longer commits. Does nothing when the trust is already so.
+release_trust() {
+    local current next
+    current=$(registry trust-generation)
+    next=$(release_py "trust-$1" "$(jq -ce .trust <<<"$current")")
+    [[ "$(jq -cS . <<<"$next")" != "$(jq -cS .trust <<<"$current")" ]] || return 0
+    registry trust "$(jq -er .trustGeneration <<<"$current")" /bootstrap/publisher-trust.json >/dev/null
 }
 
 # Writes publisher-N.pem in DIRECTORY for every publisher key this installer commits, the signing key first: during a
-# rotation (R-11) a newer release may be signed by a key this installer trusts as an overlap key.
+# rotation (R-11) a newer release may be signed by a key this installer trusts as an overlap key. A key among REVOKED,
+# {KEY_ID: entry}, is left out: a stolen key must not vouch for an update (PRD 0095 R-18).
 release_pems() {
     docker run --rm --network none --user "$(id -u):$(id -g)" -v "$checkout/$official:/official.json:ro" -v "$1:/out" \
         "$python_image" python -B -c '
-import base64, json
-document = json.load(open("/official.json"))
+import base64, json, sys
+document, revoked = json.load(open("/official.json")), json.loads(sys.argv[1])
 for number, key in enumerate([document["publisher"], *document.get("overlapPublishers", [])]):
+    if key["keyId"] in revoked or key["publicKey"] in [entry["public_key"] for entry in revoked.values()]:
+        continue
     raw = base64.urlsafe_b64decode(key["publicKey"] + "=")
     body = base64.b64encode(bytes.fromhex("302a300506032b6570032100") + raw).decode()
     with open(f"/out/publisher-{number}.pem", "w") as output:
-        output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")'
+        output.write(f"-----BEGIN PUBLIC KEY-----\n{body}\n-----END PUBLIC KEY-----\n")' "$2"
 }
 
 # suite.sh mirror DIRECTORY [ARCH...]: this installer's release, complete for each ARCH (default all signed platforms), in DIRECTORY.
@@ -522,16 +530,18 @@ release_unpack() {
 }
 
 # suite.sh update on a release installation (R-8). Fetches suite.json and suite.sig of the release the tree offers
-# (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher key this installer
-# carries. An older release is refused, and the installed one is already up to date. If the offered release is this
-# installer's own, update installs it in place. Otherwise its installer bundle, which must have the digest the
-# verified suite.json names, is unpacked beside this installer in a directory named by its version, and that
-# installer continues the update. Everything that can refuse is checked before anything is unpacked or changed.
+# (FP_MIRROR, FP_RELEASE_URL or the official source) and verifies them with the publisher keys this installer
+# carries and the installation has not revoked. An older release is refused, and the installed one is already up to
+# date. If the offered release is this installer's own, update installs it in place. Otherwise its installer bundle,
+# which must have the digest the verified suite.json names, is unpacked beside this installer in a directory named by
+# its version, and that installer continues the update. Everything that can refuse is checked before anything is
+# unpacked or changed.
 release_update() {
-    local installed offered work name target key verified status
+    local installed offered work name target key verified status revoked
     [[ -f "$state/directory" || -f "$home/update-in-progress" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
     # An unfinished update is rolled back first, by whichever installer runs update.
     [[ ! -f "$home/update-in-progress" ]] || { update; return; }
+    refuse_unfinished_restore
     installed=$(cat "$home/tag")
     refuse_other_channel
     work=$(mktemp -d)
@@ -539,8 +549,12 @@ release_update() {
     trap "rm -rf -- '$work'" EXIT
     # The committed keys are checked first; then each, the signing key first, may verify the newer release (R-11).
     release_keys pem >/dev/null || fail 'This installer holds no publisher key. Nothing was changed.'
+    revoked=$(revoked_publishers) ||
+        fail 'The Registry cannot be asked which publisher keys were revoked. Start FuzzyPeanut, then run update again. Nothing was changed.'
     mkdir "$work/keys"
-    release_pems "$work/keys"
+    release_pems "$work/keys" "$revoked"
+    compgen -G "$work/keys/publisher-*.pem" >/dev/null ||
+        fail "Refused: every publisher key this installer trusts was revoked on this installation. Get install.sh of the newer release, check its publisher key and run it with update (docs/release-keys.md, Revoking the publisher key). Nothing was changed."
     for name in suite.json suite.sig; do
         tree_get "$name" "$work/$name" || fail "Could not fetch $name from $tree. Nothing was changed."
     done

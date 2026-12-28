@@ -61,6 +61,11 @@ now: $identity). Nothing was changed."
     read -r FP_KUBE_SERVER FP_KUBE_SYSTEM_UID <<<"$identity"
     [[ -n "$FP_KUBE_SERVER" && -n "$FP_KUBE_SYSTEM_UID" ]] || fail "Context $FP_KUBE_CONTEXT names no reachable cluster."
     FP_INSTALLATION=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+    # restore records the cluster only once it has accepted the backup.
+    [[ "$1" == restore ]] || record_cluster
+}
+record_cluster() {
+    [[ ! -f "$cluster_file" ]] || return 0
     install -d -m 700 "$home"
     printf 'FP_INSTALLATION=%q\nFP_KUBECONFIG=%q\nFP_KUBE_CONTEXT=%q\nFP_KUBE_SERVER=%q\nFP_KUBE_SYSTEM_UID=%q\n' \
         "$FP_INSTALLATION" "$FP_KUBECONFIG" "$FP_KUBE_CONTEXT" "$FP_KUBE_SERVER" "$FP_KUBE_SYSTEM_UID" >"$cluster_file.partial"
@@ -394,12 +399,28 @@ secure_sources() {
     stop_helper fp-sources
 }
 
+database_exists() {
+    local claims
+    claims=$(kubectl -n "$namespace" get persistentvolumeclaims -o name) || return 0
+    grep -qxF persistentvolumeclaim/data-postgres-0 <<<"$claims"
+}
+# Whether PostgreSQL is scaled up, ready or not. If that cannot be told, it counts as running, so that nobody stops it.
+database_running() {
+    local replicas
+    replicas=$(ns get statefulset postgres --ignore-not-found -o jsonpath='{.spec.replicas}' 2>/dev/null) || return 0
+    [[ "$replicas" == [1-9]* ]]
+}
+database_stop() { ns scale statefulset/postgres --replicas=0 >/dev/null; }
 database_up() {
-    if helm status fuzzypeanut -n "$namespace" >/dev/null 2>&1; then
+    local answer
+    if answer=$(helm status fuzzypeanut -n "$namespace" 2>&1 >/dev/null); then
         ns scale statefulset/postgres --replicas=1 >/dev/null
-    else
+    elif [[ "$answer" == *'release: not found'* ]]; then
         ensure_cluster
         release false
+    else
+        # On a running installation, release false would remove the platform.
+        fail "Helm cannot say whether the release fuzzypeanut exists: $answer"
     fi
     say "Waiting for the PostgreSQL StatefulSet" >&2
     ns rollout status statefulset/postgres --timeout=10m >/dev/null
@@ -450,7 +471,8 @@ start_platform() {
     for deployment in "${deployments[@]}"; do ns rollout status "deployment/$deployment" --timeout=10m >/dev/null; done
     platform_ready
 }
-# Identity and Authorization answer /health/ready from inside the platform namespace (suite.sh, ready_check).
+# Identity, Authorization and both sign-in services answer /health/ready from inside the platform namespace within
+# SECONDS (suite.sh, ready_check).
 platform_ready() {
     local spec pull=IfNotPresent
     sync_runtime operator
@@ -461,12 +483,12 @@ platform_ready() {
     fi
     spec=$(jq -cn --arg image "docker.io/library/$python_image" --arg pull "$pull" \
         --arg script "$ready_check" --argjson base "$pod_security" \
-        --argjson security "$container_security" '$base + {
+        --argjson security "$container_security" --arg seconds "${1:-180}" '$base + {
         containers: [{name: "ready", image: $image, imagePullPolicy: $pull, securityContext: $security,
-            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", "identity", "authorization"],
+            command: ["python", "-B", "-c", $script, "/bootstrap/ca.crt", $seconds, "identity", "authorization", $ARGS.positional[]],
             volumeMounts: [{name: "bootstrap", mountPath: "/bootstrap", readOnly: true}]}],
-        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}')
-    run_pod "$spec" >/dev/null || fail 'Identity or Authorization did not become ready. See suite.sh status.'
+        volumes: [{name: "bootstrap", secret: {secretName: "operator-runtime", defaultMode: 288}}]}' --args -- "${auth_services[@]}")
+    run_pod "$spec" >/dev/null || fail 'Identity, Authorization or a sign-in service is not ready. See suite.sh status.'
 }
 # Stops every writer, keeping every object and claim: the controllers first, so that none restarts an application,
 # then the applications, then the platform, object storage and PostgreSQL.
@@ -653,6 +675,10 @@ dump_database() { ns exec -i statefulset/postgres -- bash -c "$dump_script" bash
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
+}
+query_registry() {
+    ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
 }
 # The helper, and with it the snapshot, stays from the first archive to the second (start_controllers removes it).
 archive_objects() {

@@ -93,6 +93,15 @@ throwaway local registries:
 placeholders until the owner's keys exist; a publish refuses them. The fifth column of `images.tsv` is each image's
 base version, released as `<base>-dev.N` with N the workflow's run number.
 
+After a stable release, raise the base versions above it before the next development release (PRD 0095 R-3). With
+`FP_STABLE_SUITE`, `release.sh stage` refuses a release that is not newer. Raise the ranges in the packages too. The
+Registry matches a prerelease only if the range names the same `X.Y.Z`, so after stable `1.0.0`:
+
+| Field | Range for the base `1.0.1` | Why |
+| --- | --- | --- |
+| A required dependency, such as Calendar's on Contacts | `>=1.0.1-dev.1 <2.0.0` | `>=1.0.0-dev.1 <2.0.0` refuses `1.0.1-dev.N`. |
+| `upgrade.from` | `>=1.0.0-dev.1 <=1.0.1-dev.N`, N of this build or, for a stable release, of its candidate | It names both prereleases and accepts `1.0.0`. |
+
 Contacts, Files, Mail and Calendar are built from their own repositories (PRD 0052 R-6). `build-image.sh`,
 `build-frontend.sh` and `release.sh stage` fetch the commit pinned in `compat/suite.json`
 (`tools/installer/components.sh`). They build that commit with the repository's own Dockerfiles in place of its
