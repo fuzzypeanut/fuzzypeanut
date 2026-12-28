@@ -14,7 +14,7 @@ PRDs 0001–0005, architecture and security contracts, verification records and 
 
 - Manual screen-reader verification is mandatory for release. Preserve keyboard, responsive widths, typography and zoom, theme, density, forced colors, reduced motion and broader accessibility requirements plus automated regressions.
 - Qualify native ARM64, complete deployment resource evidence, production failure and recovery, downstream Gateway/Shell/cache/subscription revocation, and the full production deployment and security gates on the applicable Compose and Helm targets.
-- Retain production vulnerability remediation and digest-scoped security obligations. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
+- Retain production vulnerability remediation and digest-scoped security obligations. The [register](../../docs/infrastructure-findings.md) lists the open findings of the infrastructure images by digest, and CI refuses unlisted ones; accepting any needs the owner. Keep the fixture-projected workload credential limitation explicit and qualify supported provisioning before production release.
 
 ## Third-party notices and license bundles (owner direction, 2026-12-08)
 
