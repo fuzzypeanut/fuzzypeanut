@@ -6,6 +6,7 @@ on:
       - '.github/workflows/container-candidates.yml'
       - 'tools/distribution/**'
       - 'components/shell/notices.mjs'
+      - 'components/shell/licenses/**'
       - 'compat/suite.json'
 concurrency:
   group: container-candidates-${{ github.ref }}
