@@ -585,7 +585,7 @@ fn approval_inputs(manifest: &Value, command: &Value) -> Option<Value> {
 }
 
 /// The intent plan of a staged source installation, built like the Shell install's from the current state.
-fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
+fn plan(org: &str, request: &str, state: &Value, selections: &catalog::Selections) -> Result<Value> {
     let manifest = state["manifest"].clone();
     let trust = state["trust"].clone();
     let (Some(plugin), Some(candidate), Some(arch)) =
@@ -607,7 +607,7 @@ fn plan(org: &str, request: &str, state: &Value) -> Result<Value> {
     let (Some(generation), Some(trust_generation)) = (state["generation"].as_i64(), state["trustGeneration"].as_i64())
         else { return Err("CATALOG_UNAVAILABLE") };
     catalog::install_plan(org, request, plugin, candidate, arch, generation + 1, trust_generation, manifest,
-        state["workloads"].clone(), approval, trust, active)
+        state["workloads"].clone(), approval, trust, active, selections)
 }
 
 async fn refuse_install(db: &PgPool, org: &str, request: &str, code: &str) {
@@ -628,7 +628,8 @@ async fn continue_install(db: &PgPool, org: &str, request: &str) {
             Some(code) => return refuse_install(db, org, request, code).await,
             None => {}
         }
-        let plan = match plan(org, request, &state) {
+        let Ok(selections) = catalog::provider_selections(db, org).await else { return };
+        let plan = match plan(org, request, &state, &selections) {
             Ok(plan) => plan,
             Err("CATALOG_UNAVAILABLE") => return,
             Err(code) => return refuse_install(db, org, request, code).await,

@@ -36,6 +36,7 @@
   import Plugins from './Plugins.svelte'
   import Publishers from './Publishers.svelte'
   import Sources from './Sources.svelte'
+  import CapabilityProviders from './CapabilityProviders.svelte'
   import Available from './Available.svelte'
   import PluginConfiguration from './PluginConfiguration.svelte'
   import PersonalApplication from './PersonalApplication.svelte'
@@ -60,7 +61,7 @@
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
   type Theme = 'system' | 'light' | 'dark'
-  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'accounts' | 'account' | 'components' | 'audit'
+  type View = 'workspace' | 'overview' | 'serverSettings' | 'members' | 'organization' | 'groups' | 'permissions' | 'access' | 'plugins' | 'available' | 'sources' | 'publishers' | 'providers' | 'accounts' | 'account' | 'components' | 'audit'
   let session = $state<Session>()
   let enrolling = $state(false)
   // An invitation link (#invitation=CODE) opens enrollment with its code; the fragment never reaches a server.
@@ -897,6 +898,7 @@
             {/if}
             <NavItem label="Sources" icon="applications" active={view === 'sources'} onclick={() => view = 'sources'} />
             <NavItem label="Publishers" icon="applications" active={view === 'publishers'} onclick={() => view = 'publishers'} />
+            <NavItem label="Capability providers" icon="applications" active={view === 'providers'} onclick={() => view = 'providers'} />
           {/if}
         {:else}
           {#snippet applicationLink(application: ApplicationSummary)}
@@ -1132,6 +1134,8 @@
       {#key organization}<Sources {organization} />{/key}
     {:else if view === 'publishers' && methods?.pluginAdministration}
       {#key organization}<Publishers {organization} />{/key}
+    {:else if view === 'providers' && methods?.pluginAdministration}
+      {#key organization}<CapabilityProviders {organization} />{/key}
     {:else if view === 'accounts' && methods?.accountAdministration}
       <Accounts enrollmentAvailable={!!methods.invitations} resetAvailable={!!methods.localEnrollment}
         roleAdministrationAvailable={methods.accountRoleAdministration} providerStepUp={methods.administratorStepUp === 'provider'} />

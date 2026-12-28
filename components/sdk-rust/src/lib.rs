@@ -110,6 +110,16 @@ pub fn is_canonical_api_path(path: &str) -> bool {
         && !raw.contains('%') && !raw[1..].split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+/// The address of a capability's current provider, which the platform resolves on every request.
+pub fn capability_path(capability: &str, major: u32, suffix: &str) -> Result<String, Error> {
+    let words = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let path = format!("/api/v1/capabilities/{capability}/v{major}{suffix}");
+    if capability.len() > 128 || !capability.contains(['.', '-']) || !capability.split(['.', '-']).all(words)
+        || major == 0 || !(suffix.is_empty() || suffix.starts_with('/')) || !is_canonical_api_path(&path)
+    { return Err(Error::Path); }
+    Ok(path)
+}
+
 pub struct Client {
     origin: Url,
     transport: reqwest::Client,
@@ -185,10 +195,14 @@ impl Client {
     }
 }
 
+/// Return a unique effective status, or None for missing or conflicting reports.
+pub fn capability_availability(name: &str, effective: &[CapabilityStatus]) -> Option<CapabilityAvailability> {
+    let mut matching = effective.iter().filter(|item| item.capability == name);
+    let first = matching.next()?.availability;
+    matching.all(|item| item.availability == first).then_some(first)
+}
+
 /// Optional contributions require a current available decision for each capability.
 pub fn allows_optional_contribution(required: &[&str], effective: &[CapabilityStatus]) -> bool {
-    required.iter().all(|name| {
-        let mut matching = effective.iter().filter(|item| item.capability == *name).peekable();
-        matching.peek().is_some() && matching.all(|item| item.availability == CapabilityAvailability::Available)
-    })
+    required.iter().all(|name| capability_availability(name, effective) == Some(CapabilityAvailability::Available))
 }

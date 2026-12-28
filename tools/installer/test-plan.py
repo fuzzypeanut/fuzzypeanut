@@ -84,6 +84,50 @@ class SuitePlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve({**self.suite, "platforms": invalid}, "amd64")
 
+    def stable(self):
+        digest = "sha256:" + "b" * 64
+        return {**self.suite, "version": "1.0.0", "channel": "stable", "revision": "c" * 40,
+                "installer": {"fuzzypeanut-installer.tar.gz": digest, "install.sh": digest},
+                "candidate": {"version": "0.1.0-dev.7", "digest": digest},
+                "platforms": {"amd64": self.suite["platforms"]["amd64"]}}
+
+    def test_stable_release_is_amd64_only_and_names_its_candidate(self):
+        # PRD 0095 A-3.
+        stable = self.stable()
+        self.assertEqual(resolve(stable, "amd64", "stable")["suite"], "1.0.0")
+        with self.assertRaisesRegex(ValueError, "only Linux AMD64 .*ARM64 is not supported yet"):
+            resolve(stable, "arm64")
+        for version in ("1.0.0-dev.1", "1.0.0-rc.1", "1.0.0+build", "0.9.0", "1.0", "01.0.0"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                resolve({**stable, "version": version}, "amd64")
+        digest = stable["candidate"]["digest"]
+        for candidate in (None, {}, {"version": "1.0.0", "digest": digest}, {"version": "0.1.0-dev.7", "digest": "latest"}):
+            with self.subTest(candidate=candidate), self.assertRaises(ValueError):
+                resolve({**stable, "candidate": candidate}, "amd64")
+        with self.assertRaises(ValueError):
+            resolve({key: value for key, value in stable.items() if key != "candidate"}, "amd64")
+        with self.assertRaises(ValueError):
+            resolve({**stable, "platforms": self.suite["platforms"]}, "amd64")
+
+    def test_each_channel_refuses_the_other(self):
+        stable = self.stable()
+        development = {key: value for key, value in stable.items() if key != "candidate"}
+        development.update(channel="development", version="0.1.0-dev.7")
+        self.assertEqual(resolve(development, "amd64", "development")["suite"], "0.1.0-dev.7")
+        with self.assertRaisesRegex(ValueError, "development release, not for production; a stable release was expected"):
+            resolve(development, "amd64", "stable")
+        with self.assertRaisesRegex(ValueError, "stable release; a development release was expected"):
+            resolve(stable, "amd64", "development")
+        # Renaming the channel alone does not carry a release over.
+        for suite in ({**development, "channel": "stable"}, {**stable, "channel": "development"},
+                      {**development, "candidate": stable["candidate"]}, {**development, "version": "1.0.0"},
+                      {**development, "channel": ["stable"]}):
+            with self.assertRaises(ValueError):
+                resolve(suite, "amd64")
+        for channel in ("development", "stable"):
+            with self.assertRaisesRegex(ValueError, "without a known channel"):
+                resolve(self.suite, "amd64", channel)
+
     def test_tag_rejected(self):
         self.suite["platforms"]["amd64"]["images"]["shell"] = "ghcr.io/fuzzypeanut/shell:latest"
         with self.assertRaises(ValueError):

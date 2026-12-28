@@ -6,6 +6,12 @@ on:
       - '.github/workflows/installer.yml'
       - 'tools/installer/**'
       - 'tools/distribution/release.sh'
+      # The release channels (PRD 0095).
+      - 'tools/distribution/assemble-suite.py'
+      - 'tools/distribution/release-image.py'
+      - 'tools/distribution/release-keys.py'
+      - 'tools/distribution/oci.sh'
+      - 'tools/distribution/tests/channels.py'
       # The pinned suite manifest of the applications built from their own repositories (PRD 0052 R-6).
       - 'compat/suite.json'
       - 'components/deploy/owner-dev-secrets.py'
@@ -53,6 +59,13 @@ jobs:
             --mount "type=bind,source=$PWD/tools/installer,target=/installer,readonly" \
             python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
             python -B /installer/test-plan.py
+          # PRD 0095: each release channel refuses the other's suite, index and keys, and an AMD64 release another host.
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+            python -B /repo/tools/distribution/tests/channels.py
+          bash tools/installer/tests/release-channel.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \
@@ -505,5 +518,61 @@ jobs:
         if: always()
         with:
           name: helm-oidc-evidence-${{ matrix.runner }}
+          path: ${{ runner.temp }}/evidence
+          retention-days: 14
+  helm-replicas:
+    # PRD 0061 and PRD 0006 AR-4: revocation, operator recovery and replica loss with three replicas of every platform
+    # service on a disposable Restricted K3s node.
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]  # fuzzypeanut/fuzzypeanut#246, until stable 1.0
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare this ephemeral runner like a fresh Docker host with kubectl and Helm
+        run: |
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1; then
+            if sudo test -f /etc/docker/daemon.json; then sudo cat /etc/docker/daemon.json; else echo '{}'; fi |
+              jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/fp-daemon.json"
+            sudo install -m 0644 "$RUNNER_TEMP/fp-daemon.json" /etc/docker/daemon.json
+            sudo systemctl restart docker
+          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          kubectl version --client
+          helm version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite-images-${{ matrix.runner }}
+          path: ${{ runner.temp }}/suite-images
+      - name: Load the shared suite images
+        run: |
+          set -o pipefail
+          zstd -dc "$RUNNER_TEMP/suite-images/images.tar.zst" | docker load -q
+          rm "$RUNNER_TEMP/suite-images/images.tar.zst"
+      - name: Build the browser test image
+        run: docker build -q -t fp-ci-browser:local -f components/shell/tests/Dockerfile components/shell
+      - name: Measure recovery and revocation on every replica
+        env:
+          FP_HOME: ${{ runner.temp }}/fuzzypeanut
+          FP_EVIDENCE: ${{ runner.temp }}/evidence
+          FP_TEST_BROWSER_IMAGE: fp-ci-browser:local
+          FP_TEST_WHEELS: ${{ runner.temp }}/wheels
+          FP_CARGO_JOBS: '4'
+        run: |
+          mkdir "$FP_TEST_WHEELS"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/identity/tests:/tests:ro" \
+            -v "$FP_TEST_WHEELS:/wheels" "$(sed -n 's/^python_image=//p' tools/installer/suite.sh)" \
+            python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+            --require-hashes -r /tests/requirements.lock --dest /wheels
+          bash tools/installer/tests/replicas.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: helm-replicas-evidence-${{ matrix.runner }}
           path: ${{ runner.temp }}/evidence
           retention-days: 14
