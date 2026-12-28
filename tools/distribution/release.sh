@@ -26,8 +26,8 @@ umask 022
 cd "$(dirname "$0")/../.."
 repo=$PWD
 python_image=python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
-# ORAS 1.4.0 (multi-architecture index).
-oras_image=ghcr.io/oras-project/oras@sha256:5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013
+# ORAS 1.5.0 (multi-architecture index).
+oras_image=ghcr.io/oras-project/oras@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
 staging=${FP_STAGING:-localhost:5000/fuzzypeanut}
 official_registry=ghcr.io/fuzzypeanut
 # Install order of suite.sh: capability providers before their consumers.
@@ -37,6 +37,8 @@ trivy_type=application/vnd.fuzzypeanut.trivy.v1+json
 mounts=(-v "$repo:$repo:ro")
 # shellcheck source=tools/installer/components.sh
 source tools/installer/components.sh
+# shellcheck source=tools/distribution/oci.sh
+source tools/distribution/oci.sh
 
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -180,6 +182,8 @@ stage() {
     done
     for app in "${apps[@]}"; do
         [[ -s "$artifacts/amd64/$app.main.js" ]] || fail "$app: missing AMD64 frontend"
+        module_notices check "$artifacts/amd64/$app.notices.tar" "$artifacts/amd64/$app.main.js" ||
+            fail "$app: the frontend does not carry its license notices"
         if (( ${#architectures[@]} > 1 )); then
             cmp -s "$artifacts/amd64/$app.main.js" "$artifacts/arm64/$app.main.js" ||
                 fail "$app: the AMD64 and ARM64 frontend builds differ"
@@ -365,7 +369,7 @@ publish() {
     [[ "${FP_PLAIN_HTTP:-0}" != 1 ]] || to=(--to-plain-http)
     for entry in "${pending[@]}"; do
         read -r name tag digest <<<"$entry"
-        oras cp -r --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
+        oras cp --include-referrers --from-plain-http "${to[@]}" "$staging/$name:$tag" "$destination/$name:$tag" >/dev/null
         printf '    %s/%s:%s %s\n' "$destination" "$name" "$tag" "$digest"
     done
     tag=$(awk '$1 == "source" { print $2 }' "$out/images.txt")

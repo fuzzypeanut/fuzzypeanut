@@ -212,6 +212,7 @@ esbuild	0.28.1	MIT	dev-only	calendar,contacts-starter,files,mail,shell
 esm-env	1.2.2	MIT	runtime	calendar,contacts-starter,documents,files,shell
 esrap	2.4.2	MIT	runtime	calendar,contacts-starter,documents,files,shell
 estree-walker	3.0.3	MIT	dev-only	documents,presentations,spreadsheets
+events	3.3.0	MIT	runtime	spreadsheets
 exceljs	4.4.0	MIT	runtime	spreadsheets
 expect-type	1.4.0	Apache-2.0	dev-only	documents,presentations,spreadsheets
 fast-csv	4.3.6	MIT	runtime	spreadsheets
