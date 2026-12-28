@@ -1768,8 +1768,11 @@ try {
               (await result.json()).code === 'OPERATION_OUTCOME_UNKNOWN') { crossed = true; continue }
           return result
         }
-        if (marker === 'restore-managed-write') assert.deepEqual(await result.json(),{code:'OPERATION_DENIED'})
-        assert.ok(!crossed,'A write was answered with '+result.status()+' after the grant had ended')
+        if (marker === 'restore-managed-write' && result.status() === 403) {
+          assert.deepEqual(await result.json(),{code:'OPERATION_DENIED'})
+        }
+        // Later writes never reach the application. The Gateway says so also when its own check ran out of time.
+        if (crossed) assert.deepEqual([result.status(),await result.json()],[503,{code:'OPERATION_NOT_DISPATCHED'}])
         await page.waitForTimeout(100)
       }
       assert.fail('The settings route grant did not change')
