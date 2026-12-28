@@ -429,10 +429,53 @@ export async function audit() {
   async function part(application, run) {
     try { await run() } catch (error) { problems.push({application, view: 'preparation', error: String(error?.stack ?? error).slice(0, 1500)}) }
   }
-  return {visit, watch, finish, setTheme, part}
+  return {visit, watch, finish, setTheme, part, result: {findings, problems}}
+}
+
+// A page with one defect per rule. The checks must report every one of them before their silence about the suite counts.
+export async function selfTest(browser) {
+  const defects = ['color-contrast', 'target-size', 'reflow-page', 'reflow-clipped', 'keyboard-unreachable', 'keyboard-trap', 'keyboard-escape',
+    'focus-visible', 'focus-obscured', 'forced-colors-focus', 'forced-colors-opt-out', 'reduced-motion', 'dialog-open',
+    'dialog-initial-focus', 'dialog-trap', 'dialog-close', 'dialog-return']
+  const document = `<!doctype html><html lang="en" data-theme="light"><title>Defects</title><style>
+    .plain:focus-visible { outline: none } .shadow:focus-visible { outline: none; box-shadow: 0 0 0 3px blue }
+    .tiny { width: 10px; height: 10px; padding: 0 } .modal { position: fixed; inset: 200px }</style>
+    <div role="group" aria-label="Workspace appearance"><label>Theme <select onchange="document.documentElement.dataset.theme = value">
+      <option>light</option><option>dark</option></select></label></div>
+    <main><h1>Defects</h1><p style="color: #aaa">Pale text</p><button class="tiny" aria-label="One"></button><button class="tiny" aria-label="Two"></button>
+    <button class="plain">No focus ring</button><button class="shadow">Shadow only</button><button style="forced-color-adjust: none">Own colors</button>
+    <button style="transition: transform 1s">Moves</button><button onfocus="after.focus()">Skipped</button><button id="after">After</button>
+    <textarea aria-label="Trap" onkeydown="if (event.key === 'Tab') event.preventDefault()"></textarea>
+    <textarea aria-label="Escape" onkeydown="if (event.key === 'Escape') this.free = true; if (event.key === 'Tab' && !this.free) event.preventDefault()"></textarea>
+    <div style="position: relative"><button>Covered</button><div style="position: absolute; inset: -9px; background: silver"></div></div>
+    <button style="margin-left: 500px">Far</button>
+    <button id="mouse" onkeydown="event.preventDefault()" onclick="loose.hidden = false">Loose</button>
+    <button id="native" onclick="lost.showModal()">Lost</button>
+    <div id="loose" class="modal" role="dialog" aria-modal="true" aria-label="Loose dialog" hidden><button>Inside</button></div>
+    <dialog id="lost" aria-label="Lost dialog" onclose="setTimeout(() => document.activeElement.blur())"><button>Inside</button></dialog></main>`
+  const context = await browser.newContext({viewport: wide, reducedMotion: 'reduce'})
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const open = target => target.setContent(document)
+    await open(page)
+    const {visit, result} = await audit()
+    await visit(page, 'Self test', [
+      {view: 'page', open},
+      {view: 'loose', open, opener: target => target.locator('#mouse'), dialog: target => target.locator('#loose')},
+      {view: 'lost', open, opener: target => target.locator('#native'), dialog: target => target.locator('#lost')},
+    ])
+    const found = new Set(result.findings.map(item => item.rule))
+    assert.deepEqual(result.problems, [])
+    assert.deepEqual(defects.filter(rule => !found.has(rule)), [], 'the checks missed defects made for them')
+  } finally {
+    await context.close()
+  }
 }
 
 export async function accessibility({browser, context, tab, signIn, api, origin, admin, organization, pass}) {
+  await selfTest(browser)
+  pass('the accessibility checks reported every defect of their test page')
   const {visit, watch, finish, setTheme, part} = await audit()
 
   // ---- Seeded data. Fixed names, so that findings do not depend on the run. ----
