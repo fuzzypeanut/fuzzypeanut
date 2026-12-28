@@ -1800,7 +1800,9 @@ try {
   } else if (['replaced', 'disable', 'enable'].includes(phase)) {
     // replaced does both: a replacement without an install receipt can serve until its first
     // disablement. The controller then misses cleanup and activation stalls.
-    const [name, plugin, path] = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    const app = apps.find(([, id]) => id === 'org.fuzzypeanut.' + process.argv[3])
+    assert.ok(app, `${phase} needs the short name of an application, not ${process.argv[3]}`)
+    const [name, plugin, path] = app
     const status = async () => {
       const response = await context.request.get(origin + '/api/v1/plugins/' + plugin + path,
         {headers: {Origin: origin, 'X-FP-Organization': organization}})
