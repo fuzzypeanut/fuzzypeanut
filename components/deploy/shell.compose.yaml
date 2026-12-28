@@ -6,7 +6,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: 64
-    mem_limit: 64m
+    # The Gateway can hold 24 uploads of 4 MiB for minutes, next to open downloads.
+    mem_limit: 256m
     cpus: 1
     restart: unless-stopped
     environment:

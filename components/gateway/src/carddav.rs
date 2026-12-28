@@ -1,5 +1,5 @@
 use super::*;
-use axum::extract::State;
+use axum::{body::to_bytes, extract::State};
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -304,12 +304,6 @@ impl Admission {
     }
 }
 
-/// The account of a delegated proof that Identity has just issued over its authenticated connection.
-fn account(proof: &str) -> Option<Uuid> {
-    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(proof.split('.').nth(1)?).ok()?).ok()?;
-    Uuid::parse_str(claims["sub"].as_str()?).ok()
-}
-
 /// The device's body for the provider. It fails, and sets STALLED, when the device sends nothing for IDLE_LIMIT. Time
 /// in which the provider does not take data does not count.
 fn upload(body: Body, stalled: Arc<AtomicBool>) -> reqwest::Body {
@@ -445,7 +439,7 @@ pub(crate) async fn forward(State(app): State<Arc<App>>, request: Request) -> Re
         let confirmed = Confirmation::new(Instant::now());
         let admitted = timeout(CHECK_TIMEOUT, admit(&app, dav, id, &password, None)).await.map_err(|_| UNAVAILABLE)??;
         let Some(Admitted { proof, workload, namespace, admission, binding }) = admitted else { return Ok(authenticate(dav)) };
-        let slots = app.streams.open(id, account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
+        let slots = app.streams.open(Some(id), account(&proof).ok_or(UNAVAILABLE)?, &admission.access.org)?;
         drop(permit);
         let outbound = outbound(&workload, &parts, dav, &format!("{namespace}/{suffix}"), &proof)?;
         let body = (parts.headers.contains_key(header::CONTENT_LENGTH) || parts.headers.contains_key(header::TRANSFER_ENCODING))
@@ -614,17 +608,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_stalled_upload_loses_its_slots_and_a_slow_one_does_not() {
-        let streams = Arc::new(Streams::new());
-        let (device, account) = (Uuid::new_v4(), Uuid::new_v4());
+        let streams = Arc::new(Streams::new(WEBDAV));
+        let (device, account) = (Some(Uuid::new_v4()), Uuid::new_v4());
         let slots = streams.open(device, account, "one").unwrap();
         let started = Instant::now();
         let stalled = tokio::spawn(async move { let _slots = slots; uploaded(1, true).await });
         tokio::time::sleep(IDLE_LIMIT).await;
-        assert_eq!(streams.all.available_permits(), STREAMS - 1);
-        assert!(streams.open(Uuid::new_v4(), Uuid::new_v4(), "two").is_ok());
+        assert_eq!(streams.all.available_permits(), WEBDAV.all - 1);
+        assert!(streams.open(Some(Uuid::new_v4()), Uuid::new_v4(), "two").is_ok());
         assert_eq!(stalled.await.unwrap(), Err(StatusCode::REQUEST_TIMEOUT));
         assert!((IDLE_LIMIT * 5 / 3..IDLE_LIMIT * 2).contains(&started.elapsed()), "{:?}", started.elapsed());
-        assert_eq!(streams.all.available_permits(), STREAMS);
+        assert_eq!(streams.all.available_permits(), WEBDAV.all);
         // Much longer than the limit in all, but never without data for that long.
         assert_eq!(uploaded(6, false).await, Ok("6144".into()));
     }

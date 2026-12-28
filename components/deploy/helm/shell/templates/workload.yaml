@@ -50,7 +50,8 @@ spec:
             httpGet: {path: /, port: https, scheme: HTTPS}
           resources:
             requests: {cpu: 20m, memory: 16Mi}
-            limits: {cpu: "1", memory: 64Mi}
+            # The Gateway can hold 24 uploads of 4 MiB for minutes, next to open downloads.
+            limits: {cpu: "1", memory: 256Mi}
           volumeMounts:
             - {name: runtime, mountPath: /run/fp, readOnly: true}
             - {name: frontend, mountPath: /var/lib/fp/frontend, readOnly: true}
