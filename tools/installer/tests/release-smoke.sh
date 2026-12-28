@@ -187,10 +187,22 @@ done
 while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
+# The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
+# key, R-11), each active for org.fuzzypeanut.
+trusts_keys_of() {
+    local committed trusted
+    committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
+        "$1/tools/installer/official-release.json")
+    trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
+        jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
+    [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
+        { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
+}
 # The release can commit several keys (R-11). All that the installation trusts belong to the official publisher.
 publishers=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '[.[].publisher] | unique[]')
 [[ "$publishers" == org.fuzzypeanut ]] ||
     { echo "the installation trusts keys of other publishers than org.fuzzypeanut: $publishers" >&2; exit 1; }
+trusts_keys_of "$installer"
 
 # A tag can move between verification and Compose startup. Check both the requested
 # reference and the actual image of each service, including both sign-in endpoints.
@@ -314,17 +326,6 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
         while read -r app pinned; do
             [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
         done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
-    }
-    # The Registry trust file holds exactly INSTALLER's committed publisher keys (the signing key and any overlap
-    # key, R-11), each active for org.fuzzypeanut.
-    trusts_keys_of() {
-        local committed trusted
-        committed=$(jq -c '[.publisher, (.overlapPublishers // [])[]] | map({(.keyId): .publicKey}) | add' \
-            "$1/tools/installer/official-release.json")
-        trusted=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" |
-            jq -c 'with_entries(select(.value.status == "active" and .value.namespace == "org.fuzzypeanut")) | map_values(.public_key)')
-        [[ "$(jq -S . <<<"$committed")" == "$(jq -S . <<<"$trusted")" ]] ||
-            { echo "the trusted publisher keys $trusted are not $committed" >&2; exit 1; }
     }
     # SUITE's update against TREE is refused with EXPECTED and changes nothing.
     update_refused() {
