@@ -448,6 +448,21 @@ try:
     print("PASS a plugin needing a database and an administrator secret is approved with its inputs; only the "
           "admitted controller holding the fence takes the sealed value, and delivery deletes it")
 
+    # Review the very same staged and signed packages as admitted candidates in a second fixture
+    # organization, before any approval. Their available-source and admitted summaries must agree.
+    review_org = "org-review"
+    s.catalog("controller-key", "admit-admin", "fixture-install-admin", review_org, "default", WORK / "admin.pub")
+    for candidate in (notes.candidate, heavy.candidate):
+        sql("INSERT INTO registry_admission(organization,candidate,architecture,actor) VALUES (%s,%s,'amd64',%s)",
+            (review_org, candidate, ACTOR))
+    status, admitted = post("catalog/install", {}, "catalog-install", review_org)
+    assert status == 200 and admitted["installations"] == [], admitted
+    assert {pkg["candidate"]: pkg["providers"] for pkg in admitted["packages"]} == {
+        notes.candidate: summary["providers"], heavy.candidate: ledger["providers"]}
+    status, unrelated = post("catalog/install", {"operation":"upgrade"}, "catalog-install", review_org)
+    assert status == 200 and unrelated["packages"] == [], unrelated
+    print("PASS signed provider declarations match across release reviews and stay scoped to eligible packages")
+
     # Owner decision 2026-12-12: advancing the organization generation carries the intents of every plugin whose
     # approval did not change. The upgrade of Notes stays executable after Ledger's install advanced the generation;
     # Notes 1.0.0, whose own approval the upgrade replaced, stays fenced.

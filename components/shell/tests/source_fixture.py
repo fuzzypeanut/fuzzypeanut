@@ -137,6 +137,16 @@ def prepare(folder, admin, registry_url, sources_root):
     write([first, provider, forged], 1)
     admin("registry", "third", "catalog", "source", "add", SOURCE, f"file://{directory}/", fingerprint)
 
+    def prepare_admission():
+        # Supply the same publisher-signed fixture through the operator's staged artifact path.
+        for name, data in provider.blobs.items():
+            staged = folder / "source-blobs" / name
+            if staged.exists():
+                assert staged.read_bytes() == data
+            else:
+                staged.write_bytes(data)
+        Path("/fixture-ready/provider-manifest.json").write_text(json.dumps(provider.manifest))
+
     def publish_second():
         write([first, second, provider, forged], 2, revoked={"1.0.0"})
         # Harness marker: move the hourly refresh limit back instead of waiting an hour.
@@ -163,4 +173,4 @@ def prepare(folder, admin, registry_url, sources_root):
                 (SELECT count(*) FROM registry_fetch_job), (SELECT count(*) FROM registry_candidate
                 WHERE plugin LIKE 'org.example.notes%%')""").fetchone()
 
-    return publish_second, activate, unstaged
+    return publish_second, activate, unstaged, prepare_admission

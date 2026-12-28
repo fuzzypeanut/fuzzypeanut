@@ -41,7 +41,7 @@ services:
       mailnet: {aliases: [mail]}
   # Disposable self-hosted S3-compatible storage (test-only), reachable solely on Files' approved egress network.
   storage:
-    image: versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    image: versity/versitygw@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
     user: "999:999"
     read_only: true
     cap_drop: [ALL]

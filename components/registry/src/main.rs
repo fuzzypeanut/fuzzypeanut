@@ -4,6 +4,7 @@ mod artifact;
 mod audit;
 mod catalog;
 mod catalog_admin;
+mod provider_admin;
 mod purge;
 mod handoff;
 mod dependency;

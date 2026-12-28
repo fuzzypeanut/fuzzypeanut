@@ -1182,6 +1182,10 @@ paths:
                         publisher: {type: string}
                         version: {type: string}
                         activeVersion: {type: [string, 'null']}
+                        providers:
+                          type: array
+                          description: Signed declarations and offered versions for this exact candidate and architecture.
+                          items: {$ref: '#/components/schemas/ProviderReview'}
                         architecture: {enum: [amd64, arm64]}
                         permissions:
                           type: array
@@ -1548,6 +1552,61 @@ paths:
                 name: {type: string, maxLength: 63}
                 fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses: *source_change_responses
+  /api/v1/admin/capability-providers:
+    get:
+      operationId: readCapabilityProviders
+      security: [{platformSession: []}]
+      description: Lists the organization's managed capabilities, each with the active releases that offer it, their signed limits and last connection test, the selected provider, the approved consumers and what each currently gets, and the latest 20 changes. Requires platform.providers.manage, which no other permission implies.
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+      responses:
+        '200':
+          description: Capability providers and their revision
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CapabilityProviderAdministration'}
+        '401': {description: Browser session required}
+        '403': {description: platform.providers.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '503': {description: Catalog authority unavailable}
+    put:
+      operationId: changeCapabilityProvider
+      security: [{platformSession: []}]
+      description: 'Tests the connection to a provider, selects the provider of a capability for this organization, or resets the capability to the package that owns it. A test connects to the workload and verifies its identity; it calls no provider operation. A selection needs a passed test of the same release within the last hour, a compatible version for every approved consumer, organization scope and configuration-only migration on both sides. It names that release: after an upgrade or rollback of the provider the capability is unavailable until the current release is tested and selected. A reset needs no test; the approved release of the owning package must meet the version and migration conditions. Consumers are neither changed nor reactivated. Every change is audited.'
+      parameters:
+        - $ref: '#/components/parameters/Organization'
+        - {name: If-Match, in: header, required: true, schema: {type: string, pattern: '^"[0-9]+"$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, capability]
+              properties:
+                operation: {enum: [test, select, reset]}
+                capability: {type: string, maxLength: 128}
+                pluginId: {type: string, maxLength: 128, description: Required for test and select}
+                candidate: {type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The reviewed release. Required for test and select}
+      responses:
+        '200':
+          description: Committed revision, or the original revision on exact replay. Read the outcome of a test from the list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revision]
+                properties:
+                  revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+        '400': {description: Invalid command}
+        '401': {description: Browser session required}
+        '403': {description: platform.providers.manage or Registry admission required}
+        '404': {description: Unavailable on this origin}
+        '409': {description: 'STALE_GENERATION, IDEMPOTENCY_CONFLICT, PROVIDER_UNAVAILABLE, PROVIDER_UNCHANGED, PROVIDER_IN_USE, CONSUMER_INCOMPATIBLE, SCOPE_UNSUPPORTED, STATEFUL_MIGRATION_REQUIRED or TEST_REQUIRED'}
+        '428': {description: Expected revision required}
+        '503': {description: Catalog authority unavailable}
   /api/v1/admin/publishers:
     get:
       operationId: readPublisherTrust
@@ -1752,25 +1811,8 @@ paths:
                         description: {type: [string, 'null']}
                   providers:
                     type: array
-                    description: Signed provider declarations with the offered capability versions. Review does not select or activate a provider.
-                    items:
-                      type: object
-                      required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]
-                      properties:
-                        id: {type: string}
-                        capability: {type: string}
-                        version: {type: string}
-                        contractRange: {type: string}
-                        service: {type: string}
-                        configurationSchema: {$ref: '#/components/schemas/ProviderContract'}
-                        supportedFeatures: {type: array, items: {type: string}}
-                        unsupportedFeatures: {type: array, items: {type: string}}
-                        permissions: {type: array, items: {type: string}}
-                        scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
-                        deploymentTargets: {type: array, items: {enum: [compose, helm]}}
-                        migration: {enum: [configuration-only, stateful]}
-                        exportContract: {$ref: '#/components/schemas/ProviderContract'}
-                        importContract: {$ref: '#/components/schemas/ProviderContract'}
+                    description: Review does not select or activate a provider.
+                    items: {$ref: '#/components/schemas/ProviderReview'}
                   frontend: {type: boolean}
                   routes:
                     type: array
@@ -2837,6 +2879,94 @@ components:
       in: cookie
       name: __Host-fp_session
   schemas:
+    ProviderReview:
+      type: object
+      required: [id, capability, version, contractRange, service, configurationSchema, supportedFeatures, unsupportedFeatures, permissions, scopes, deploymentTargets, migration]
+      properties:
+        id: {type: string}
+        capability: {type: string}
+        implements: {type: string, description: Capability of another package this offer claims to implement}
+        version: {type: string}
+        contractRange: {type: string}
+        service: {type: string}
+        configurationSchema: {$ref: '#/components/schemas/ProviderContract'}
+        supportedFeatures: {type: array, items: {type: string}}
+        unsupportedFeatures: {type: array, items: {type: string}}
+        permissions: {type: array, items: {type: string}}
+        scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
+        deploymentTargets: {type: array, items: {enum: [compose, helm]}}
+        migration: {enum: [configuration-only, stateful]}
+        exportContract: {$ref: '#/components/schemas/ProviderContract'}
+        importContract: {$ref: '#/components/schemas/ProviderContract'}
+    CapabilityProviderAdministration:
+      type: object
+      required: [revision, capabilities, history]
+      properties:
+        revision: {type: integer, minimum: 0, maximum: 9007199254740991}
+        capabilities:
+          type: array
+          items:
+            type: object
+            required: [capability, selected, providers, consumers]
+            properties:
+              capability: {type: string}
+              selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability.'}
+              providers: {type: array, items: {$ref: '#/components/schemas/CapabilityProvider'}}
+              consumers: {type: array, items: {$ref: '#/components/schemas/CapabilityConsumer'}}
+        history: {type: array, items: {$ref: '#/components/schemas/CapabilityProviderChange'}}
+    CapabilityProvider:
+      type: object
+      required: [pluginId, candidate, name, packageVersion, version, path, native, active, configurable, declaration, test]
+      properties:
+        pluginId: {type: string}
+        candidate: {type: string}
+        name: {type: string}
+        packageVersion: {type: string}
+        version: {type: string, description: Offered capability version}
+        path: {type: string, description: Route prefix of the offer}
+        native: {type: boolean, description: Whether the package owns the capability ID}
+        active: {type: boolean, description: Whether this provider currently binds}
+        configurable: {type: boolean, description: Whether the package has a native settings route in the workspace}
+        declaration:
+          description: Signed limits. Null when the package declares none.
+          type: [object, 'null']
+          required: [id, contractRange, supportedFeatures, unsupportedFeatures, scopes, deploymentTargets, migration]
+          properties:
+            id: {type: string}
+            contractRange: {type: string}
+            supportedFeatures: {type: array, items: {type: string}}
+            unsupportedFeatures: {type: array, items: {type: string}}
+            scopes: {type: array, items: {enum: [installation, organization, namespace, integration]}}
+            deploymentTargets: {type: array, items: {enum: [compose, helm]}}
+            migration: {enum: [configuration-only, stateful]}
+        test:
+          description: The latest connection test. Null when never tested.
+          type: [object, 'null']
+          required: [code, testedAt, current]
+          properties:
+            code: {enum: [ROUTE_UNAVAILABLE, WORKLOAD_UNAVAILABLE, null], description: Null when the test passed}
+            testedAt: {type: string, format: date-time}
+            current: {type: boolean, description: Whether it tested this release within the last hour}
+    CapabilityConsumer:
+      type: object
+      required: [pluginId, name, range, required, status]
+      properties:
+        pluginId: {type: string}
+        name: {type: string}
+        range: {type: string}
+        required: {type: boolean}
+        status: {enum: [available, unavailable, incompatible, ambiguous, inactive]}
+    CapabilityProviderChange:
+      type: object
+      required: [operation, capability, pluginId, previous, code, actorId, occurredAt]
+      properties:
+        operation: {enum: [test, select, reset]}
+        capability: {type: string}
+        pluginId: {type: [string, 'null']}
+        previous: {type: [string, 'null'], description: Plugin ID selected before the change}
+        code: {type: [string, 'null']}
+        actorId: {type: string, format: uuid}
+        occurredAt: {type: string, format: date-time}
     ProviderContract:
       type: object
       required: [path, digest]
