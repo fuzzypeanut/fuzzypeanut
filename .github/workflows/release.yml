@@ -14,6 +14,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      first_publication:
+        description: Only for the very first release, while GHCR has no package yet
+        type: boolean
+        default: false
   schedule:
     - cron: '23 5 * * 1'
   pull_request:
@@ -540,7 +545,10 @@ jobs:
           printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       # PRD 0095 R-2, R-3: a development release must be newer than the last stable one. An unreadable or unverified
       # stable release stops the publication; before the first one there is nothing to compare.
+      # GHCR answers "denied" both for a package that does not exist and for one it hides, so the first run says that it is.
       - name: Read the last stable release
+        env:
+          FP_FIRST_PUBLICATION: ${{ inputs.first_publication && '1' || '0' }}
         run: |
           bash tools/distribution/release.sh last-stable ghcr.io/fuzzypeanut tools/installer/official-release-stable.json \
             "$RUNNER_TEMP/last-stable"
@@ -601,9 +609,15 @@ jobs:
         run: |
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >>"$GITHUB_ENV"
           printf '%s' "$TOKEN" | DOCKER_CONFIG=$RUNNER_TEMP/docker-config docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      # Pages deploys this tree without another release-smoke, so it must be the release that passed one and is served.
+      - name: Read the served release
+        run: |
+          curl --proto '=https' --max-redirs 0 -fsS -o "$RUNNER_TEMP/served-suite.json" \
+            https://fuzzypeanut.github.io/fuzzypeanut/dev/suite.json
       - name: Re-sign the published index
         env:
           FP_RELEASE_KEYS: ${{ runner.temp }}/keys
+          FP_SERVED_SUITE: ${{ runner.temp }}/served-suite.json
         run: bash tools/distribution/release.sh resign ghcr.io/fuzzypeanut "$GITHUB_RUN_NUMBER" tools/installer/official-release.json "$RUNNER_TEMP/release"
       # Development releases live below /dev/ of the Pages site and stable ones below /stable/ (PRD 0095 R-4). A
       # deployment replaces the whole site, so it holds both published trees, each verified again (R-6).

@@ -63,8 +63,8 @@ Before you start:
 - **Do not merge anything else** between the start of the first publish and its Pages deployment. Every merge starts a further release that waits for its own review.
 - **Approve within 7 days**; after that the build artifacts are gone and a new run is needed.
 - **While you stay a required reviewer, the weekly re-signing (Monday 05:23 UTC) waits for your review too.** The index expires 30 days after it was signed, and new installations are then refused.
-- **Do not approve a re-signing before the `release-smoke` jobs of the latest published release are green.** `publish` moves `source:dev` before the smoke test, and a re-signing deploys that tree to Pages without one. For the same reason, stay a required reviewer until the workflow prevents this.
-- **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`.
+- **A re-signing cannot serve an untested release.** `publish` moves `source:dev` before the smoke test, so the re-signing compares it with the release that Pages serves, and fails if they differ. Then repair or re-run the `release-smoke` jobs of the latest published release; the index that Pages serves stays valid until its 30 days are over.
+- **Reject unwanted runs promptly.** A release run that waits for your review blocks every other release run on `main`, the weekly re-signing included, because they share the concurrency group `release`. They must: signed out of order, an index could go back to an older serial, which installations refuse. A later merge can replace a waiting re-signing. That is harmless once you approve its release, which signs a new index.
 - **Find the run you started** with `gh run list --workflow release.yml --branch main --event workflow_dispatch --limit 1 --repo fuzzypeanut/fuzzypeanut --json databaseId,number,status,createdAt`, and check its creation time: straight after the start, the list can still show an older run.
 - **Which packages are still private?** `bash tools/distribution/check-public.sh N`, with N the number of the Release run, asks GHCR without a credential and links each package's settings. A public package cannot be made private again.
 
@@ -117,7 +117,7 @@ Before you start:
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [ ] Start the first publish with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`, then approve it: open that run in Actions and choose Review deployments. Only this first run needs the option, because GHCR answers "denied" for a package that does not exist yet. Without it `publish` stops before it signs anything. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
 - [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.

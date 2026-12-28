@@ -15,7 +15,8 @@
 #   resign DESTINATION N OFFICIAL OUT
 #       Re-sign DESTINATION's current source index of OFFICIAL's channel (source:dev or source:stable) with serial N
 #       and a new expiry, without rebuilding, and push it as source:dev.N or source:stable.N; OUT/site is the new
-#       tree. Needs only the index key, which cannot sign a package or a suite (PRD 0095 R-10).
+#       tree. Needs only the index key, which cannot sign a package or a suite (PRD 0095 R-10). With FP_SERVED_SUITE, the
+#       suite.json that the Pages site serves, it refuses any other release: one that has not passed release-smoke.
 #   pages DESTINATION DEVELOPMENT STABLE OUT
 #       Assemble the whole Pages site from DESTINATION's published trees: OUT/pages/dev from source:dev and
 #       OUT/pages/stable from source:stable, each verified against its release description (DEVELOPMENT, STABLE). A
@@ -419,6 +420,9 @@ resign() {
     mkdir "$out/pulled"
     (cd "$out/pulled" && oras pull "${destination_http[@]}" "$destination/source:$tag" >/dev/null)
     [[ -s "$out/pulled/site/index.json" && -s "$out/pulled/site/suite.json" ]] || fail "source:$tag holds no source tree"
+    # The Pages site only ever serves a release that passed release-smoke, but source:dev moves before that test.
+    [[ -z "${FP_SERVED_SUITE:-}" ]] || cmp -s "$FP_SERVED_SUITE" "$out/pulled/site/suite.json" ||
+        fail "source:$tag is not the release that the Pages site serves, so it has not passed release-smoke. Nothing was signed"
     # The published release's own Registry, from its verified suite.json, signs and verifies the new index.
     arch=$(docker version --format '{{.Server.Arch}}')
     bash tools/installer/plan.sh "$out/pulled/site/suite.json" "$out/pulled/site/suite.sig" "$out/publisher.pem" "$arch" --channel "$channel" >/dev/null
@@ -455,6 +459,8 @@ tree_exists() {
     [[ "$(cat "$out/tree.err")" =~ (DENIED|denied) ]] || return 1
     ! oras manifest fetch "${destination_http[@]}" --descriptor "$destination/source:$other" >/dev/null 2>&1 ||
         fail "$destination/source:$tag cannot be read, although source:$other can: $(cat "$out/tree.err")"
+    [[ "${FP_FIRST_PUBLICATION:-0}" == 1 ]] ||
+        fail "$destination/source cannot be read: $(cat "$out/tree.err"). Only if nothing was ever published there, set FP_FIRST_PUBLICATION=1"
     return 1
 }
 # Copies the published tree of OFFICIAL's channel to TARGET, after checking it against the public keys in OFFICIAL.

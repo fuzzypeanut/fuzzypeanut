@@ -16,7 +16,7 @@ work=$(mktemp -d)
 chmod 0755 "$work"
 server=fp-pages-test-$$
 pushed=
-trap 'docker rm -f "$server" >/dev/null 2>&1 || true
+trap 'docker rm -f "$server" "$server-denying" >/dev/null 2>&1 || true
     [[ -z "$pushed" ]] || docker image rm "$pushed" >/dev/null 2>&1 || true
     rm -rf -- "$work"' EXIT
 pass() { printf 'PASS %s\n' "$*"; }
@@ -135,6 +135,36 @@ pass 'after it, every deployment holds /dev/ and /stable/, byte for byte as publ
 last_stable || { cat "$work/log" >&2; exit 1; }
 cmp "$work/stable/site/suite.json" "$work/last$n/suite.json"
 pass 'last-stable finds no suite before the first stable release, and its verified suite.json after it'
+
+# GHCR answers DENIED for a package that does not exist and for one that it hides. That is no first publication.
+denying=$server-denying
+docker run -d --name "$denying" -p 127.0.0.1::8000 "$python_image" python -c '
+import http.server
+class Denied(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"{\"errors\":[{\"code\":\"DENIED\",\"message\":\"requested access to the resource is denied\"}]}"
+        # As GHCR: the token for the repository is refused.
+        token = self.path.startswith("/token")
+        self.send_response(403 if token else 401)
+        if not token:
+            self.send_header("WWW-Authenticate", "Bearer realm=\"http://%s/token\",service=\"test\"" % self.headers["Host"])
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(body)
+    do_HEAD = do_GET
+http.server.HTTPServer(("", 8000), Denied).serve_forever()' >/dev/null
+denied=$(docker port "$denying" 8000/tcp | head -1 | sed 's/^127\.0\.0\.1:/localhost:/')/fuzzypeanut
+for _ in $(seq 1 30); do [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://${denied%/*}/v2/")" == 401 ]] && break; sleep 1; done
+published=$destination destination=$denied status=0
+last_stable || status=$?
+[[ $status != 0 ]] && grep -q 'Only if nothing was ever published there' "$work/log" && [[ ! -e "$work/last$n/suite.json" ]] ||
+    { cat "$work/log" >&2; echo 'FAIL denied answers were taken for a first publication' >&2; exit 1; }
+FP_FIRST_PUBLICATION=1 last_stable || { cat "$work/log" >&2; echo 'FAIL the first publication was refused' >&2; exit 1; }
+[[ ! -e "$work/last$n/suite.json" ]]
+destination=$published
+pass 'a registry that denies both trees stops last-stable, unless the run says that it is the first publication'
 
 # Each case changes the published stable tree, which must stop the deployment, and puts it back.
 cp -r "$work/stable/site" "$work/good"
