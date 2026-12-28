@@ -16,7 +16,9 @@
 #   FP_TEST_SERVERS      containers serving the tree (and the stand-in registry), stopped before the mirror leg
 #   FP_TEST_BROWSER_IMAGE, FP_HOME (disposable), FP_EVIDENCE
 # Needs passwordless sudo for iptables; with helm, kubectl on the PATH.
-set -euo pipefail
+set -Eeuo pipefail
+# Names the check that ended the run: most are bare tests, which fail without a message.
+trap 'printf "FAIL release-smoke.sh line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 harness=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 url=${FP_RELEASE_URL:?Set FP_RELEASE_URL to the served release tree}
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -185,7 +187,10 @@ done
 while read -r app pinned; do
     [[ "$(cat "$FP_HOME/state/active/$app")" == "$pinned" ]] || { echo "$app is not $pinned" >&2; exit 1; }
 done < <(jq -r '.activation[] | "\(.application) \(.version)"' "$plan")
-[[ "$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '.[] | .publisher')" == org.fuzzypeanut ]]
+# The release can commit several keys (R-11). All that the installation trusts belong to the official publisher.
+publishers=$(sudo cat "$FP_HOME/runtime/operator/publisher-trust.json" | jq -r '[.[].publisher] | unique[]')
+[[ "$publishers" == org.fuzzypeanut ]] ||
+    { echo "the installation trusts keys of other publishers than org.fuzzypeanut: $publishers" >&2; exit 1; }
 
 # A tag can move between verification and Compose startup. Check both the requested
 # reference and the actual image of each service, including both sign-in endpoints.
