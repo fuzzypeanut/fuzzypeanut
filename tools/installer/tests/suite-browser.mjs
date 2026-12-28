@@ -40,8 +40,8 @@
 //           installed again from Available plugins and serves with the same database and data, then uninstalled again
 //   reinstall_purge  the administrator confirms the purge of Ledger's retained data (the data owner then deletes it
 //           and the caller delivers the signed receipt)
-//   inheritance  PRD 0066 S-13: saves a server theme and Calendar's server working hours, and records what the preview
-//           for a new organization lists (/state/inheritance.json)
+//   inheritance  PRD 0066 S-13: saves a server theme and a server page setup for Documents, and records what the
+//           preview for a new organization lists (/state/inheritance.json)
 //   second_organization  after second-organization.sh created it with the operator command: it uses exactly what the
 //           preview listed, and nothing stored or effective changed in the first organization
 //   reinstall_fresh  after the purge, Ledger is installed again from Available plugins and serves a fresh database
@@ -1837,8 +1837,9 @@ try {
     const login = await context.request.post(admin + '/api/v1/auth/local/login', {headers: {Origin: admin},
       data: {login: account.login, password: account.password, code: await freshCode(account.key)}})
     assert.equal(login.status(), 200, await login.text())
-    const calendar = 'org.fuzzypeanut.calendar'
-    const hours = calendar + '.working-hours'
+    const documents = 'org.fuzzypeanut.documents'
+    const setup = documents + '.page-setup'
+    const layout = 'legal portrait 48 48 48 48 #ffffff'
     const read = async (base, path, organizationId = organization) => {
       const response = await context.request.get(base + path, {headers: {'X-FP-Organization': organizationId, Origin: base}})
       assert.equal(response.status(), 200, `${path} ${organizationId}: ${response.status()} ${await response.text()}`)
@@ -1847,11 +1848,11 @@ try {
     const change = (path, data, headers = {}) => context.request.put(admin + path, {data,
       headers: {'X-FP-Organization': organization, Origin: admin, ...headers}})
     const themePath = '/api/v1/admin/server-appearance'
-    const calendarPath = '/api/v1/admin/application-settings/server/' + calendar
+    const documentsPath = '/api/v1/admin/application-settings/server/' + documents
     const effectivePath = '/api/v1/session/organization-appearance'
     // Everything that creating an organization must leave alone.
-    const current = async () => ({theme: await read(admin, themePath), calendar: (await read(admin, calendarPath)).snapshot,
-      effectiveTheme: await read(origin, effectivePath), effectiveCalendar: await api('GET', calendar, '/settings/effective')})
+    const current = async () => ({theme: await read(admin, themePath), documents: (await read(admin, documentsPath)).snapshot,
+      effectiveTheme: await read(origin, effectivePath), effectiveDocuments: await api('GET', documents, '/settings/effective')})
     await tab.goto(admin)
     const nav = tab.getByRole('navigation', {name: 'Workspace'})
     await nav.getByRole('button', {name: 'Server settings', exact: true}).click()
@@ -1861,20 +1862,20 @@ try {
       const {revision} = await read(admin, themePath)
       const theme = await change(themePath, appearance, {'If-Match': `"${revision}"`, 'Idempotency-Key': randomUUID()})
       assert.equal(theme.status(), 200, await theme.text())
-      const {snapshot} = await read(admin, calendarPath)
-      const saved = await change(calendarPath, {revision: snapshot.revision, requestId: randomUUID(),
-        values: {[hours]: {value: '08:00-16:00', locked: true}}})
+      const {snapshot} = await read(admin, documentsPath)
+      const saved = await change(documentsPath, {revision: snapshot.revision, requestId: randomUUID(),
+        values: {[setup]: {value: layout, locked: true}}})
       assert.equal(saved.status(), 200, await saved.text())
       assert.equal(await nav.getByRole('button', {name: 'Organization settings', exact: true}).count(), 0)
       await tab.getByRole('button', {name: 'Preview inherited settings'}).click()
       const preview = tab.getByRole('dialog', {name: 'Defaults for a new organization'})
       await preview.getByText('Inherited theme · Serif', {exact: true}).waitFor()
-      await preview.getByText('08:00-16:00 · Locked', {exact: true}).waitFor()
+      await preview.getByText(layout + ' · Locked', {exact: true}).waitFor()
       assert.equal(await preview.getByRole('definition').count(), 1, 'the preview lists a value that no server level stores')
       const state = await current()
-      assert.equal(state.effectiveCalendar.values[hours].value, '08:00-16:00')
+      assert.equal(state.effectiveDocuments.values[setup].value, layout)
       await writeFile('/state/inheritance.json', JSON.stringify({appearance, state}), {mode: 0o600})
-      pass('the preview lists the saved server theme and Calendar working hours for a new organization')
+      pass('the preview lists the saved server theme and default page setup of Documents for a new organization')
     } else {
       const {appearance, state} = JSON.parse(await readFile('/state/inheritance.json', 'utf8'))
       const created = process.env.FP_SECOND_ORGANIZATION

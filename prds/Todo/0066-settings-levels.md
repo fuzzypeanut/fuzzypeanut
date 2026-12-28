@@ -141,7 +141,7 @@ State of the main branches on 2026-12-28, with Files 0068 ([Files #26](https://g
 | S-10 | Core settings and the open personal editor within 5 seconds. Calendar, Contacts, Files and the Office editors time the next request, and Files a running cleanup pass | Mail |
 | S-11 | Gateway and Authorization scoping. Contacts, Documents and Files keep one account's settings apart in two organizations. Calendar, Spreadsheets and Presentations serve one organization for each deployment, refuse any other, and are tested with two deployments on one database | Mail |
 | S-12 | Rust, TypeScript and Python SDKs, shared vectors, and an example in all three templates | None |
-| S-13 | One organization, then two, with the inherited values listed first. The installed test creates the second organization with the operator command and compares its preview with the Shell's | The first run of that installed test, once the suite pins an application that declares settings |
+| S-13 | One organization, then two, with the inherited values listed first. The installed test creates the second organization with the operator command and compares its preview with the Shell's | The first hosted run of that installed test. It uses Documents, whose pinned release declares a server setting |
 | S-14 | Inherited values without other organizations, including the raw response. Calendar, Contacts, Files and the Office editors supply the inherited values | Mail |
 | S-15 | Shared vectors, both refusals, the confirmation and the notice. Files applies them in its transaction | Mail |
 
