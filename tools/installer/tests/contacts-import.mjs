@@ -31,6 +31,14 @@ try {
     assert.equal(response.status(), status, `${method} ${path}: ${await response.text()}`)
     return response.json()
   }
+  // The change of a source or of the access restarts Contacts. The Gateway refuses it until its route is active again.
+  const ready = async () => {
+    const until = Date.now() + 60000
+    while (!(await send('GET', '/books')).ok()) {
+      assert.ok(Date.now() < until, 'Contacts did not answer within a minute')
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
   const connect = async () => {
     const response = await send('POST', '/import-source', {operation: 'connect', url: source, username: 'source-user', password})
     return [response.status(), (await response.json().catch(() => ({}))).code]
@@ -64,6 +72,7 @@ try {
   const offered = async () => dialog.getByLabel('Import source').locator('option').evaluateAll(options =>
     options.map(option => option.value).filter(value => value.startsWith('direct-')))
 
+  await ready()
   if (phase === 'absent') {
     const response = await send('GET', '/import-source')
     if (response.ok()) assert.deepEqual(await response.json(), {google: false, microsoft: false, carddav: []})
