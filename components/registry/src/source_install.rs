@@ -696,6 +696,21 @@ fn unattended(manifest: &Value) -> (Vec<String>, bool, BTreeMap<String, String>,
     (grants, !manifest["frontend"].is_null(), egress, secrets)
 }
 
+/// The inputs with which a disabled plugin is enabled at MANIFEST: those of its EARLIER release that MANIFEST still
+/// declares, and for the others what an unattended installation uses.
+pub(crate) fn replacement_inputs(manifest: &Value, earlier: &Value) -> Option<Value> {
+    let (_, _, mut egress, mut secrets) = unattended(manifest);
+    for (name, profile) in &mut egress {
+        if let Some(bound) = earlier["egress"][name.as_str()].as_str() { *profile = bound.to_owned(); }
+    }
+    for (name, source) in &mut secrets {
+        if source.as_str() == "operator" && earlier["secrets"][name.as_str()] == "administrator" {
+            *source = "administrator".to_owned();
+        }
+    }
+    approval_inputs(manifest, &json!({"egress":egress, "secrets":secrets}))
+}
+
 /// Replaying an unattended confirmation must not widen an administrator's
 /// grant or replace a secret or egress profile they chose in the Shell.
 pub(crate) fn matches_unattended(manifest: &Value, approval: &Approval) -> bool {
@@ -1083,6 +1098,16 @@ mod tests {
     fn source_approvals_carry_the_confirmed_inputs_only_when_provisioning_is_needed() {
         let manifest = json!({"services": [{"id": "api", "storage": {"database": true}, "secretRefs": ["api-token"]}]});
         let command = json!({"egress": {}, "secrets": {"api-token": "administrator"}, "sealed": ["api-token"]});
+        // Enabling a later release keeps what the administrator chose, and drops what the release no longer declares.
+        let later = json!({"services": [{"id": "api", "storage": {"database": true}, "egressProfiles": ["mail", "web"],
+            "secretRefs": ["api-token", "relay", "seal"], "generatedSecrets": ["seal"]}]});
+        let earlier = json!({"egress": {"mail": "company-mail", "old": "old"},
+            "secrets": {"api-token": "administrator", "seal": "administrator", "gone": "operator"}});
+        let inputs = replacement_inputs(&later, &earlier).unwrap();
+        assert_eq!(inputs, json!({"egress": {"mail": "company-mail", "web": "web"},
+            "secrets": {"api-token": "administrator", "relay": "operator", "seal": "generated"}}));
+        assert_eq!(crate::catalog::check_inputs(&later, &inputs), Ok(()));
+        assert_eq!(replacement_inputs(&json!({"services": [{"id": "api"}]}), &earlier), None);
         let inputs = approval_inputs(&manifest, &command).unwrap();
         assert_eq!(inputs, json!({"egress": {}, "secrets": {"api-token": "administrator"}}));
         assert_eq!(crate::catalog::check_inputs(&manifest, &inputs), Ok(()));

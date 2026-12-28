@@ -6,6 +6,10 @@ official-release.json at /official.json.
 
   trust              the Registry trust file for the release publisher keys, for exactly the org.fuzzypeanut
                      namespace; keys trusted before and no longer committed stay in it, revoked (R-11)
+  trust-add TRUST    for `suite.sh update`: the same file from TRUST, the Registry's current trust, with every committed
+                     key added and no other key changed (PRD 0095 R-17)
+  trust-revoke TRUST the same, with the keys of the namespace that are no longer committed revoked. Neither touches the
+                     keys of another namespace, which an administrator trusted in the Shell. Both print the file
   source UID ARCH    the official local directory source, /owner/sources/official (file:///sources/official/): the
                      verified index and, for each non-revoked plugin version, its manifest, every blob the manifest
                      names by {path, digest} (frontend assets, migrations), its image index
@@ -35,19 +39,19 @@ def secure(path, data, owner_id=-1, mode=0o640):
     partial.replace(path)
 
 
-def trust():
+def trust(installed=None, revoke=True):
     """Every committed publisher key (the signing key and any overlap key, R-11) active for exactly the namespace.
     A key the installation trusted before but the release no longer commits is kept, revoked: the Registry never
-    forgets a key ID, and a revoked key is never trusted again."""
+    forgets a key ID, and a revoked key is never trusted again. INSTALLED is the trust so far, by default the file's."""
     namespace = official["namespace"]
     keys = [official["publisher"], *official.get("overlapPublishers", [])]
     if namespace != "org.fuzzypeanut" or not all(re.fullmatch(r"[A-Za-z0-9_-]{43}", key["publicKey"]) for key in keys):
         raise SystemExit("official-release.json holds no release publisher key")
     path = owner / "operator" / "publisher-trust.json"
-    installed = json.loads(path.read_text()) if path.exists() else {}
-    trusted = {}
-    for key_id, entry in installed.items():
-        trusted[key_id] = {**entry, "status": "revoked"}
+    if installed is None:
+        installed = json.loads(path.read_text()) if path.exists() else {}
+    trusted = {key_id: {**entry, "status": "revoked"} if revoke and entry["namespace"] == namespace else entry
+               for key_id, entry in installed.items()}
     for key in keys:
         earlier = installed.get(key["keyId"])
         if earlier and earlier["public_key"] != key["publicKey"]:
@@ -56,6 +60,7 @@ def trust():
         trusted[key["keyId"]] = {"publisher": namespace, "namespace": namespace, "status": status,
                                  "public_key": key["publicKey"]}
     secure(path, json.dumps(trusted).encode())
+    return trusted
 
 
 def blob(digest):
@@ -139,7 +144,10 @@ def approvals(uid):
                json.dumps(approval(manifest)).encode(), int(uid))
 
 
-COMMANDS = {"trust": (trust, 0), "source": (source, 2), "approvals": (approvals, 1)}
+COMMANDS = {"trust": (trust, 0),
+            "trust-add": (lambda installed: print(json.dumps(trust(json.loads(installed), revoke=False))), 1),
+            "trust-revoke": (lambda installed: print(json.dumps(trust(json.loads(installed)))), 1),
+            "source": (source, 2), "approvals": (approvals, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])
