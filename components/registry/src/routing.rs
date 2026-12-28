@@ -286,7 +286,8 @@ fn select_provider(rows: Vec<Provider>, range: &str) -> Result<Value, &'static s
     }
 }
 
-/// Handoff 1.14: the route prefix of the application that provides a platform protocol capability.
+/// Handoff 1.14: the route prefix of what provides a platform protocol capability: the application that owns it, or the
+/// provider an administrator selected for it. A provider may offer the same route under both IDs, hence DISTINCT.
 pub(crate) async fn provider(State(db): State<PgPool>, headers: HeaderMap,
     supplied: Result<Json<ProviderQuery>, JsonRejection>) -> Response
 {
@@ -304,10 +305,10 @@ pub(crate) async fn provider(State(db): State<PgPool>, headers: HeaderMap,
         let Some(key) = authenticate(&db, &headers, &request, "registry:resolve-capability").await?
             else { return Ok::<_, sqlx::Error>(None) };
         sqlx::query_as::<_, Provider>(
-            "SELECT p.plugin,p.candidate,p.version,p.path FROM registry_capability_providers p
+            "SELECT DISTINCT p.plugin,p.candidate,p.version,p.path FROM registry_capability_providers p
              JOIN registry_controller_key k ON k.organization=p.organization AND k.issuer=$3
                 AND k.key_id=$4 AND k.public_key=$5 AND k.allow_route_lookup AND NOT k.withdrawn
-             WHERE p.organization=$1 AND p.capability=p.plugin || '.' || $2
+             WHERE p.organization=$1 AND (p.capability=p.plugin || '.' || $2 OR NOT p.native AND p.capability LIKE '%.' || $2)
                AND extract(epoch FROM clock_timestamp()) < $6
              LIMIT 9")
             .bind(&request.organization).bind(&request.fence).bind(&key.issuer).bind(&key.key_id)

@@ -314,6 +314,34 @@ where E: sqlx::Executor<'a, Database = Postgres>
     serde_json::from_value(selected).map_err(|_| "CATALOG_UNAVAILABLE")
 }
 
+/// The capabilities `plugin` was selected for in another release than `candidate`. Running `candidate` leaves them
+/// unavailable until an administrator tests and selects it.
+pub(crate) fn reselection<'a>(selections: &'a Selections, plugin: &str, candidate: &str) -> Vec<&'a str> {
+    selections.iter().filter(|(_, chosen)| chosen.plugin_id == plugin && chosen.candidate != candidate)
+        .map(|(capability, _)| capability.as_str()).collect()
+}
+
+/// Whether a group update would leave a plugin without a capability it requires, because an administrator selected
+/// another release of the provider than the one that runs afterwards. RELEASES are the packages after the update by
+/// plugin, CHANGED the plugins it installs.
+fn check_selections(releases: &BTreeMap<String, (String, Value)>, changed: &BTreeSet<String>, selections: &Selections)
+    -> Result<()>
+{
+    for (capability, chosen) in selections {
+        if releases.get(&chosen.plugin_id).is_some_and(|(digest, _)| *digest == chosen.candidate) { continue; }
+        for (plugin, (_, manifest)) in releases {
+            if *plugin != chosen.plugin_id && (changed.contains(plugin) || changed.contains(&chosen.plugin_id))
+                && items(&manifest["capabilities"]["consumed"])
+                    .any(|consumed| consumed["id"] == capability.as_str() && consumed["optional"] != true)
+            {
+                eprintln!("{plugin} requires {capability}, and {} was selected for it in another release", chosen.plugin_id);
+                return Err("PROVIDER_RESELECTION_REQUIRED");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The capability of `provider` that may bind to `wanted`: its own, or once selected, the one it declares to
 /// implement it. A selection excludes every other provider and every other release of the selected one.
 fn bindable<'a>(digest: &str, provider: &'a Value, wanted: &str, selections: &Selections)
@@ -683,6 +711,29 @@ async fn check_replacement(db: &PgPool, org: &str, plugin: &str, digest: &str, a
     Ok(json!({"candidate":digest}))
 }
 
+/// Checks a whole group update, STAGED as PLUGIN=DIGEST, against the provider selections before anything is retired.
+/// check-replacement sees one package at a time. The read grants no authority.
+async fn check_replacement_selections(db: &PgPool, org: &str, arch: &str, expected: i64, staged: &[&str]) -> Result<Value> {
+    id(org)?;
+    let mut tx = db.begin().await.map_err(unavailable)?;
+    if lock_org(&mut tx, org).await? != expected { return Err("STALE_GENERATION"); }
+    let mut releases: BTreeMap<String, (String, Value)> = sqlx::query_as::<_, (String, String, Value)>("
+        SELECT p.plugin,p.candidate,c.manifest FROM registry_approval p
+        JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture WHERE p.organization=$1")
+        .bind(org).fetch_all(&mut *tx).await.map_err(unavailable)?
+        .into_iter().map(|(plugin, digest, manifest)| (plugin, (digest, manifest))).collect();
+    let mut changed = BTreeSet::new();
+    for item in staged {
+        let (plugin, digest) = item.split_once('=').ok_or("INVALID_REQUEST")?;
+        let (owner, manifest, _) = candidate(&mut tx, digest, arch).await?;
+        if owner != plugin { return Err("CANDIDATE_UNKNOWN"); }
+        releases.insert(owner.clone(), (digest.to_owned(), manifest));
+        changed.insert(owner);
+    }
+    check_selections(&releases, &changed, &provider_selections(&mut *tx, org).await?)?;
+    Ok(json!({"generation":expected}))
+}
+
 /// The native installations of ORG for TARGET whose fence may still run, activated or not: what an operator
 /// reconciles after restoring an installation or restarting its applications.
 async fn native_installs(db: &PgPool, org: &str, target: &str) -> Result<Value> {
@@ -795,12 +846,14 @@ pub async fn run(args: &[&str]) -> Result<Value> {
         ["pending-native-installs", org] => pending_native_install(&db, org).await,
         ["check-replacement", org, plugin, digest, arch, expected] =>
             check_replacement(&db, org, plugin, digest, arch, generation(expected)?).await,
+        ["check-replacement-selections", org, arch, expected, staged @ ..] =>
+            check_replacement_selections(&db, org, arch, generation(expected)?, staged).await,
         ["replacement-plan", org, target, arch, changes @ ..] => replacement_plan(&db, org, target, arch, changes).await,
         ["native-installs", org, target] => native_installs(&db, org, target).await,
         ["inspect-execution", org, request, fence] => inspect_fence(&db, org, request, fence).await,
         ["observe-execution", org, request, fence, target, state] =>
             observe_execution(&db, org, request, fence, target, state).await,
-        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|generation"),
+        _ => Err("USAGE: fp-registry catalog migrate|trust|stage|approve|approve-upgrade|approve-rollback|revoke-approval|uninstall-retain|optional-capabilities|intent|inspect-intent|prepare-execution|inspect-execution|observe-execution|source|source-fetch|source-install|source-install-status|replacement-plan|check-replacement|check-replacement-selections|generation"),
     }
 }
 

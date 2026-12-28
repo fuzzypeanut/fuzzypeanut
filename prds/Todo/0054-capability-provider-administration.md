@@ -21,8 +21,8 @@ ADR 009 capability interfaces and defaults, PRD 0004 optional contribution lifec
 | P-3 | Testing | Done | Live connection test by the administrative Gateway: route, mutual TLS and a readiness proof that Identity verifies. A release without a route is recorded as a failed test |
 | P-4 | Policy | Done | `platform.providers.manage`, and the [selection conditions](../../contracts/plugin-manifest.md#implementing-another-packages-capability) enforced by the Registry. One transaction holds the organization's catalog lock while it reads the consumers, compares version ranges, enforces serving, test, scope, stored data, required consumers and revision, and stores the change. `provider_admin.py` approves an incompatible consumer release while a selection waits: the selection is refused |
 | P-5 | Limitations | Done | Signed limits in the source review, the admitted release review and the provider page |
-| P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change |
-| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A selection names the tested release: an upgrade or rollback of the provider binds nothing until that release is tested and selected. A stateful replacement is refused |
+| P-6 | Audit | Done | Provider history and `fp.registry.provider.*` Audit events, in the transaction of the change. The event of a test or selection names the capability and the plugin |
+| P-7 | Approved replacement | Done for configuration-only providers | Select and reset with revision, idempotency and confirmation. A selection names the tested release: an upgrade or rollback of the provider binds nothing until that release is tested and selected, and the upgrade dialogs say so beforehand. A suite update that would leave a requiring application without its selected provider is refused before anything is retired. Device protocols follow the selection. A stateful replacement is refused |
 | P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
 | P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
 | P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
@@ -53,6 +53,13 @@ Run after the Registry checks a change under its catalog lock, a selection names
 | `components/registry/tests/run-sources.sh` | Passed, with two new cases in `provider_admin.py`: a consumer release approved while a selection waits, and upgrades and rollbacks of the selected provider that change scope, migration or version |
 | `generate_sdk.py` | 11 generated files unchanged |
 
+After the follow-up to the review (migration 0044):
+
+| Command | Result |
+| --- | --- |
+| `components/registry/tests/run-sources.sh` without its offline and installation phases | Passed, with new cases in `provider_admin.py`: the upgrade notice, the group check, device lookup, Audit targets, and rollback, uninstall and purge after a stateful upgrade |
+| `generate_sdk.py` and the Shell's web build stage | Passed |
+
 The providers in these tests are synthetic workloads. No real alternative provider has been qualified.
 
 ### Provisional decisions
@@ -67,7 +74,8 @@ Taken without an owner answer. Each is the restrictive choice.
 6. While an approved plugin requires the capability, neither the provider nor its selected release can change. The operator disables that plugin first. An upgrade of a selected provider therefore interrupts a plugin that requires it until it is enabled again.
 7. A reset meets the same stored-data and version conditions, for the owner's approved release. The way out of a refusal is to disable that plugin, reset, and enable it again after review.
 8. Members need permission for the new provider's route. A selection grants no access.
-9. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
+9. After an upgrade of a selected provider to a stateful release, the provider can change only after a rollback to the selected release or a completed purge. An uninstall is not enough, because it keeps the data.
+10. Only the first administrator of a new installation receives `platform.providers.manage`. Existing installations need an operator grant.
 
 [Original acceptance](../Done/0004-shell-design-sdks.md) · [Verification record](../../docs/verification-prd-0004.md)
 

@@ -1043,7 +1043,7 @@ replacement_plan() {
 replace_applications() {
     local plan=$1 plugin app previous original request fence generation version fetch status attempt retirement outcome
     local -A staged=() approved=()
-    local -a retiring=()
+    local -a retiring=() selected=()
     generation=$(jq -er '.generation' <<<"$plan")
     while read -r plugin previous original <&3; do
         app=${plugin#org.fuzzypeanut.}
@@ -1071,6 +1071,10 @@ replace_applications() {
     done 3< <(jq -r '.retire[] | "\(.pluginId) \(.version) \(.candidate)"' <<<"$plan")
     (( ${#retiring[@]} == $(jq -er '.retire | length' <<<"$plan") && ${#retiring[@]} > 0 )) ||
         fail 'Incomplete application replacement plan.'
+    # The packages together: a provider selected in its old release would leave an application that requires it without one.
+    for app in "${retiring[@]}"; do selected+=("org.fuzzypeanut.$app=${staged[$app]}"); done
+    registry check-replacement-selections "$FP_ORGANIZATION" "$(architecture)" "$generation" "${selected[@]}" >/dev/null ||
+        fail 'An application requires a capability whose selected provider changes release. Disable that application first. Then either return to the default provider under Capability providers and update, or update and select the new release. Enable the application afterwards. No applications have been retired.'
     for app in "${retiring[@]}"; do
         plugin="org.fuzzypeanut.$app"
         request=$(jq -er --arg id "$plugin" '.retire[] | select(.pluginId == $id) | .requestId' <<<"$plan")

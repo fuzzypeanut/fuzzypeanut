@@ -141,8 +141,8 @@ try {
 
   await nav.getByRole('button', {name:'Audit', exact:true}).click()
   const records = page.getByRole('table', {name:'Organization security events'})
-  for (const [action, target] of [['fp.registry.provider.testpassed', mirror], ['fp.registry.provider.select', mirror],
-    ['fp.registry.provider.testfailed', mirror], ['fp.registry.provider.reset', capability]]) {
+  for (const [action, target] of [['fp.registry.provider.testpassed', `${capability}:${mirror}`],
+    ['fp.registry.provider.select', `${capability}:${mirror}`], ['fp.registry.provider.testfailed', `${capability}:${mirror}`], ['fp.registry.provider.reset', capability]]) {
     let found = false
     for (let attempt = 0; attempt < 20 && !found; attempt++) {
       await page.getByLabel('Action', {exact:true}).fill(action)

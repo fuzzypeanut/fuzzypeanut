@@ -1182,6 +1182,10 @@ paths:
                         publisher: {type: string}
                         version: {type: string}
                         activeVersion: {type: [string, 'null']}
+                        reselection:
+                          type: array
+                          description: Capabilities this plugin was selected for in another release. They stay unavailable with this release until it is tested and selected.
+                          items: {type: string}
                         providers:
                           type: array
                           description: Signed declarations and offered versions for this exact candidate and architecture.
@@ -1732,6 +1736,10 @@ paths:
                           type: boolean
                           description: The organization disabled this plugin. It keeps its data and can only be re-enabled from the installed plugins, so no installation is offered.
                         operation: {enum: [install, upgrade, null]}
+                        reselection:
+                          type: array
+                          description: For an upgrade, capabilities this plugin was selected for. They become unavailable until the new release is tested and selected.
+                          items: {type: string}
                   requests:
                     type: array
                     items:
