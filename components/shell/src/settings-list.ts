@@ -11,7 +11,7 @@ export type SettingsListState = 'complete' | 'retrying' | 'unavailable' | 'recov
 /** Pauses before each automatic attempt while something is missing. After the last one the administrator decides. */
 export const retryPauses = [1000, 2000, 4000, 8000, 16_000]
 /** How soon an open page looks for applications that started or stopped serving. */
-export const refreshEvery = 15_000
+export const refreshEvery = 60_000
 
 /**
  * Keep an open settings page's list of applications current. An application can start or stop serving while the

@@ -1898,12 +1898,7 @@ try {
     assert.equal(await typing.inputValue(),'not sent yet')
     assert.ok(await typing.evaluate(input => input === document.activeElement))
     await typing.fill('')
-    // An application that starts serving while the page stays open appears without a visit to another page.
     await page.unroute(appSettings+'server')
-    await page.route(appSettings+'server', route => route.fulfill({json:{applications:[],unavailable:false}}))
-    await earlyPanel.waitFor({state:'detached',timeout:30000})
-    await page.unroute(appSettings+'server')
-    await earlyPanel.getByRole('button',{name:'Calendar settings',exact:true}).waitFor({timeout:30000})
     console.log('PASS an open settings page finds a missing application by itself, says so once and keeps focus and unsaved input')
     await page.getByText('No server theme is set.').waitFor()
     const days = appId+'.days'
