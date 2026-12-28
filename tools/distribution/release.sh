@@ -592,6 +592,8 @@ promote() {
     if tree_exists stable; then
         fetch_tree "$official" "$out/stable"
         last=("$out/stable/suite.json")
+    else
+        mounts+=(-v "$official:$official:ro")
     fi
     say "Checking the candidate $candidate"
     fetch_tree "$development" "$out/candidate" "dev.${candidate##*-dev.}"

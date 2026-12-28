@@ -124,6 +124,12 @@ def packages(tree, pem, official, key, serial, out):
     (out / "blobs" / "sha256").mkdir(parents=True)
     (out / "manifests").mkdir()
     plugins = []
+    # Everything the packages name stays as it is: frontends, capability contracts and image indexes.
+    index = json.loads((Path(tree) / "index.json").read_bytes())
+    replaced = {version["manifest"]["digest"] for plugin in index["plugins"] for version in plugin["versions"]}
+    for path in sorted((Path(tree) / "blobs" / "sha256").iterdir()):
+        if f"sha256:{path.name}" not in replaced:
+            (out / "blobs" / "sha256" / path.name).write_bytes(read_blob(tree, f"sha256:{path.name}"))
     for app, plugin, entry, manifest in packages_of(tree):
         signature = manifest["integrity"]["signature"]
         with tempfile.NamedTemporaryFile() as file:
@@ -141,8 +147,6 @@ def packages(tree, pem, official, key, serial, out):
         data = json.dumps(manifest).encode()
         (out / "manifests" / f"{app}-manifest.json").write_bytes(data)
         (out / "blobs" / "sha256" / digest_of(data).removeprefix("sha256:")).write_bytes(data)
-        for asset in entry["frontend"]:
-            (out / "blobs" / "sha256" / asset["digest"].removeprefix("sha256:")).write_bytes(read_blob(tree, asset["digest"]))
         plugins.append({"id": plugin["id"], "publisher": plugin["publisher"], "name": plugin["name"], "versions": [
             {**entry, "version": version, "manifest": {"digest": digest_of(data), "size": len(data)}}]})
     now, source = datetime.now(timezone.utc).replace(microsecond=0), official["source"]

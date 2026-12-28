@@ -131,6 +131,11 @@ for name in after:
     for changed in (manifest, old_manifest):
         del changed["version"], changed["integrity"]["keyId"], changed["integrity"]["signature"]
     assert manifest == old_manifest, name
+def others(tree):
+    index = json.loads((tree / "index.json").read_text())
+    return {path.name for path in (tree / "blobs/sha256").iterdir()} - \
+        {v["manifest"]["digest"][7:] for p in index["plugins"] for v in p["versions"]}
+assert others(old) == others(new), "a file that a package names is missing or was added"
 suite, candidate = (json.loads((tree / "suite.json").read_text()) for tree in (new, old))
 assert suite["candidate"] == {"version": sys.argv[3], "digest": sys.argv[4]} and suite["channel"] == "stable"
 assert suite["platforms"]["amd64"]["images"] == candidate["platforms"]["amd64"]["images"] and suite["revision"] == candidate["revision"]
