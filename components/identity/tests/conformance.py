@@ -302,6 +302,13 @@ def main():
                 assert [access(rechecked) for _ in range(3)]==[200]*3
                 assert events(devices[2])==["issue","use"], events(devices[2])
                 assert access(dict(devices[2],recheck=True))==400
+                # Policy or the route ended a transfer of another device, whose credential is still valid.
+                ended = dict(devices[1],route=route,refused=True)
+                assert access(ended)==400 and events(devices[1])==["issue"], events(devices[1])
+                status, _, answer = request("/internal/v1/identity/devices/access",
+                    assertion("edge","identity:device-access"),dict(ended,recheck=True))
+                assert (status,answer)==(200,{"organization":tenant}), (status,answer)
+                assert events(devices[1])==["issue","refuse"], events(devices[1])
                 status, warning = policy(change=command)
                 assert status==409 and warning["code"]=="LIMIT_CONFIRMATION_REQUIRED"
                 assert warning["organizations"]==[tenant] and set(warning)=={"code","organizations","confirmation"}

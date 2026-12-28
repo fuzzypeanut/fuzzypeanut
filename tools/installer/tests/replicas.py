@@ -32,6 +32,9 @@ ORGANIZATION = "household"
 CONTACTS = "/api/v1/plugins/org.fuzzypeanut.contacts/contacts"
 LIMIT = 5.0  # PRD 0002: a withdrawal is effective on every replica within five seconds.
 REFUSED = (401, 403, 404)
+# A download that ended before its last byte. Its status was sent before the withdrawal, so nothing on the wire says why
+# it ended; replicas.sh compares these ends with the refusals Identity recorded.
+CUT = "cut"
 
 
 class Pinned(http.client.HTTPSConnection):
@@ -168,18 +171,32 @@ def watch(out):
                 read += len(chunk)
                 if not chunk:
                     # A complete body means the download was too short to measure anything.
-                    record(name, began, "complete" if read >= size else 403)
+                    record(name, began, "complete" if read >= size else CUT)
                     return
                 record(name, began, 200)
                 time.sleep(.004)
-        except (OSError, http.client.HTTPException):
-            record(name, time.time(), 403)
+        except (OSError, http.client.HTTPException) as failure:
+            record(name, time.time(), f"lost the connection: {failure!r}")
         finally:
             connection.close()
 
     def upload(name, address, index):
         """One open WebDAV upload that never ends by itself. The Gateway must refuse it, and Files must keep none of it."""
         connection = Pinned(address, shell_name("app"), timeout=10)
+
+        def answered(began):
+            """Records the Gateway's answer, if there is one. Only a status is a refusal."""
+            connection.sock.settimeout(.05)
+            try:
+                answer = connection.sock.recv(4096)
+            except TimeoutError:
+                # Readable also means a TLS session ticket, which carries no response.
+                connection.sock.settimeout(10)
+                return False
+            status = int(answer.split(b" ", 2)[1]) if answer else "closed without an answer"
+            record(name, began, status if status in REFUSED else f"ended with {status}")
+            return True
+
         try:
             connection.putrequest("PUT", f"/dav/webdav/replica-upload-{index}.bin", skip_host=True)
             for header, value in {**device_headers(), "Transfer-Encoding": "chunked"}.items():
@@ -187,21 +204,19 @@ def watch(out):
             connection.endheaders()
             while not STOP.exists():
                 began = time.time()
-                if select.select([connection.sock], [], [], 0)[0]:
-                    # Readable also means a TLS session ticket, which carries no response.
-                    connection.sock.settimeout(.05)
-                    try:
-                        answer = connection.sock.recv(4096)
-                        status = int(answer.split(b" ", 2)[1]) if answer else 403
-                        record(name, began, status if status in REFUSED else f"ended with {status}")
-                        return
-                    except TimeoutError:
-                        connection.sock.settimeout(10)
-                connection.send(b"4000\r\n" + bytes(16384) + b"\r\n")
+                if select.select([connection.sock], [], [], 0)[0] and answered(began):
+                    return
+                try:
+                    connection.send(b"4000\r\n" + bytes(16384) + b"\r\n")
+                except OSError:
+                    # The Gateway answered and closed between the two calls. The answer is still there to read.
+                    if not answered(began):
+                        raise
+                    return
                 record(name, began, 200)
                 time.sleep(.05)
-        except (OSError, http.client.HTTPException):
-            record(name, time.time(), 403)
+        except (OSError, http.client.HTTPException) as failure:
+            record(name, time.time(), f"lost the connection: {failure!r}")
         finally:
             connection.close()
 
@@ -238,21 +253,21 @@ def report(source, since, until, expected):
     for name, seen in sorted(samples.items()):
         what = name.split(": ", 1)[1]
         if expected and what not in expected:
-            refused = [status for began, _, status in seen if status in REFUSED]
+            refused = [status for began, _, status in seen if status in (*REFUSED, CUT)]
             if refused:
                 failed.append(f"{name} was refused although nothing it needs was withdrawn")
             continue
         accepted = [ended for _, ended, status in seen if status in (200, 207)]
-        refused = [(began, ended) for began, ended, status in seen if status in REFUSED and ended > since]
+        refused = [(began, ended) for began, ended, status in seen if status in (*REFUSED, CUT) and ended > since]
         if not accepted or not refused:
-            failed.append(f"{name}: {len(accepted)} accepted and {len(refused)} refused answers")
+            failed.append(f"{name}: {len(accepted)} accepted and {len(refused)} refused answers, the last {seen[-1][2] if seen else None}")
             continue
         if any(status == "complete" for _, _, status in seen):
             failed.append(f"{name}: the transfer completed before it could be withdrawn")
         # The last answer that still carried authority, and the first refusal: the replica's change lies between them.
         last, first = max(accepted) - since, min(ended for _, ended in refused) - since
         reopened = [began for began, _, status in seen if status in (200, 207) and began > refused[0][1]]
-        unavailable = sum(1 for _, ended, status in seen if ended > since and status not in (200, 207, *REFUSED))
+        unavailable = sum(1 for _, ended, status in seen if ended > since and status not in (200, 207, *REFUSED, CUT))
         print(f"MEASURE {name}: last accepted {last * 1000:.0f} ms, first refused {first * 1000:.0f} ms after the withdrawal"
               f" ({len(seen)} requests, {unavailable} unanswered after it)")
         if last >= LIMIT or reopened:
