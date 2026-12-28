@@ -279,6 +279,7 @@ import_images() { :; }
 prepare_image() { :; }
 secure_sources() { :; }
 archive_cluster() { :; }
+archive_packages() { :; }
 restore_cluster() { :; }
 platform_logs() { dc logs --tail 30 "$@" >&2 || true; }
 # Compose records a started container as running at once; Kubernetes records it once its Pod is ready.
@@ -962,42 +963,157 @@ If the invitation expires before anyone enrolls, run: bash tools/installer/suite
 EOF
 }
 
-# Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as a tar.gz stream.
-dump_database() {
-    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec pg_dumpall -U postgres --clean --if-exists'
-}
+# Data primitives of backup and restore: the PostgreSQL cluster as SQL and the object store as tar.gz streams.
+dump_command='export PGPASSWORD="$(cat /run/fp/admin-password)"
+    exec pg_dumpall -U postgres --clean --if-exists --lock-wait-timeout=30000' # a migration paused with its locks fails it
+dump_database() { dc exec -T postgres sh -ec "$dump_command"; }
 load_database() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
 }
+# archive_objects DIRECTORY TOLERATED writes the object store the first time, and what changed or was deleted since then
+# the second time: GNU tar keeps what it saw in the snapshot DIRECTORY/.objects. TOLERATED is 1 while services write
+# (tar's status when a file changes as it reads it; the second archive then has that file again), and 0 otherwise.
+object_archive='tar czf - --listed-incremental="$1" --no-check-device -C /data . || [ $? = "$2" ]'
 archive_objects() {
-    docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec 'tar czf - -C /data .'
+    docker run --rm --network none -v "${project}_storage-data:/data:ro" -v "$1:/snapshot" --entrypoint sh "$postgres_image" \
+        -ec "$object_archive" sh /snapshot/.objects "$2"
 }
+# Restores the object store from BACKUP: the complete archive, then the changes, deletions included.
 restore_objects() {
+    local archive
     dc create storage >/dev/null 2>&1
-    docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" -ec 'tar xzf - -C /data'
+    for archive in "$1/storage.tar.gz" "$1/storage-changes.tar.gz"; do
+        [[ -f "$archive" ]] || continue
+        docker run --rm -i --network none -v "${project}_storage-data:/data" --entrypoint sh "$postgres_image" \
+            -ec 'tar xzf - --listed-incremental=/dev/null -C /data' <"$archive"
+    done
 }
 # Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
 reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
 
+# Pausing for a backup. Files keeps its records in PostgreSQL and its content outside, and every service and application
+# has a database of its own, so the copies belong together only if nothing writes while they are made. Paused processes
+# keep their connections and continue where they were.
+#
+# The containers that can change the installation's data, listed with the OPTIONS of docker ps: all of the Compose project and
+# all on its data networks (applications, plugins and their migrations), but not PostgreSQL itself.
+writers() {
+    docker ps --no-trunc "$@" --format '{{.ID}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}|{{.Networks}}' |
+        awk -F '|' -v project="$project" '
+            $2 == project { if ($3 != "postgres") print $1; next }
+            "," $4 "," ~ "," project "_(postgres|connected|storage)," { print $1 }' | sort
+}
+# What must not change during the pause.
+writer_states() { writers -a | xargs -r docker inspect --format '{{.Id}} {{.State.Paused}} {{.State.StartedAt}}'; }
+# The controllers are stopped, not paused: the deployment controller removes a workload when an answer of the Registry
+# is late, which it would be for a request open during the pause.
+stopped_controllers=
+stop_controllers() {
+    local service
+    stopped_controllers=$(for service in controller activator; do
+        docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$service"
+    done)
+    # shellcheck disable=SC2086
+    [[ -z "$stopped_controllers" ]] || docker stop $stopped_controllers >/dev/null
+}
+# Without dc, which needs disk space.
+start_controllers() {
+    # shellcheck disable=SC2086
+    [[ -z "$stopped_controllers" ]] || docker start $stopped_controllers >/dev/null
+}
+pause_writers() {
+    local running
+    for _ in $(seq 1 10); do
+        running=$(writers --filter status=running)
+        [[ -n "$running" ]] || return 0
+        # A container that ends meanwhile makes this fail; the next round tells.
+        # shellcheck disable=SC2086
+        docker pause $running >/dev/null 2>&1 || true
+    done
+    fail 'Not every service could be paused, so no consistent backup is possible now. Run backup again.'
+}
+unpause_writers() {
+    local paused attempt
+    for attempt in $(seq 1 30); do
+        if paused=$(writers --filter status=paused); then
+            [[ -n "$paused" ]] || return 0
+            # shellcheck disable=SC2086
+            docker unpause $paused >/dev/null 2>&1 || true
+        fi
+        ((attempt < 3)) || sleep 1
+    done
+    return 1
+}
+
+# Ends a backup that did not complete, whatever stopped it: everything runs again and the partial backup, which nothing
+# can restore, is gone.
+abandon_backup() {
+    local status=$? running=1
+    trap - EXIT
+    trap '' HUP INT TERM PIPE
+    set +e
+    unpause_writers || running=0
+    # An interrupted pause can still take effect.
+    sleep 1
+    unpause_writers || running=0
+    rm -rf -- "$1"
+    start_controllers || running=0
+    echo 'The backup did not complete and was removed.' >&2
+    ((running)) || echo "Some services may still be paused. Run: bash $checkout/$installer/suite.sh start" >&2
+    exit "$status"
+}
+
 backup() {
-    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
+    local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)} partial paused_at paused_for states owner
     [[ -f "$state/directory" ]] || fail 'There is no completed installation to back up.'
     [[ ! -e "$target" ]] || fail "$target already exists."
-    install -d -m 700 "$(dirname "$target")" "$target.partial"
+    partial=$target.partial owner=$(id -u):$(id -g)
+    [[ ! -e "$partial" ]] || fail "$partial is left from a backup that was interrupted. Remove it first."
+    install -d -m 700 "$(dirname "$target")" "$partial"
+    partial=$(cd "$partial" && pwd -P)
+    # shellcheck disable=SC2064
+    trap "abandon_backup $(printf %q "$partial")" EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 141' PIPE
+    trap 'exit 143' TERM
     say "Backing up to $target"
     database_up
-    dump_database | gzip >"$target.partial/postgres.sql.gz"
-    archive_objects >"$target.partial/storage.tar.gz"
-    archive_cluster "$target.partial"
+    # Only what changes from here on is copied again during the pause.
+    archive_objects "$partial" 1 >"$partial/storage.tar.gz"
+    stop_controllers
+    say 'Pausing the services while the databases are copied'
+    paused_at=$SECONDS
+    pause_writers
+    states=$(writer_states)
+    # Compressed after the pause, which keeps it short.
+    dump_database >"$partial/postgres.sql"
+    archive_objects "$partial" 0 >"$partial/storage-changes.tar.gz"
+    archive_cluster "$partial"
     # Some private files belong to the service accounts, so the archive is written as root in a container. A release
     # installation's verified plan, which names its application versions, belongs to the backup too.
-    docker run --rm --network none -v "$home:/home:ro" -v "$target.partial:/backup" --entrypoint sh "$postgres_image" -ec \
+    docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
         'umask 077; set -- settings tag state runtime; [ ! -d /home/verified-plan ] || set -- "$@" verified-plan
-         tar czf /backup/installation.tar.gz -C /home "$@"
-         chown '"$(id -u):$(id -g)"' /backup/installation.tar.gz'
-    (cd "$target.partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
-    chmod 600 "$target.partial"/*
-    mv "$target.partial" "$target"
+         tar cf /backup/installation.tar --anchored --exclude=runtime/packages --exclude=runtime/sources -C /home "$@"'
+    [[ "$(writer_states)" == "$states" ]] ||
+        fail 'A service started or continued during the pause, so the copies may not belong together. Run backup again.'
+    unpause_writers || fail 'Not every service continued after the pause.'
+    paused_for=$((SECONDS - paused_at))
+    start_controllers
+    say "The services continue after a pause of $paused_for s"
+    # Packages are named by their digest, and nothing removes or changes one: these include all that the databases name.
+    archive_packages "$partial"
+    docker run --rm --network none -v "$home:/home:ro" -v "$partial:/backup" --entrypoint sh "$postgres_image" -ec \
+        'umask 077; cd /home; owner=$1; set --
+         for directory in runtime/packages runtime/sources; do [ ! -d "$directory" ] || set -- "$@" "$directory"; done
+         [ $# = 0 ] || tar rf /backup/installation.tar "$@" || [ $? = 1 ]
+         gzip /backup/installation.tar; rm /backup/.objects
+         chown "$owner" /backup/installation.tar.gz' sh "$owner"
+    gzip "$partial/postgres.sql"
+    (cd "$partial" && files=(*) && sha256sum -- "${files[@]}" >SHA256SUMS)
+    chmod 600 "$partial"/*
+    mv "$partial" "$target"
+    trap - EXIT HUP INT TERM PIPE
     echo "Backup complete: $target"
     echo 'It contains every private key and credential of this installation. Store it as you would a password.'
 }
@@ -1087,7 +1203,7 @@ restore() {
     source "$settings"
     FP_SUITE_TAG=$(cat "$home/tag")
     import_images restore
-    restore_objects <"$source/storage.tar.gz"
+    restore_objects "$source"
     restore_cluster "$source"
     database_up
     # A full-cluster dump always re-creates the connected superuser, which fails harmlessly; any other error stops.
@@ -1559,6 +1675,8 @@ case "${1:-}" in
     [[ ! -f "$home/update-in-progress" ]] ||
         fail 'An update did not finish. Run update to restore the installation from before it, or rollback.'
     [[ -f "$state/directory" ]] || fail 'FuzzyPeanut is not installed. Run install first.'
+    # A backup that was killed leaves services paused.
+    unpause_writers || fail 'Some services are paused and do not continue.'
     start_platform
     reconcile_applications
     echo "Started. Workspace: https://$FP_APP_HOST:$FP_APP_PORT"

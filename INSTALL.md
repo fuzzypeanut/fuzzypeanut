@@ -307,12 +307,19 @@ bash tools/installer/suite.sh backup [DIRECTORY]          # default: FP_HOME/bac
 bash tools/installer/suite.sh restore DIRECTORY --replace-data
 ```
 
-A backup is a consistent set taken while the installation runs:
+A backup is a consistent set, taken without stopping the installation. Files content is copied first, while everything runs. Then every service and application is paused, so that nothing can write while the databases, the keys and what changed in the storage meanwhile are copied. The packages follow after the pause.
+
+**What users notice.** During the pause pages do not answer; afterwards they continue where they were, still signed in. A request or a transfer that waits longer than its browser or client allows fails and can be repeated. How much content Files holds hardly matters for the length of the pause; the size of the databases does, and the number of files a little. `backup` prints how long the pause was. For a small household expect some seconds, on a busy or slow machine more, and make backups of a large installation when few people work.
+
+If a backup fails, is interrupted or runs out of disk space, the services continue and the partial backup is removed. Only if the command itself is killed (`kill -9`) can services stay paused: `suite.sh start` lets them continue. While it runs, a backup needs free space for the uncompressed databases and packages in addition to its final size.
+
+The content of folders on [external storage](#8-storage-and-mail) is not in the backup, only the records of those files.
 
 | File | Contents |
 | --- | --- |
 | `postgres.sql.gz` | Every database |
-| `storage.tar.gz` | Files content in object storage |
+| `storage.tar.gz`, `storage-changes.tar.gz` | Files content in object storage, and what changed while it was copied |
+| `generated-secrets.json`, `packages.tar.gz` | On Helm only: the generated secrets and the packages kept in the cluster |
 | `installation.tar.gz` | `FP_HOME`: CA, keys, credentials, signed packages, settings and installer state |
 | `SHA256SUMS` | Checksums, verified before restore |
 

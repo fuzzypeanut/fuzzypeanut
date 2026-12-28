@@ -31,6 +31,21 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # A backup of services that never stop writing is consistent, and no failure leaves them paused.
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [compose, helm]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: bash tools/installer/tests/backup-consistent.sh "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
   preflight:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
