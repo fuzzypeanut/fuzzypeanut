@@ -179,6 +179,19 @@ class Keys(unittest.TestCase):
         self.write("both", {**filled["stable"], "overlapPublishers": [filled["development"]["publisher"]]})
         self.assertIn("is not a stable key", self.run_keys("trust", "both").stderr)
 
+    def test_a_revoked_key_is_named_and_not_committed_again(self):
+        def keys(command, *arguments):
+            return subprocess.run([sys.executable, "-B", TOOLS / "release-keys.py", command,
+                                   self.work / "development.json", *arguments], capture_output=True, text=True)
+        first, second = "org.fuzzypeanut.release-1", "org.fuzzypeanut.release-2"
+        self.assertEqual(keys("add-publisher", self.work / "stable-publisher.key", second).returncode, 0)
+        self.assertIn("is the signing key", keys("revoke-publisher", first).stderr)
+        self.assertEqual(keys("sign-with", second).returncode, 0)
+        self.assertEqual(keys("revoke-publisher", first).returncode, 0)
+        document = json.loads((self.work / "development.json").read_text())
+        self.assertEqual((document["revokedPublishers"], document["overlapPublishers"]), ([first], []))
+        self.assertIn("revokedPublishers", keys("add-publisher", self.work / "development-publisher.key", first).stderr)
+
 
 class Address(unittest.TestCase):
     def test_development_is_served_below_dev(self):

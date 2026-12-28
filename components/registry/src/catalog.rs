@@ -577,6 +577,9 @@ async fn pending_native_install(db: &PgPool, org: &str) -> Result<Value> {
 /// Read-only plan for a group of stateful replacements. Take generation,
 /// approvals and live controller fences from one database snapshot. No
 /// authority to retire or install is granted here.
+/// An application withdrawn because its publisher key was revoked keeps its approval and its last activation. It is
+/// planned too, as `withdrawn`, so that a release signed with another key can replace it (PRD 0095 R-18); nothing
+/// makes it run again. One that does not run for any other reason is refused.
 async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, changes: &[&str]) -> Result<Value> {
     id(org)?;
     if changes.is_empty() || !matches!(target, "compose" | "kubernetes") || !matches!(arch, "amd64" | "arm64") {
@@ -594,15 +597,21 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
         source: Option<String>,
         manifest_digest: Option<String>,
         approval: sqlx::types::Json<Approval>,
+        withdrawn: bool,
     }
     let current = sqlx::query_as::<_, Current>("
         SELECT p.plugin,p.candidate,c.manifest,o.generation,r.request_id AS request,f.nonce::text AS fence,
                s.source,s.command->>'manifestDigest' AS manifest_digest,
-               jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs) AS approval
+               jsonb_build_object('grants',p.grants,'frontend',p.frontend,'inputs',p.inputs) AS approval,
+               coalesce(a.trust->(c.manifest->'integrity'->>'keyId')->>'status'='revoked',false) AS withdrawn
         FROM registry_approval p JOIN registry_organization o USING (organization)
         JOIN registry_candidate c ON c.digest=p.candidate AND c.architecture=p.architecture
-        LEFT JOIN registry_eligible_activation e ON e.organization=p.organization AND e.plugin=p.plugin
+        CROSS JOIN registry_authority a
+        LEFT JOIN registry_active e ON e.organization=p.organization AND e.plugin=p.plugin
             AND e.candidate=p.candidate AND e.architecture=p.architecture AND e.architecture=$3
+            AND (a.trust->(c.manifest->'integrity'->>'keyId')->>'status'='revoked'
+                OR EXISTS (SELECT FROM registry_eligible_activation g
+                    WHERE g.organization=p.organization AND g.plugin=p.plugin))
         LEFT JOIN registry_runtime_activation r ON r.organization=e.organization AND r.plugin=e.plugin AND r.target=$2
         LEFT JOIN registry_execution_fence f ON f.organization=r.organization AND f.request_id=r.request_id
         LEFT JOIN registry_source_install s ON s.organization=r.organization AND s.request_id::text=r.request_id
@@ -622,7 +631,7 @@ async fn replacement_plan(db: &PgPool, org: &str, target: &str, arch: &str, chan
             return Err("APPROVAL_REQUIRED");
         }
         retire.push(json!({"pluginId":plugin, "version":row.manifest["version"], "candidate":row.candidate,
-            "requestId":request, "fence":fence, "grants":row.approval.grants,
+            "requestId":request, "fence":fence, "grants":row.approval.grants, "withdrawn":row.withdrawn,
             "source":row.source, "manifestDigest":row.manifest_digest}));
     }
     Ok(json!({"generation":generation, "retire":retire}))

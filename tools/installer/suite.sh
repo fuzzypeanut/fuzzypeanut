@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install and operate the complete native suite on Docker Compose, from a published release or a source checkout.
 #
-#   suite.sh install | update | rollback | start | stop | status | health | forward | backup [DIRECTORY]
+#   suite.sh install | update | rollback [--ignore-revocations] | start | stop | status | health | forward | backup [DIRECTORY]
 #            | restore DIRECTORY --replace-data
 #            | renew-enrollment | recover-administrator | reissue-certificates | mail-servers FILE
 #            | files-external-storage FILE
@@ -904,6 +904,11 @@ dump_database() {
 load_database() {
     dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
 }
+# The answer of the Registry's database to the read-only query SQL.
+query_registry() {
+    dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
+}
 archive_objects() {
     docker run --rm --network none -v "${project}_storage-data:/data:ro" --entrypoint sh "$postgres_image" -ec 'tar czf - -C /data .'
 }
@@ -913,6 +918,47 @@ restore_objects() {
 }
 # Removes the PostgreSQL and object-storage volumes before a restore, once teardown has stopped everything using them.
 reset_data() { docker volume rm "${project}_postgres-data" "${project}_storage-data" >/dev/null 2>&1 || true; }
+
+# The publisher keys that the Registry holds as revoked, as {KEY_ID: entry}, read from its database, so that the
+# installer of one release can ask the Registry of another. PostgreSQL is started only if it does not answer.
+# With `compromised`, only those revoked for good: by an administrator in the Administrative Shell, or because the
+# installed release's signed installer names them in revokedPublishers. The others were only dropped in a rotation.
+revoked_publishers() {
+    local only='' named='[]' bundle
+    if [[ "${1:-}" == compromised ]]; then
+        if [[ "$fp_source" == release ]]; then
+            bundle="$home/installers/$(cat "$home/tag")/fuzzypeanut-installer.tar.gz"
+            if [[ -f "$bundle" ]]; then
+                named=$(tar -xzOf "$bundle" "$official" | jq -ce '.revokedPublishers // []') || return
+            else
+                named=$(jq -ce '.revokedPublishers // []' "$checkout/$official") || return
+            fi
+            jq -e 'all(.[]; test("^[A-Za-z0-9._:-]{1,128}$"))' <<<"$named" >/dev/null || return
+        fi
+        only=" AND ('$named'::jsonb ? key OR EXISTS (SELECT FROM registry_journal
+            WHERE action='publisher-revoke' AND split_part(subject,' ',2)=key))"
+    fi
+    local query="SELECT coalesce(jsonb_object_agg(key,value),'{}') FROM registry_authority
+        CROSS JOIN LATERAL jsonb_each(trust) WHERE value->>'status'='revoked'$only"
+    query_registry "$query" 2>/dev/null || { database_up && query_registry "$query"; }
+}
+# Revokes again, in a database just restored from a backup, the publisher keys recorded in
+# FP_HOME/revoked-publishers.json, which rollback writes: a backup from before a revocation still trusts the key.
+carry_revocations() {
+    local current next
+    [[ -f "$home/revoked-publishers.json" ]] || return 0
+    current=$(query_registry "SELECT jsonb_build_object('generation',generation,'trust',trust) FROM registry_authority")
+    next=$(jq -cS --slurpfile revoked "$home/revoked-publishers.json" '.trust + $revoked[0]' <<<"$current")
+    [[ "$next" != "$(jq -cS .trust <<<"$current")" ]] || return 0
+    # Written in place, which keeps the file's owner and mode.
+    docker run --rm -i --network none -v "$FP_SECRETS_DIR/operator:/operator" "$python_image" \
+        sh -c 'cat >/operator/publisher-trust.json' <<<"$next"
+    registry trust "$(jq -er .generation <<<"$current")" /bootstrap/publisher-trust.json >/dev/null
+    say "Kept these publisher keys revoked: $(jq -r 'keys | join(", ")' "$home/revoked-publishers.json")"
+}
+
+# Records where a new installation runs. Compose has nothing to record.
+record_cluster() { :; }
 
 backup() {
     local target=${1:-$home/backups/$(date -u +%Y%m%dT%H%M%SZ)}
@@ -1008,6 +1054,7 @@ restore() {
     source=$(realpath "$source")
     # Everything that can refuse the restore is checked before anything is stopped or deleted.
     check_backup "$source" "$(installer_revision)"
+    record_cluster
     say "Restoring $source"
     teardown
     reset_data
@@ -1033,6 +1080,8 @@ restore() {
     rm -f "$home/.restore-errors"
     secure_packages
     secure_sources
+    # Before anything runs that a revoked key signed.
+    carry_revocations
     start_platform
     reconcile_applications
     echo 'Restore complete.'
@@ -1215,10 +1264,24 @@ update() {
             [[ "$(installed_version "$app")" == "$(source_version "$app")" ]] || { changed+=("$app"); continue; }
             [[ "$fp_source" == release ]] || continue
             # The same version must be the same signed package: one signed with a key this release drops would be
-            # withdrawn. An application that is disabled or withdrawn already has no execution to compare.
+            # withdrawn. Only a disabled or withdrawn application has no execution to compare.
             { read -r fence; read -r _; read -r request; } <"$state/workload-$app"
-            running=$(registry inspect-execution "$FP_ORGANIZATION" "$request" "$fence" 2>/dev/null | jq -r .candidate) || continue
-            [[ "$running" == "$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$home/verified-plan/plan.json")" ]] ||
+            if ! running=$(registry inspect-execution "$FP_ORGANIZATION" "$request" "$fence" 2>"$home/.registry-error"); then
+                grep -qw EXECUTION_FENCE_INVALID "$home/.registry-error" ||
+                    { cat "$home/.registry-error" >&2; fail "$app: the Registry could not say which package runs."; }
+                # Withdrawn because its publisher key was revoked (R-18), it would stay withdrawn after this update.
+                if running=$(registry replacement-plan "$FP_ORGANIZATION" "$fp_target" "$(architecture)" "org.fuzzypeanut.$app" \
+                    2>"$home/.registry-error"); then
+                    ! jq -e --arg id "org.fuzzypeanut.$app" 'any(.retire[]; .pluginId == $id and .withdrawn)' <<<"$running" >/dev/null ||
+                        fail "$app $(source_version "$app"): its publisher key was revoked, and the new release has no new version of it."
+                else
+                    # OPERATION_UNKNOWN: an administrator disabled it. It stays disabled.
+                    grep -qwE 'OPERATION_UNKNOWN|ACTIVATION_REQUIRED|APPROVAL_REQUIRED' "$home/.registry-error" ||
+                        { cat "$home/.registry-error" >&2; fail "$app: the Registry could not say why it does not run."; }
+                fi
+                continue
+            fi
+            [[ "$(jq -r .candidate <<<"$running")" == "$(jq -er --arg app "$app" '.activation[] | select(.application == $app) | .digest' "$home/verified-plan/plan.json")" ]] ||
                 fail "$app $(source_version "$app"): the new release pins another package under the installed version."
         done
         if (( ${#changed[@]} )); then
@@ -1259,8 +1322,12 @@ update() {
 # Return to the installation from before the last (or an unfinished) update. Data changed since that update is lost.
 # Whether the backup can be restored (readable, of the earlier revision, its images present, that revision's
 # installer available) is checked before anything is stopped, so a refused rollback leaves what runs untouched.
+# The backup also holds the publisher trust from before the update (PRD 0095 R-19). A key that the update only dropped
+# is trusted again, because the earlier release's applications need it. A key that was revoked for good stays revoked;
+# if it signed the earlier release, whose applications could then not run, a rollback on request is refused.
+# --ignore-revocations goes back without reading or keeping any revocation, for a database that cannot be read.
 rollback_update() {
-    local record old new target tooling status=0
+    local record old new target tooling signer revoked='{}' status=0 revocations=$home/revoked-publishers.json
     local -a action
     record=$(cat "$home/update-in-progress" 2>/dev/null || cat "$home/last-update" 2>/dev/null) ||
         fail 'There is no update to roll back.'
@@ -1275,6 +1342,33 @@ rollback_update() {
         action=(start)
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
+    fi
+    if [[ "${1:-}" == --ignore-revocations ]]; then
+        rm -f "$revocations"
+        echo 'Warning: publisher keys revoked since the update started are trusted again. Revoke them again in the Administrative Shell, under Publishers.' >&2
+    elif [[ "$(cat "$home/tag")" != "$old" ]]; then
+        # The update stopped the platform before its backup, and writes the new tag before it starts it again, so
+        # nothing was revoked while the tag is still the old one. A rollback that stopped halfway left its record.
+        if revoked=$(revoked_publishers compromised); then
+            [[ ! -f "$revocations" ]] || revoked=$(jq -c --slurpfile earlier "$revocations" '$earlier[0] + .' <<<"$revoked")
+        elif [[ -f "$revocations" ]]; then
+            revoked=$(cat "$revocations")
+        else
+            fail "The Registry's database cannot be read, so a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
+        fi
+        if [[ "$fp_source" == release ]]; then
+            signer=$(tar -xzOf "$home/installers/$old/fuzzypeanut-installer.tar.gz" "$official" | jq -er .publisher.keyId) ||
+                fail "The installer of $old kept in $home/installers cannot be read. Nothing was changed."
+            if jq -e --arg key "$signer" 'has($key)' <<<"$revoked" >/dev/null; then
+                [[ -f "$home/update-in-progress" ]] ||
+                    fail "Refused: the publisher key $signer, which signed $old, was revoked. The applications of $old could not run. Update to a newer release instead. Nothing was changed."
+                echo "Warning: the publisher key $signer, which signed $old, was revoked. Its applications stay withdrawn until an update succeeds." >&2
+            fi
+        fi
+        if [[ "$revoked" != '{}' ]]; then
+            printf '%s\n' "$revoked" >"$revocations.partial"
+            mv "$revocations.partial" "$revocations"
+        fi
     fi
     if [[ "$(installer_revision)" == "$old" ]]; then
         if [[ ${action[0]} == restore ]]; then
@@ -1312,7 +1406,9 @@ rollback_update() {
         rmdir "$tooling"
         [[ $status == 0 ]] || fail "Returning to revision $old failed; run rollback again."
     fi
-    rm -f "$home/update-in-progress" "$home/last-update"
+    # An earlier installer may not know the record, so it is applied, and thereby checked, here too.
+    carry_revocations
+    rm -f "$home/update-in-progress" "$home/last-update" "$revocations"
     echo "Rolled back to $old."
 }
 
@@ -1521,7 +1617,7 @@ case "${1:-}" in
     ;;
   forward) forward ;;
   update) if [[ "$fp_source" == release ]]; then release_update; else update; fi ;;
-  rollback) rollback_update ;;
+  rollback) rollback_update "${2:-}" ;;
   backup) backup "${2:-}" ;;
   restore) restore "${2:-}" "${3:-}" ;;
   renew-enrollment)

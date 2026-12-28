@@ -52,9 +52,10 @@ def pem(key, path):
     return path
 
 
-def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False):
+def package(plugin, version, *, database=False, secrets=(), key=None, dependencies=(), provider=False,
+            key_id=KEY_ID):
     def mutate(manifest):
-        manifest["integrity"]["keyId"] = KEY_ID
+        manifest["integrity"]["keyId"] = key_id
         manifest["dependencies"] = list(dependencies)
         if provider:
             declaration = json.loads((s.FIXTURES / "provider-declaration.json").read_text()
@@ -657,6 +658,81 @@ try:
     assert source["serial"] == 3 and source["refresh"]["code"], source
     assert offer("org.example.notes")["version"] == "1.1.0", "the previous verified index still offers its plugins"
     print("PASS a refused refresh keeps the previous verified index and shows its code")
+
+    # PRD 0095 R-18: an administrator revoked the publisher key in the Shell because it was stolen. Every application it
+    # signed is withdrawn at once. The installer must still be able to replace them with packages signed with a new
+    # key, and the revoked key must stay revoked.
+    def operator_install(item, *options, error=None):
+        request = str(uuid.uuid4())
+        s.catalog("source-install", ORG, ACTOR, "fixture-install-admin", "default", request, SOURCE,
+                  item.manifest["id"], item.version, "amd64", *options, error=error)
+        if error:
+            return None
+        state = until(lambda: next((found for found in [s.catalog("source-install-status", ORG, request)]
+                                    if found["state"] in ("pending", "refused")), None), "the operator's installation")
+        assert state["state"] == "pending", state
+        activate(request)
+        return request
+
+    def change_trust(change):
+        generation, trust = sql("SELECT generation,trust FROM registry_authority")[0]
+        path = WORK / "trust.json"
+        path.write_text(json.dumps(change(trust)))
+        s.catalog("trust", generation, path)
+
+    def replacement(*plugins, error=None):
+        return s.catalog("replacement-plan", ORG, "compose", "amd64", *plugins, error=error)
+
+    new_key = Ed25519PrivateKey.generate()
+    needs_vault = [{"id": "org.example.vault", "range": ">=1.0.0 <2.0.0", "optional": False}]
+    vault = package("org.example.vault", "1.0.0")
+    vault_reader = package("org.example.vaultreader", "1.0.0", dependencies=needs_vault)
+    vault2 = package("org.example.vault", "1.0.1", key=new_key, key_id="org.example.install-key-2")
+    vault_reader2 = package("org.example.vaultreader", "1.0.1", dependencies=needs_vault, key=new_key,
+                            key_id="org.example.install-key-2")
+    write_index([vault, vault_reader, vault2, vault_reader2], serial=4)
+    sql("UPDATE registry_source_refresh SET requested_at=requested_at - interval '2 hours'")
+    assert refresh()
+    until(lambda: offer("org.example.vaultreader"), "the fourth index", timeout=240)
+    installed = {item.manifest["id"]: operator_install(item) for item in (vault, vault_reader)}
+    order = ["org.example.vaultreader", "org.example.vault"]
+    serving = replacement("org.example.vault")
+    assert [(item["pluginId"], item.get("withdrawn", False)) for item in serving["retire"]] == [(name, False) for name in order]
+    # An application that does not run for any other reason is still not replaced.
+    sql("UPDATE registry_execution_observation SET state='quarantined' WHERE organization=%s AND request_id=%s",
+        (ORG, installed["org.example.vault"]))
+    replacement("org.example.vault", error="ACTIVATION_REQUIRED")
+    sql("UPDATE registry_execution_observation SET state='running' WHERE organization=%s AND request_id=%s",
+        (ORG, installed["org.example.vault"]))
+
+    change_trust(lambda trust: dict(trust, **{KEY_ID: dict(trust[KEY_ID], status="revoked")}))
+    assert not any(executable(request) for request in installed.values()), "a revoked key withdraws what it signed"
+    change_trust(lambda trust: dict(trust, **{"org.example.install-key-2": s.trust_entry(new_key)}))
+    plan = replacement("org.example.vault")
+    assert plan["retire"] == [dict(item, withdrawn=True) for item in serving["retire"]], plan
+    grants = {item["pluginId"]: json.dumps(item["grants"]) for item in plan["retire"]}
+    revision = plan["generation"]
+    staged = {}
+    for item in (vault2, vault_reader2):
+        name, fetch = item.manifest["id"], str(uuid.uuid4())
+        s.catalog("source-fetch", SOURCE, name, item.version, "amd64", fetch)
+        staged[name] = s.wait_job(SOURCE, name, item.version, fetch)["candidate"]
+        s.catalog("check-replacement", ORG, name, staged[name], "amd64", revision)
+    # The withdrawn package itself is no replacement: the Registry refuses its key.
+    s.catalog("check-replacement", ORG, "org.example.vault", vault.candidate, "amd64", revision,
+              error="PUBLISHER_UNTRUSTED")
+    for name in order:
+        revision = s.catalog("revoke-approval", ORG, name, revision)["generation"]
+        uninstall(name, f"replace-{name}")
+    for item in (vault2, vault_reader2):
+        name = item.manifest["id"]
+        installed[name] = operator_install(item, "--replacement", staged[name], grants[name])
+    assert all(executable(request) for request in installed.values())
+    assert sql("SELECT trust->%s->>'status' FROM registry_authority", (KEY_ID,)) == [("revoked",)]
+    assert [(item["version"], item["withdrawn"]) for item in replacement("org.example.vault")["retire"]] == \
+        [("1.0.1", False)] * 2
+    print("PASS applications withdrawn by revoking their publisher key are replaced, consumers included, with packages "
+          "signed with a new key; the revoked key stays revoked, and an application that stopped for another reason is refused")
 
     # The runtime role reaches the new tables only through the functions.
     with connect(s.urls["runtime"]) as db:

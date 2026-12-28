@@ -60,7 +60,7 @@ Rotation takes three releases, so that every installation can follow it with `su
 
    From this release on, the installer's trust holds the old key ID as revoked (`release.py trust`), and a package it signed is refused with `PUBLISHER_UNTRUSTED`. A new installation never trusts it. The free secret takes the key of the next rotation.
 
-An installation still on a release from before step 1 cannot verify a release signed only with the new key. Reinstall it: check the publisher fingerprint in `install.sh` against the committed `official-release.json` (INSTALL.md, "Verifying the files yourself"), then back up and install. The weekly re-signing verifies the published `suite.json` with the committed signing key. Merging step 2 publishes at once, so this matters only while releases are paused.
+An installation still on a release from before step 1 cannot verify a release signed only with the new key, so its own `suite.sh update` refuses it. Update it with the new release's `install.sh`, as in [step 4 below](#revoking-the-publisher-key). The weekly re-signing verifies the published `suite.json` with the committed signing key. Merging step 2 publishes at once, so this matters only while releases are paused.
 
 ## Revoking the publisher key
 
@@ -78,11 +78,23 @@ Use this when the key may be compromised. There is no overlap.
    new_key FP_RELEASE_PUBLISHER_KEY_NEXT release-publisher-2.pub
    keys add-publisher tools/installer/official-release.json release-publisher-2.pub org.fuzzypeanut.release-2
    keys sign-with tools/installer/official-release.json org.fuzzypeanut.release-2
-   keys remove-publisher tools/installer/official-release.json org.fuzzypeanut.release-1
+   keys revoke-publisher tools/installer/official-release.json org.fuzzypeanut.release-1
    ```
 
+   `revoke-publisher` removes the key like `remove-publisher` and also names it in `revokedPublishers`. The signed installer thereby tells installations that the key is compromised and not just rotated out, so that a rollback never trusts it again ([below](#rollback-and-revoked-keys)).
+
    **Affected versions are marked `revoked`.** The publish job reads the previous published release (`FP_PREVIOUS_SOURCE`, `ghcr.io/fuzzypeanut/source:dev`). The new index lists every version that release listed and the removed key signed, with `revoked: true` and the reason "signed by a withdrawn publisher key". It also carries forward any version already revoked. A fetch of such a version is refused with `VERSION_REVOKED` before anything is downloaded. An installation whose official source is the HTTPS source flags each installed revoked version. The released installer refuses to install a release whose pinned versions are revoked.
-3. **Apply ADR 008's emergency trust removal on installations at once**, without waiting for an update. An administrator signs in to the Administrative Shell, opens **Publishers**, and selects **Revoke** for `org.fuzzypeanut.release-1`, after checking that the fingerprint shown is the compromised key's. The Registry marks the key revoked and, in the same transaction, stops carrying forward the approvals of every package it signed. Those applications are withdrawn until `suite.sh update` installs the new release, whose packages are signed with the new key. The change is audited. An update to the new release revokes the key too, because the new installer no longer commits it.
+3. **Apply ADR 008's emergency trust removal on installations at once**, without waiting for an update. An administrator signs in to the Administrative Shell, opens **Publishers**, and selects **Revoke** for `org.fuzzypeanut.release-1`, after checking that the fingerprint shown is the compromised key's. The Registry marks the key revoked and, in the same transaction, stops carrying forward the approvals of every package it signed. Those applications stop at once and stay withdrawn until step 4. Their data stays. The change is audited. An update to the new release revokes the key too, because the new installer no longer commits it.
+4. **Update each installation with the new release's `install.sh`.** The installed release's own `suite.sh update` trusts only the keys it carries, so it refuses a release signed with a new one. It also ignores every key that this installation has revoked, so a thief cannot offer an update signed with the stolen key. Check the new key before you run anything it signed:
+
+   ```bash
+   curl -fsSLO https://fuzzypeanut.github.io/fuzzypeanut/dev/install.sh
+   sed -n '/BEGIN PUBLIC KEY/,/END PUBLIC KEY/p' install.sh | openssl pkey -pubin -outform DER | tail -c 32 | sha256sum
+   # Compare with publisher.fingerprint in tools/installer/official-release.json in the repository, then:
+   bash install.sh update
+   ```
+
+   With `FP_HOME`, `FP_PROJECT` or `FP_TARGET` set as for the installation. The update replaces the withdrawn applications with the packages signed with the new key, keeps their data and permissions, and never trusts the revoked key again. An application that an administrator had disabled is not covered: `update` cannot replace it and stops.
 
 ## Rotating or revoking the index key
 
@@ -105,7 +117,21 @@ An installation configures its source with exactly one index key fingerprint, so
 
 - it verifies the newer release with any publisher key its installer commits, not only the signing key, so that step 2 of a rotation can be followed by update;
 - the newer release's installer applies its committed keys (`release_trust`) to the Registry, through `catalog trust`, in two steps: before it replaces the applications it trusts the new keys beside the old ones, and only after the last replacement it revokes the keys the new release no longer commits (PRD 0095 R-17). A failure in between is rolled back to the trust from before the update. Keys that an administrator trusted for another namespace in the Administrative Shell stay as they are;
+- it also replaces applications that are withdrawn because their publisher key was revoked (PRD 0095 R-18). It refuses to go on if the new release has no new version of such an application;
 - it refuses a release that pins another signed package under an application version that is already installed;
 - it runs the shared `index_fingerprint` and `configure_source` steps, so that a new index key reaches the platform.
+
+### Rollback and revoked keys
+
+`suite.sh rollback`, and the automatic rollback of a failed update, restore the database from before the update, and with it the publisher keys trusted then (PRD 0095 R-19):
+
+| Key | After the rollback |
+| --- | --- |
+| Dropped by the update, in a rotation | Trusted again. The earlier release's applications are signed with it. |
+| Revoked in the Administrative Shell, or named in the newer release's `revokedPublishers` | Stays revoked, whichever publisher it belongs to. It is revoked again before any application starts. |
+
+- If the key that signed the earlier release was revoked for good, its applications could not run. `rollback` then refuses and changes nothing: update to a newer release instead. The automatic rollback of a failed update still goes back, warns, and leaves those applications withdrawn until an update succeeds.
+- If the database cannot be read, the rollback stops instead of guessing. `suite.sh rollback --ignore-revocations` goes back anyway and trusts the keys of the backup. Open **Publishers** afterwards and revoke the compromised keys again.
+- `suite.sh restore` returns to exactly the trust in the backup you name. After restoring a backup from before a revocation, revoke the key again.
 
 Its pull-request qualification (PRD 0040 A-50) updates to a release that is signed with the overlap key, commits a further key and drops the installed release's signing key. It checks the order in the Registry's journal, and that the Registry's trust then holds exactly that release's keys. The checkout's `suite.sh update` runs the same index-key steps, and its upgrade qualification replaces an installation's index key and checks that the update configures the new fingerprint (A-44).

@@ -61,6 +61,11 @@ now: $identity). Nothing was changed."
     read -r FP_KUBE_SERVER FP_KUBE_SYSTEM_UID <<<"$identity"
     [[ -n "$FP_KUBE_SERVER" && -n "$FP_KUBE_SYSTEM_UID" ]] || fail "Context $FP_KUBE_CONTEXT names no reachable cluster."
     FP_INSTALLATION=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+    # restore records the cluster only once it has accepted the backup.
+    [[ "$1" == restore ]] || record_cluster
+}
+record_cluster() {
+    [[ ! -f "$cluster_file" ]] || return 0
     install -d -m 700 "$home"
     printf 'FP_INSTALLATION=%q\nFP_KUBECONFIG=%q\nFP_KUBE_CONTEXT=%q\nFP_KUBE_SERVER=%q\nFP_KUBE_SYSTEM_UID=%q\n' \
         "$FP_INSTALLATION" "$FP_KUBECONFIG" "$FP_KUBE_CONTEXT" "$FP_KUBE_SERVER" "$FP_KUBE_SYSTEM_UID" >"$cluster_file.partial"
@@ -629,6 +634,10 @@ dump_database() {
 load_database() {
     ns exec -i statefulset/postgres -- sh -ec \
         'export PGPASSWORD="$(cat /run/fp/admin-password)"; exec psql -X -q -v ON_ERROR_STOP=0 -U postgres -d postgres'
+}
+query_registry() {
+    ns exec statefulset/postgres -- sh -ec 'export PGPASSWORD="$(cat /run/fp/admin-password)"
+        exec psql -X -v ON_ERROR_STOP=1 -U postgres -d fp_registry -Atc "$1"' sh "$1" </dev/null
 }
 archive_objects() {
     start_helper fp-objects storage-data true

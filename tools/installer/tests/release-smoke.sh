@@ -434,12 +434,50 @@ if [[ -n "${FP_TEST_UPDATE:-}" ]]; then
     browser apps
     pass "A-51 ($target): rollback returned to $version with its own kept installer, with no network, no curl and no image pulled: every platform image is $version's suite.json digest again, each application its pinned version, the trusted publisher keys are its own again, the seeded data is intact and the seven applications open"
     suite=$installer/tools/installer/suite.sh
+
+    # PRD 0095 R-18 (A-13): the key that signed the installed release is stolen, and an administrator revokes it. On
+    # Compose only: the steps are shared, and A-50 runs the same queries on Helm. The statements are those of
+    # registry_browser_change_trust, which the Shell calls (components/registry/tests/source_admin.py).
+    if [[ "$target" == compose ]]; then
+        registry_sql "BEGIN;
+            UPDATE registry_authority SET generation=generation+1, trust=jsonb_set(trust, ARRAY['$dropped','status'], '\"revoked\"');
+            SELECT registry_carry_trust_forward(generation-1, generation, trust) FROM registry_authority;
+            INSERT INTO registry_journal(operator, action, subject)
+                SELECT 'release-smoke', 'publisher-revoke', generation||' $dropped org.fuzzypeanut org.fuzzypeanut -' FROM registry_authority;
+            COMMIT" >/dev/null
+        [[ "$(registry_sql 'SELECT count(*) FROM registry_eligible_activation')" == 0 ]] ||
+            { echo 'an application signed with the revoked key is still active' >&2; exit 1; }
+        # The documented way out: the newer release's install.sh, whose key the operator checked, runs its own update.
+        curl -fsSL "${later_url}install.sh" | FP_RELEASE_URL=$later_url FP_INSTALLER_DIR="$later_installer" bash -s update 2>&1 |
+            tee "$work/emergency.out"
+        grep -q "Updated to $later" "$work/emergency.out"
+        runs_release "$later"
+        trusts_keys_of "$later_installer"
+        [[ "$(registry_sql "SELECT trust->'$dropped'->>'status' FROM registry_authority")" == revoked &&
+           "$(registry_sql 'SELECT count(*) FROM registry_eligible_activation')" == 7 ]] ||
+            { echo 'the emergency update did not restore the seven applications without the revoked key' >&2; exit 1; }
+        suite=$later_suite
+        healthy
+        browser signin
+        browser verify
+        browser apps
+        pass "PRD 0095 A-13 ($target): after $dropped was revoked, which withdrew all seven applications, the install.sh of $later updated the installation; the applications open with their data and $dropped stays revoked"
+        before=$(snapshot)
+        status=0
+        bash "$suite" rollback >"$work/rollback-refused.out" 2>&1 || status=$?
+        cat "$work/rollback-refused.out"
+        [[ $status != 0 && "$(snapshot)" == "$before" ]] &&
+            grep -q "Refused: the publisher key $dropped, which signed $version, was revoked.*Nothing was changed" "$work/rollback-refused.out"
+        pass "PRD 0095 A-14 ($target): rollback to $version, signed with the revoked key, was refused and changed nothing"
+        installed_suite=$suite
+        suite=$installer/tools/installer/suite.sh
+    fi
 fi
 
 # A-15 / A-30 / A-35: a mirror, installed with nothing else reachable.
 mirror=$work/mirror
 bash "$suite" mirror "$mirror" "$arch"
-bash "$suite" remove --delete-data
+bash "${installed_suite:-$suite}" remove --delete-data
 # The tree server and stand-in registry stop, so nothing but the mirror can serve the release.
 [[ -z "${FP_TEST_SERVERS:-}" ]] || docker stop ${FP_TEST_SERVERS} >/dev/null
 mapfile -t images < <(docker image ls --format '{{.Repository}} {{.ID}}' |

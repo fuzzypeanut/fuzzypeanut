@@ -33,7 +33,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -68,6 +68,8 @@ jobs:
           bash tools/installer/tests/release-channel.sh
           # PRD 0095 R-17: update revokes a dropped publisher key only after it replaced what the key signed.
           bash tools/installer/tests/trust-order.sh
+          # PRD 0095 R-19: a rollback does not trust a revoked publisher key again.
+          bash tools/installer/tests/rollback-trust.sh
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777 --user "$(id -u):$(id -g)" \
             -v "$PWD:/repo:ro" -w /repo node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 \

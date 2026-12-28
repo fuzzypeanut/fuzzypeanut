@@ -60,6 +60,7 @@ for channel in development stable; do
     sign "$other" "$work/tree-$channel-foreign-key"
 done
 
+revoked_keys='{}'
 # Runs COMMAND of CHANNEL's release.sh against TREE, for a host of architecture ARCH, with an installation of VERSION.
 installer() {
     local channel=$1 tree=$2 arch=$3 version=$4 bundle=$work/$1
@@ -77,6 +78,8 @@ installer() {
      fail() { printf '%s\n' "$*" >&2; exit 1; }
      architecture() { echo "$arch"; }
      update() { echo 'UPDATE STARTED'; }
+     # The Registry's revoked publisher keys (suite.sh); rollback-trust.sh checks how they are read.
+     revoked_publishers() { [[ "$revoked_keys" != unreadable ]] && printf '%s\n' "$revoked_keys"; }
      # shellcheck disable=SC1090
      source <(sed -n '/^release_kind() {$/,/^}$/p; /^refuse_other_channel() {$/,/^}$/p' tools/installer/suite.sh)
      # shellcheck source=tools/installer/release.sh
@@ -134,6 +137,20 @@ output=$(installer development "$work/tree-development" amd64 0.1.0-dev.6 releas
 [[ "$output" == *'UPDATE STARTED'* ]]
 pass 'development: an update from an earlier development release still starts'
 
+# PRD 0095 R-18: an administrator revoked the key that this installer trusts. A release signed with it, which a thief
+# can make, is refused under any key ID, and so is an update when the Registry cannot be asked.
+own=$(jq -c .publisher "$work/development/tools/installer/official-release.json")
+for key_id in "$(jq -r .keyId <<<"$own")" org.fuzzypeanut.other-id; do
+    revoked_keys=$(jq -c --arg id "$key_id" '{($id): {public_key: .publicKey, status: "revoked"}}' <<<"$own")
+    refused 'every publisher key this installer trusts was revoked on this installation' \
+        development "$work/tree-development" amd64 0.1.0-dev.6 release_update
+done
+revoked_keys=unreadable
+refused 'The Registry cannot be asked which publisher keys were revoked' \
+    development "$work/tree-development" amd64 0.1.0-dev.6 release_update
+revoked_keys='{}'
+pass 'development: an update signed with a publisher key revoked on this installation is refused'
+
 # suite.sh itself, with stand-ins for Docker and the cluster tools, on both targets. Loading or running anything fails.
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'SH'
@@ -176,6 +193,12 @@ for target in compose helm; do
             { printf '%s %s: %s\n' "$target" "$command" "$output" >&2; exit 1; }
     done
     pass "$target: install, restore and mirror on an ARM64 Docker engine are refused before FP_HOME is created"
+
+    rm -rf "$work/suite-home"
+    suite development "$target" amd64 restore "$work" --replace-data
+    [[ $status == 1 && ! -e "$work/suite-home" && "$output" == *'is not a complete backup. Nothing was changed.'* ]] ||
+        { printf '%s: %s\n' "$target" "$output" >&2; exit 1; }
+    pass "$target: restore into an empty FP_HOME refuses an unusable backup and records nothing"
 
     # An installation of the other channel, or of a clone, that stopped before its plan was verified, stopped after the
     # release stage, or is complete.

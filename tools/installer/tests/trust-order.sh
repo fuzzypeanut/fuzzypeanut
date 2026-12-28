@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The order in which suite.sh update changes the trusted publisher keys (PRD 0095 R-17, A-12): the installer's own
 # update and the real release.py against a stand-in Registry, which refuses the trust transitions the real one
-# refuses and records which keys are active at each step.
+# refuses and records which keys are active at each step. Its replacement-plan answers as the real one does, which
+# components/registry/tests/source_install.py checks: it plans an application whose publisher key was revoked, and
+# refuses one that does not run for another reason.
 # The installed release is signed with key A and also trusts B; the new one is signed with B, adds C and drops A.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -14,9 +16,12 @@ pass() { printf 'PASS %s\n' "$*"; }
 
 extract() { sed -n "/^$2() {\$/,/^}\$/p" "$1"; }
 # shellcheck disable=SC1090
-source <(extract tools/installer/suite.sh update; extract tools/installer/release.sh release_py
-    extract tools/installer/release.sh release_trust)
-declare -F update release_py release_trust >/dev/null
+source <(for name in update replacement_plan; do extract tools/installer/suite.sh "$name"; done
+    # trust_digest was the helper of the order this test refuses, so that it names the fault on that code as well.
+    for name in release_py release_trust trust_digest; do extract tools/installer/release.sh "$name"; done)
+for name in update replacement_plan release_py; do
+    declare -F "$name" >/dev/null || { echo "FAIL $name was not found in the installer" >&2; exit 1; }
+done
 
 # What update reads. shellcheck disable=SC2034
 fp_source=release fp_target=compose FP_ORGANIZATION=fixture auth_db=identity auth_services=(identity)
@@ -42,7 +47,6 @@ installer_revision() { echo 1.0.1; }
 installed_apps() { printf '%s\n' "${apps[@]}"; }
 installed_version() { cat "$state/active/$1"; }
 source_version() { if [[ " $unchanged " == *" $1 "* ]]; then echo 1.0.0; else echo 1.0.1; fi; }
-replacement_plan() { echo '{}'; }
 backup() { mkdir -p "$1"; }
 rollback_update() { echo 'rolled back' >>"$work/log"; }
 release_fetch() {
@@ -50,6 +54,7 @@ release_fetch() {
     jq -n --arg digest "$pinned" '{activation: [{application: "contacts", digest: $digest}, {application: "files", digest: "new"}]}' \
         >"$1/verified-plan/plan.json"
 }
+active_key() { jq -e --arg key "$1" '.[$key].status == "active"' "$work/registry.json" >/dev/null; }
 active() { jq -r '[to_entries[] | select(.value.status == "active") | .key] | sort | join(",")' "$work/registry.json"; }
 registry() {
     case "$1" in
@@ -65,7 +70,18 @@ registry() {
         cp "$work/next.json" "$work/registry.json"
         echo $(( $2 + 1 )) >"$work/generation"
         echo "trust $(active)" >>"$work/log" ;;
-      inspect-execution) echo '{"candidate":"old"}' ;;
+      inspect-execution)
+        case "$inspected" in
+          runs) if active_key A; then echo '{"candidate":"old"}'; else echo EXECUTION_FENCE_INVALID >&2; return 1; fi ;;
+          *) echo "$inspected" >&2; return 1 ;;
+        esac ;;
+      replacement-plan)
+        [[ "$planned" == runs ]] || { echo "$planned" >&2; return 1; }
+        shift 4
+        local withdrawn=true
+        if active_key A; then withdrawn=false; fi
+        printf '%s\n' "$@" | jq -Rnc --argjson withdrawn "$withdrawn" \
+            '{generation: 1, retire: [inputs | {pluginId: ., version: "1.0.0", candidate: "old", withdrawn: $withdrawn}]}' ;;
       *) echo "unexpected: registry $*" >&2; return 1 ;;
     esac
 }
@@ -87,7 +103,7 @@ installation() {
     jq -c 'with_entries(select(.value.namespace == "org.fuzzypeanut") | .value.status = "active")' <<<"$1" >"$FP_SECRETS_DIR/operator/publisher-trust.json"
     echo 1 >"$work/generation"
     : >"$work/log"
-    unchanged='' interrupted='' pinned=new
+    unchanged='' interrupted='' pinned=new inspected=runs planned=runs
 }
 # Not as a condition, which would switch off errexit inside update.
 run() { set +e; (set -e; update) >"$work/out" 2>&1; status=$?; set -e; }
@@ -117,7 +133,7 @@ expect "a publisher the administrator trusted in the Shell stays trusted" \
 
 installation "$(jq -c '.A.status = "revoked"' <<<"$both")"
 run
-expect 'a key the administrator already revoked in the Shell is never trusted again' \
+expect 'applications withdrawn by revoking their key in the Shell are replaced, and the key is never trusted again' \
     0 'trust B,C;replacing with B,C;replaced'
 
 # An application whose version did not change must still be the package the release pins: otherwise it would keep running
@@ -132,3 +148,30 @@ unchanged=contacts pinned=old
 run
 expect 'an unchanged application that is the pinned package stays, and the others are replaced' \
     0 'trust A,B,C;replacing with A,B,C;replaced;trust B,C'
+
+installation "$(jq -c '.A.status = "revoked"' <<<"$both")"
+unchanged=contacts
+run
+expect 'an update that would leave an application withdrawn by a revoked key is refused' 1 'rolled back'
+grep -q 'contacts 1.0.0: its publisher key was revoked' "$work/out"
+
+installation "$both"
+planned=ACTIVATION_REQUIRED
+run
+expect 'an application that does not run for another reason is not replaced' 1 'rolled back'
+
+installation "$both"
+unchanged=contacts inspected=EXECUTION_FENCE_INVALID planned=OPERATION_UNKNOWN
+run
+# The stand-in has one answer for every plan, so the update is stopped at the plan of the other application.
+grep -q 'Cannot safely replace these applications' "$work/out" && ! grep -q '^Error: contacts' "$work/out" ||
+    { cat "$work/out" >&2; exit 1; }
+pass 'a disabled application does not stop the check of the others'
+
+for inspected_error in CATALOG_UNAVAILABLE 'no such container'; do
+    installation "$both"
+    unchanged=contacts inspected=$inspected_error
+    run
+    expect "an unexpected answer ($inspected_error) about a running application stops the update" 1 'rolled back'
+    grep -q 'contacts: the Registry could not say which package runs' "$work/out"
+done

@@ -13,6 +13,8 @@ Registry keeps every key it ever trusted under its ID and can only mark it revok
   add-publisher OFFICIAL PUBLIC_KEY KEY_ID   commit a new publisher key beside the signing key (trusted, not signing)
   sign-with OFFICIAL KEY_ID                  make the committed key KEY_ID the signing key; the old one stays trusted
   remove-publisher OFFICIAL KEY_ID           remove a key that no longer signs from the committed trust
+  revoke-publisher OFFICIAL KEY_ID           the same for a compromised key, which is also named in
+                                             `revokedPublishers`: a rollback does not trust it again (PRD 0095 R-19)
   index-key OFFICIAL INDEX_KEY KEY_ID        commit a new index key: its fingerprint and key ID replace the old ones
   select OFFICIAL KEY KEY                    print which of the two publisher secrets (FP_RELEASE_PUBLISHER_KEY and
                                              FP_RELEASE_PUBLISHER_KEY_NEXT; empty when unset) is the signing key
@@ -70,6 +72,7 @@ def public_parts(publisher_key, index_key):
 def load(official):
     document = json.loads(Path(official).read_text())
     document.setdefault("overlapPublishers", [])
+    document.setdefault("revokedPublishers", [])
     return document
 
 
@@ -99,6 +102,10 @@ def validate(document):
         if not KEY_ID.fullmatch(publisher["keyId"]) or {publisher["keyId"], publisher["publicKey"]} & seen:
             raise SystemExit(f"official-release.json: {publisher['keyId']} repeats a key ID or key, or is invalid")
         seen |= {publisher["keyId"], publisher["publicKey"]}
+    revoked = document["revokedPublishers"]
+    if not all(isinstance(key_id, str) and KEY_ID.fullmatch(key_id) for key_id in revoked) \
+            or len(set(revoked)) != len(revoked) or seen & set(revoked):
+        raise SystemExit("official-release.json: revokedPublishers holds a repeated, invalid or still committed key ID")
     if not re.fullmatch(r"[a-f0-9]{64}", document["source"]["indexKeyFingerprint"]):
         raise SystemExit("official-release.json has no index key fingerprint yet (PRD 0040 owner actions 2 and 3: generate the keys, then `fill`)")
     return document
@@ -180,6 +187,13 @@ def remove_publisher(official, key_id):
     save(official, document)
 
 
+def revoke_publisher(official, key_id):
+    remove_publisher(official, key_id)
+    document, _ = committed(official)
+    document["revokedPublishers"].append(key_id)
+    save(official, document)
+
+
 def index_key(official, key, key_id):
     document, _ = committed(official)
     new = sha256(raw_public(key)).hexdigest()
@@ -203,7 +217,8 @@ def select(official, first, second):
 
 COMMANDS = {"fill": (fill, 3), "check": (check, 3), "pem": (pem, 1), "trust": (trust, 1),
             "fingerprint": (fingerprint, 1), "add-publisher": (add_publisher, 3), "sign-with": (sign_with, 2),
-            "remove-publisher": (remove_publisher, 2), "index-key": (index_key, 3), "select": (select, 3)}
+            "remove-publisher": (remove_publisher, 2), "revoke-publisher": (revoke_publisher, 2),
+            "index-key": (index_key, 3), "select": (select, 3)}
 if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
     raise SystemExit(__doc__)
 COMMANDS[sys.argv[1]][0](*sys.argv[2:])
