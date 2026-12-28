@@ -46,6 +46,6 @@ The archive command is `archive ORG CHECKPOINT PUBLIC_KEY PREVIOUS OPERATION OUT
 The [settings history contract](../../contracts/settings/README.md#settings-diagnosis-history-0066-s-9)
 uses a dedicated signed internal operation at `/internal/v1/audit/settings-diagnoses`.
 POST appends a `settings.diagnosis` event with `applicationId`, the administrator
-as actor and member as target. GET derives both member and organization from
+as actor and member as target. A diagnostic test also has `testId`, the tested setting. GET derives both member and organization from
 the verified proof. The optional `before` query pages backwards. Migration
 0007 indexes these retained records. Historical event encodings are unchanged.

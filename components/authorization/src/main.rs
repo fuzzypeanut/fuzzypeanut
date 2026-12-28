@@ -145,7 +145,7 @@ async fn install(db: &PgPool, args: &[&str]) -> Result<()> {
     let mut raw = Vec::new();
     fs::File::open(path)?.take(2_000_001).read_to_end(&mut raw)?;
     ensure!(raw.len() <= 2_000_000, "policy too large");
-    let policy: Policy = serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("invalid policy format"))?;
+    let mut policy: Policy = serde_json::from_slice(&raw).map_err(|_| anyhow::anyhow!("invalid policy format"))?;
     ensure!(policy.valid(org), "invalid organization policy");
     let expected: i64 = expected.parse()?;
     ensure!(!preview || expected == 0, "preview requires a new organization");
@@ -162,8 +162,11 @@ async fn install(db: &PgPool, args: &[&str]) -> Result<()> {
             .fetch_one(&mut *tx).await?;
         ensure!(appearance.as_ref().is_none_or(|v| admin::valid_appearance(v) && !v["branding"].is_null()),
             "invalid server appearance");
+        let administrators = policy.grant_settings_defaults(org);
+        ensure!(policy.valid(org), "invalid organization policy");
         writeln!(std::io::stdout().lock(), "{}", json!({
-            "inheritedServerSettings":{"appearance":appearance}, "serverAppearanceRevision":revision
+            "inheritedServerSettings":{"appearance":appearance}, "serverAppearanceRevision":revision,
+            "settingsAdministrators":administrators
         }))?;
     }
     if preview {

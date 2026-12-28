@@ -8,7 +8,18 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 fn unavailable(_: sqlx::Error) -> &'static str { "CATALOG_UNAVAILABLE" }
 
+pub(crate) const SERVING_CONNECTIONS: u32 = 4;
+
 pub(crate) async fn connect() -> Result<PgPool> {
+    pool(PgPoolOptions::new()).await
+}
+
+/// Keeps its connections open while nobody uses them: a new one has no plans yet.
+pub(crate) async fn connect_serving() -> Result<PgPool> {
+    pool(PgPoolOptions::new().idle_timeout(None)).await
+}
+
+async fn pool(settings: PgPoolOptions) -> Result<PgPool> {
     let path = env::var("FP_DATABASE_URL_FILE").map_err(|_| "CATALOG_UNAVAILABLE")?;
     let url = fs::read_to_string(path).map_err(|_| "CATALOG_UNAVAILABLE")?;
     let options = PgConnectOptions::from_str(url.trim()).map_err(unavailable)?
@@ -16,7 +27,7 @@ pub(crate) async fn connect() -> Result<PgPool> {
         // Planning the serving views takes 30 to 70 ms and running them 1 to 2 ms. By default PostgreSQL plans a
         // statement again for each of its first five uses on a connection, which every Shell catalog refresh waits for.
         .options([("statement_timeout", "2500"), ("lock_timeout", "1500"), ("plan_cache_mode", "force_generic_plan")]);
-    PgPoolOptions::new().max_connections(4).acquire_timeout(Duration::from_secs(2))
+    settings.max_connections(SERVING_CONNECTIONS).acquire_timeout(Duration::from_secs(2))
         .connect_with(options).await.map_err(unavailable)
 }
 

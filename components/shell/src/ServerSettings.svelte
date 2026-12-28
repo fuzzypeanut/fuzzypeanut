@@ -2,6 +2,7 @@
   import ThemeFields from './ThemeFields.svelte'
   import {appearance, ApiError} from '../../sdk-typescript/src/index'
   import InheritancePreview from './InheritancePreview.svelte'
+  import {confirmedWrite} from './confirmed-write'
   import Button from '../../design-system/src/Button.svelte'
   import PageHeader from '../../design-system/src/PageHeader.svelte'
   import Status from '../../design-system/src/Status.svelte'
@@ -67,8 +68,8 @@
     }
     busy = true
     try {
-      const result = await appearance.updateServerAppearance({organization: org, body,
-        ifMatch: '"' + attempt.revision + '"', idempotencyKey: attempt.id}, {signal})
+      const command = {organization: org, body, ifMatch: '"' + attempt.revision + '"', idempotencyKey: attempt.id}
+      const result = await confirmedWrite(() => appearance.updateServerAppearance(command, {signal}), signal)
       if (signal.aborted) return
       display(result)
       notice = clear ? 'Server theme cleared.' : 'Server theme saved.'

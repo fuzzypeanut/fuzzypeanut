@@ -140,6 +140,7 @@ export type AuditRecord = {
   target: string
   occurredAt: string
   applicationId?: string
+  testId?: string
   requestId: string
 }
 
@@ -1145,6 +1146,7 @@ export type ReadSettingsAccessResponse = {
   items: {
     actorId: string
     applicationId: string
+    testId?: string
     occurredAt: string
   }[]
 }

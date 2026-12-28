@@ -470,7 +470,9 @@ durable Audit receipt before returning a diagnosis. It checks permission
 again after recording. The entry records authorization to disclose, even if
 the final permission check or network delivery fails. The catalog and periodic
 permission checks do not create views. Audit receives identifiers and a signed
-instant, never the report or its values.
+instant, never the report or its values. The record of a [diagnostic test](#diagnostic-tests)
+also has `testId`, the ID of the tested setting. It never holds the inputs or
+the answer. Records without `testId` are views, or were made before the field existed.
 
 Account → Settings access reads retained records for the active member of
 the selected workspace. The Gateway checks the session and active membership

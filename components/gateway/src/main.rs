@@ -395,6 +395,15 @@ impl App {
             federated_account_linking, federated_account_unlinking, federated_account_migration, provider_administration,
             workloads, dynamic, slots: Arc::new(Semaphore::new(64)), streams: Streams::new() })
     }
+
+    /// A place among the requests this Gateway serves at once. The answer to a refused one is the same 503 as for a
+    /// failed service, so the log tells them apart.
+    fn slot(&self) -> Result<OwnedSemaphorePermit> {
+        self.slots.clone().try_acquire_owned().map_err(|_| {
+            eprintln!("Gateway refused a request: all of its places are taken");
+            UNAVAILABLE
+        })
+    }
 }
 
 fn hex_digest(value: &str) -> bool {
@@ -437,21 +446,54 @@ async fn json_reply(request: reqwest::RequestBuilder) -> Result<Value> {
 }
 
 async fn bounded_json_reply(request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
-    let mut response = request.send().await.map_err(|_| UNAVAILABLE)?;
+    let (client, request) = request.build_split();
+    let request = request.map_err(|_| UNAVAILABLE)?;
+    let mut call = UpstreamCall::new(request.url());
+    let mut response = client.execute(request).await.map_err(|error| call.failed(
+        if error.is_connect() { "could not be reached" } else { "ended the connection" }))?;
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
-            401 | 403 | 404 | 409 => DENIED,
-            _ => UNAVAILABLE,
+            401 | 403 | 404 | 409 => { call.answered = true; DENIED }
+            status => call.failed(&format!("answered {status}")),
         });
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| UNAVAILABLE)? {
+    while let Some(chunk) = response.chunk().await.map_err(|_| call.failed("ended its answer early"))? {
         if body.len() + chunk.len() > limit {
-            return Err(UNAVAILABLE);
+            return Err(call.failed("sent too long an answer"));
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)
+    call.answered = true;
+    serde_json::from_slice(&body).map_err(|_| call.failed("sent an answer that is not JSON"))
+}
+
+/// One request to another service. The Gateway's own answer is a plain 503 whichever service failed, so the log names
+/// it: host, path without its query, and time, never a body, header or proof.
+struct UpstreamCall {
+    name: String,
+    started: Instant,
+    answered: bool,
+}
+
+impl UpstreamCall {
+    fn new(url: &Url) -> Self {
+        Self { name: format!("{}{}", url.host_str().unwrap_or_default(), url.path()), started: Instant::now(), answered: false }
+    }
+
+    fn failed(&mut self, reason: &str) -> StatusCode {
+        self.answered = true;
+        eprintln!("Gateway upstream {} {reason} after {} ms", self.name, self.started.elapsed().as_millis());
+        UNAVAILABLE
+    }
+}
+
+impl Drop for UpstreamCall {
+    /// A caller whose time is up drops the request. A shorter wait is a check that another one made unnecessary, or a
+    /// client that left.
+    fn drop(&mut self) {
+        if !self.answered && self.started.elapsed() >= Duration::from_secs(1) { self.failed("gave no answer"); }
+    }
 }
 
 struct Access {
@@ -834,7 +876,7 @@ async fn forward(app: Arc<App>, request: Request) -> std::result::Result<Respons
     }
     let org = unique_header(&parts.headers, "x-fp-organization").filter(|v| identifier(v)).ok_or(INVALID)?;
     let handle = session(&parts.headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let slot = app.slots.clone().try_acquire_owned().map_err(|_| UNAVAILABLE)?;
+    let slot = app.slot()?;
     let (path, capability) = match addressed {
         Some((capability, suffix)) => {
             let bound = timeout(CHECK_TIMEOUT, capability.resolve(&app, org)).await.map_err(|_| UNAVAILABLE)??;

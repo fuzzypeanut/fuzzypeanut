@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
+
+/// What an administrator of a new organization received of the settings defaults, and why a default was skipped.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SettingsDefaults {
+    actor_id: Uuid,
+    granted: Vec<&'static str>,
+    skipped: BTreeMap<&'static str, &'static str>,
+}
 
 /// Upper bound on member and entitlement pairs re-evaluated for one assigned-role rule edit. Larger edits are
 /// refused rather than evaluated partially.
@@ -475,6 +484,48 @@ impl Policy {
         Some(allowed)
     }
 
+    /// PRD 0066 S-5. In a new organization, a member the operator lets manage application access also manages its
+    /// settings and diagnoses its members. Any deny, or a rule the operator wrote for the action, wins. Server
+    /// settings are never granted here. The organization must allow an action before a member can receive it, and
+    /// that can switch on grants the operator wrote for others while leaving the action out. Such a default is
+    /// skipped for everybody. Returns every such member with what they received and what was skipped.
+    pub(crate) fn grant_settings_defaults(&mut self, org: &str) -> Vec<SettingsDefaults> {
+        const DEFAULTS: [&str; 2] = ["platform.settings.organization.manage", "platform.settings.diagnose"];
+        let administers = crate::admin::organization_check(org, "platform.application-access.manage");
+        // The installation ceiling is not known here. It still applies to every check.
+        let ceiling = Scope { allow: HashSet::from([administers.action.clone()]), deny: HashSet::new(), application_actions: None };
+        let mut administrators: Vec<Uuid> = self.members.keys().copied()
+            .filter(|&actor| self.permits(actor, &administers, &ceiling)).collect();
+        administrators.sort_unstable();
+        // Decided before the first grant, which itself adds the organization's allowance and an allow rule.
+        let defaults = DEFAULTS.map(|action| (action, !self.organization.allow.contains(action)
+            && (self.entitlements.iter().any(|rule| rule.action == action && rule.effect == Effect::Allow)
+                || action == DEFAULTS[0] && !self.organization_settings_grants.is_empty())));
+        administrators.into_iter().map(|actor| {
+            let mut outcome = SettingsDefaults { actor_id: actor, granted: Vec::new(), skipped: BTreeMap::new() };
+            for (action, opens_others) in defaults {
+                let resource = crate::admin::organization_check(org, action).resource;
+                let Some(member) = self.members.get(&actor) else { continue };
+                let denied = self.organization.deny.contains(action) || member.scopes.deny.contains(action)
+                    || member.group_ids.iter().any(|id| self.groups.get(id).is_none_or(|group| group.deny.contains(action)));
+                let decided = self.entitlements.iter().any(|rule| rule.actor_id == Some(actor)
+                    && rule.action == action && rule.resource == resource);
+                let reason = if denied { Some("DENIED") } else if decided { Some("RULE_IN_POLICY") }
+                    else if opens_others { Some("WOULD_ENABLE_OTHER_GRANTS") } else { None };
+                if let Some(reason) = reason {
+                    outcome.skipped.insert(action, reason);
+                    continue;
+                }
+                self.organization.allow.insert(action.into());
+                if let Some(member) = self.members.get_mut(&actor) { member.scopes.allow.insert(action.into()); }
+                self.entitlements.push(Entitlement { actor_id: Some(actor), group_id: None, effect: Effect::Allow,
+                    action: action.into(), resource });
+                outcome.granted.push(action);
+            }
+            outcome
+        }).collect()
+    }
+
     /// The caller checks the interactive route separately. Its permission
     /// alone never gives settings access. Re-evaluate the operator-selected
     /// administration entitlement in this same organization snapshot.
@@ -581,6 +632,93 @@ mod tests {
         }
         policy.members.get_mut(&actor).unwrap().group_ids.clear();
         assert!(!bound(&policy, &request, &scope));
+    }
+
+    #[test]
+    fn a_new_organization_gives_its_administrators_the_settings_defaults() {
+        let actions = ["platform.settings.organization.manage", "platform.settings.diagnose"];
+        let server = "platform.settings.server.manage";
+        let manage = "platform.application-access.manage";
+        let (admin, member) = (Uuid::parse_str(MEMBER).unwrap(), Uuid::from_u128(7));
+        let resource = json!({"organizationId":"home","owner":"fp.authorization",
+            "type":"platform.organization","id":"home","capabilityVersion":"1.0.0"});
+        let ceiling: Scope = serde_json::from_value(json!({"allow":[manage, server, actions[0], actions[1]]})).unwrap();
+        let base = json!({"organization":{"allow":[manage]}, "groups":{"staff":{}},
+            "members":{(MEMBER):{"scopes":{"allow":[manage]},"groupIds":["staff"]},
+                       (member.to_string()):{"scopes":{},"groupIds":["staff"]}},
+            "entitlements":[{"actorId":MEMBER,"action":manage,"resource":resource,"effect":"allow"}]});
+        let allowed = |policy: &Policy, actor: Uuid, action: &str| policy.permits(actor,
+            &serde_json::from_value(json!({"organizationId":"home","action":action,"resource":resource})).unwrap(), &ceiling);
+        // The administrator is always reported, with each default either granted or skipped for a reason.
+        let reported = |skipped: &[(&'static str, &'static str)]| [SettingsDefaults { actor_id: admin,
+            granted: actions.into_iter().filter(|action| skipped.iter().all(|(name, _)| name != action)).collect(),
+            skipped: skipped.iter().copied().collect() }];
+        let mut policy: Policy = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(policy.grant_settings_defaults("home"), reported(&[]));
+        assert!(policy.valid("home"));
+        for action in actions {
+            assert!(allowed(&policy, admin, action) && !allowed(&policy, member, action));
+        }
+        assert!(!allowed(&policy, admin, server));
+        assert_eq!(policy.grant_settings_defaults("home"),
+            reported(&[(actions[0], "RULE_IN_POLICY"), (actions[1], "RULE_IN_POLICY")]));
+        // A deny at any level, and a rule for the action, are the operator's decision.
+        for (path, value) in [("/organization/deny", json!([actions[1]])), ("/groups/staff/deny", json!([actions[1]])),
+            ("/members/8f9e3c0c-8a29-4d39-9a8e-111111111111/scopes/deny", json!([actions[1]])),
+            ("/entitlements/1", json!({"actorId":MEMBER,"action":actions[1],"resource":resource,"effect":"deny"}))] {
+            let mut document = base.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            match document.pointer_mut(parent).unwrap() {
+                Value::Array(rules) => rules.push(value),
+                target => target[key] = value,
+            }
+            let mut policy: Policy = serde_json::from_value(document).unwrap();
+            let reason = if path.starts_with("/entitlements") { "RULE_IN_POLICY" } else { "DENIED" };
+            assert_eq!(policy.grant_settings_defaults("home"), reported(&[(actions[1], reason)]), "{path}");
+            assert!(allowed(&policy, admin, actions[0]) && !allowed(&policy, admin, actions[1]), "{path}");
+        }
+        // Opening an action for the administrator must not switch on what the operator wrote for somebody else and the
+        // organization left out. With the organization's own allowance, both hold what the file says.
+        let mut document = base.clone();
+        document["members"][member.to_string()]["scopes"]["allow"] = json!([actions[1]]);
+        document["entitlements"].as_array_mut().unwrap()
+            .push(json!({"actorId":member,"action":actions[1],"resource":resource,"effect":"allow"}));
+        let mut policy: Policy = serde_json::from_value(document.clone()).unwrap();
+        assert!(!allowed(&policy, member, actions[1]));
+        assert_eq!(policy.grant_settings_defaults("home"), reported(&[(actions[1], "WOULD_ENABLE_OTHER_GRANTS")]));
+        assert!(!allowed(&policy, member, actions[1]) && !allowed(&policy, admin, actions[1]));
+        assert!(allowed(&policy, admin, actions[0]) && !allowed(&policy, member, actions[0]));
+        document["organization"]["allow"] = json!([manage, actions[1]]);
+        let mut policy: Policy = serde_json::from_value(document).unwrap();
+        assert_eq!(policy.grant_settings_defaults("home"), reported(&[]));
+        assert!(allowed(&policy, member, actions[1]) && allowed(&policy, admin, actions[1]));
+        // The same for an application-specific settings grant, which needs the organization settings action too.
+        let mut document = base.clone();
+        let (settings, administer) = ("org.example.notes.settings", "org.example.notes.administer");
+        let notes = |id: &str| json!({"organizationId":"home","owner":"org.example.notes","type":"platform.route",
+            "id":id,"capabilityVersion":"1.0.0"});
+        document["organization"]["allow"] = json!([manage, settings, administer]);
+        document["members"][member.to_string()]["scopes"]["allow"] = json!([administer]);
+        document["organization_settings_grants"] = json!([{"plugin":"org.example.notes",
+            "settings":{"action":settings,"routeId":"settings"},"administration":{"action":administer,"routeId":"admin"}}]);
+        document["entitlements"].as_array_mut().unwrap()
+            .push(json!({"actorId":member,"action":administer,"resource":notes("admin"),"effect":"allow"}));
+        let wide: Scope = serde_json::from_value(json!({"allow":[manage, settings, administer, actions[0], actions[1]]})).unwrap();
+        let route: Check = serde_json::from_value(json!({"organizationId":"home","action":settings,
+            "resource":notes("settings")})).unwrap();
+        let mut policy: Policy = serde_json::from_value(document.clone()).unwrap();
+        assert!(policy.valid("home"));
+        assert_eq!(policy.grant_settings_defaults("home"), reported(&[(actions[0], "WOULD_ENABLE_OTHER_GRANTS")]));
+        assert!(!policy.permits_organization_settings(member, &route, &wide));
+        assert!(!allowed(&policy, admin, actions[0]) && allowed(&policy, admin, actions[1]));
+        document["organization"]["allow"] = json!([manage, settings, administer, actions[0]]);
+        let policy: Policy = serde_json::from_value(document).unwrap();
+        assert!(policy.permits_organization_settings(member, &route, &wide));
+        // Without the administration permission nobody receives anything.
+        let mut document = base;
+        document["entitlements"] = json!([]);
+        let mut policy: Policy = serde_json::from_value(document).unwrap();
+        assert!(policy.grant_settings_defaults("home").is_empty());
     }
 
     #[test]

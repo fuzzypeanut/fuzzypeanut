@@ -59,6 +59,7 @@
   import {organizationLabel, readableLabel} from './labels'
   import Overview from './Overview.svelte'
   import {refreshCatalog, retryTransportOnce} from './catalog-refresh'
+  import {confirmedWrite, unconfirmed} from './confirmed-write'
   import {importApplication} from './application-module'
   import {reloadWhenClosed} from './reload'
   import {readDestination, validApplicationPath, workspaceAddress, type WorkspaceDestination} from './workspace-route'
@@ -102,10 +103,7 @@
       if (signal.aborted || appearanceRevision === null) return
       const command = {organization:org, idempotencyKey:crypto.randomUUID(), body:{revision:appearanceRevision, preferences}}
       try {
-        const result = await appearance.writePersonalAppearance(command, {signal}).catch(failure => {
-          if (signal.aborted || !(failure instanceof ApiError && failure.status === 0)) throw failure
-          return appearance.writePersonalAppearance(command, {signal})
-        })
+        const result = await confirmedWrite(() => appearance.writePersonalAppearance(command, {signal}), signal, true)
         if (signal.aborted) return
         appearanceRevision = result.revision
         appearanceStatus = ''
@@ -118,7 +116,8 @@
           appearanceRevision = null
           appearanceStatus = 'Your permissions or appearance policy changed. Reload to review your settings.'
         } else {
-          appearanceStatus = 'Appearance could not be saved to your account.'
+          appearanceStatus = unconfirmed(failure) ? 'Could not confirm that your appearance was saved. Reload to check.'
+            : 'Appearance could not be saved to your account.'
         }
       }
     })
