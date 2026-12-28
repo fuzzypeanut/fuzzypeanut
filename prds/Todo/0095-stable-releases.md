@@ -53,6 +53,7 @@ So one version can name two different builds. The tag guard only stops the secon
 | R-17 | **Trust order in `update`.** Today `update` revokes a publisher key that the new release no longer commits before it replaces the applications, so the running applications lose their trusted publisher in the middle of the update. It must first trust the new keys beside the old ones, then replace the applications, and only then revoke the dropped keys. An interrupted update must leave either the old or the new trust, never neither. This affects any key rotation, not only the move to stable. |
 | R-18 | **Update after an emergency revocation.** Revoking a stolen publisher key in the Administrative Shell withdraws every application it signed. The new release's `install.sh update`, whose key the operator has checked, must then replace those applications, keep their data, and never trust the revoked key again. `update` must not accept a release signed with a key that the installation has revoked, and must refuse a new release that would leave an application withdrawn for that reason. An application that does not run for another reason is not replaced silently. |
 | R-19 | **Revocations outlive a rollback.** The pre-update backup holds the publisher trust of that time. A rollback may trust a key again that the update only dropped, because the earlier release needs it. A key revoked in the Shell, or named in `revokedPublishers` of the newer release's signed `official-release.json`, stays revoked. A rollback on request to a release signed with such a key is refused and changes nothing. The automatic rollback of a failed update proceeds, warns and leaves those applications withdrawn. If the revocations cannot be read, rollback stops unless the operator passes `--ignore-revocations`. |
+| R-20 | **Applications that do not run.** An update neither fails because an application is disabled, uninstalled or was never installed, nor switches one on. A disabled application keeps its data and is enabled afterwards at the new release, with a fresh permission review. If the new release of an application requires one that does not run, it becomes disabled as well, and `update` names it. An application that is enabled but does not run for another reason still stops the update. |
 
 ## Gates that block 1.0.0
 
@@ -92,6 +93,7 @@ PRD 0061's ARM64 gates do not block 1.0.0 (decision S-6). The first real develop
 | A-14 | R-19 | Against a real PostgreSQL: a dropped key is active again after a rollback. A key revoked in the Shell or named by the newer release is not, also when the rollback was interrupted and run again. A requested rollback to a release signed with a revoked key changes nothing. |
 | A-15 | R-5, R-10 | For each channel, with a key directory that has no publisher key: `release.sh resign` re-signs a published index with a higher serial and a new expiry, and `suite.json`, its signature and every blob are byte-identical. A serial that does not rise and another index key are refused, and the published tag does not move. The same directory cannot stage a release, and the weekly job reads no publisher secret. |
 | A-16 | R-12 | The oldest supported stable release updates directly to the newest one, skipping those between. Test-key releases check that its installer verifies the new release and hands over to the new installer, and that it refuses, without a change, a release signed with a key it does not carry. From the second stable release on, promotion repeats this with the published releases and seeded data on Compose and Restricted K3s. |
+| A-17 | R-20 | A Registry test with real packages: with a disabled consumer, its provider is replaced. The consumer stays disabled and is then enabled at the new release through the Shell's interface, after the earlier publisher key was revoked. An older or untrusted release, an uninstalled and a never installed application are refused as replacements. On Compose, a whole update with Contacts disabled succeeds, leaves Contacts and Calendar disabled at the new packages, and rolls back with Contacts disabled. |
 
 ## Implementation order
 
@@ -101,7 +103,7 @@ Each piece is one pull request per repository. Pieces 1 to 6 publish nothing.
 2. **One release path** (R-1; A-1): Files, Contacts, Calendar and Mail, one small pull request each, and the PRD 0052 R-5 text.
 3. **Versions and ranges** (R-2, R-3; A-2).
 4. **`release.sh promote`** with test keys in the pull-request dry-run (R-5, R-8, R-9; A-5).
-5. **Trust order in `update`, then update and rollback qualification** with the dry-run releases (R-11 to R-13, R-17 to R-19; A-8, A-9, A-12 to A-14, A-16).
+5. **Trust order in `update`, then update and rollback qualification** with the dry-run releases (R-11 to R-13, R-17 to R-20; A-8, A-9, A-12 to A-14, A-16, A-17).
 6. **Stable workflow, gate record and documents** (R-6, R-10, R-14, R-15; A-4, A-6, A-7, A-15): the workflow, the shared Pages job, INSTALL.md, SECURITY.md (supported versions), `docs/release-keys.md` and the owner checklist.
 7. **Owner:** create the stable environments and keys, publish the last development release, clear the gates and approve 1.0.0 (A-11).
 
@@ -121,6 +123,7 @@ All recommended answers are **provisional** until the owner confirms them.
 | S-8 | Which stable releases get fixes? | Only the latest stable release. Updates are tested from the previous and the oldest 1.x release. |
 | S-9 | Who approves production, and how? | The owner alone, per release, with both steps of R-15. |
 | S-10 | What does a rollback do with a revoked publisher key? | It stays revoked, and a requested rollback to a release signed with it is refused (R-19). |
+| S-11 | What does an update do with an application whose required application is disabled? | It disables it too, and says so. The new release cannot start without its requirement (R-20). |
 
 ## Non-goals
 
