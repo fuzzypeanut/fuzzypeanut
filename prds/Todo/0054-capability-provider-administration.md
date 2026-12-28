@@ -26,10 +26,10 @@ ADR 009 capability interfaces and defaults, and PRD 0004 optional contribution l
 | P-8 | A conforming provider switch without rebuilding a consuming plugin | Done | `components/shell/tests/provider-switch.mjs`: two workloads, one unchanged consumer candidate and activation |
 | P-9 | Provider author contracts and conformance instructions | Done | [Provider author checks](../../contracts/plugin-manifest.md#provider-author-checks) |
 | P-10 | Reserve AI SDK hooks and the optional Work with AI contribution, with availability and cleanup | Done | [Work with AI reservation](#work-with-ai-reservation) |
-| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | Now part of AI-08 in [PRD 0060](0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
+| P-11 | Shared prompt, stream, preview, confirmation and AI preferences | **Moved, not done** | By agreement of the owner, 2026-12-28. Now part of AI-08 in [PRD 0060](0060-ai-roadmap.md), which names each of these parts. Nothing of it is implemented here and nothing stands in for it |
 | P-12 | Capability authorization, fail-closed contradictory status, ordinary operation without a provider | Done | Two bound offers are refused as ambiguous. A stopped or withdrawn selected provider makes only the capability unavailable |
 
-P-11 was moved, not completed. No other requirement is open.
+P-11 was moved, not completed. The owner agreed to the move on 2026-12-28. No other requirement is open.
 
 ### Verification, 2026-12-27, AMD64
 
