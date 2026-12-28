@@ -10,11 +10,11 @@
 #   4. the access survives stop and start, an interruption, a conflicting environment and a backup, and ends with off;
 #   5. rollback returns to the earlier release and approval, without direct imports.
 #
-# The release under test is this checkout with a real Contacts that has direct imports. compat/suite.json does not pin
-# one yet, so it is built from migration_contacts, a commit of the Contacts repository. Once the pinned Contacts
-# declares the inputs itself, that one is used, and the installation is first updated to the same Contacts without the
-# declaration, which must close the path; the test then starts from there and returns to the caller's revision at the
-# end. FP_TEST_CONTACTS_SOURCE names a Contacts checkout to use instead.
+# The release under test is this checkout with a real Contacts that has direct imports: the pinned one if it declares the
+# inputs, otherwise migration_contacts, a commit of the Contacts repository. FP_TEST_CONTACTS_SOURCE names a Contacts
+# checkout to use instead. If the installed Contacts already has the inputs approved, step 1 runs with one more input, a
+# secret that the platform generates and Contacts never reads. A release that no longer declares the approved inputs is
+# then refused as well: the Registry approves no such change without an administrator.
 #
 # The caller defines pass and data_intact SUITE LABEL (the account and data are still there; it signs the browser in),
 # sources browser.sh, and sets work, results and evidence.
@@ -22,12 +22,12 @@
 migration_contacts=466465883e95de7032812449f3f4ee2c1de22a02
 migration_target=${FP_TARGET:-compose}
 migration_source=${FP_TEST_IMPORT_SOURCE:-fp-ci-import-source}
-migration_earlier=
+migration_approved=
 migration_python=$(sed -n "s/^python_image=//p" tools/installer/suite.sh)
 migration_cleanup() {
     docker rm -f "$migration_source" >/dev/null 2>&1 || true
     local tree
-    for tree in migration migration-earlier; do
+    for tree in migration migration-without; do
         [[ ! -d "$work/$tree" ]] || git worktree remove --force "$work/$tree" >/dev/null 2>&1 || true
     done
 }
@@ -39,6 +39,20 @@ migration_release() {
     cp "$work/$1.json" "$work/$1/compat/suite.json"
     git -C "$work/$1" -c user.name=qualification -c user.email=qualification@invalid \
         commit -q -am "Qualification of Contacts' import inputs: $1"
+}
+# migration_changed NAME EXPRESSION: a copy of the Contacts under test in $work/NAME with its package.py changed by sed.
+migration_changed() {
+    mkdir "$work/$1"
+    tar --exclude=./.git --exclude=./node_modules --exclude=./target -C "$migration_imports" -cf - . | tar -x -C "$work/$1"
+    sed -i "$2" "$work/$1/package.py"
+}
+# One read-only query of the Registry's database.
+migration_registry() {
+    local run=(kubectl -n fuzzypeanut-system exec statefulset/postgres --)
+    [[ "$migration_target" == helm ]] || run=(docker exec "$(docker ps -q \
+        --filter "label=com.docker.compose.project=${FP_PROJECT:-fuzzypeanut}" --filter label=com.docker.compose.service=postgres)")
+    "${run[@]}" sh -ec 'PGPASSWORD="$(cat /run/fp/admin-password)" exec psql -XAtU postgres -v ON_ERROR_STOP=1 -d fp_registry -c "$1"' \
+        sh "$1" </dev/null
 }
 migration_declares() { grep -q '"contacts-migration-oauth"' "$1/package.py" && grep -q '"contacts-migration"\]' "$1/package.py"; }
 migration_fixture() {
@@ -58,15 +72,19 @@ migration_fixture() {
     migration_declares "$source" || { echo "The Contacts in $source declares no import inputs." >&2; exit 1; }
     migration_imports=$(cd "$source" && pwd -P)
     migration_release migration 9
-    if migration_declares "$pinned"; then
-        migration_earlier=$work/contacts-earlier
-        mkdir "$migration_earlier"
-        tar --exclude=./.git --exclude=./node_modules --exclude=./target -C "$pinned" -cf - . | tar -x -C "$migration_earlier"
-        sed -i 's/"secretRefs": \["contacts-migration-oauth"\], "egressProfiles": \["contacts-migration"\],//' "$migration_earlier/package.py"
-        if grep -q 'contacts-migration' "$migration_earlier/package.py"; then
+    migration_approved=$(migration_registry "SELECT coalesce(inputs->'egress' ? 'contacts-migration', false) FROM registry_approval
+        WHERE organization = 'household' AND plugin = 'org.fuzzypeanut.contacts'")
+    [[ "$migration_approved" == [tf] ]] || { echo 'The approval of the installed Contacts could not be read.' >&2; exit 1; }
+    if [[ "$migration_approved" == t ]]; then
+        migration_changed contacts-without 's/"secretRefs": \["contacts-migration-oauth"\], "egressProfiles": \["contacts-migration"\],//'
+        if grep -q 'contacts-migration' "$work/contacts-without/package.py"; then
             echo 'Contacts declares its import inputs in another form; adapt this fixture.' >&2; exit 1
         fi
-        migration_release migration-earlier 8
+        migration_release migration-without 8
+        migration_changed contacts-more \
+            's/"secretRefs": \["contacts-migration-oauth"\],/"secretRefs": ["contacts-migration-oauth", "qualification"], "generatedSecrets": ["qualification"],/'
+        grep -q '"generatedSecrets": \["qualification"\]' "$work/contacts-more/package.py"
+        migration_imports=$work/contacts-more
     fi
     # A source outside the installation, pinned by address: a server on Docker's default bridge.
     migration_address=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
@@ -161,31 +179,37 @@ migration_recorded() {
 
 # contacts_migration_update EARLIER_SUITE: EARLIER_SUITE is the installed revision's own suite.sh.
 contacts_migration_update() {
-    local earlier=$1 old installed command approvals before backup
+    local earlier=$1 old command approvals before backup unavailable=absent
+    local named='org.fuzzypeanut.contacts:egress:contacts-migration org.fuzzypeanut.contacts:secret:contacts-migration-oauth'
     migration_fixture
-    if [[ -n "$migration_earlier" ]]; then
-        installed=$(cat "$FP_HOME/tag")
-        earlier=$work/migration-earlier/tools/installer/suite.sh
-        FP_COMPONENT_DIR_CONTACTS=$migration_earlier bash "$earlier" update
-        cp "$FP_HOME/last-update" "$work/migration-last-update"
-        data_intact "$earlier" 'the update to a release without the inputs'
-        migration_expect closed 'after an update to a release without the inputs'
-        pass 'PRD 0055: an update to a Contacts release without the import inputs closed the path and kept the data'
+    old=$(cat "$FP_HOME/tag")
+    if [[ "$migration_approved" == t ]]; then
+        # The inputs are approved, and no source is: Contacts offers no import then either.
+        unavailable=refused named=org.fuzzypeanut.contacts:secret:qualification
+        if FP_COMPONENT_DIR_CONTACTS=$work/contacts-without bash "$work/migration-without/tools/installer/suite.sh" update \
+            >"$work/without.out" 2>&1; then
+            cat "$work/without.out" >&2; echo 'an update dropped approved inputs by itself' >&2; exit 1
+        fi
+        cat "$work/without.out"
+        grep -q '^Error: contacts .* cannot be installed with the existing approval\. No applications have been retired\.$' "$work/without.out"
+        if grep -q 'Retired the affected applications' "$work/without.out"; then exit 1; fi
+        [[ "$(cat "$FP_HOME/tag")" == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
+        data_intact "$earlier" 'the refused update without the inputs'
+        pass 'PRD 0055: an update to a Contacts release without the approved import inputs retired nothing and rolled back'
     fi
     export FP_COMPONENT_DIR_CONTACTS=$migration_imports
-    old=$(cat "$FP_HOME/tag")
     if migration_suite update >"$work/unapproved.out" 2>&1; then
         cat "$work/unapproved.out" >&2; echo 'an update approved new inputs by itself' >&2; exit 1
     fi
     cat "$work/unapproved.out"
     if grep -q 'Retired the affected applications' "$work/unapproved.out"; then exit 1; fi
-    approvals='--approve-input org.fuzzypeanut.contacts:egress:contacts-migration --approve-input org.fuzzypeanut.contacts:secret:contacts-migration-oauth'
+    approvals="--approve-input ${named// / --approve-input }"
     command="bash $work/migration/tools/installer/suite.sh update $approvals"
     [[ "$(tail -1 "$work/unapproved.out")" == "  $command" ]]
     [[ "$(cat "$FP_HOME/tag")" == "$old" && ! -e "$FP_HOME/update-in-progress" ]]
     data_intact "$earlier" 'the refused update'
-    migration_browser absent
-    pass 'PRD 0055: an update to a Contacts release that declares new inputs retired nothing, rolled back and named both inputs and the command that approves them'
+    migration_browser "$unavailable"
+    pass 'PRD 0055: an update to a Contacts release that declares new inputs retired nothing, rolled back and named them and the command that approves them'
 
     $command | tee "$work/approved.out"
     grep -q '^    contacts -> ' "$work/approved.out"
@@ -236,15 +260,8 @@ contacts_migration_update() {
     migration_suite rollback
     [[ "$(cat "$FP_HOME/tag")" == "$old" ]]
     data_intact "$earlier" 'rollback'
-    migration_expect closed 'after rollback to a release without the inputs'
-    migration_browser absent
+    migration_expect closed 'after rollback'
+    migration_browser "$unavailable"
     pass 'PRD 0055: rollback returned Contacts to the earlier release and approval with its data, and closed the path'
-    if [[ -n "$migration_earlier" ]]; then
-        # An installation remembers one update. The backup of the one before is still there.
-        cp "$work/migration-last-update" "$FP_HOME/last-update"
-        bash "$earlier" rollback
-        [[ "$(cat "$FP_HOME/tag")" == "$installed" ]]
-        data_intact "$1" 'the return to the installed release'
-    fi
     migration_cleanup
 }
