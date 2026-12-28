@@ -137,11 +137,12 @@ pass 'A-41: after the old key is removed from the committed trust, the installat
 
 # 3. A new index key: its index is refused with INDEX_KEY_MISMATCH against the fingerprint installations have, and
 # verifies against the fingerprint the new release's installer carries, which suite.sh update configures.
-# The description must name the last release, or the new one would silently lose the revoked versions.
+# The description must name the last release, or the new one would silently lose the revoked versions. The refused
+# attempt has a number of its own, because it has already staged its images.
 FP_RELEASE_KEYS=$work/keys-index-2 FP_PREVIOUS_SOURCE=$work/release-$((n + 11))/site refused \
     'its revoked versions cannot be carried forward' \
-    bash tools/distribution/release.sh stage "$artifacts" "$((n + 12))" "$work/index-2.json" "$work/refused-$((n + 12))"
-rm -rf "$work/refused-$((n + 12))"
+    bash tools/distribution/release.sh stage "$artifacts" "$((n + 14))" "$work/index-2.json" "$work/refused-$((n + 14))"
+rm -rf "$work/refused-$((n + 14))"
 cp "$work/release-$((n + 11))/site/suite.json" "$work/last-suite.json"
 keytool previous "$work/index-2.json" "$work/last-suite.json"
 stage $((n + 12)) "$work/keys-index-2" "$work/index-2.json" "$work/release-$((n + 11))/site"
