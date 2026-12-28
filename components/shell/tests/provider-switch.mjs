@@ -110,7 +110,7 @@ try {
   console.log('PASS the approved switch reached another package at the same address with the consumer release and activation unchanged')
 
   // The Registry reports this only for a device protocol (provider_admin.py), so the reply is completed here.
-  const unserved = section.getByRole('status').filter({hasText:'Connected devices, such as phones, cannot sync through this provider yet.'})
+  const unserved = section.getByRole('status').filter({hasText:'Connected devices, such as phones, cannot sync through this provider.'})
   assert.equal(await unserved.count(), 0)
   const providerList = origin + '/api/v1/admin/capability-providers'
   await page.route(providerList, async route => {
@@ -121,7 +121,7 @@ try {
   })
   await nav.getByRole('button', {name:'Manage plugins', exact:true}).click()
   await nav.getByRole('button', {name:'Capability providers', exact:true}).click()
-  await unserved.getByText('Devices are served once that package has been fetched from a source.').waitFor()
+  await unserved.getByText('Devices cannot use a capability that another kind of plugin owns.').waitFor()
   await page.unroute(providerList)
   console.log('PASS the page says when connected devices are not served by the selected provider')
 
@@ -171,7 +171,10 @@ try {
   await row('Fixture mirror').getByText('It did not answer or could not prove its identity').waitFor()
   assert.equal((await call()).status(), 503)
   assert.deepEqual(await optional(), {})
-  console.log('PASS a stopped provider fails its test and leaves the capability unavailable without a fallback')
+  // The consumer itself goes on working: its own route answers as before.
+  const ordinary = await read(`/api/v1/plugins/${consumer}/summary`)
+  assert.deepEqual([ordinary.status(), (await ordinary.json()).status], [200, 'fixture-ready'])
+  console.log('PASS a stopped provider fails its test and leaves only the capability unavailable, without a fallback')
 
   await section.getByRole('button', {name:'Use the default provider'}).click()
   await page.getByRole('dialog', {name:'Use the default provider'}).getByRole('button', {name:'Confirm provider change'}).click()

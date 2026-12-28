@@ -147,7 +147,7 @@
             The selected provider <code>{capability.selected}</code> now runs another release, so the capability is unavailable. Test the connection to this release and select it, or use another provider.
           {:else}The selected provider <code>{capability.selected}</code> is not active, so the capability is unavailable.{/if}{/if}</p>
       {#if capability.devicesUnserved}
-        <Status>Connected devices, such as phones, cannot sync through this provider yet. The platform does not have the package of the application that owns this capability. Devices are served once that package has been fetched from a source.</Status>
+        <Status>Connected devices, such as phones, cannot sync through this provider. The platform knows no application that owns this capability. If an application owns it, devices are served once its package has been fetched from a source. Devices cannot use a capability that another kind of plugin owns.</Status>
       {/if}
       <Table caption={`Providers of ${capability.capability}`} columns={['Provider', 'Limits', 'Connection test', 'Actions']}
         rows={capability.providers}>

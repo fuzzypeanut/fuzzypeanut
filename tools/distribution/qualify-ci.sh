@@ -261,6 +261,13 @@ case "${1:-}" in
     # PRD 0031 source fetching: the Registry fetcher against HTTPS, OCI Distribution and local directory sources.
     build . components/registry/Dockerfile fp-ci-registry:local
     FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local bash components/registry/tests/run-sources.sh
+    # The platform reference test of the provider author checks (contracts/plugin-manifest.md).
+    mkdir "$work/wheels"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/components/identity/tests:/tests:ro" -v "$work/wheels:/wheels" \
+      "$python" python -m pip download --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+      --require-hashes -r /tests/requirements.lock --dest /wheels
+    FP_TEST_CATALOG_ONLY=1 FP_TEST_REGISTRY_IMAGE=fp-ci-registry:local FP_TEST_WHEELS="$work/wheels" \
+      bash components/gateway/tests/run-tls.sh
     ;;
   provisioning)
     # PRD 0031 increment 4: controller provisioning against PostgreSQL and the Docker Engine, and the Registry's

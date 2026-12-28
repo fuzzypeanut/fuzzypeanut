@@ -2921,7 +2921,7 @@ components:
               selected: {type: [string, 'null'], description: 'Plugin ID an administrator selected. Only the selected release binds; when that plugin runs another release, no provider is active. Null binds the package that owns the capability.'}
               providers: {type: array, items: {$ref: '#/components/schemas/CapabilityProvider'}}
               consumers: {type: array, items: {$ref: '#/components/schemas/CapabilityConsumer'}}
-              devicesUnserved: {type: boolean, description: 'For a device protocol (carddav, caldav or webdav), whether the selected provider serves but connected devices do not reach it, because the package of the application that owns the capability was never fetched.'}
+              devicesUnserved: {type: boolean, description: 'For a device protocol (carddav, caldav or webdav), whether the selected provider serves but connected devices do not reach it, because the Registry knows no application that owns the capability. Either its package was never fetched, or another kind of plugin owns the capability.'}
         history: {type: array, items: {$ref: '#/components/schemas/CapabilityProviderChange'}}
     CapabilityProvider:
       type: object
