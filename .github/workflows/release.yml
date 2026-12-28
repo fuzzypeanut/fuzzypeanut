@@ -109,7 +109,8 @@ jobs:
             ${{ runner.temp }}/oci/*.vulnerabilities.json
             ${{ runner.temp }}/oci/*.main.js
           if-no-files-found: error
-          retention-days: 1
+          # On main the publish job reads them only after the owner's review, which can take some days.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           compression-level: 0
       - name: Remove this job's builder
         if: always()
