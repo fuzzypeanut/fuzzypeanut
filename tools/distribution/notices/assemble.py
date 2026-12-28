@@ -130,15 +130,17 @@ def rust(inputs, policy, errors):
     return components, texts, mpl, toolchain
 
 
-def standard_text(inputs, declared, author, accepted):
-    """The SPDX standard text of the accepted option of a package that ships no license file, with its author."""
+def standard_text(inputs, declared, author, accepted, refused=None):
+    """The SPDX standard text of the accepted option of a package without a license text, with its author, or with what
+    its license file says instead, which may be its only copyright line."""
     options = [o.strip("() ") for o in re.split(r"\s+OR\s+", declared)]
     chosen = next((o for o in options if o in accepted), None)
     source = inputs / "spdx" / f"{chosen}.json"
     if chosen is None or not source.is_file():
         return None
     author = author.get("name") if isinstance(author, dict) else author
-    return (f"The package ships no license file. It declares {declared} in package.json"
+    return ((f"The package's license file does not contain the license. It says:\n\n{refused}\n\nThe package declares"
+             if refused else "The package ships no license file. It declares") + f" {declared} in package.json"
             + (f"; its author is {author}" if author else "") + f". The SPDX standard text of {chosen} follows.\n\n"
             + json.loads(source.read_text())["licenseText"])
 
@@ -163,7 +165,7 @@ def npm(inputs, policy, errors):
             continue
         if not text:
             author = json.loads((Path(module["path"]) / "package.json").read_text()).get("author")
-            text = standard_text(inputs, declared, author, policy["accepted"])
+            text = standard_text(inputs, declared, author, policy["accepted"], module.get("refused"))
             if text is None:
                 errors.append(f"npm package {key} ({declared}) ships no license file")
                 continue

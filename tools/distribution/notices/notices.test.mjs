@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { bundled, notices } from './notices.mjs';
 
-const text = name => `Permission is hereby granted by ${name}`;
+const text = name => `Permission is hereby granted, free of charge, by ${name}, OTHER DEALINGS IN THE SOFTWARE.`;
 
 // `a` is pre-built. It declares `b`, which the application also imports itself, and contains `vendored`, which nothing
 // declares.
@@ -25,6 +25,7 @@ function fixture(changes = {}) {
     'node_modules/b/index.js': 'b();',
     'node_modules/c/package.json': '{"name":"c","version":"1.0.0","license":"ISC"}',
     'node_modules/c/LICENSE': text('c'),
+    'node_modules/c/index.js': 'c();',
     'licenses/a-1.0.0.txt': `Reviewed\n${'-'.repeat(78)}\nvendored 3.0.0 (MIT)\nText of vendored\n${'-'.repeat(78)}\nb 1.0.1 (MIT)\nText of b\n`,
     ...changes,
   };
@@ -62,11 +63,12 @@ it('takes the declared dependencies of a pre-built package without a source map,
 });
 
 it('takes the other declared dependencies of a pre-built package that imports one', (context) => {
-  const run = (changes = {}) => {
+  const run = (changes = {}, more = []) => {
     const { root, chunk } = fixture({ 'licenses/a-1.0.0.txt': null, 'node_modules/a/index.js.map': null, ...changes,
       'package-lock.json': JSON.stringify({ packages: { 'node_modules/a': { dependencies: { b: '^1.0.0', c: '^1.0.0' } }, 'node_modules/b': {}, 'node_modules/c': { dependencies: { d: '^1.0.0' } }, 'node_modules/d': {} } }),
       'node_modules/d/package.json': '{"name":"d","version":"1.0.0","license":"MIT"}', 'node_modules/d/LICENSE': text('d') });
     const b = path.join(root, 'node_modules/b/index.js');
+    for (const name of more) chunk.modules[path.join(root, 'node_modules', name, 'index.js')] = { renderedLength: 1 };
     return names(bundled(chunk, id => id === b ? [] : [b], [], root));
   };
   const all = ['a 1.0.0', 'b 1.0.2', 'c 1.0.0', 'd 1.0.0'];
@@ -78,9 +80,11 @@ it('takes the other declared dependencies of a pre-built package that imports on
     assert.deepEqual(run({ 'node_modules/a/package.json': JSON.stringify({ name: 'a', version: '1.0.0', license: 'MIT', bin }),
       'node_modules/a/bin/a': "require('c')" }), all.slice(0, 2));
   }
-  // The build says once what it left out, and why.
-  assert.deepEqual(warnings.mock.calls.map(call => call.arguments),
-    [['Notices of a 1.0.0: not listed, because another script of the package imports them: c (bin/a)']]);
+  // The build says once what it left out, and why, but not of a package that is in the bundle anyway.
+  const line = ['Notices of a 1.0.0: not listed, because another script of the package imports them: c (bin/a)'];
+  assert.deepEqual(warnings.mock.calls.map(call => call.arguments), [line]);
+  run({ 'node_modules/a/package.json': '{"name":"a","version":"1.0.1","license":"MIT","bin":"bin/a"}', 'node_modules/a/bin/a': "require('c')" }, ['c']);
+  assert.equal(warnings.mock.calls.length, 1);
 });
 
 const run = (changes) => {
@@ -91,10 +95,10 @@ const run = (changes) => {
 
 it('does not take a NOTICE for a license, and adds it to one', () => {
   const b = { 'node_modules/b/LICENSE': null, 'node_modules/b/NOTICE': 'Attribution of b' };
-  const readme = '# b\n\n## License\n\nPermission is hereby granted by b\n';
+  const readme = `# b\n\n## License\n\n${text('b')}\n`;
   assert.throws(() => run(b), /No license text for bundled b 1\.0\.2 \(MIT\)/);
   assert.throws(() => run({ ...b, 'node_modules/b/LICENSE': '\n' }), /No license text for bundled b 1\.0\.2 \(MIT\)/);
-  for (const [changes, licence] of [[{ 'node_modules/b/README.md': readme }, 'Permission is hereby granted by b'],
+  for (const [changes, licence] of [[{ 'node_modules/b/README.md': readme }, text('b')],
     [{ 'node_modules/b/LICENSE': text('b') }, text('b')],
     [{ 'licenses/b-1.0.2.txt': `Reviewed\n${'-'.repeat(78)}\nb 1.0.2 (MIT)\nReviewed text of b\n` }, 'Reviewed text of b']]) {
     assert.ok(run({ ...b, ...changes }).includes(`b 1.0.2 (MIT)\n\n${licence}\n\nAttribution of b`), licence);
@@ -113,20 +117,37 @@ it('refuses a file without the wording of a license, and prefers a reviewed text
   assert.throws(() => run({ 'node_modules/b/LICENSE': null, 'node_modules/b/license.js': `/* ${text('b')} */` }), /No license text/);
 });
 
-it('knows the wording of less common licenses, however the file wraps it', () => {
-  for (const wording of ['Permission to use, copy, modify, and/or distribute this software for any\npurpose', // ISC, 0BSD
-    ' * Redistribution and use in source and\n * binary forms, with or without modification', 'This is free and unencumbered\nsoftware',
-    'Permission is hereby granted, free of charge, to any person obtaining\na copy of the Font Software', // OFL-1.1
-    'Mozilla Public License Version 2.0\n1.1. "Contributor" owns Covered\nSoftware',
-    'Apache License\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION']) {
-    assert.ok(run({ 'node_modules/b/LICENSE': wording }).includes(wording.trim()), wording);
+it('knows the beginning and the end of each license, however the file wraps them, and refuses one alone', () => {
+  for (const [begin, end] of [
+    ['Permission to use, copy, modify, and/or distribute this software for any\npurpose', 'IN CONNECTION WITH THE\nUSE OR PERFORMANCE OF THIS SOFTWARE.'], // ISC, 0BSD
+    ['* Redistribution and use in source and\n * binary forms, with or without modification', '* EVEN IF ADVISED OF THE POSSIBILITY\n * OF SUCH DAMAGE.'],
+    ['This is free and unencumbered\nsoftware', 'OR OTHER DEALINGS IN THE SOFTWARE.'],
+    ['Permission is hereby granted, free of charge, to any person obtaining\na copy of the Font Software', 'OTHER DEALINGS IN THE\nFONT SOFTWARE.'], // OFL-1.1
+    ['Mozilla Public License Version 2.0\n1.1. "Contributor" owns Covered\nSoftware', 'as\ndefined by the Mozilla Public License, v. 2.0.'],
+    ['TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION', 'your accepting any such warranty or additional liability.'],
+  ]) {
+    const whole = `${begin}\n\n${end}`;
+    assert.ok(run({ 'node_modules/b/LICENSE': whole }).includes(whole), begin);
+    for (const part of [begin, end]) assert.throws(() => run({ 'node_modules/b/LICENSE': part }), /No license text/, part);
   }
+});
+
+it('refuses an export that the review of a package does not cover', () => {
+  const build = (used) => {
+    const { root, chunk, licenses } = fixture({ 'licenses/b-1.0.2.txt':
+      `Reviewed exports: one,\ntwo.\n${'-'.repeat(78)}\nb 1.0.2 (MIT)\nReviewed text of b\n` });
+    for (const module of Object.values(chunk.modules)) module.renderedExports = used;
+    return names(bundled(chunk, () => [], licenses, root));
+  };
+  assert.ok(build(['two', 'one']).includes('b 1.0.2'));
+  assert.throws(() => build(['one', 'three']), /The review of b 1\.0\.2 does not cover three\./);
+  assert.throws(() => build([]), /does not cover what the bundle uses/);
 });
 
 it('puts the texts in the module and refuses a package without one', () => {
   const code = run();
   assert.match(code, /^run\(\);\n\/\*! @license\n/);
   assert.equal(code.indexOf('*/'), code.length - 3);
-  for (const text of ['a 1.0.0 (MIT)\n\nPermission is hereby granted by a * /', 'Text of vendored', '// Copyright Hidden']) assert.ok(code.includes(text), text);
+  for (const part of [`a 1.0.0 (MIT)\n\n${text('a')} * /`, 'Text of vendored', '// Copyright Hidden']) assert.ok(code.includes(part), part);
   assert.throws(() => run({ 'node_modules/b/LICENSE': null, 'node_modules/b/README.md': '# b\n\n## License\n\nMIT\n' }), /No license text for bundled b 1\.0\.2 \(MIT\)/);
 });
