@@ -33,23 +33,25 @@ registry_outage() {
     pass 'install starts the missing application again before it reports success'
     [[ ${FP_TARGET:-compose} != helm ]] || return 0
     # Earlier controllers left a bundle without the database URL. A start must repair it and keep the other settings.
+    # Contacts refuses settings that it does not know, so the test adds none.
     docker stop "$host" >/dev/null
-    local edit='import json, os, sys
+    local before after edit='import json, os, sys
 os.chdir("/bundle")
 settings = json.load(open("application.json"))
-if sys.argv[1] == "check":
-    sys.exit(not (settings["databaseUrl"].startswith("postgresql://") and settings["fixture"] == "kept"))
-del settings["databaseUrl"]
-settings["fixture"] = "kept"
-with open(".fixture", "w") as file: json.dump(settings, file)
-os.chmod(".fixture", 0o440)
-os.replace(".fixture", "application.json")'
+assert settings.pop("databaseUrl").startswith("postgresql://")
+assert set(settings) == {"authorizationOrigin", "workloadIdentity"}, sorted(settings)
+print(json.dumps(settings, sort_keys=True))
+if sys.argv[1] == "break":
+    with open(".fixture", "w") as file: json.dump(settings, file)
+    os.chmod(".fixture", 0o440)
+    os.replace(".fixture", "application.json")'
     local bundle=(docker run --rm --network none --user 999:999 -v "$FP_HOME/runtime/workload-credentials/$principal:/bundle"
         "$python_image" python -I -c "$edit")
-    "${bundle[@]}" break
+    before=$("${bundle[@]}" break)
     docker exec "$(service_container controller)" /usr/local/bin/fp-deployment-controller reconcile-connected \
         compose household "$request" "$fence" >"$work/outage" 2>&1 || { cat "$work/outage" >&2; exit 1; }
-    "${bundle[@]}" check || { echo 'The database URL was not restored, or another setting was lost' >&2; exit 1; }
+    after=$("${bundle[@]}" check)
+    [[ "$after" == "$before" ]] || { echo "Another setting changed: $before, now $after" >&2; exit 1; }
     bash "$suite" health
     pass 'an installed application whose settings lack the database URL gets it back and starts'
 }

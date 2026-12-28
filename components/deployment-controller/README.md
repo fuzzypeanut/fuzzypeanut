@@ -237,12 +237,25 @@ enrollment (increment 3) and until then fails with
 
 On Compose, the controller adds a missing `databaseUrl` to a workload's
 `application.json` before each start. There, `DATABASE_PROVISIONING_FAILED`
-can also mean that this file cannot be parsed. The controller then leaves
-the workload and its files as they are. Correct the JSON. If the controller
-wrote the bundle (it contains `controller-enrollment`), you can instead delete the
-whole `fp.workload.<hash>` directory. Then run `suite.sh start`. Never delete
-only `application.json`: the other files make the bundle count as complete,
-so its remaining settings would not be written again.
+can also mean one of the following. The controller then leaves the workload
+and its files as they are.
+
+- **The file cannot be parsed.** Run `suite.sh stop` and correct the JSON. If
+  the controller wrote the bundle (it contains `controller-enrollment`), you
+  can instead delete the whole `fp.workload.<hash>` directory. Then run
+  `suite.sh start`. Without the stop, a running container would keep keys
+  that are no longer valid. Never delete only `application.json`: the other
+  files make the bundle count as complete, so its remaining settings would
+  not be written again.
+- **The stored `runtime-password` is missing or damaged.** The steps above do
+  not repair this. Run `suite.sh stop`, put the file back from a backup
+  (`runtime/application-inputs/fp-database-<16 hex>/runtime-password` in its
+  `installation.tar.gz`) with owner 999:999 and mode 0440, and run
+  `suite.sh start`. Do not write another password into the file: the database
+  role would refuse it. Without a backup, delete the damaged file while the
+  platform runs and run `provision` (below) for every organization that
+  installed the plugin. That sets a new password and writes it to their
+  workloads. Then run `suite.sh stop` and `suite.sh start`.
 
 Operator commands:
 
