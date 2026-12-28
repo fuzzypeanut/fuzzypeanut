@@ -309,6 +309,8 @@ export interface InstallablePackage {
   frontend: boolean
   /** A signed service writes to the organization audit log. */
   audit: boolean
+  /** Enabling a plugin that an update replaced: what its new release declares beyond the earlier approval. */
+  newInputs?: {kind:'egress'|'secret'; name:string; binding:string}[]
 }
 
 export type PluginReleaseOperation = 'install' | 'upgrade' | 'rollback' | 'enable'
@@ -527,7 +529,7 @@ export const administration = {
       body: {operation: 'confirm', ...input}}, {signal}),
   pluginInstallations: (organization: string, signal?: AbortSignal, operation:PluginReleaseOperation='install'): Promise<PluginInstallationCatalog> =>
     release[operation][0]({organization}, {signal}),
-  installPlugin: (organization: string, input: {candidate:string; architecture:'amd64'|'arm64'; grants:string[]; frontend:boolean},
+  installPlugin: (organization: string, input: {candidate:string; architecture:'amd64'|'arm64'; grants:string[]; frontend:boolean; approvedInputs?:string[]},
     generation: number, requestId: string, signal?: AbortSignal, operation:PluginReleaseOperation='install') =>
     release[operation][1]({organization, ifMatch: etag(generation), idempotencyKey: requestId, body: input}, {signal}),
   admitPluginPackage: (organization: string, manifest: string, signal?: AbortSignal) =>

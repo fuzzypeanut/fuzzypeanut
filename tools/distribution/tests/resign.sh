@@ -104,10 +104,15 @@ PYTHON
     }
     current=$(oras manifest fetch --plain-http --descriptor "$destination/source:$tag" | jq -er .digest)
     refused 'The new serial must exceed the published one' "$base/keys" "$serial"
+    # The weekly job names the suite.json that Pages serves. Another release has not passed release-smoke.
+    jq '.revision = "d" * 40' "$base/site/suite.json" >"$base/served.json"
+    FP_SERVED_SUITE=$base/served.json refused 'has not passed release-smoke' "$base/keys" "$((serial + 1))"
     mkdir -p "$base/other/index"
     py openssl genpkey -algorithm ED25519 -out "$base/other/index/index.key"
     refused 'does not match the fingerprint committed' "$base/other" "$((serial + 1))"
-    pass "$channel: a serial that does not rise and another index key are refused, and source:$tag stays as it is"
+    pass "$channel: a serial that does not rise, a release that is not the served one and another index key are refused, and source:$tag stays as it is"
+    FP_SERVED_SUITE=$base/site/suite.json resign "$base/keys" "$((serial + 1))" "$base/again" >"$base/again.log" 2>&1 || { cat "$base/again.log" >&2; exit 1; }
+    pass "$channel: the served release is re-signed"
 done
 # The channels do not touch each other, and neither key directory can make a release.
 [[ "$(jq -r .source.name "$work/development/pulled/site/index.json")" != "$(jq -r .source.name "$work/stable/pulled/site/index.json")" ]]

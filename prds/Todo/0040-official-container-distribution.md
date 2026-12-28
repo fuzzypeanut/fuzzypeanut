@@ -63,7 +63,7 @@ Each merge to `main` produces one signed, verifiable development release, includ
 
 ## Owner actions (manual)
 
-An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040).
+An agent must not do these. Run them in `bash` as `trollboy`. They are also on the [owner checklist](../../docs/owner-checklist.md#one-time-github-setup-for-prd-0040), with notes to read before the first one.
 
 1. **Create the `release` environment, restricted to `main`, with yourself as required reviewer.**
 
@@ -84,7 +84,8 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
      secret=FP_RELEASE_$(tr a-z A-Z <<<"$name")_KEY
      openssl genpkey -algorithm ED25519 \
        | tee >(openssl pkey -pubout -out "release-$name.pub") \
-       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut
+       | gh secret set "$secret" --env release --repo fuzzypeanut/fuzzypeanut ||
+       echo "$secret was NOT stored. Fix the cause, then run this whole step again." >&2
    done
    sleep 1
    for name in publisher index; do     # print each public key's fingerprint
@@ -105,7 +106,7 @@ An agent must not do these. Run them in `bash` as `trollboy`. They are also on t
    The `publish` job refuses to sign until the committed public parts equal the secrets' (`release-keys.py check`).
 4. **Enable Pages from GitHub Actions:** `gh api -X POST repos/fuzzypeanut/fuzzypeanut/pages -f build_type=workflow`. Then, under organization Settings → Packages, allow public packages.
 5. **Turn the release path on** once the PR of action 3 and [#269](https://github.com/fuzzypeanut/fuzzypeanut/pull/269), which puts the license texts of the browser code into the signed packages, have merged: `gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut`. Until then, merges to `main` skip the release jobs instead of failing them. To pause releases, `gh variable delete FP_RELEASE_ENABLED --repo fuzzypeanut/fuzzypeanut`.
-6. **Start and approve the first publish.** The merge of action 3 ran before the variable existed, so start a run: `gh workflow run release.yml --ref main --repo fuzzypeanut/fuzzypeanut` (or merge anything). When its builds finish it waits for your review: open the run in Actions and choose Review deployments.
+6. **Start and approve the first publish.** Start it with `gh workflow run release.yml --ref main -f first_publication=true --repo fuzzypeanut/fuzzypeanut`; only the first run needs the option. It waits for your review: open the run in Actions and choose Review deployments.
 7. **Make every GHCR package public.** New packages start private, and visibility can only be changed in the UI: organization → Packages → each package → Package settings → Change visibility → Public. There are 16 packages: 15 images and `source`. Afterwards, `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>` must succeed. The first run's `release-smoke` jobs pull anonymously, so they fail while the packages are private and Pages is not deployed. Once the packages are public, re-run them within a day, before the run's Pages artifact expires: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`. A component added later needs the same step. Until it is done, that component's anonymous pull fails the release check.
 8. **Optional, after the first publish:** remove yourself as required reviewer, so that each merge publishes unattended as D-A describes. If you keep the review, every release waits for you.
 
