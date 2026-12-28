@@ -30,7 +30,8 @@ migration_fixture() {
     source=${FP_TEST_CONTACTS_SOURCE:-$(source tools/installer/components.sh; component_source contacts)}
     mkdir "$work/contacts-source"
     tar --exclude=./.git --exclude=./node_modules --exclude=./target -C "$source" -cf - . | tar -x -C "$work/contacts-source"
-    sed -i 's/^\( *\)"storage": {"database": True}, /\1"egressProfiles": ["contacts-migration"], "secretRefs": ["contacts-migration-oauth"],\n&/' \
+    grep -q '"contacts-migration-oauth"' "$work/contacts-source/package.py" ||
+        sed -i 's/^\( *\)"storage": {"database": True}, /\1"egressProfiles": ["contacts-migration"], "secretRefs": ["contacts-migration-oauth"],\n&/' \
         "$work/contacts-source/package.py"
     [[ $(grep -c '"contacts-migration-oauth"' "$work/contacts-source/package.py") == 1 ]]
     export FP_COMPONENT_DIR_CONTACTS=$work/contacts-source

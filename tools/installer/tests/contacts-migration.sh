@@ -21,6 +21,8 @@ opened=$(policy --set contactsMigration.enabled=true --set-json 'contactsMigrati
 grep -q 'egress.fuzzypeanut.io/contacts-migration: approved' <<<"$opened"
 grep -A2 'cidr: "10.0.0.9/32"' <<<"$opened" | grep -q 'port: 8443'
 [[ $(grep -c 'ipBlock' <<<"$opened") == 2 && $(grep -c 'port: 443}' <<<"$opened") == 1 ]]
+# connected-admission.yaml refuses a profile policy with a selector destination. The controller gives each workload DNS.
+if grep -q 'namespaceSelector\|port: 53' <<<"$opened"; then echo 'the import policy names more than address blocks' >&2; exit 1; fi
 echo 'PASS the chart admits import sources only when enabled: public HTTPS and each pinned address on its port'
 
 work=$(mktemp -d)
