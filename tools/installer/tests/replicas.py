@@ -6,8 +6,11 @@ attributed to one replica. The node, PostgreSQL and this process share the host'
   watch OUT    repeat one request per target against each replica until /state/stop exists
   report IN T U KIND...  measure the denial of each target of these kinds in IN from T, the authority's own time of the
                withdrawal, until U, the time it was granted again (0: never); every other target must stay served
-  load OUT     read and write through the Services, as clients do, until /state/stop exists
+  load OUT [WRITERS PAUSE [EARLIER]]  read and write through the Services, as clients do, until /state/stop exists;
+               first repeat the writes that EARLIER left unanswered, with their keys
   outages IN NAME=T...  measure the unavailability after each failure, which must never look like a denial
+  denials IN   no failure in IN looked like a denial
+  unanswered IN T  at least one write of IN was sent before T and had no answer
   absent       no file exists from an upload that a withdrawal interrupted
   verify IN    every write `load` had acknowledged exists exactly once
 
@@ -261,8 +264,9 @@ def report(source, since, until, expected):
         sys.exit("FAIL " + "\nFAIL ".join(failed))
 
 
-def load(out):
-    reads, writes, lock = [], {}, threading.Lock()
+def load(out, writers=2, pause=.2, earlier=None):
+    reads, writes, unanswered, lock = [], {}, {}, threading.Lock()
+    repeat = list(json.loads(Path(earlier).read_text())["unanswered"].items()) if earlier else []
     address = CONFIG["services"]["app"]
 
     def reader():
@@ -280,7 +284,8 @@ def load(out):
     def writer():
         """A client that repeats an unanswered write with the same idempotency key until it is acknowledged."""
         while not STOP.exists():
-            name, key, attempts = f"Replica write {uuid4()}", str(uuid4()), 0
+            with lock:
+                name, (key, attempts, began) = repeat.pop() if repeat else (f"Replica write {uuid4()}", (str(uuid4()), 0, time.time()))
             while True:
                 attempts += 1
                 try:
@@ -299,23 +304,37 @@ def load(out):
                         writes[name] = [None, f"{status} {body[:200]!r}"]
                     break
                 if STOP.exists():
-                    break  # Never acknowledged: no claim is made about it.
+                    with lock:  # Never acknowledged: no claim is made about it, unless a later load repeats it.
+                        unanswered[name] = [key, attempts, began]
+                    break
                 time.sleep(.2)
-            time.sleep(.2)
+            time.sleep(pause)
 
-    threads = [threading.Thread(target=reader) for _ in range(4)] + [threading.Thread(target=writer) for _ in range(2)]
+    threads = [threading.Thread(target=reader) for _ in range(4)] + [threading.Thread(target=writer) for _ in range(writers)]
     for thread in threads:
         thread.start()
     (STATE / "watching").touch()
     for thread in threads:
         thread.join()
-    Path(out).write_text(json.dumps({"reads": reads, "writes": writes}))
+    Path(out).write_text(json.dumps({"reads": reads, "writes": writes, "unanswered": unanswered}))
+
+
+def denials(source):
+    signed_out = [status for _, _, status in json.loads(Path(source).read_text())["reads"] if status in REFUSED]
+    if signed_out:
+        sys.exit(f"FAIL {len(signed_out)} reads were refused as denied during a failure: {sorted(set(signed_out))}")
+
+
+def unanswered(source, moment):
+    waiting = [began for _, _, began in json.loads(Path(source).read_text())["unanswered"].values() if began < moment]
+    if not waiting:
+        sys.exit("FAIL no write was in flight at the failure, so its repetition is not tested")
+    print(f"MEASURE {len(waiting)} writes were sent before the failure and had no answer")
 
 
 def outages(source, events):
     """The unavailability after each event, and no failure mistaken for a denial."""
     reads = json.loads(Path(source).read_text())["reads"]
-    signed_out = [status for _, _, status in reads if status in REFUSED]
     boundaries = [(name, float(moment)) for name, moment in (event.rsplit("=", 1) for event in events)]
     for index, (name, moment) in enumerate(boundaries):
         until = boundaries[index + 1][1] if index + 1 < len(boundaries) else float("inf")
@@ -325,8 +344,7 @@ def outages(source, events):
         print(f"MEASURE {name}: {len(errors)} of {len(during)} reads failed, the last {recovered * 1000:.0f} ms after it")
         if not [read for read in during if read[2] == 200]:
             sys.exit(f"FAIL {name}: reads never recovered")
-    if signed_out:
-        sys.exit(f"FAIL {len(signed_out)} reads were refused as denied during a failure: {sorted(set(signed_out))}")
+    denials(source)
 
 
 def absent():
@@ -366,12 +384,16 @@ if __name__ == "__main__":
     elif command == "report":
         report(arguments[0], float(arguments[1]), float(arguments[2]), set(arguments[3:]))
     elif command == "load":
-        load(*arguments)
+        load(arguments[0], *(convert(value) for convert, value in zip((int, float, str), arguments[1:])))
     elif command == "outages":
         outages(arguments[0], arguments[1:])
+    elif command == "denials":
+        denials(*arguments)
+    elif command == "unanswered":
+        unanswered(arguments[0], float(arguments[1]))
     elif command == "absent":
         absent()
     elif command == "verify":
         verify(*arguments)
     else:
-        sys.exit("usage: replicas.py watch|report|load|outages|absent|verify ...")
+        sys.exit("usage: replicas.py watch|report|load|outages|denials|unanswered|absent|verify ...")

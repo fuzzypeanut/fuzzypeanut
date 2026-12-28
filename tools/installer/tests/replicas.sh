@@ -9,7 +9,7 @@
 #   4. one replica of each service, and then PostgreSQL, is lost under load: clients keep or regain service, no
 #      failure is reported as a denial, and every acknowledged write exists exactly once;
 #   5. the node is killed and started again under load: everything returns without an operator, all seven applications
-#      run, and every write acknowledged before or after it exists exactly once.
+#      run, and every write exists exactly once, also one that was in flight and is repeated with the same key.
 # Times are from the authority's own journal, whose clock the node, PostgreSQL and the observer share. The limit is
 # five seconds (PRD 0002). Destroys the node and installation it creates.
 #
@@ -294,25 +294,29 @@ running() { # every Pod's containers are ready and started after $1, so a status
 }
 workloads() { kubectl -n fp-workloads get deployments -l fuzzypeanut.io/installation -o json | jq '[.items[] | select((.status.readyReplicas // 0) >= 1)] | length'; }
 [[ "$(workloads)" == 7 ]] || fail 'the seven applications do not run before the node restart'
-observe_start load /state/before.json
+observe_start load /state/before.json 4 0
 sleep 10
 killed=$(now) since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker kill "$node" >/dev/null
 sleep 2
 observe_stop
 docker start "$node" >/dev/null
-observe_start load /state/after.json
+observe_start load /state/after.json 2 .2 /state/before.json
 for _ in $(seq 1 300); do running "$since" && break; sleep 2; done
 running "$since" || fail 'not every Pod runs ten minutes after the node restart'
 settled
 measure "every Pod runs again $(awk -v a="$killed" -v b="$(now)" 'BEGIN { printf "%d", b - a }') s after the node was killed"
 sleep 20
 observe_stop
+observe denials /state/before.json
+observe unanswered /state/before.json "$killed" | tee -a "$results"
 observe outages /state/after.json "restart of the node=$killed" | tee -a "$results"
+jq -es '(.[0].unanswered | keys) - (.[1].writes | keys) == []' "$work/observer/before.json" "$work/observer/after.json" >/dev/null ||
+    fail 'a write in flight at the kill was never answered on repetition'
 for part in before after; do observe verify "/state/$part.json" | tee -a "$results"; done
 [[ "$(workloads)" == 7 ]] || fail "$(workloads) of seven applications run after the node restart"
 forward
 bash "$suite" health | tee -a "$results"
 browser verify
-pass 'after the node was killed and started again, all services and seven applications returned without an operator, no failure was reported as a denial, and no acknowledged write was lost or repeated'
+pass 'after the node was killed and started again, all services and seven applications returned without an operator, no failure was reported as a denial, no acknowledged write was lost or repeated, and writes in flight at the kill exist once after a retry'
 echo "PASS multi-replica recovery and revocation on Restricted K3s, $replicas replicas" | tee -a "$results"
