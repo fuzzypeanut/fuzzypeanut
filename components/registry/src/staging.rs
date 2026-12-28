@@ -290,6 +290,7 @@ pub(crate) fn verify_manifest(
     let manifest = crate::validate_manifest(&crate::validator()?, manifest)?;
     let candidate = signature::verify(manifest.clone(), trust.clone())?;
     version::check_sdks(&manifest)?;
+    crate::manifest::check_settings(&manifest)?;
     if manifest["id"] != plugin
         || manifest["publisher"] != selection.publisher.as_str()
         || manifest["version"] != release

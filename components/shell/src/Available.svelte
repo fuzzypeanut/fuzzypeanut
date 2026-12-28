@@ -43,6 +43,7 @@
     VERSION_UNKNOWN: 'The source no longer lists this version. Refresh the list.',
     VERSION_REVOKED: 'The source revoked this version.',
     WORKLOAD_POLICY: 'This version cannot run on this installation.',
+    SETTINGS_DECLARATION_REQUIRED: 'This package does not declare its settings. Ask its publisher for a newer version.',
     SIGNATURE_INVALID: 'The package signature does not match a trusted publisher key.',
     PUBLISHER_UNTRUSTED: 'No trusted publisher key covers this plugin. Trust its publisher under Publishers first.',
     ARTIFACT_MISMATCH: 'The downloaded package does not match its index entry.',

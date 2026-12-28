@@ -54,6 +54,12 @@ pub fn approved_routes(value: &Value, grants: &BTreeSet<String>) -> Vec<Value> {
         .collect()
 }
 
+/// PRD 0066 S-2: a package newly verified for admission declares its settings, `[]` if it has none.
+/// `validate` accepts an omission so that packages admitted earlier keep running and can be upgraded or removed.
+pub fn check_settings(value: &Value) -> Result<(), &'static str> {
+    if value["settings"].is_array() { Ok(()) } else { Err("SETTINGS_DECLARATION_REQUIRED") }
+}
+
 pub fn validate(value: &Value) -> Result<(), &'static str> {
     let id = text(value, "id");
     let owned = format!("{id}.");
