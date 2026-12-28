@@ -1,6 +1,6 @@
 # PRD — fp, the plugin developer command line
 
-Status: **Proposal, provisional.** Split out of [PRD 0053](0053-ecosystem-follow-ons.md), scope DX-01. The [owner decisions](#owner-decisions) carry recommended answers, and work that publishes nothing may start on those answers. This PRD does not block 1.0.
+Status: **Slice 1 (C-1 to C-10) is implemented in [`components/cli`](../../components/cli/README.md). C-11 to C-15 are open.** Split out of [PRD 0053](0053-ecosystem-follow-ons.md), scope DX-01. The [owner decisions](#owner-decisions) carry recommended answers, and work that publishes nothing may start on those answers. This PRD does not block 1.0.
 
 ## Problem
 
@@ -64,14 +64,16 @@ One static binary, `fp`, tells an author offline whether the Registry will accep
 
 | Requirement | Acceptance | Status |
 | --- | --- | --- |
-| C-1 | A-1, A-5 | Open |
-| C-2, C-10 | A-2 | Open |
-| C-3, C-4 | A-3 | Open |
-| C-5 | A-4, A-5 | Open |
-| C-6, C-7 | A-6 | Open |
-| C-8, C-9 | A-7 | Open |
+| C-1 | A-1, A-5 | Implemented: `cases.py`, 27 manifests against `fp-registry validate-local`; `run.sh` compares the crate versions; SDK ranges in a unit test |
+| C-2, C-10 | A-2 | Implemented: `cases.py`; the unit test `every_registry_code_is_explained` |
+| C-3, C-4 | A-3 | Implemented: `cases.py`, contract file cases |
+| C-5 | A-4, A-5 | Implemented: `cases.py`, 12 projects against cookiecutter 2.6.0 |
+| C-6, C-7 | A-6 | Implemented: `cases.py`, refused answers, templates and destinations |
+| C-8, C-9 | A-7 | Implemented: `run.sh`, container flags and the lock file check |
 | C-11 | A-2, extended | Open, after #259 |
 | C-12 to C-15 | A-8 | Open, after 1.0 |
+
+`bash components/cli/tests/run.sh` runs all of it. The first complete local run passed on 2026-12-28 on AMD64.
 
 ## Owner decisions
 

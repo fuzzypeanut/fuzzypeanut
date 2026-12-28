@@ -1,0 +1,257 @@
+"""The real fp binary against the real Registry binary and cookiecutter 2.6.0. Run by run.sh, offline."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+FP, REGISTRY, TEMPLATES = "/fp/fp", "/fp/fp-registry", Path("/templates")
+LANGUAGES = ("rust", "typescript", "python")
+AWKWARD = {"plugin_name": "Team Notes & <Tags>", "plugin_slug": "team-notes", "publisher": "io.github.someone",
+           "github_owner": "Some-One", "license": "MIT", "author": "A. O'Neil <a@example.invalid>",
+           "description": 'Notes with "quotes", <tags> & backslashes \\ for the team'}
+work = Path(tempfile.mkdtemp())
+
+
+def run(*command, cwd="/tmp"):
+    return subprocess.run([str(part) for part in command], cwd=cwd, capture_output=True, text=True, timeout=60)
+
+
+def snapshot(root):
+    """Every path below root, with its type, executable bit and contents."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        mode = path.lstat().st_mode
+        found[str(path.relative_to(root))] = ("dir",) if stat.S_ISDIR(mode) else (bool(mode & 0o111), path.read_bytes())
+    return found
+
+
+def passed(text):
+    print("PASS", text, flush=True)
+
+
+# A-4, A-5: the same trees as cookiecutter, and the Registry accepts their manifests.
+projects = {}
+for language in LANGUAGES:
+    for kind in ("application", "provider"):
+        for label, answers in (("default", {}), ("awkward", AWKWARD)):
+            given = [f"{name}={value}" for name, value in {**answers, "kind": kind}.items()]
+            ours, theirs = work / f"{language}-{kind}-{label}", work / f"{language}-{kind}-{label}-cookiecutter"
+            ours.mkdir()
+            theirs.mkdir()
+            result = run(FP, "plugin", "new", "--template", TEMPLATES / language, "--into", ours, *given)
+            assert result.returncode == 0, result.stderr
+            reference = run(sys.executable, "-m", "cookiecutter", "--no-input", "-o", theirs, TEMPLATES / language, *given)
+            assert reference.returncode == 0, reference.stderr
+            mine, other = snapshot(ours), snapshot(theirs)
+            assert mine.keys() == other.keys(), mine.keys() ^ other.keys()
+            different = [path for path in mine if mine[path] != other[path]]
+            assert not different, (language, kind, label, different)
+            project, = ours.iterdir()
+            result = run(FP, "plugin", "validate", project)
+            assert result.returncode == 0 and "not packaged yet" in result.stderr, result.stderr
+            assert "warning" not in result.stderr, result.stderr
+            assert run(REGISTRY, "validate-local", project / "plugin.json").returncode == 0
+            projects[language, kind, label] = project
+    passed(f"{language}: application and provider equal cookiecutter's output, and both validators accept them")
+
+# A-6: refused before anything is written.
+empty = work / "refused"
+empty.mkdir()
+for language in LANGUAGES:
+    for answer in ("plugin_slug=Bad_Slug", "publisher=example", "plugin_slug=1abc", "github_owner=bad/owner",
+                   "plugin_id=org.other.hello-world", "kind=library", "plugin_slug=../escape", "plugin_name=",
+                   "plugin_name=" + "x" * 101, "license=GPL-3.0-only", "colour=red", "description=two\nlines",
+                   "author={{ cookiecutter }}", 'plugin_name=a "quoted" name', "publisher=org." + "x" * 120):
+        result = run(FP, "plugin", "new", "--template", TEMPLATES / language, "--into", empty, answer)
+        assert result.returncode == 1 and result.stderr.startswith("error: "), (answer, result)
+        assert not list(empty.iterdir()), answer
+passed("bad answers are refused and nothing is written")
+
+
+def template(change):
+    root = Path(tempfile.mkdtemp(dir=work))
+    shutil.copytree(TEMPLATES / "rust", root / "t", ignore=shutil.ignore_patterns(".git"))
+    change(root / "t", root / "t" / "{{cookiecutter.plugin_slug}}")
+    return root / "t"
+
+
+def append(path, text):
+    path.write_text(path.read_text() + text)
+
+
+def questions(root, change):
+    path = root / "cookiecutter.json"
+    value = json.loads(path.read_text())
+    change(value)
+    path.write_text(json.dumps(value))
+
+
+for label, change, code in (
+    ("a changed post hook", lambda root, project: append(root / "hooks/post_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
+    ("a changed pre hook", lambda root, project: append(root / "hooks/pre_gen_project.py", "\n"), "TEMPLATE_UNSUPPORTED"),
+    ("a missing hook", lambda root, project: (root / "hooks/pre_gen_project.py").unlink(), "TEMPLATE_UNAVAILABLE"),
+    ("a symbolic link", lambda root, project: (project / "link").symlink_to("/etc/passwd"), "TEMPLATE_UNSUPPORTED"),
+    ("a linked directory", lambda root, project: (project / "link").symlink_to("/etc"), "TEMPLATE_UNSUPPORTED"),
+    ("a new question", lambda root, project: questions(root, lambda value: value.update(colour="red")), "TEMPLATE_UNSUPPORTED"),
+    ("an undefined variable", lambda root, project: append(project / "README.md", "{{ cookiecutter.missing }}"), "TEMPLATE_UNSUPPORTED"),
+    ("another tag", lambda root, project: append(project / "README.md", "{% include '/etc/passwd' %}"), "TEMPLATE_UNSUPPORTED"),
+    ("a manifest the Registry refuses", lambda root, project: (project / "plugin.json").write_text("{}"), "INVALID_MANIFEST"),
+    ("no manifest", lambda root, project: (project / "plugin.json").unlink(), "TEMPLATE_UNSUPPORTED"),
+):
+    result = run(FP, "plugin", "new", "--template", template(change), "--into", empty)
+    assert result.returncode == 1 and code in result.stderr, (label, result)
+    assert "root:" not in result.stderr and not list(empty.iterdir()), label
+passed("changed hooks, links, unknown questions and broken templates are refused and nothing is written")
+
+for existing in ("directory", "file", "dangling link"):
+    into = Path(tempfile.mkdtemp(dir=work))
+    target = into / "hello-world"
+    {"directory": target.mkdir, "file": target.touch, "dangling link": lambda: target.symlink_to("nowhere")}[existing]()
+    result = run(FP, "plugin", "new", "--template", TEMPLATES / "rust", "--into", into)
+    assert result.returncode == 1 and "DESTINATION_EXISTS" in result.stderr, result
+    assert [path.name for path in into.iterdir()] == ["hello-world"] and (existing != "directory" or not list(target.iterdir()))
+readonly = Path(tempfile.mkdtemp(dir=work))
+readonly.chmod(0o555)
+for into in (readonly, work / "absent", "/fp"):
+    result = run(FP, "plugin", "new", "--template", TEMPLATES / "rust", "--into", into)
+    assert result.returncode == 1 and "DESTINATION_UNAVAILABLE" in result.stderr, result
+assert not list(readonly.iterdir()) and not (work / "absent").exists()
+passed("an existing or unwritable destination is left as it was")
+
+# A-1, A-2: the Registry and fp agree on every verdict and code.
+fixtures = {name: json.loads(Path(f"/fixtures/{name}.json").read_text()) for name in ("application", "connector", "ui-extension")}
+base = json.loads((projects["rust", "application", "default"] / "plugin.json").read_text())
+provider = json.loads((projects["rust", "provider", "default"] / "plugin.json").read_text())
+
+
+def change(value, path, replacement):
+    value = copy.deepcopy(value)
+    *parents, last = path
+    target = value
+    for part in parents:
+        target = target[part]
+    if replacement is None:
+        del target[last]
+    elif last == "+":
+        target.append(replacement)
+    else:
+        target[last] = replacement
+    return value
+
+
+permission, route = base["permissions"]["definitions"][0], base["registrations"]["routes"][0]
+declaration = {"id": provider["id"] + ".one", "capability": provider["capabilities"]["provided"][0]["id"],
+               "contractRange": ">=2.0.0 <3.0.0", "service": "api", "configurationSchema": route["contract"],
+               "supportedFeatures": [], "unsupportedFeatures": [], "permissions": [], "scopes": ["organization"],
+               "deploymentTargets": ["compose"], "migration": "configuration-only"}
+# A code of None means: whatever the Registry says.
+manifests = [(name, value, None) for name, value in fixtures.items()] + [
+    ("template", base, None),
+    ("no settings list", change(base, ["settings"], None), None),
+    ("not an object", [], "INVALID_MANIFEST"),
+    ("a low port", change(base, ["services", 0, "port"], 80), "INVALID_MANIFEST"),
+    ("an unknown member", change(base, ["colour"], "red"), "INVALID_MANIFEST"),
+    ("a floating image", change(base, ["services", 0, "image", "digest"], "latest"), "INVALID_MANIFEST"),
+    ("a repeated permission", change(base, ["permissions", "definitions", "+"], permission), None),
+    ("a foreign permission", change(base, ["permissions", "definitions", 0, "id"], "org.other.use"), "NAMESPACE_VIOLATION"),
+    ("an unknown service", change(base, ["registrations", "routes", 0, "service"], "worker"), "REFERENCE_UNKNOWN"),
+    ("an unknown entrypoint", change(base, ["frontend", "entrypoint"], "/other.js"), "REFERENCE_UNKNOWN"),
+    ("a foreign route", change(base, ["registrations", "routes", 0, "prefix"], "/api/v1/plugins/org.other"), "ROUTE_CONFLICT"),
+    ("two equal routes", change(base, ["registrations", "routes", "+"], {**route, "id": "again"}), "ROUTE_CONFLICT"),
+    ("a repeated service", change(base, ["services", "+"], {**base["services"][0], "port": 8081}), "DUPLICATE_ID"),
+    ("a migration without a database", change(base, ["services", 0, "storage", "database"], False), "MIGRATION_POLICY"),
+    ("its own navigation parent", change(base, ["registrations", "navigation"], {"parent": base["id"], "version": "1.0.0"}), None),
+    ("a provider range that misses", change(change(provider, ["category"], "infrastructure-provider"), ["providerDeclarations"], [declaration]),
+     "CONTRACT_MISMATCH"),
+    ("a provider declaration in another category", change(provider, ["providerDeclarations"], [declaration]), "INVALID_MANIFEST"),
+]
+raw = [(label, json.dumps(value).encode(), code) for label, value, code in manifests] + [
+    ("a syntax error", b'{"id": }', "INVALID_JSON"),
+    ("a repeated member", b'{"id": 1, "id": 2}', "INVALID_JSON"),
+    ("a byte order mark", b"\xef\xbb\xbf{}", "INVALID_JSON"),
+    ("invalid UTF-8", b'{"id": "\xff"}', "INVALID_JSON"),
+    ("a number out of range", b'{"id": 9007199254740993}', "INVALID_JSON"),
+    ("an empty file", b"", "INVALID_JSON"),
+    ("more than 256 KiB", b'"' + b"x" * 262144 + b'"', "MANIFEST_TOO_LARGE"),
+]
+seen = set()
+for label, contents, code in raw:
+    directory = Path(tempfile.mkdtemp(dir=work))
+    (directory / "plugin.json").write_bytes(contents)
+    registry = run(REGISTRY, "validate-local", directory / "plugin.json")
+    verdict = registry.stderr.strip() if registry.returncode else ""
+    assert code is None or verdict == code, (label, verdict)
+    result = run(FP, "plugin", "validate", directory / "plugin.json")
+    first = result.stderr.split("error: ", 1)[-1].splitlines()[0] if result.stderr else ""
+    if verdict:
+        assert result.returncode == 1 and first.startswith(verdict + ": ") and len(first) > len(verdict) + 20, (label, verdict, result)
+        assert not result.stdout, label
+        seen.add(verdict)
+    else:
+        # The Registry accepts the manifest. fp may still report the contract files, which are not there.
+        assert all("ARTIFACT_MISMATCH: /" in line for line in result.stderr.splitlines() if line.startswith("error: ")), (label, result)
+passed(f"the Registry and fp agree on {len(raw)} manifests ({', '.join(sorted(seen))})")
+
+broken = Path(tempfile.mkdtemp(dir=work)) / "plugin.json"
+broken.write_text(json.dumps(change(base, ["services", 0, "port"], 80)))
+assert "  /services/0/port: " in run(FP, "plugin", "validate", broken).stderr
+broken.write_text('{\n  "id": }')
+assert "line 2 column 9" in run(FP, "plugin", "validate", broken).stderr
+hostile = (chr(27), chr(7), chr(0x202E))
+broken.write_text(json.dumps(change(base, ["category"], "]0;title".join(hostile))))
+result = run(FP, "plugin", "validate", broken)
+assert result.returncode == 1 and "/category" in result.stderr
+assert not any(character in result.stderr for character in hostile), result.stderr
+passed("schema errors name the path, syntax errors the line, and control characters are not printed")
+
+# A-3: the contract files.
+source = projects["rust", "application", "default"]
+contract = source / "api.openapi.json"
+filled = "sha256:" + hashlib.sha256(contract.read_bytes()).hexdigest()
+
+
+def validate(value, alter=lambda project: None):
+    project = Path(tempfile.mkdtemp(dir=work))
+    shutil.copy(contract, project)
+    (project / "plugin.json").write_text(json.dumps(value))
+    alter(project)
+    return run(FP, "plugin", "validate", cwd=project)
+
+
+bound = change(base, ["registrations", "routes", 0, "contract", "digest"], filled)
+assert validate(bound).returncode == 0
+for label, value, alter in (
+    ("a changed contract", bound, lambda project: append(project / contract.name, "\n")),
+    ("a missing contract", base, lambda project: (project / contract.name).unlink()),
+    ("a linked contract", base, lambda project: ((project / contract.name).unlink(), (project / contract.name).symlink_to(contract))),
+):
+    result = validate(value, alter)
+    assert result.returncode == 1 and "ARTIFACT_MISMATCH: /api.openapi.json" in result.stderr, (label, result)
+result = validate(base, lambda project: (project / contract.name).write_text("openapi: 3.1.0"))
+assert result.returncode == 0 and "warning: /api.openapi.json is not valid JSON" in result.stderr, result
+result = validate(change(base, ["settings"], None))
+assert result.returncode == 0 and "warning: the manifest has no settings list" in result.stderr, result
+result = validate(base)
+assert result.returncode == 0 and "note: /main.js is a build output" in result.stderr and result.stdout.startswith("accepted: org.example.hello-world 0.1.0")
+passed("changed, missing and linked contracts are refused; unfinished packages, YAML and missing settings are not")
+
+point = {"id": base["id"] + ".item-actions", "version": "1.0.0", "contract": {"path": "/point.json", "digest": "sha256:" + "0" * 64}}
+hosted = change(base, ["registrations", "extensionPoints"], [point])
+good = {"type": "object", "additionalProperties": False, "properties": {"id": {"type": "string", "maxLength": 36}}}
+for schema, status in ((good, 0), ({**good, "additionalProperties": True}, 1), ({**good, "properties": {}}, 1), ([], 1)):
+    result = validate(hosted, lambda project: (project / "point.json").write_text(json.dumps(schema)))
+    assert result.returncode == status and ("CONTRACT_MISMATCH: /point.json" in result.stderr) == bool(status), (schema, result)
+passed("an extension point contract outside the version 1 profile is refused")
+
+# C-10: exit status.
+for arguments, status in ((["--version"], 0), (["--help"], 0), ([], 2), (["plugin"], 2), (["sign"], 2),
+                          (["plugin", "new"], 2), (["plugin", "new", "--template"], 2), (["plugin", "validate", "--key", "x"], 2),
+                          (["plugin", "new", "--template", "a", "--template", "b"], 2), (["plugin", "validate", "/absent"], 1)):
+    result = run(FP, *arguments)
+    assert result.returncode == status and bool(result.stderr) == bool(status), (arguments, result)
+passed("exit status is 0 for accepted, 1 for refused and 2 for wrong usage")

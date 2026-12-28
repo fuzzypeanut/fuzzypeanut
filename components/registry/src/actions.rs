@@ -1,72 +1,15 @@
 //! Contextual actions 1.0.0 (`contracts/contextual-actions-v1.md`): the version 1 extension point contract profile,
 //! checked when the host package is admitted, and the organization's served actions.
 use crate::strict_json;
+pub(crate) use crate::validation::point_profile;
 use ring::digest::{SHA256, digest};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-const MISMATCH: &str = "CONTRACT_MISMATCH";
-pub(crate) const MAX_FIELDS: usize = 16;
-const MAX_LENGTH: u64 = 1024;
 /// At most this many contributions are considered for one organization, and at most `MAX_ACTIONS` served.
 pub(crate) const MAX_OFFERS: usize = 256;
 const MAX_ACTIONS: usize = 64;
-
-/// A point contract property name, and a contribution `context` entry: a lower-case letter, then letters and digits.
-pub(crate) fn field_name(name: &str) -> bool {
-    (1..=64).contains(&name.len()) && name.as_bytes()[0].is_ascii_lowercase()
-        && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-/// The field constraints of a version 1 point contract: a JSON Schema for a flat object of at most 16 string
-/// properties, each with `maxLength` at most 1024 and optionally `format` `uuid` or `email`. Anything else, including
-/// any reference, is refused.
-pub(crate) fn point_profile(bytes: &[u8]) -> Result<Map<String, Value>, &'static str> {
-    let schema = strict_json::parse(bytes).map_err(|_| MISMATCH)?;
-    let object = schema.as_object().ok_or(MISMATCH)?;
-    let text = |value: &Value| value.is_string();
-    for (key, value) in object {
-        let allowed = match key.as_str() {
-            "$schema" => value == "https://json-schema.org/draft/2020-12/schema",
-            "title" | "description" => text(value),
-            "type" => value == "object",
-            "additionalProperties" => value == &Value::Bool(false),
-            "properties" => true,
-            _ => false,
-        };
-        if !allowed { return Err(MISMATCH); }
-    }
-    if object.get("type") != Some(&json!("object")) || object.get("additionalProperties") != Some(&json!(false)) {
-        return Err(MISMATCH);
-    }
-    let properties = object.get("properties").and_then(Value::as_object).ok_or(MISMATCH)?;
-    if properties.is_empty() || properties.len() > MAX_FIELDS {
-        return Err(MISMATCH);
-    }
-    let mut fields = Map::new();
-    for (name, property) in properties {
-        let property = property.as_object().filter(|_| field_name(name)).ok_or(MISMATCH)?;
-        let mut constraint = Map::new();
-        for (key, value) in property {
-            match key.as_str() {
-                "type" if value == "string" => {}
-                "maxLength" => {
-                    let length = value.as_u64().filter(|length| (1..=MAX_LENGTH).contains(length)).ok_or(MISMATCH)?;
-                    constraint.insert("maxLength".into(), json!(length));
-                }
-                "format" if value == "uuid" || value == "email" => { constraint.insert("format".into(), value.clone()); }
-                "title" | "description" if text(value) => {}
-                _ => return Err(MISMATCH),
-            }
-        }
-        if property.get("type") != Some(&json!("string")) || !constraint.contains_key("maxLength") {
-            return Err(MISMATCH);
-        }
-        fields.insert(name.clone(), Value::Object(constraint));
-    }
-    Ok(fields)
-}
 
 /// The profile of an admitted point contract, read by digest from the package store. Contracts are content addressed,
 /// so a profile is cached once read and verified.
