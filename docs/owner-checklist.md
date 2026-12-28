@@ -103,8 +103,8 @@ From [PRD 0040 owner actions](../prds/Todo/0040-official-container-distribution.
   gh variable set FP_RELEASE_ENABLED --body true --repo fuzzypeanut/fuzzypeanut
   ```
 
-- [ ] Approve the first publish: open the next Release run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
-- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step.
+- [ ] Start the first publish with `gh workflow run release.yml --ref main --repo fuzzypeanut/fuzzypeanut` (the merge above ran before the variable existed), then approve it: open the run in Actions and choose Review deployments. A dispatch from another branch must be refused by the environment (PRD 0040 A-6).
+- [ ] Make every GHCR package public (15 images and `source`): organization → Packages → each package → Package settings → Change visibility → Public. Check with `docker logout ghcr.io && docker pull ghcr.io/fuzzypeanut/registry:<tag>`. A component added later needs the same step. The first run's `release-smoke` jobs fail until this is done; then re-run them within a day, before the run's Pages artifact expires: `gh run rerun RUN_ID --failed --repo fuzzypeanut/fuzzypeanut`.
 - [ ] Optional, after the first publish: remove yourself as required reviewer so each merge publishes unattended.
 - [ ] After the first publish, check that the run's `release-smoke` jobs (Compose and Helm on AMD64 during [the pre-1.0 pause](https://github.com/fuzzypeanut/fuzzypeanut/issues/246)) passed and that `pages` deployed only after them (PRD 0040 A-8, A-14, A-15). They are the first install of a real release with images pulled anonymously from GHCR; until owner actions 1 to 7 are done they cannot run.
 
