@@ -1,6 +1,6 @@
 # PRD 0061 application gates
 
-Sustained Office collaboration and shared-calendar CalDAV writes, run on 2026-12-27 on local AMD64 with
+Sustained Office collaboration and shared-calendar CalDAV writes, run from 2026-12-27 on AMD64 with
 `tools/installer/tests/foundation-applications.sh`. Each target was a fresh seven-application signed installation:
 Compose, and a single-node K3s with Restricted admission.
 
@@ -13,9 +13,11 @@ later, such as personal settings (PRD 0071), were not part of the runs.
 
 ## Shared-calendar CalDAV writes
 
-**The gate closes with a passing hosted run whose output is committed here.** Since 2026-12-28 the `clean-install` and `helm`
-jobs run these checks on each change, on a named commit. The local runs of 2026-12-27 passed on both targets, but on a
-platform built from uncommitted changes, so no commit can be named for them and they do not close the gate by themselves.
+**Passed on both targets on 2026-12-28.** The hosted `clean-install` (signed Compose) and `helm` (Restricted K3s) jobs ran
+these checks for pull request #264 at `6cfce64` ([run](https://github.com/fuzzypeanut/fuzzypeanut/actions/runs/52298299671); output:
+[Compose](evidence/prd-0061-application/caldav-compose.txt), [K3s](evidence/prd-0061-application/caldav-k3s.txt)). GitHub
+tests the pull request merged into main as it was then. The jobs run on each change. Local runs on 2026-12-27 passed too,
+on uncommitted platform changes.
 
 Checked through the Gateway, with connected-device passwords of six members:
 
@@ -135,7 +137,8 @@ seconds. The server had acknowledged none of them. The gate needs a host without
 - The Registry now holds up to four PostgreSQL connections for each replica instead of two. With three replicas that is up
   to six more. The [platform gates](verification-prd-0061-platform.md#recovery-and-revocation-with-three-replicas) measured
   87 of 100 in use with the smaller pool, so about 93 were expected with this one, and PostgreSQL keeps three for its
-  administrator. The limit is now 200. The hosted `helm-replicas` job records the number in use.
+  administrator. The limit is now 200. The hosted `helm-replicas` job of the
+  run above measured 61 when idle and 93 under load. PostgreSQL then used 981 MiB, with a peak of 1,292 MiB, of its 1,536 MiB.
 - PostgreSQL may use two CPUs on Compose. On a one-CPU host the installer sets `FP_POSTGRES_CPUS=1`; set it yourself when you
   use `components/deploy/compose.yaml` directly. One CPU did not carry this load.
 - Every request consumes a one-time proof, which Identity commits to PostgreSQL. On the shared test host one disk flush
