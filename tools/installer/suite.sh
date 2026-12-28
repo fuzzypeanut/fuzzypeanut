@@ -1502,20 +1502,27 @@ rollback_update() {
     else
         fail "The backup from before the update, $target, is missing. Nothing was changed."
     fi
-    # Of rollback itself, the record tells what was revoked; of restore, nothing does.
-    [[ ! -f "$home/.restoring" ]] || unfinished=$(cat "$home/.restoring")
+    # Of rollback itself, the record tells what was revoked; of restore, nothing does. A mark that says neither counts as
+    # restore.
+    if [[ -f "$home/.restoring" ]]; then
+        unfinished=restore
+        [[ "$(cat "$home/.restoring")" != rollback ]] || unfinished=rollback
+    fi
+    # Starting it would run on incomplete data, whatever the operator accepts about the revocations.
+    [[ -z "$unfinished" || ${action[0]} == restore ]] ||
+        fail 'A restore did not finish, so the data is incomplete, and the update stopped before it had a backup to return to. Nothing was started. Run restore with a complete backup.'
     if [[ "${1:-}" == --ignore-revocations ]]; then
         rm -f "$revocations"
         carried='{}'  # so that it can be run again if it is interrupted
         echo 'Warning: publisher keys revoked since the update started are trusted again. Revoke them again in the Administrative Shell, under Publishers.' >&2
-    elif [[ "$unfinished" == restore && ${action[0]} == restore ]]; then
-        fail "An earlier restore did not finish, so the Registry's database can be incomplete, and a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
-    elif [[ "$(cat "$home/tag")" == "$old" && ( -f "$home/update-in-progress" || "$unfinished" == rollback ) ]]; then
-        # The update stopped the platform before its backup, and writes the new tag before it starts it again, so
-        # nothing was revoked while the tag is still the old one. A rollback that stopped halfway left its record.
+    elif [[ ${action[0]} == start ]]; then
+        # No data is replaced, so no key returns.
         [[ -f "$revocations" ]] || carried='{}'
+    elif [[ "$unfinished" == restore ]]; then
+        fail "An earlier restore did not finish, so the Registry's database can be incomplete, and a rollback could trust a revoked publisher key again. Nothing was rolled back. To go back anyway, run: suite.sh rollback --ignore-revocations"
     else
-        # The record of an earlier rollback stands alone only if the data is gone or that rollback did not finish:
+        # Read even while the tag is still the old one: an earlier rollback, or a restore in between, may have started
+        # the platform, and an administrator may have revoked a key since. The record of an earlier rollback stands alone only if the data is gone or that rollback did not finish:
         # otherwise the platform may have run since, and an administrator may have revoked another key.
         if revoked=$(revoked_publishers compromised "$new"); then
             [[ ! -f "$revocations" ]] || revoked=$(jq -c --slurpfile earlier "$revocations" '$earlier[0] + .' <<<"$revoked")

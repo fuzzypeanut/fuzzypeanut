@@ -374,6 +374,56 @@ run
 expect 'a rollback after a finished restore of the earlier release keeps a later revocation' \
     0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
 
+# The same while the update still counts as unfinished: a restore finished in between, or an earlier rollback stopped after
+# it had started the platform. A key revoked then stays revoked.
+dumped "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" T
+echo 1.0.0 >"$home/tag"
+mv "$home/last-update" "$home/update-in-progress"
+run
+expect 'the rollback of an unfinished update keeps a key revoked after a restore finished in between' \
+    0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+dumped "$backup_trust" ''
+mv "$home/last-update" "$home/update-in-progress"
+eval "real_$(declare -f reconcile_applications)"
+reconcile_applications() { return 1; }
+run
+[[ $status != 0 && ! -e "$home/.restoring" && -f "$home/update-in-progress" ]]
+eval "$(declare -f real_reconcile_applications | sed '1s/real_//')"
+sql "UPDATE registry_authority SET trust=jsonb_set(trust,'{T,status}','\"revoked\"');
+    INSERT INTO registry_journal (operator,action,subject) VALUES ('administrator','publisher-revoke','8 T org.example org.example 00')"
+: >"$work/log"
+run
+expect 'a rollback that stopped after it started the platform, run again, keeps a key revoked since' \
+    0 'started with A:active,B:active,T:revoked' 'A:active,B:active,T:revoked'
+
+# The update stopped before its backup was complete, so rollback only starts the earlier release, but a restore of another
+# backup then failed: nothing starts on its data, whatever the operator accepts.
+eval "real_$(declare -f installed_apps 2>/dev/null || echo 'installed_apps() { :; }')"
+installed_apps() { :; }
+for option in '' --ignore-revocations; do
+    for mark in restore '' rollback; do
+        updated "$backup_trust" '' '[]'
+        echo 1.0.0 >"$home/tag"
+        mv "$home/last-update" "$home/update-in-progress"
+        rm -r "$home/backup"
+        echo "$mark" >"$home/.restoring"
+        run $option
+        expect "a rollback without a backup starts nothing after an unfinished restore (mark '$mark', option '$option')" 1 '' 'A:active,B:active,T:active'
+        grep -q 'A restore did not finish.*Nothing was started' "$work/out"
+        [[ -f "$home/.restoring" && -f "$home/update-in-progress" ]]
+    done
+done
+rm "$home/.restoring"
+run
+expect 'without an unfinished restore that rollback starts the earlier release' 0 'started with A:active,B:active,T:active' 'A:active,B:active,T:active'
+eval "$(declare -f real_installed_apps | sed '1s/real_//')"
+# A mark without its text, as after a power cut, counts as an unfinished restore.
+updated "{$(entry A active), $(entry B active), $(entry T revoked org.example)}" '' '[]'
+: >"$home/.restoring"
+run
+expect 'an empty mark counts as an unfinished restore' 1 '' 'A:active,B:active,T:revoked'
+grep -q 'An earlier restore did not finish' "$work/out"
+
 # The installers' own functions of both targets, with a command that fails: what cannot be told counts as running, so a
 # refused restore stops nothing, and a running installation is never replaced by one of PostgreSQL alone.
 # steps TARGET FAILS [HELM_ERROR]: the calls numbered in FAILS fail; HELM_ERROR is Helm's answer, none if the release exists.
