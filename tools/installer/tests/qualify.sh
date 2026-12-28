@@ -92,6 +92,8 @@ cgroup_memory 'Docker and all containers during install'
 grep -q 'installed with all seven applications' "$work/install.out"
 pass "after ${#interruptions[@]} interruptions, install resumed and completed without manual steps and printed the enrollment invitation"
 bash "$suite" health
+source tools/installer/tests/registry-outage.sh
+registry_outage
 bash "$suite" status | tee -a "$results"
 # Admin reaches application workloads for settings. Its HTTPS listener must stay
 # on ingress even though it now shares a private network with the workloads.
