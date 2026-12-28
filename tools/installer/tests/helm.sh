@@ -3,9 +3,10 @@
 # hosted CI runner. Installs from this checkout through the local source, enrolls the administrator in Chromium through
 # suite.sh forward, opens all seven applications, installs the IN-8 Ledger plugin from a second local source in the
 # Shells only, qualifies a second member, then verifies an idempotent rerun, stop and start, the cluster binding, an
-# interrupted update, update and rollback across a chart change, backup, removal and restore with synthetic data, and
-# operator recovery of the first administrator, while a foreign Deployment and Service in fp-workloads must survive
-# every one of them. Destroys the node and installation it creates.
+# interrupted update, update and rollback across a chart change, backup, an update with a disabled application that is
+# enabled afterwards, removal and restore with synthetic data, and operator recovery of the first administrator, while a
+# foreign Deployment and Service in fp-workloads must survive every one of them. Destroys the node and installation it
+# creates.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 export FP_HOME=${FP_HOME:?Set FP_HOME to a disposable directory}
@@ -67,6 +68,10 @@ postgres_evidence() {
         2>/dev/null | tr '\n' ' ')"
     measure "PostgreSQL container $1: $(kubectl -n fuzzypeanut-system get pod postgres-0 -o jsonpath='restarts {.status.containerStatuses[0].restartCount}, last termination {.status.containerStatuses[0].lastState.terminated.reason}, limit {.spec.containers[0].resources.limits.memory}')"
     kubectl -n fuzzypeanut-system logs statefulset/postgres 2>&1 | grep -A3 -E 'terminated by signal|out of memory' >>"$evidence/postgres-crashes.txt" || true
+}
+registry_sql() {
+    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
+        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
 }
 cleanup() {
     [[ -z "$forwarder" ]] || kill "$forwarder" 2>/dev/null || true
@@ -405,6 +410,48 @@ pass 'the Helm installation backed up to a 0700 directory of 0600 files'
 jq -e --arg mail "fp-generated-$(scope_hash org.fuzzypeanut.mail)" --arg ledger "fp-generated-$(scope_hash net.example.ledger)" \
     'map(.name) | index($mail) != null and index($ledger) != null' "$work/backup/generated-secrets.json" >/dev/null
 pass 'the backup carries the controller-generated Secrets of Mail and Ledger, which exist only in the cluster'
+
+# PRD 0095 R-20: the administrator disables Contacts, which Calendar requires, before the update that replaces Contacts.
+# On Kubernetes, enabling it afterwards also needs the new release's image in the node. Calendar has no new release here,
+# so it stays enabled and serves again with Contacts; release-smoke.sh covers an update of both. The removal and restore
+# below return to the backup above.
+serving() {
+    registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_serving_activation WHERE plugin LIKE 'org.fuzzypeanut.%'"
+}
+enabled() { registry_sql "SELECT string_agg(plugin, ' ' ORDER BY plugin) FROM registry_approval WHERE plugin LIKE 'org.fuzzypeanut.%'"; }
+others='org.fuzzypeanut.documents org.fuzzypeanut.files org.fuzzypeanut.mail org.fuzzypeanut.presentations org.fuzzypeanut.spreadsheets'
+earlier_contacts=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/contacts.json")
+browser disable contacts
+bash "$work/newer/$suite" update 2>&1 | tee "$work/disabled.out"
+[[ $(cat "$FP_HOME/tag") == "$new" ]]
+grep -q 'contacts stays disabled' "$work/disabled.out"
+[[ "$(enabled)" == "org.fuzzypeanut.calendar $others" && "$(serving)" == "$others" ]] ||
+    { printf 'After the update, enabled: %s; serving: %s\n' "$(enabled)" "$(serving)" >&2; exit 1; }
+forward
+browser signin
+browser enable contacts
+for app in contacts calendar; do
+    package=$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/$app.json")
+    [[ "$(registry_sql "SELECT candidate FROM registry_active WHERE organization='household' AND plugin='org.fuzzypeanut.$app'")" == "$package" ]] ||
+        { echo "$app does not run the package of $new" >&2; exit 1; }
+done
+[[ "$(jq -er .version.manifest.digest "$FP_HOME/runtime/operator/source-entries/contacts.json")" != "$earlier_contacts" ]]
+workloads_running 'after enabling Contacts at the new release'
+[[ "$(serving)" == "org.fuzzypeanut.calendar org.fuzzypeanut.contacts $others" ]] ||
+    { echo "After enabling Contacts, serving: $(serving)" >&2; exit 1; }
+bash "$work/newer/$suite" health
+bash "$work/newer/$suite" status | tee "$work/status-enabled.out"
+for app in contacts calendar; do grep -Eq "^$app +1/1 ready$" "$work/status-enabled.out"; done
+browser apps
+browser verify
+foreign_intact
+pass "PRD 0095 A-17 (helm): with Contacts disabled, the update to $new succeeded and did not switch it on; the administrator then enabled its new release in the Shell, and Calendar, which requires it, served again, both with their data"
+bash "$work/newer/$suite" rollback
+[[ $(cat "$FP_HOME/tag") == "$old" ]]
+[[ "$(registry_sql "SELECT count(*) FROM registry_approval WHERE plugin='org.fuzzypeanut.contacts'")" == 0 ]] ||
+    { echo 'The rollback enabled Contacts.' >&2; exit 1; }
+pass "PRD 0095 A-17 (helm): rollback to $old left Contacts disabled"
+
 postgres_evidence 'before remove'
 bash "$suite" remove --delete-data | tee "$work/remove.out"
 [[ ! -e "$FP_HOME" ]]
@@ -448,10 +495,6 @@ browser verify
 # It needs the re-enrolled administrator, so it runs before the recovery reruns (which contain the administrator
 # again). Only the two providers' Pods may be replaced; the Shell Pod and the Contacts Pod and activation must stay as
 # they were.
-registry_sql() {
-    kubectl -n fuzzypeanut-system exec statefulset/postgres -- sh -c \
-        'PGPASSWORD="$(cat /run/fp/admin-password)" psql -U postgres -d fp_registry -Atc "$0"' "$1"
-}
 pods() {
     kubectl -n "$1" get pods --field-selector=status.phase=Running -o json |
         jq -r --arg prefix "$2" '.items[] | select(.metadata.name | startswith($prefix)) | "\(.metadata.uid) \(.status.startTime)"' | sort
