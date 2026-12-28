@@ -527,6 +527,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      # Before a key is read. The option skips the comparison and the revocations that carry forward.
+      - name: Refuse the option first_publication once a release is served
+        if: inputs.first_publication
+        run: bash tools/distribution/check-served.sh first-publication
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: release-amd64-*
